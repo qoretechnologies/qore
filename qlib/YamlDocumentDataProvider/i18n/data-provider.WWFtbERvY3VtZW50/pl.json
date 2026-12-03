@@ -88,7 +88,7 @@
           "message": "Ścieżka w systemie plików do pliku YAML zawierającego jeden lub więcej dokumentów. Dokumenty są oddzielone znacznikami `---`."
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Ścieżka do pliku"
         },
         "app.WWFtbERvY3VtZW50.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Ścieżka w systemie plików, do której ma zostać zapisany strumień dokumentów YAML. Dokumenty są oddzielone znacznikami `---`."
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Ścieżka do pliku"
         },
         "app.WWFtbERvY3VtZW50.action.d3JpdGU.option.cGF0aA.short_desc": {

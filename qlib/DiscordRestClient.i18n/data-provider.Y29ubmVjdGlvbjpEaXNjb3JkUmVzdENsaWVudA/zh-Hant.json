@@ -8,7 +8,7 @@
           "message": "連接到 Discord REST API 的連接"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Discord REST Connection",
+          "source": "Discord REST connection",
           "message": "Discord REST 連接"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.desc": {
@@ -16,7 +16,7 @@
           "message": "預設使用的 API 版本"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API 版本"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {

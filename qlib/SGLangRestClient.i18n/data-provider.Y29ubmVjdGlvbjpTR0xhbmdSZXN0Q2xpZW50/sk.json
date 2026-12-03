@@ -8,7 +8,7 @@
           "message": "Spojenie s modelovým serverom [SGLang](https://github.com/sgl-project/sglang).\n\nSGLang poskytuje kompatibilný s OpenAI rozhranie na `/v1/*` plus natívne koncové body SGLang (`/generate` pre obmedzené dekódovanie, `/get_server_info`, `/flush_cache`).\n\nCieľový inštanciu poskytuje práve jeden model; je vyžadovaná možnosť `model`. Ak nasadenie vyžaduje overenie identity, nastavte `apikey`.\n\nSpojenie používa schému URL `sglang://` pre bežný HTTP a `sglangs://` pre servery za TLS."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SGLang REST Connection",
+          "source": "SGLang REST connection",
           "message": "SGLang REST spojenie"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {
@@ -16,7 +16,7 @@
           "message": "Segment verzie OpenAI kompatibilného rozhrania API používaný pre smerníkovanie `/v1/*`. Predvolená hodnota je `v1`; SGLang momentálne poskytuje iba `v1`, ale táto možnosť umožňuje budúcu kompatibilitu."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "OpenAI-Compatible API Version",
+          "source": "OpenAI-compatible API version",
           "message": "Verzia OpenAI kompatibilného rozhrania API"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Voliteľný kľúč API pre nasadenia SGLang s povolenou autentifikáciou; odosielaný ako hlavička `Authorization: Bearer`. Lokálne nasadenia pre inšpirovanie obvykle nepotrebujú kľúč."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Názov modelu poskytovaného cieľovým inštanciou SGLang; SGLang poskytuje presne jeden model na server, takže spojenie ho tu zachytáva. Používa sa kódom klienta (napr. cez `getModel()`) na vyplnenie poľa `model` v požiadavkách kompatibilných s OpenAI."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Názov modelu"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.short_desc": {

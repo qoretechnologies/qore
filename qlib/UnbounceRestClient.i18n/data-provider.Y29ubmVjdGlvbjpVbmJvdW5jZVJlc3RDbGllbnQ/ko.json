@@ -8,7 +8,7 @@
           "message": "랜딩 페이지, 팝업, 스티키 바, 리드, 폼 제출 및 A/B 테스트를 위한 Unbounce REST API에 대한 연결"
         },
         "connection.VW5ib3VuY2VSZXN0Q2xpZW50.scheme.VW5ib3VuY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Unbounce REST Connection",
+          "source": "Unbounce REST connection",
           "message": "Unbounce REST 연결"
         },
         "connection.VW5ib3VuY2VSZXN0Q2xpZW50.scheme.VW5ib3VuY2VSZXN0Q29ubmVjdGlvbg.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Una connessione a un runtime locale [Ollama](https://ollama.com) che fornisce modelli LLM con pesi aperti dall'host locale.\n\nOllama viene eseguito localmente per impostazione predefinita su `http://localhost:11434`. Non è richiesta alcuna autenticazione per le distribuzioni locali; fornire un `apikey` solo per distribuzioni Ollama Cloud ospitate o reverse-proxied.\n\nLa connessione utilizza lo schema URL `ollama://` per HTTP non cifrato e `ollamas://` per server protetti da TLS."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Connessione locale Ollama per LLM"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Il modello di chat Ollama utilizzato dai client LLM quando questa connessione è selezionata per la chat.\n\nI modelli di chat costituiscono una famiglia distinta rispetto ai modelli di embedding e non possono essere usati in modo intercambiabile.\n\nOllama fornisce i modelli scaricati sull'host di destinazione, quindi questa opzione non ha un valore predefinito; impostarlo su un modello disponibile sull'host."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Modello di chat"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Token Bearer opzionale. Le distribuzioni locali di Ollama non richiedono autenticazione; fornirlo solo per distribuzioni Ollama Cloud ospitate o reverse-proxied."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

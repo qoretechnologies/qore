@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API Close CRM для керування лідами, контактами, можливостями, завданнями та діяльностями"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Close CRM REST Connection",
+          "source": "Close CRM REST connection",
           "message": "З’єднання з REST API Close CRM"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Ключ API Close для автентифікації через HTTP Basic (альтернатива OAuth2)"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

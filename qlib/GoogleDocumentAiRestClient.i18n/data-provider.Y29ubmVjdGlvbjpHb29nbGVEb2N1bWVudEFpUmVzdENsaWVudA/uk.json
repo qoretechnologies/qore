@@ -8,7 +8,7 @@
           "message": "З’єднання з [Google Document AI](https://cloud.google.com/document-ai) — управління службою витягування документів. Аутентифікація здійснюється через GcpAuth за допомогою застосування за замовчуванням або явного файлу службового облікового запису або облікових даних користувача, що має дозвіл."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "З’єднання з Google Document AI"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {
@@ -16,7 +16,7 @@
           "message": "Ідентифікатор проекту GCP (обов’язково для URL-адреси процесу)."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "Ідентифікатор проекту GCP"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Перевизначає `GOOGLE_CLOUD_QUOTA_PROJECT` та `quota_project_id` у файлі облікових даних. Надсилається як `x-goog-user-project`; незалежно від проекту ресурсу. Облікові дані потребують `serviceusage.services.use` на цьому проекті."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "Quota Project",
+          "source": "Quota project",
           "message": "Проект квоти"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Регіон Document AI (наприклад, `us`, `eu`). Визначає хост-ім’я регіонального точки входу."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.display_name": {
-          "source": "GCP Region",
+          "source": "GCP region",
           "message": "Регіон GCP"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Розташування файлу JSON службового облікового запису GCP або авторизованого користувача; обробляється з використанням `FileLocationHandler::getTextFileFromLocation()`, тому це може бути простий шлях або будь-яка зареєстрована схема (наприклад, `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`). Коли не вказано, використовуються застосунки за замовчуванням."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Google Credential Location",
+          "source": "Google credential location",
           "message": "Розташування облікових даних Google"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

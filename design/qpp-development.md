@@ -253,6 +253,31 @@ Examples from existing modules:
 - Reflection classes: `ns=Qore::Reflection` (e.g., `Class`, `Method`)
 - ML classes: `ns=Qore::ML` (e.g., `IsolationForest`, `DBSCAN`)
 
+### Class Constants
+
+A class constant is declared in the class's qpp file after its `qclass` line, with a leading documentation comment,
+as `const Class::NAME = value;` (qore#1789).  The value has the syntax of the value of a namespace constant (an
+integer, a float, a string, a relative date such as `5s` or `250ms`, `bool(...)`, `qore(...)`, a hash, ...), and the
+definition can continue on the following lines up to its `;`:
+
+```cpp
+//! The default time that a graceful shutdown waits for the in-flight requests of the sessions to complete
+/** It is the default of the \c drain_timeout argument of @ref constructor()
+*/
+const Http3ServerPollOperation::DefaultDrainTimeout = 5s;
+```
+
+qpp registers the constant on the class in its init function (`QC_<CLASS>->addBuiltinConstant()`, a public constant),
+documents it in the class, writes it in the class's stub and lists it in the class's metadata (`"constants"`), so that
+the builtin API identity follows it.  Errors:
+- a constant of a class that is not declared in the file, or without a doc comment (a `const Class::NAME = ...` line
+  without one would otherwise be copied into the C++ code);
+- a constant defined twice, a name that is not an identifier, a missing value;
+- a `qore_runtime()` or `qore_domain()` value, which only namespace constants support.
+
+A C++ definition such as `const int Type::member = 1;` (with a type) is not a class constant and is copied as before.
+Class constants that are still added by hand-written `addBuiltinConstant()` calls can be moved to this syntax.
+
 ### Enum Declarations
 
 QPP supports Qore enum declarations. Add a documentation comment and a line starting with `enum`:

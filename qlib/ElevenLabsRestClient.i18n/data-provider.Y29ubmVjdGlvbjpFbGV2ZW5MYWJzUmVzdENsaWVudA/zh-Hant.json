@@ -8,7 +8,7 @@
           "message": "與 [ElevenLabs](https://elevenlabs.io) 的 REST API 連接，用於 AI 語音合成、語音轉文字及音訊處理服務。\n\n需要 API 金鑰進行驗證。請登入 ElevenLabs 帳戶，並在 [elevenlabs.io](https://elevenlabs.io) 的左下角選單中前往 **個人檔案 + API 金鑰**"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
+          "source": "ElevenLabs REST connection",
           "message": "ElevenLabs REST 連接"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "用於驗證的 ElevenLabs API 金鑰；以 `xi-api-key` 標頭傳送。請登入 [elevenlabs.io](https://elevenlabs.io)，並在左下角選單中前往 **個人檔案 + API 金鑰**"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Połączenie z [BGE-M3](https://huggingface.co/BAAI/bge-m3) sidecarem FastAPI do generowania embeddings.\n\nBGE-M3 to model wielojęzyczny do generowania embeddings tekstu, obsługujący reprezentacje gęste, rzadkie i wielowektory. Sidecar udostępnia:\n- `POST /embed` — generowanie embeddings gęstych i/lub rzadkich\n- `GET /health` — dostępność z informacją o ciśnieniu pamięci hosta\n- `GET /metrics` — metryki w formacie tekstowym Prometheus\n\nSidecar obsługuje tylko jeden model; opcja `model` domyślnie ustawiona na `bge-m3` i jest zwracana przez `getModel()` do księgi metadanych kolekcji.\n\nJeśli wdrożenie wymaga uwierzytelniania, ustaw `apikey`; jest wysyłany jako nagłówek `Authorization: Bearer`.\n\nPołączenie używa schematu URL `bge-m3://`; `bge-m3-fastapi://` jest akceptowany jako alias."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "Połączenie FastAPI BGE-M3"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Opcjonalny klucz API dla wdrożeń sidecar z włączonym uwierzytelnianiem; wysyłany jako nagłówek `Authorization: Bearer`. Lokalne wdrożenia zazwyczaj nie wymagają klucza.\n\n**Uwaga: ping tego połączenia nie może zweryfikować tej opcji.** Sidecar BGE-M3 udostępnia `/health`, `/metrics` i `/embed` bez uwierzytelniania, a `/health` — cel pinga — jest również ścieżką sondy gotowości i żywotności w Kubernetes, więc musi pozostać nieuwierzytelniona nawet wtedy, gdy brama wymusza uwierzytelnianie przed sidecarem. Nie ma więc punktu końcowego, który odpowiadałby 401 brakującym lub nieprawidłowym kluczem. Powodzenie pingu oznacza, że sidecar jest osiągalny i model jest załadowany; nie oznacza to, że klucz jest poprawny. Gdy brama wymusza uwierzytelnianie, nieprawidłowy lub brakujący klucz zostanie wykryty podczas pierwszego wywołania `/embed`."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Nazwa modelu zwracana przez `getModel()`. Sidecar FastAPI BGE-M3 zawsze obsługuje model `bge-m3`; ta opcja istnieje, aby kolekcje dolnego poziomu mogły zapisać nazwę modelu bez dodatkowego wywołania do serwera informacji."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Nazwa modelu"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

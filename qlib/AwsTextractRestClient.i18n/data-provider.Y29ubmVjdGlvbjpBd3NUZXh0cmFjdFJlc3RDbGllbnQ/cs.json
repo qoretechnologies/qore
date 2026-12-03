@@ -8,7 +8,7 @@
           "message": "Připojení k [AWS Textract](https://aws.amazon.com/textract/) pro extrakci textu a struktury dokumentů prostřednictvím podepsaných REST volání s SigV4. Dědí všechny režimy přihlašovacích údajů AWS z AwsRestConnection (pevné klíče, proměnné prostředí, úloha ECS, IMDSv2, STS AssumeRole). Ping ověřuje pomocí `ListAdapters` a vyžaduje `textract:ListAdapters`; odmítnutí oprávnění je hlášeno jako selhání."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "Připojení k AWS Textract"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {
@@ -16,7 +16,7 @@
           "message": "Externí ID pro roli STS vyžadující ověření mezi účty."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.display_name": {
-          "source": "STS External ID",
+          "source": "STS external ID",
           "message": "Externí ID pro STS"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Nastavte na `True` pokud musí být přihlašovací údaje získány z explicitních možností nebo prostředí."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2ltZHNfZGlzYWJsZWQ.display_name": {
-          "source": "Disable Instance Credentials",
+          "source": "Disable instance credentials",
           "message": "Zakázat přístup k instančním přihlašovacím údajům"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2ltZHNfZGlzYWJsZWQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "ARN role, kterou převzít po vyřešení základních přihlašovacích údajů."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfYXJu.display_name": {
-          "source": "STS Role ARN",
+          "source": "STS role ARN",
           "message": "ARN role pro STS"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfYXJu.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Název relace odeslaný s `aws_role_arn` do AWS STS."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.display_name": {
-          "source": "STS Role Session Name",
+          "source": "STS role session name",
           "message": "Název relace role STS"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.short_desc": {

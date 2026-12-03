@@ -60,7 +60,7 @@
           "message": "データシリアライズを使用しない"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aGVhZGVycw.display_name": {
-          "source": "Request Headers",
+          "source": "Request headers",
           "message": "リクエストヘッダー"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aGVhZGVycw.short_desc": {
@@ -72,7 +72,7 @@
           "message": "初期接続リクエストに追加する HTTP ヘッダー"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
+          "source": "HTTP version",
           "message": "HTTP バージョン"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.aHR0cF92ZXJzaW9u.short_desc": {
@@ -104,7 +104,7 @@
           "message": "HTTP/3（QUIC）を必須とし、利用できない場合は失敗します（TLS必須）"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bGFzdF9ldmVudF9pZA.display_name": {
-          "source": "Last Event ID",
+          "source": "Last event ID",
           "message": "最終イベント ID"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.bGFzdF9ldmVudF9pZA.short_desc": {
@@ -188,7 +188,7 @@
           "message": "SSE 接続リクエストに使用する HTTP メソッド。デフォルト: GET。リクエストボディが必要な API（OpenAI や Anthropic のストリーミング API など）には POST を使用します"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Ym9keQ.display_name": {
-          "source": "Request Body",
+          "source": "Request body",
           "message": "リクエストボディ"
         },
         "app.U2VydmVyU2VudEV2ZW50cw.action.bXNnLXJlY2VpdmVk.option.Ym9keQ.short_desc": {

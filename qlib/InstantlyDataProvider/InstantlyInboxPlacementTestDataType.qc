@@ -74,7 +74,7 @@ public class InstantlyInboxPlacementTestDataType inherits HashDataType {
                 ),
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "type": DateOrNothingType,
                 "desc": "The date and time the test was created",

@@ -8,7 +8,7 @@
           "message": "Spojení s REST API Discord"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Discord REST Connection",
+          "source": "Discord REST connection",
           "message": "Spojení REST Discord"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.desc": {
@@ -16,7 +16,7 @@
           "message": "Výchozí verze API k použití"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {

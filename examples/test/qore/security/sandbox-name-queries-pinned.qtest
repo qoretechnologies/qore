@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - status queries relative to directory descriptors (fstatat(), readlinkat(), O_NOFOLLOW)
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The status and existence queries of sandboxed code answer for the path that the sandbox file-system policy checked:

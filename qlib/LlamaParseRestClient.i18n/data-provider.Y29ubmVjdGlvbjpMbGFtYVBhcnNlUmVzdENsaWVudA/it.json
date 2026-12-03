@@ -8,7 +8,7 @@
           "message": "Una connessione a [LlamaParse](https://docs.cloud.llamaindex.ai/llamaparse/getting_started), la piattaforma documenti di LlamaIndex: analisi di documenti in markdown, testo e elementi strutturati, estrazione di dati strutturati in base a uno schema, classificazione di documenti in base a regole e suddivisione di un documento che ne contiene molti.\n\nRichiede una chiave API per l'autenticazione Bearer. Ottieni la tua chiave API dal [dashboard LlamaCloud](https://cloud.llamaindex.ai/).\n\nUna chiave API appartiene a una sola regione e viene rifiutata dall'altra. Quando la regione configurata rifiuta la chiave, la connessione prova l'altra regione nota nel prossimo ping e si sposta automaticamente a quella che la accetta."
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "LlamaParse Connection",
+          "source": "LlamaParse connection",
           "message": "Connessione LlamaParse"
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "La chiave API LlamaParse utilizzata per l'autenticazione Bearer."
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

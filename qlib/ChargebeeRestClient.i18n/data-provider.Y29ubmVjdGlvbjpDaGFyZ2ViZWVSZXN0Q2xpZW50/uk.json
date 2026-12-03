@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API Chargebee для обліку підписок і управління доходами.\n\nChargebee — це платформа для обліку підписок і управління доходами, яка допомагає бізнесам керувати їх повторюваними доходами. Ця інтеграція дозволяє керувати підписками, клієнтами, рахунками, купонами та отримувати повідомлення про події.\n\n**Обмеження швидкості:**\n- ~150 запитів на хвилину для тестових сайтів\n- Залежні від тарифу обмеження для живих сайтів\n- HTTP 429 з заголовком Retry-After при перевищенні"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "З’єднання REST Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Ключ API Chargebee, що використовується як ім'я користувача для HTTP Basic Auth.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть до свого сайту Chargebee\n2. Перейдіть до Налаштувань > Конфігурація Chargebee > Ключі API (у розділі API та вебхуки)\n3. Скопіюйте існуючий ключ API або створіть новий\n\n**Примітка:** для розробки використовуйте ключі тестового сайту, для продакшну — ключі живого сайту."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Назва вашого сайту Chargebee. Це піддомен вашого URL Chargebee.\n\nНаприклад, якщо ваш URL Chargebee — https://acme-test.chargebee.com, то назва сайту — 'acme-test'."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Назва сайту"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

@@ -8,7 +8,7 @@
           "message": "ShipStation REST API를 통한 배송 및 충전 관리 연결.\n\nShipStation은 전자상거래 기업의 주문 처리를 간소화하는 웹 기반 배송 소프트웨어입니다. 이 통합은 주문, 운송, 운송사, 제품, 스토어 및 창고를 관리할 수 있게 합니다.\n\n**중요:** 이 통합은 ShipStation **V1 API**를 사용하며, V1 API 자격 증명(-API 키 + API 비밀번호 쌍)이 필요합니다. ShipStation V2 API 키는 호환되지 않습니다."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ShipStation REST Connection",
+          "source": "ShipStation REST connection",
           "message": "ShipStation REST 연결"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "HTTP 기본 인증의 사용자 이름으로 사용되는 ShipStation **V1** API 키입니다.\n\n**V1 API 자격 증명 확보 방법:**\n1. https://app.shipstation.com 에서 ShipStation에 로그인하세요\n2. 상단 오른쪽의 기어 아이콘(설정)을 클릭하세요\n3. **계정 > API 설정**으로 이동하세요\n4. 자격 증명이 없으면 'API 키 생성'을 클릭하세요\n5. API 키를 복사하세요\n\n**중요:** 이는 V1 API 키여야 합니다 (API 키 + API 시크릿 쌍의 일부). ShipStation V2 API 키(단일 토큰)는 이 통합과 호환되지 않습니다. V1 API 키는 ShipStation 골드, 스케일, 또는 더 높은 등급 플랜에서 사용 가능합니다."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "HTTP 기본 인증의 비밀번호로 사용되는 ShipStation **V1** API 시크릿입니다.\n\n**V1 API 자격 증명 확보 방법:**\n1. https://app.shipstation.com 에서 ShipStation에 로그인하세요\n2. 상단 오른쪽의 기어 아이콘(설정)을 클릭하세요\n3. **계정 > API 설정**으로 이동하세요\n4. API 시크릿은 API 키 옆에 표시됩니다\n\n**참고:** API 시크릿은 생성 시 한 번만 표시됩니다. 분실할 경우 새 자격 증명을 생성해야 합니다."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.display_name": {
-          "source": "API Secret",
+          "source": "API secret",
           "message": "API 시크릿"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.short_desc": {

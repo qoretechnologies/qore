@@ -8,7 +8,7 @@
           "message": "Una connessione a un database vettoriale [Chroma](https://www.trychroma.com).\n\nChroma è un database vettoriale leggero e orientato al locale che si integra naturalmente con gli embedding locali Ollama per RAG self-hosted.\n\nLe distribuzioni locali non richiedono autenticazione; fornire un `apikey` per Chroma Cloud o distribuzioni reverse-proxied.\n\nLa connessione utilizza lo schema `chroma://` per HTTP non cifrato e `chromas://` per server protetti da TLS."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "Connessione al negozio vettoriale Chroma"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Token Bearer opzionale. I server Chroma locali non richiedono autenticazione; fornirlo solo per distribuzioni ospitate su Chroma Cloud o reverse-proxied."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

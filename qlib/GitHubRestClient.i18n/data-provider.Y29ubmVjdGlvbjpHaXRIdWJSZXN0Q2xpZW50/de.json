@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [GitHub](https://github.com) für Repositories, Issues, Pull Requests, Releases und Actions-Geheimnisse.\n\n**Authentifizierung** ist entweder:\n- ein **persönlicher Zugriffstoken** in `token`, feingranular oder klassisch, gesendet als Bearer-Token. Ein feingranularer Token kann auf ein einzelnes Repository beschränkt werden, was die engste Option ist; oder\n- der **OAuth2-Autorisierungscode-Fluss** mit `oauth2_client_id` und `oauth2_client_secret` aus einer auf GitHub registrierten OAuth-Anwendung.\n\nJede Anfrage sendet `X-GitHub-Api-Version: 2022-11-28`, da GitHub seine REST-API nach Datum versioniert und das Senden keiner Version bedeutet, die aktuelle Standardeinstellung zu akzeptieren.\n\nGitHub ist ein Warenzeichen von GitHub, Inc."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "GitHub REST-Verbindung"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {
@@ -20,7 +20,7 @@
           "message": "Ein GitHub-Personal Access Token, gesendet als Bearer-Token.\n\n**Zum Erhalten:** **Einstellungen > Entwicklereinstellungen > Persönliche Zugriffstoken**. Ein feingranularer Token ist auf ausgewählte Repositories und Berechtigungen beschränkt und ist die engere Wahl; ein klassischer Token verwendet Berechtigungen wie `repo`.\n\nLassen Sie dies leer, um stattdessen den OAuth2-Fluss zu verwenden."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Zugriffstoken"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

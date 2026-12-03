@@ -8,7 +8,7 @@
           "message": "Una conexión a un servidor Redis usando los protocolos `redis` o `rediss` (TLS)"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.display_name": {
-          "source": "Redis Connection",
+          "source": "Redis connection",
           "message": "Conexión Redis"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "El tiempo de espera de conexión en segundos"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Tiempo de espera de conexión"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -52,7 +52,7 @@
           "message": "El tiempo de espera de entrada/salida para operaciones de lectura y escritura en segundos"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Tiempo de espera de E/S"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.dGltZW91dA.short_desc": {

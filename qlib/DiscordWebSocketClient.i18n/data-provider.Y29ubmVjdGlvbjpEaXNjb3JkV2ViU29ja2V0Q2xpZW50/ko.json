@@ -8,7 +8,7 @@
           "message": "Discord 웹소켓 서버 서비스에 연결"
         },
         "connection.RGlzY29yZFdlYlNvY2tldENsaWVudA.scheme.RGlzY29yZFdlYlNvY2tldENvbm5lY3Rpb24.display_name": {
-          "source": "Discord WebSocket Connection",
+          "source": "Discord WebSocket connection",
           "message": "Discord 웹소켓 연결"
         },
         "connection.RGlzY29yZFdlYlNvY2tldENsaWVudA.scheme.RGlzY29yZFdlYlNvY2tldENvbm5lY3Rpb24.short_desc": {

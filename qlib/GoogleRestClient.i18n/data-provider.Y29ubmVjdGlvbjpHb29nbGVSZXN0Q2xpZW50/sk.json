@@ -8,7 +8,7 @@
           "message": "Spojenie s cloudu REST API Gmail"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R21haWxSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Gmail REST Connection",
+          "source": "Gmail REST connection",
           "message": "Spojenie REST Gmail"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R21haWxSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmdtYWls.desc": {
@@ -24,7 +24,7 @@
           "message": "Spojenie s cloudu REST API Google Kalendára"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlQ2FsZW5kYXJSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Calendar REST Connection",
+          "source": "Google Calendar REST connection",
           "message": "Spojenie REST Google Kalendára"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlQ2FsZW5kYXJSZXN0Q29ubmVjdGlvbg.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Spojenie s cloudovým REST API [Google Drive](https://www.google.com/drive/)"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Google Drive REST Connection",
+          "source": "Google Drive REST connection",
           "message": "Spojenie Google Drive REST"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlRHJpdmVSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmRyaXZl.desc": {
@@ -72,7 +72,7 @@
           "message": "Spojenie s službami REST API Google Cloud"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google REST Connection",
+          "source": "Google REST connection",
           "message": "Google REST spojenie"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOm5vbmU.desc": {
@@ -88,7 +88,7 @@
           "message": "Nastaví profil API podľa používaného Google API; táto možnosť nastaví možnosti REST, ak ešte nie sú nastavené (`oauth2_scopes`, `ping_body`, `ping_headers`, a `ping_method`); platné hodnoty:\n- `none`: žiadne možnosti nie sú nakonfigurované (predvolené)\n- `calendar`: nastavenie možností pre Google kalendár API"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "Profíl rozhrania API"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {

@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API BigCommerce для управління електронною комерцією, включаючи клієнтів, товари, замовлення, кошики, відправки та блог-записи"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BigCommerce REST Connection",
+          "source": "BigCommerce REST connection",
           "message": "З’єднання з REST API BigCommerce"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,8 +24,8 @@
           "message": "Store hash, що ідентифікує ваш магазин BigCommerce. Ви можете знайти його в адміністративній панелі BigCommerce у розділі Налаштування > Акаунти API > Шлях API (наприклад, https://api.bigcommerce.com/stores/<store_hash>/v3)"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.display_name": {
-          "source": "Store Hash",
-          "message": "Store Hash"
+          "source": "Store hash",
+          "message": "Store hash"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.short_desc": {
           "source": "BigCommerce store hash",

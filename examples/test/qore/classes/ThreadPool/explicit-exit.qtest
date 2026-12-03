@@ -13,6 +13,9 @@
 
 class ExplicitExitTest inherits QUnit::Test {
     constructor() : Test("Explicit process exit", "1.0") {
+        addTestCase("native thread cleanup and recovery after failed creation", sub() {
+            check("", "Passed native thread cleanup checks\n", 0);
+        });
         addTestCase("idle signal thread is joined through native TLS cleanup", sub() {
             check("empty", "buffered output\nsignal joined\n");
         });
@@ -25,7 +28,7 @@ class ExplicitExitTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private check(string mode, string expected) {
+    private check(string mode, string expected, int expected_rc = 17) {
         string qore = TestInterpreter::qore_interpreter();
         string native = dirname(qore) + "/qore-native-thread-cleanup-test";
         if (PlatformOS == "Windows" || !is_file(native)) {
@@ -34,8 +37,8 @@ class ExplicitExitTest inherits QUnit::Test {
         }
         int rc;
         string output = backquote("exec " + "'" + replace(native, "'", "'\\''")
-            + "' --exit-managed-" + mode + " 2>&1", \rc);
-        assertEq(17, rc, output);
+            + "'" + (mode ? " --exit-managed-" + mode : "") + " 2>&1", \rc);
+        assertEq(expected_rc, rc, output);
         assertEq(expected, output);
     }
 }

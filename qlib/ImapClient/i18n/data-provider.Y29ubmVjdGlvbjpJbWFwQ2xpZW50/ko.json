@@ -8,7 +8,7 @@
           "message": "이메일을 읽고 관리하기 위한 IMAP4rev1 서버 연결.\n\nIMAP는 메시지를 서버에 유지하므로, 다운로드하거나 삭제하지 않고도 메시지를 검색, 검색, 플래그 지정, 이동할 수 있습니다. 자체 API를 공개하지 않는 이메일 제공업체와 통합하는 표준 방식입니다"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "IMAP 연결"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "밀리초 단위의 연결 제한 시간"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "연결 제한 시간"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -60,7 +60,7 @@
           "message": "서버가 `CAPABILITY` 응답에서 광고하는 메커니즘 중에서 자동 선택하는 대신, 특정 SASL 인증 메커니즘을 강제로 사용합니다.\n\n서버가 실제로 완료할 수 없는 메커니즘을 광고하는 경우를 제외하고는 `auto` 으로 유지하세요. 자동 선택은 `STARTTLS` 이후에 읽은 기능 목록과 로그인 이후에 다시 읽은 목록을 사용하며, 이 목록이 연결이 실제로 지원하는 내용을 반영합니다"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "인증 메커니즘"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "I/O 타임아웃 (밀리초)"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "I/O 제한 시간"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.short_desc": {
@@ -84,7 +84,7 @@
           "message": "단일 IMAP 응답의 최대 허용 크기 (바이트).\n\n나쁜 또는 악의적인 서버와 통신할 때 메모리 사용을 제한합니다; 매우 큰 메시지나 첨부 파일을 가져올 때 이 값을 늘리세요"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
-          "source": "Maximum Response Size",
+          "source": "Maximum response size",
           "message": "최대 응답 크기"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
@@ -108,7 +108,7 @@
           "message": "인증에 사용할 OAuth2 베어러 토큰입니다.\n\n설정 시, 연결은 비밀번호 대신 베어러 토큰 SASL 메커니즘 (`XOAUTH2` 또는 `OAUTHBEARER`)을 사용하여 인증되며, 비밀번호 로그인을 중단한 제공자가 요구하는 방식입니다.\n\n**`username` 옵션 필요**하며, `password` 옵션과 충돌합니다. 액세스 토큰은 만료되므로, 한 번 캡처한 토큰에 의존하기보다 연결에서 토큰을 새로 고치세요"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "인증 토큰"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

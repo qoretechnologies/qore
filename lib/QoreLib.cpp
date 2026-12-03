@@ -318,59 +318,39 @@ const qore_option_s qore_option_list_l[] = {
 #endif
    },
    { QORE_OPT_DETERMINISTIC_GC,
-     "HAVE_DETEMINISTIC_GC",
+     "HAVE_DETERMINISTIC_GC",
      QO_OPTION,
      true
    },
    { QORE_OPT_SHA,
      "HAVE_SHA",
      QO_ALGORITHM,
-#ifdef HAVE_OPENSSL_SHA
-     true
-#else
      false
-#endif
    },
    { QORE_OPT_SHA224,
      "HAVE_SSH224",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA256,
      "HAVE_SSH256",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA384,
      "HAVE_SSH384",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA512,
      "HAVE_SSH512",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_MDC2,
      "HAVE_MDC2",
      QO_ALGORITHM,
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
      true
 #else
      false
@@ -397,11 +377,7 @@ const qore_option_s qore_option_list_l[] = {
    { QORE_OPT_DSS,
     "HAVE_DSS",
     QO_ALGORITHM,
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    true
-#else
     false
-#endif
   },
   { QORE_OPT_FUNC_ROUND,
      "HAVE_ROUND",
@@ -545,18 +521,35 @@ int q_add_module_to_blacklist(const char* name, const char* msg) {
     return QMM.addModuleToBlacklist(name, msg);
 }
 
+bool qore_option_runtime_value(const qore_option_s& o) {
+    // the options that also depend on how the library was initialized: the value of the matching constant
+    // (HAVE_DETERMINISTIC_GC, HAVE_SIGNAL_HANDLING; qore#8357)
+    if (!o.value) {
+        return false;
+    }
+    if (!strcmp(o.option, QORE_OPT_DETERMINISTIC_GC)) {
+        return qore_is_gc_enabled();
+    }
+    if (!strcmp(o.option, QORE_OPT_SIGNAL_HANDLING)) {
+        return !(qore_library_options & QLO_DISABLE_SIGNAL_HANDLING);
+    }
+    return true;
+}
+
 bool q_get_option_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].option))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].option)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
 
 bool q_get_option_constant_value(const char* opt) {
     for (unsigned i = 0; i < QORE_OPTION_LIST_SIZE; ++i) {
-        if (!strcasecmp(opt, qore_option_list_l[i].constant))
-            return qore_option_list_l[i].value;
+        if (!strcasecmp(opt, qore_option_list_l[i].constant)) {
+            return qore_option_runtime_value(qore_option_list_l[i]);
+        }
     }
     return false;
 }
@@ -1431,7 +1424,8 @@ bool QoreFormatBoundsContext::elideElements(QoreString& str, size_t count, size_
     return overBudget(str);
 }
 
-int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode* val, ExceptionSink* xsink) {
+int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode* val, int foff,
+        ExceptionSink* xsink) {
     size_t rem = remaining(str);
     if (val->strlen() <= rem) {
         return 0;
@@ -1442,18 +1436,26 @@ int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode*
     }
 
     // the budget is in bytes and substr() takes characters, so the string rendered here can be longer than the
-    // budget in a multi-byte encoding; the budget check made before the next value is rendered ends the output
-    // in any case
+    // budget in a multi-byte encoding, as can the escapes of the YAML formats (up to 6 bytes for a character); the
+    // budget check made before the next value is rendered ends the output in any case
     SimpleRefHolder<QoreStringNode> sub(val->substr(0, static_cast<qore_offset_t>(rem), xsink));
     if (*xsink) {
         return -1;
     }
-    str.concat('"');
-    str.concatEscape(*sub, '"', '\\', xsink);
-    if (*xsink) {
-        return -1;
+    // the YAML formats also escape control characters (qore#301)
+    if (q_yaml_format(foff)) {
+        if (q_concat_yaml_quoted(str, **sub, '"', xsink)) {
+            return -1;
+        }
+    } else {
+        str.concat('"');
+        str.concatEscape(*sub, '"', '\\', xsink);
+        if (*xsink) {
+            return -1;
+        }
+        str.concat('"');
     }
-    str.concat("\"...<truncated>");
+    str.concat("...<truncated>");
     truncated = true;
     return 1;
 }
@@ -1841,6 +1843,22 @@ static void concatASCII(QoreString &str, unsigned char c) {
     }
 }
 
+void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offset) {
+    xsink->raiseException("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset %lu",
+        static_cast<unsigned long>(offset));
+}
+
+void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url) {
+    QoreStringNode* desc = new QoreStringNode;
+    concatASCII(*desc, c);
+    if (url) {
+        desc->concat(" is an invalid base64-url character according to RFC-4648");
+    } else {
+        desc->concat(" is an invalid base64 character");
+    }
+    xsink->raiseException("BASE64-PARSE-ERROR", desc);
+}
+
 static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t &offset, bool end_ok, bool url = false) {
     while (buf[offset] == '\n' || buf[offset] == '\r') {
         ++offset;
@@ -1875,18 +1893,10 @@ static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t &offs
 
     if (!c) {
         if (!end_ok) {
-            xsink->raiseException("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset %lu",
-                offset);
+            qore_base64_raise_premature_end(xsink, offset);
         }
     } else {
-        QoreStringNode* desc = new QoreStringNode;
-        concatASCII(*desc, c);
-        if (url) {
-            desc->concat(" is an invalid base64-url character according to RFC-4648");
-        } else {
-            desc->concat(" is an invalid base64 character");
-        }
-        xsink->raiseException("BASE64-PARSE-ERROR", desc);
+        qore_base64_raise_invalid_char(xsink, c, url);
     }
     return -1;
 }
@@ -1923,6 +1933,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
 
         // check special cases
         ++pos;
+        // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
+        while (buf[pos] == '\n' || buf[pos] == '\r') {
+            ++pos;
+        }
         if (buf[pos] == '=' || (url && !buf[pos])) {
             break;
         }
@@ -1941,6 +1955,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
 
         // check special cases
         ++pos;
+        // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
+        while (buf[pos] == '\n' || buf[pos] == '\r') {
+            ++pos;
+        }
         if (buf[pos] == '=' || (url && !buf[pos])) {
             break;
         }
@@ -2133,17 +2151,34 @@ void qore_tag_argv_encoding() {
     }
 }
 
+/** The read-only copy of the environment of the process when the library was initialized (see
+    qore_get_startup_environment()): made by init_lib_intern() in qore_init(), before any module is loaded and before
+    any %Qore code runs, and never changed afterwards, so it is read without a lock; released by
+    delete_global_variables() in qore_cleanup()
+*/
+static QoreHashNode* qore_startup_env = nullptr;
+
 void init_lib_intern(char* env[]) {
    // set up environment hash; the environment is read under the environment lock, and its strings are not
    // modified, since other threads (of a program embedding the library) may read them at the same time
    ENV = new QoreHashNode(autoTypeInfo);
+   // the read-only startup copy shares the value strings of ENV, which are never changed in place: each holder of
+   // them has a reference of its own, so a change made by Program code to its copy of ENV copies the string first
+   assert(!qore_startup_env);
+   qore_startup_env = new QoreHashNode(stringTypeInfo);
    {
       QoreEnvironmentReadLock env_lock;
       for (int i = 0; env[i]; ++i) {
          const char* p = strchr(env[i], '=');
          if (p) {
             std::string key(env[i], p - env[i]);
-            ENV->setKeyValue(key.c_str(), new QoreStringNode(p + 1), nullptr);
+            QoreStringNode* val = new QoreStringNode(p + 1);
+            // a name that the environment holds more than once has the value of its first entry in the startup copy,
+            // the value that getenv() returns; ENV has the value of the last entry, as before
+            if (!qore_startup_env->existsKey(key.c_str())) {
+               qore_startup_env->setKeyValue(key.c_str(), val->refSelf(), nullptr);
+            }
+            ENV->setKeyValue(key.c_str(), val, nullptr);
             //printd(5, "creating $ENV{\"%s\"} = \"%s\"\n", key.c_str(), p + 1);
          }
       }
@@ -2181,6 +2216,29 @@ void delete_global_variables() {
     qore_release_argv();
     if (ENV)
         ENV->deref(0);
+    if (qore_startup_env) {
+        // the values are strings: releasing them runs no code
+        qore_startup_env->deref(nullptr);
+        qore_startup_env = nullptr;
+    }
+}
+
+const QoreHashNode* qore_get_startup_environment() {
+    return qore_startup_env;
+}
+
+bool qore_get_startup_environment_value(const char* name, std::string& value) {
+    if (!qore_startup_env || !name) {
+        return false;
+    }
+    QoreValue v = qore_startup_env->getKeyValue(name);
+    if (v.isNothing()) {
+        return false;
+    }
+    // QoreStringValueHelper also reads a string held inline in a value
+    QoreStringValueHelper str(v);
+    value.assign(str->c_str(), str->size());
+    return true;
 }
 
 struct tm *q_localtime(const time_t* clock, struct tm* tms) {
@@ -5561,6 +5619,25 @@ QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset) {
     return q_fix_decimal_tmpl<QoreStringNode>(str, offset);
 }
 
+QoreString& q_concat_float(QoreString& str, double f) {
+    size_t offset = str.size();
+    str.sprintf("%.9g", f);
+    if (std::isnan(f)) [[unlikely]] {
+        // the C library of macOS writes a negative NaN without its sign; glibc writes it
+        str.terminate(offset);
+        str.concat(std::signbit(f) ? "-nan" : "nan");
+    }
+    // issue 1556: external modules that call setlocale() can change the decimal point character from '.' to ','
+    q_fix_decimal(&str, offset);
+    return str;
+}
+
+QoreStringNode* q_float_to_string_node(double f) {
+    QoreStringNodeHolder rv(new QoreStringNode);
+    q_concat_float(**rv, f);
+    return rv.release();
+}
+
 bool q_yaml_empty_container(const QoreValue v) {
     qore_type_t vtype = v.getType();
     if (vtype == NT_HASH) {
@@ -6063,6 +6140,8 @@ static thread_local int64 qore_dbg_alloc_fail_countdown = 0;
 //! the size from which an allocation counts for qore_dbg_alloc_fail_countdown
 static thread_local size_t qore_dbg_alloc_fail_min_size = 0;
 
+std::atomic<int64> qore_aot_stack_bound_calls{0};
+
 void qore_dbg_fail_allocation(int64 n, size_t min_size) {
     qore_dbg_alloc_fail_countdown = n > 0 ? n : 0;
     qore_dbg_alloc_fail_min_size = min_size;
@@ -6092,5 +6171,70 @@ void qore_dbg_fail_lvalue_temp_save(int64 n) {
 
 bool qore_dbg_lvalue_temp_save_fails() {
     return qore_dbg_lvalue_temp_save_fail_countdown && !--qore_dbg_lvalue_temp_save_fail_countdown;
+}
+
+//! the allocations of the setup of calls left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_call_setup_fail_countdown = 0;
+
+void qore_dbg_fail_call_setup(int64 n) {
+    qore_dbg_call_setup_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_call_setup_fails() {
+    return qore_dbg_call_setup_fail_countdown && !--qore_dbg_call_setup_fail_countdown;
+}
+
+//! the allocations of blocks of the thread's local and closure variable stacks left before one fails; 0: none fails
+static thread_local int64 qore_dbg_stack_block_fail_countdown = 0;
+//! the stack block allocations that failed in this thread
+static thread_local int64 qore_dbg_stack_block_failures = 0;
+//! the frame boundaries whose push failed in this thread, by qore_dbg_stack_block_failure_site
+static thread_local int64 qore_dbg_stack_block_failure_sites[2] = {0, 0};
+
+void qore_dbg_fail_stack_block(int64 n) {
+    qore_dbg_stack_block_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_stack_block_fails() {
+    if (qore_dbg_stack_block_fail_countdown && !--qore_dbg_stack_block_fail_countdown) {
+        ++qore_dbg_stack_block_failures;
+        return true;
+    }
+    return false;
+}
+
+void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site) {
+    assert(site == QDSBF_LOCAL_FRAME_BOUNDARY || site == QDSBF_CLOSURE_FRAME_BOUNDARY);
+    ++qore_dbg_stack_block_failure_sites[site];
+}
+
+void qore_dbg_take_stack_block_failures(int64& all, int64& local_frame_boundary, int64& closure_frame_boundary) {
+    all = qore_dbg_stack_block_failures;
+    local_frame_boundary = qore_dbg_stack_block_failure_sites[QDSBF_LOCAL_FRAME_BOUNDARY];
+    closure_frame_boundary = qore_dbg_stack_block_failure_sites[QDSBF_CLOSURE_FRAME_BOUNDARY];
+    qore_dbg_stack_block_failures = 0;
+    qore_dbg_stack_block_failure_sites[0] = qore_dbg_stack_block_failure_sites[1] = 0;
+}
+
+//! the AOT PARSE_REF allocations left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_aot_parse_ref_alloc_fail_countdown = 0;
+
+void qore_dbg_fail_aot_parse_ref_alloc(int64 n) {
+    qore_dbg_aot_parse_ref_alloc_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_aot_parse_ref_alloc_fails() {
+    return qore_dbg_aot_parse_ref_alloc_fail_countdown && !--qore_dbg_aot_parse_ref_alloc_fail_countdown;
+}
+
+//! the allocations of the state of a copy of a RuntimeConfig left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_runtime_config_copy_fail_countdown = 0;
+
+void qore_dbg_fail_runtime_config_copy(int64 n) {
+    qore_dbg_runtime_config_copy_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_runtime_config_copy_fails() {
+    return qore_dbg_runtime_config_copy_fail_countdown && !--qore_dbg_runtime_config_copy_fail_countdown;
 }
 #endif

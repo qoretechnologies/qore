@@ -136,7 +136,7 @@ public class Cin7CoreAddSaleShipmentRequestDataType inherits HashDataType {
             },
             "ShipDate": {
                 "type": DateOrNothingType,
-                "display_name": "Ship Date",
+                "display_name": "Ship date",
                 "short_desc": "Shipment date",
                 "desc": "The date the items were shipped",
             },
@@ -148,7 +148,7 @@ public class Cin7CoreAddSaleShipmentRequestDataType inherits HashDataType {
             },
             "TrackingNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Tracking number",
                 "desc": "The shipment tracking number",
             },
@@ -210,13 +210,13 @@ public class Cin7CoreSaleShipmentDataType inherits HashDataType {
             },
             "TrackingNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Tracking number",
                 "desc": "The shipment tracking number",
             },
             "ShipDate": {
                 "type": DateOrNothingType,
-                "display_name": "Ship Date",
+                "display_name": "Ship date",
                 "short_desc": "Ship date",
                 "desc": "The date the items were shipped",
             },

@@ -8,7 +8,7 @@
           "message": "Połączenie z lokalnym środowiskiem uruchomieniowym [Ollama](https://ollama.com) obsługującym otwarte modele językowe z lokalnego komputera.\n\nOllama działa domyślnie lokalnie pod adresem `http://localhost:11434`. Dla lokalnych wdrożeń nie wymagana jest autoryzacja; podaj `apikey` tylko w przypadku wdrożeń Ollama Cloud lub wdrożeń z odwrotnym serwerem proxy.\n\nPołączenie używa schematu `ollama://` dla zwykłego HTTP i `ollamas://` dla serwerów zabezpieczonych przez TLS."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Połączenie lokalne z LLM Ollama"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Model czatowy Ollama używany przez klientów LLM, gdy to połączenie jest wybrane do czatu.\n\nModele czatowe to osobna rodzina od modeli embeddingowych i nie mogą być wymienione między sobą.\n\nOllama dostarcza wszystkie modele, które zostały pobrane na docelowym hoście, więc ten wybór nie ma domyślnej wartości; ustaw go na model dostępny na tym hoście"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Model czatowy"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Opcjonalny token typu Bearer. Lokalne wdrożenia Ollama nie wymagają uwierzytelniania; podawaj tylko w przypadku wdrożeń Ollama Cloud lub wdrożeń z odwrotnym serwerem proxy"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

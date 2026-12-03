@@ -253,7 +253,7 @@ public class AnthropicRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AnthropicRestClient",
             "AnthropicRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Anthropic REST Connection",
+            "display_name": "Anthropic REST connection",
             "short_desc": "A connection to the Anthropic Claude REST API",
             "desc": "A connection to the Anthropic Claude REST API.\n\n"
                 "Requires an API key (set as `apikey`) from the "
@@ -270,7 +270,7 @@ public class AnthropicRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Anthropic API key for authentication",
                     "type": "string",
                     "desc": "The Anthropic API key used for authentication; sent as the `x-api-key` header.\n\n"
@@ -279,14 +279,14 @@ public class AnthropicRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The API version to use",
                     "type": "string",
                     "default_value": AnthropicRestClientBase::DefaultApiVersion,
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Anthropic chat model name",
                     "desc": "The Anthropic chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"
@@ -297,7 +297,7 @@ public class AnthropicRestConnection inherits RestClient::RestConnection {
                     "default_value": AnthropicRestClientBase::DefaultChatModel,
                 },
                 "anthropic_version": <ConnectionOptionInfo>{
-                    "display_name": "Anthropic Version",
+                    "display_name": "Anthropic version",
                     "short_desc": "The anthropic-version header value",
                     "desc": "The anthropic-version header value sent with all API requests",
                     "type": "string",

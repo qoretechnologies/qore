@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Aftership REST-API für die Verfolgung von Paketen und die Verwaltung von Rücksendungen.\n\nErfordert einen API-Schlüssel (als `apikey` festgelegt) aus dem [Aftership-Dashboard](https://admin.aftership.com/). Die Verbindung verwendet das `aftership://`-Protokoll und setzt automatisch den erforderlichen `as-api-key`-Header bei allen API-Anfragen"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Aftership REST Connection",
+          "source": "Aftership REST connection",
           "message": "Aftership REST-Verbindung"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Der Aftership-API-Schlüssel zur Authentifizierung; wird als `as-api-key`-Header gesendet.\n\nHolen Sie sich Ihren API-Schlüssel über das [Aftership-Dashboard](https://admin.aftership.com/)"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di [Google Gemini](https://ai.google.dev) per servizi di intelligenza artificiale generativa, inclusa la generazione di testo, gli embedding e i contenuti multimodali.\n\nÈ richiesta una chiave API per l'autenticazione. Per ottenerne una, visita [Google AI Studio](https://aistudio.google.com/apikey) e crea una nuova chiave API"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
+          "source": "Google Gemini REST connection",
           "message": "Connessione REST Google Gemini"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Il modello di chat Google Gemini utilizzato dai client LLM quando questa connessione viene selezionata per la chat.\n\nI modelli di chat costituiscono una famiglia separata rispetto ai modelli di embedding e non possono essere utilizzati in modo intercambiabile.\n\nValori di esempio: `gemini-2.5-flash` (il valore predefinito), `gemini-2.5-pro`"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Modello di chat"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -36,7 +36,7 @@
           "message": "La chiave API Google Gemini utilizzata per l'autenticazione; inviata come intestazione `x-goog-api-key`. Per ottenere una chiave, visita [Google AI Studio](https://aistudio.google.com/apikey)"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

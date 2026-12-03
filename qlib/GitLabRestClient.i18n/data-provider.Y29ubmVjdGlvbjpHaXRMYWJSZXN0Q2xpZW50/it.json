@@ -8,7 +8,7 @@
           "message": "Una connessione a [GitLab](https://gitlab.com) per il codice sorgente, i problemi, le richieste di fusione, le variabili CI/CD e le wiki.\n\n**L'istanza è la connessione.** `hostname` indica l'installazione GitLab a cui si collega questa connessione - `https://gitlab.com` o un'istanza self-managed - e l'URL di destinazione e entrambi gli endpoint OAuth2 ne derivano. GitLab.com e un'istanza self-managed eseguono la stessa API su dati completamente diversi, quindi un'integrazione indirizzata al posto sbagliato non fallisce; ha successo sui repository sbagliati.\n\n**Autenticazione** è o un token di accesso o il flusso di codice autorizzazione OAuth2:\n- un token personale, di progetto o di gruppo con l'ambito `api`, creato in **Impostazioni utente > Token di accesso**, inviato come token di portatore; o\n- `oauth2_client_id` e `oauth2_client_secret` da un'applicazione OAuth registrata nell'istanza stessa. Non esiste un'applicazione condivisa, quindi un'istanza self-managed ne ha bisogno della sua.\n\nGitLab è un marchio di GitLab B.V."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "Connessione REST GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
@@ -16,7 +16,7 @@
           "message": "L'URL di base dell'installazione GitLab a cui si collega questa connessione, ad esempio `https://gitlab.com` o `https://gitlab.example.com`.\n\nQuesta è l'opzione che definisce la connessione: l'URL di destinazione e entrambi gli endpoint OAuth2 ne derivano, e un URL memorizzato in disaccordo con questo viene ignorato invece di decidere dove vanno le richieste.\n\nUn host semplice viene fornito con `https`."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
-          "source": "GitLab Hostname",
+          "source": "GitLab hostname",
           "message": "Hostname GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Un token di accesso GitLab, inviato come token bearer.\n\n**Per ottenerne uno:**\n1. Accedi all'istanza GitLab a cui punta questa connessione\n2. Vai a **Impostazioni Utente > Token di accesso** (o alle **Impostazioni** di un progetto o gruppo > **Token di accesso**)\n3. Crea un token con lo scope `api`, oppure `read_api` per uso in sola lettura\n\nLascia vuoto per utilizzare invece il flusso OAuth2."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Token di accesso"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zum Voyage AI REST-API für Text-Embeddings und Reranking.\n\nBenötigt einen API-Schlüssel (als `apikey` festgelegt) vom [Voyage AI Dashboard](https://dash.voyageai.com/). Die Verbindung verwendet das `voyage://`-Protokoll.\n\nDie Modelle, die bei Auswahl dieser Verbindung für Embeddings und Reranking verwendet werden, werden unabhängig über die Optionen `embedding-model` und `rerank-model` festgelegt"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Voyage AI REST-Verbindung"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {
@@ -16,7 +16,7 @@
           "message": "Die zu verwendende API-Version"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API-Version"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Der Voyage AI-API-Schlüssel zur Authentifizierung; wird als `Authorization: Bearer`-Header gesendet.\n\nHolen Sie sich Ihren API-Schlüssel im [Voyage AI Dashboard](https://dash.voyageai.com/)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Das Voyage AI-Embedding-Modell, das von Embedding-Clients verwendet wird, wenn diese Verbindung für Embeddings ausgewählt ist; wird als `model`-Parameter an den `/embeddings`-Endpunkt gesendet.\n\nBeispielwerte: `voyage-4-large` (höchste Qualität), `voyage-4` (ausgewogen), `voyage-4-lite` (am schnellsten; Standard), `voyage-code-3` (Quellcode)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Embedding-Modell"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Die maximalen Embedding-Anfragen pro Minute, die Embedding-Clients in einem Prozess für diesen Verbindungsschlüssel und dieses Modell senden; Anfragen über dem Limit warten stattdessen, anstatt mit HTTP 429 zu fehlschlagen.\n\nWenn nicht gesetzt, wird 95 % des veröffentlichten Tier-1-Limits von Voyage (2.000 Anfragen pro Minute) verwendet. Legen Sie es für eine höhere Rate-Limit-Stufe fest oder um jedem Prozess seinen Anteil zuzuweisen, wenn mehrere Prozesse denselben API-Schlüssel verwenden"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.display_name": {
-          "source": "Embedding Requests Per Minute",
+          "source": "Embedding requests per minute",
           "message": "Embedding-Anfragen pro Minute"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Das Voyage AI-Reranking-Modell, das von Clients beim Reranking verwendet wird, wenn diese Verbindung für Reranking ausgewählt ist; wird als Parameter `model` an den `/rerank`-Endpunkt gesendet.\n\nReranking-Modelle bilden eine separate Familie gegenüber Embedding-Modellen und sind nicht austauschbar.\n\nBeispielwerte: `rerank-2.5` (höchste Qualität), `rerank-2.5-lite` (am schnellsten; Standard), `rerank-2` (Vorgängergeneration)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Reranking-Modell"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Die maximalen Reranking-Anfragen pro Minute, die Reranking-Clients in einem Prozess für diesen Verbindungsschlüssel und dieses Reranking-Modell senden; Anfragen über dem Limit warten stattdessen, anstatt mit HTTP 429 zu fehlschlagen.\n\nWenn nicht gesetzt, wird 95 % des veröffentlichten Tier-1-Limits von Voyage (2.000 Anfragen pro Minute) verwendet. Reranking-Modelle sind separat von Embedding-Modellen begrenzt"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.display_name": {
-          "source": "Reranking Requests Per Minute",
+          "source": "Reranking requests per minute",
           "message": "Reranking-Anfragen pro Minute"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Die maximalen neuordnenden Tokens pro Minute, die neuordnende Clients in einem Prozess für den API-Schlüssel und das Neuordnungsmodell dieser Verbindung senden.\n\nWenn nicht gesetzt, wird 95 % des veröffentlichten Tier-1-Limits von Voyage für das Modell verwendet (4 Mio. Tokens pro Minute für die `-lite`-Modelle, 2 Mio. für die anderen)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.display_name": {
-          "source": "Reranking Tokens Per Minute",
+          "source": "Reranking tokens per minute",
           "message": "Neuordnende Tokens pro Minute"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Die maximalen Embedding-Tokens pro Minute, die Embedding-Clients in einem Prozess für den API-Schlüssel und das Modell dieser Verbindung senden; Anfragen über der Grenze warten statt mit HTTP 429 zu fehlschlagen.\n\nWenn nicht gesetzt, wird 95 % des veröffentlichten Tier-1-Limits von Voyage für das Modell verwendet (z. B. 16 Mio. Tokens pro Minute für `voyage-4-lite`, 8 Mio. für `voyage-4` und 3 Mio. für `voyage-4-large`). Legen Sie es für eine höhere Rate-Limit-Stufe fest oder um jedem Prozess seinen Anteil zuzuweisen, wenn mehrere Prozesse denselben API-Schlüssel verwenden"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.display_name": {
-          "source": "Embedding Tokens Per Minute",
+          "source": "Embedding tokens per minute",
           "message": "Embedding-Tokens pro Minute"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.short_desc": {

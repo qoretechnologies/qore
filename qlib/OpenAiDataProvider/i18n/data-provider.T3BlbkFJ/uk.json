@@ -28,7 +28,7 @@
           "message": "Здійснити спеціальний виклик HTTP / REST API до **OpenAI Services**, використовуючи автентифікацію налаштованого з’єднання.\n\nУкажіть метод HTTP, шлях URI (відносно базової URL-адреси API з’єднання), необов’язкові параметри запиту, заголовки та тіло запиту. Відповідь повертається у вигляді хешу, що містить код стану, заголовки відповіді та тіло відповіді.\n\nВикористовуйте цю дію для кінцевих точок, які ще не представлені як стандартні дії в цьому додатку."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Метод HTTP"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "Шлях URI"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Шлях URI відносно базового URL API з'єднання. Може містити заповнювачі `{name}`, які замінюються з `path_vars`. Приклад: `/users/{id}/comments`."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Тип тіла"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Як серіалізується тіло та який Content-Type надсилається"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Вибирає режим серіалізації тіла та відповідний заголовок `Content-Type`. Зміна цього поля змінює вигляд редактора `body` — вибір JSON відкриває редактор JSON, вибір Multipart Form відкриває вибір файлу тощо."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Серіалізувати хеш полів форми як `application/x-www-form-urlencoded`. Тіло має бути хешем, значеннями якого є скаляри (рядки/числа/булеві значення)."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Форма Multipart"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Надіслати тіло як YAML. Якщо тіло є хешем, воно серіалізується в YAML; якщо це рядок, воно надсилається без змін. Установлює `Content-Type: application/x-yaml`."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Простий текст"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Надіслати тіло як простий текст. Тіло має бути рядком. Установлює `Content-Type: text/plain`."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Необроблені бінарні дані"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Тіло запиту. Ефективний тип залежить від `body_type`: JSON/form/YAML очікують хеш, XML/text очікують рядок, multipart очікує структуру файлу, binary очікує необроблені байти."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Змінні шляху"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Хеш значень, що підставляються замість заповнювачів `{name}` у шляху URI. Приклад: із `path = /users/{id}` та `path_vars = {id: 123}` фреймворк надсилає `/users/123`. Значення кодуються у форматі URL."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Аргументи запиту"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Хеш параметрів рядка запиту для додавання до шляху URI. Значення кодуються у форматі URL; значення списку об'єднуються за допомогою `,`."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Користувацькі заголовки"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Хеш користувацьких заголовків, доданих до запиту. Вони перевизначають будь-які заголовки за замовчуванням, встановлені `body_type` (наприклад, передання `Content-Type` тут має перевагу над замовчуваним значенням для типу тіла)."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Очікувані коди стану"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Необов'язковий список кодів стану HTTP, які вважаються успішними. Якщо задано і код стану відповіді відсутній у цьому списку, дія генерує `REST-STATUS-ERROR`. Якщо не задано, застосовується поведінка REST-клієнта за замовчуванням (зазвичай: 2xx — успіх, не-2xx генерує помилку)."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Повертати помилки як дані"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Якщо `True`, HTTP-відповіді з кодом, відмінним від 2xx, повертаються як звичайний хеш відповіді (з фактичним кодом стану) замість генерації `REST-RESPONSE-ERROR`. Корисно для обробки 4xx/5xx як даних — наприклад, перевірки існування ресурсу. Перевизначає налаштування `error_passthru` з'єднання лише для цього виклику."
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Включати зневаджувальну інформацію"
         },
         "app.T3BlbkFJ.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Число від -2.0 до 2.0. Додатні значення штрафують нові токени залежно від їхньої наявності в тексті, підвищуючи ймовірність переходу моделі на нові теми"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Формат відповіді"
         },
         "app.T3BlbkFJ.action.bXVsdGktY2hhdA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -1052,7 +1052,7 @@
           "message": "Число від -2.0 до 2.0. Додатні значення штрафують нові токени залежно від їхньої наявності в тексті, підвищуючи ймовірність переходу моделі на нові теми"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Формат відповіді"
         },
         "app.T3BlbkFJ.action.c2ltcGxlLWNoYXQ.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -1416,7 +1416,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1844,7 +1844,7 @@
           "message": "Альтернатива вибірці з температурою, яка називається ядерною вибіркою (nucleus sampling), де модель розглядає результати токенів з імовірнісною масою `top_p`. Отже, `0.1` означає, що розглядаються лише токени, які складають верхні 10% імовірнісної маси.\n\nЗазвичай ми рекомендуємо змінювати або цей параметр, або `temperature`, але не обидва одночасно"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Формат відповіді"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "Альтернатива вибірці з температурою, яка називається ядерною вибіркою (nucleus sampling), де модель розглядає результати токенів з імовірнісною масою `top_p`. Отже, `0.1` означає, що розглядаються лише токени, які складають верхні 10% імовірнісної маси.\n\nЗазвичай ми рекомендуємо змінювати або цей параметр, або `temperature`, але не обидва одночасно"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Формат відповіді"
         },
         "app.T3BlbkFJ.action.dXBkYXRlLWFzc2lzdGFudA.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -3064,7 +3064,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.short_desc": {
@@ -3384,7 +3384,7 @@
           "message": "Набір із 16 пар «ключ-значення», які можна прикріпити до об'єкта. Це може бути корисно для збереження додаткової інформації про об'єкт у структурованому форматі. Ключі можуть містити щонайбільше 64 символи, а значення — щонайбільше 512 символів"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.field.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID попередньої відповіді"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.field.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -3456,7 +3456,7 @@
           "message": "Чи дозволяти моделі виконувати виклики інструментів паралельно"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID попередньої відповіді"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -4200,7 +4200,7 @@
           "message": "Рівень стиснення згенерованого зображення"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Вихідний формат"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -4892,7 +4892,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.short_desc": {
@@ -5212,7 +5212,7 @@
           "message": "Набір із 16 пар «ключ-значення», які можна прикріпити до об'єкта. Це може бути корисно для збереження додаткової інформації про об'єкт у структурованому форматі. Ключі можуть містити щонайбільше 64 символи, а значення — щонайбільше 512 символів"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.field.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID попередньої відповіді"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.Y29udmVyc2F0aW9uX2NvbnRleHQ.field.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -5284,7 +5284,7 @@
           "message": "Чи дозволяти моделі виконувати виклики інструментів паралельно"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.display_name": {
-          "source": "Previous Response ID",
+          "source": "Previous response ID",
           "message": "ID попередньої відповіді"
         },
         "app.T3BlbkFJ.action.c3RyZWFtLXJlc3BvbnNl.option.cHJldmlvdXNfcmVzcG9uc2VfaWQ.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "Рівень стиснення згенерованого зображення"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Вихідний формат"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkhhc2hEYXRhVHlwZTpJbWFnZUdlbmVyYXRpb25Ub29sIzhjOWEzMzZjNDc3NGU4ZjAxZGM1OGY5OGZjNjJmOTM2ZTUyNjM2ZmRkZThkNjViYjdmYjJhMDNiZjk1ZDE3Y2Y.field.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -6588,7 +6588,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.short_desc": {
@@ -7148,7 +7148,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -7736,7 +7736,7 @@
           "message": "Менш сувора фільтрація"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.bg.display_name": {
-          "source": "Number of Images",
+          "source": "Number of images",
           "message": "Кількість зображень"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.bg.short_desc": {
@@ -7760,7 +7760,7 @@
           "message": "Рівень стиснення (0–100%) для згенерованих зображень. Цей параметр підтримується лише для `gpt-image-1` із вихідними форматами `webp` або `jpeg` і за замовчуванням має значення `100`"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Вихідний формат"
         },
         "app.T3BlbkFJ.action.Y3JlYXRlLWltYWdl.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -8008,7 +8008,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -8164,7 +8164,7 @@
           "message": "Мова вхідного аудіо у форматі [ISO-639-1](https://en.wikipedia.org/wiki/List_of_ISO_639-1_codes) (наприклад, `en`); зазначення мови вхідних даних покращує точність і затримку"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Формат відповіді"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -8240,7 +8240,7 @@
           "message": "Температура вибірки від `0` до `1`; вищі значення, як-от `0.8`, роблять результат більш випадковим, тоді як нижчі значення, як-от `0.2`, роблять його більш сфокусованим і детермінованим. Якщо встановлено `0`, модель використовує логарифмічну ймовірність для автоматичного підвищення температури до досягнення певних порогових значень"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV9oZWlnaHQ.display_name": {
-          "source": "Display Height",
+          "source": "Display height",
           "message": "Висота відображення"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV9oZWlnaHQ.short_desc": {
@@ -8252,7 +8252,7 @@
           "message": "Висота комп’ютерного дисплея"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV93aWR0aA.display_name": {
-          "source": "Display Width",
+          "source": "Display width",
           "message": "Ширина відображення"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV93aWR0aA.short_desc": {
@@ -8584,7 +8584,7 @@
           "message": "Розташування користувача, що робить запит"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV9oZWlnaHQ.display_name": {
-          "source": "Display Height",
+          "source": "Display height",
           "message": "Висота відображення"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV9oZWlnaHQ.short_desc": {
@@ -8596,7 +8596,7 @@
           "message": "Висота комп’ютерного дисплея"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV93aWR0aA.display_name": {
-          "source": "Display Width",
+          "source": "Display width",
           "message": "Ширина відображення"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sRGF0YVR5cGU6Kk9wZW5BaU1vZGVsQ29tcHV0ZXJVc2VUb29sIzFkZDFjNjY2YWNhYjQ5MGIyOTAyMTQ4YmFlODkyMThiMjlhMGYwNjBmMDFiMmRkYjYxNDQzMjI1ZWJjZjYyODE.field.ZGlzcGxheV93aWR0aA.short_desc": {

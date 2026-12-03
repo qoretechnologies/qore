@@ -8,7 +8,7 @@
           "message": "Una connessione all'API GraphQL Wave per la contabilità e la fatturazione"
         },
         "connection.V2F2ZVJlc3RDbGllbnQ.scheme.V2F2ZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Wave REST Connection",
+          "source": "Wave REST connection",
           "message": "Connessione REST Wave"
         },
         "connection.V2F2ZVJlc3RDbGllbnQ.scheme.V2F2ZVJlc3RDb25uZWN0aW9u.short_desc": {

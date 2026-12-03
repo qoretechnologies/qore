@@ -331,6 +331,8 @@ message: "Hello, Hello, World!!"
 
 
     @section datastreamutil_v1_4 DataStreamUtil v1.4
+    - the DataStream response callback includes the HTTP response status in \c ex.arg.status_code when it
+      rethrows a server-defined error (issue #8114)
     - added the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header
       (@ref DataStreamUtil::DataStreamResponseType "DataStreamResponseType",
       @ref DataStreamUtil::DataStreamResponseTypeList "DataStreamResponseTypeList") and
@@ -383,6 +385,7 @@ message: "Hello, Hello, World!!"
 
 #! the DataStreamUtil namespace contains all the public objects in the DataStreamUtil module
 public namespace DataStreamUtil {
+
     #! @defgroup DataStramHeaders Data Stream Headers
     /** These are the data stream header values for HTTP chunked transfers where each chunk is encoded separately
     */
@@ -807,6 +810,16 @@ httpclient.sendWithSendCallback(ds_get_send(scb, enc_func), method, path, hdr, t
         };
     }
 
+    #! Adds the response status to a server-defined exception argument
+    public hash<auto> sub ds_http_error_arg(auto arg, int status) {
+        if (arg.typeCode() == NT_HASH && (!arg.hasKey("status_code") || arg.status_code === status)) {
+            hash<auto!> result = arg;
+            result.status_code = status;
+            return result;
+        }
+        return exists arg ? {"arg": arg, "status_code": status} : {"status_code": status};
+    }
+
     #! returns a @ref closure "closure" useful for receiving HTTP chunked data
     /** The closure returned if useful with %Qore methods taking receive callbacks; YAML data is deserialized and
         passed as %Qore data to the given argument
@@ -885,7 +898,8 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                 # SEND-ABORTED exception
                 if (!chunked) {
                     if ((send_aborted || status_code >= 300) && record.err && record.desc) {
-                        throw record.err, record.desc, record.arg;
+                        throw record.err, record.desc, status_code >= 300
+                            ? ds_http_error_arg(record.arg, status_code) : record.arg;
                     }
                     if (send_aborted) {
                         if (status_code) {

@@ -41,12 +41,12 @@ public class BigCommerceCustomerDataType inherits HashDataType {
                 "desc": "Email address of the customer",
             },
             "first_name": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "type": StringType,
                 "desc": "First name of the customer",
             },
             "last_name": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "type": StringType,
                 "desc": "Last name of the customer",
             },
@@ -76,17 +76,17 @@ public class BigCommerceCustomerDataType inherits HashDataType {
                 "desc": "Tax exempt category code",
             },
             "customer_group_id": {
-                "display_name": "Customer Group ID",
+                "display_name": "Customer group ID",
                 "type": SoftIntOrNothingType,
                 "desc": "ID of the customer group this customer belongs to",
             },
             "date_created": {
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the customer was created",
             },
             "date_modified": {
-                "display_name": "Date Modified",
+                "display_name": "Date modified",
                 "type": SoftDateOrNothingType,
                 "desc": "Date/time the customer was last modified",
             },

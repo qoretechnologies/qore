@@ -195,7 +195,7 @@ public class SystemeIoRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SystemeIoRestClient",
             "SystemeIoRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Systeme.io REST Connection",
+            "display_name": "Systeme.io REST connection",
             "short_desc": "A connection to the Systeme.io REST API",
             "desc": "A connection to the Systeme.io REST API for managing contacts, tags, courses, "
                 "communities, and subscriptions.\n\n"
@@ -221,7 +221,7 @@ public class SystemeIoRestConnection inherits RestClient::RestConnection {
             "required_options": "apikey",
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Systeme.io API key for authentication",
                     "type": "string",
                     "desc": "The Systeme.io API key used for authentication via the "

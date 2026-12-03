@@ -8,7 +8,7 @@
           "message": "Una conexión a la API REST de Cin7Core para la gestión de inventario, ventas y procesamiento de pedidos.\n\nCin7Core (anteriormente DEAR Inventory) es una plataforma integral de gestión de inventario y ERP que le permite gestionar productos, ventas, compras, clientes, proveedores y niveles de stock.\n\n**Características:**\n- Gestionar clientes y proveedores\n- Crear y rastrear pedidos de venta\n- Procesar pagos e facturas\n- Monitorear inventario y niveles de stock\n- Manejar ajustes de stock\n- Rastrear envíos y cumplimiento\n\n**Autenticación:**\nCin7Core utiliza autenticación con ID de cuenta y clave de API. Ambas credenciales son necesarias."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Cin7Core REST Connection",
+          "source": "Cin7Core REST connection",
           "message": "Conexión REST de Cin7Core"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -36,7 +36,7 @@
           "message": "Su clave de aplicación/API de Cin7Core para autenticación.\n\n**Para obtener su clave de API:**\n1. Vaya a https://inventory.dearsystems.com/ExternalApi\n2. Cree una nueva aplicación o seleccione una existente\n3. Encuentre su **Clave de aplicación** en la pestaña **Configuración**\n\n**Nota:** Se requieren tanto el ID de cuenta como la clave de API para la autenticación."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

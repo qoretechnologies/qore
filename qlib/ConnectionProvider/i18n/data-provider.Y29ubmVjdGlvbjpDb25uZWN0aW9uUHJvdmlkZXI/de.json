@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zum lokalen Dateisystem"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.display_name": {
-          "source": "Filesystem Connection",
+          "source": "Filesystem connection",
           "message": "Dateisystem-Verbindung"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.desc": {
@@ -16,7 +16,7 @@
           "message": "Markiert die Verbindung nicht als ausgefallen, wenn der Dateisystempfad schreibgeschützt ist, und macht die Datenanbieter, die die Verbindung zurückgibt, schreibgeschützt: Sie können am Speicherort nichts erstellen, löschen, verschieben, dorthin kopieren oder Verzeichnisse anlegen. Geeignet für schreibgeschützte Basisverzeichnisse; Schnittstellenverzeichnisse sollten normalerweise beschreibbar sein"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.display_name": {
-          "source": "Read-Only",
+          "source": "Read-only",
           "message": "Schreibgeschützt"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Eine Verbindung zu einem FTP-Server mit dem `ftp` oder `ftps` (sicher, nicht zu verwechseln mit sftp) Protokoll"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.display_name": {
-          "source": "FTP Connection",
+          "source": "FTP connection",
           "message": "FTP-Verbindung"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.cGFzc3dvcmQ.desc": {
@@ -68,7 +68,7 @@
           "message": "Eine Verbindung zu einem HTTP-Server"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.display_name": {
-          "source": "HTTP Connection",
+          "source": "HTTP connection",
           "message": "HTTP-Verbindung"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -76,7 +76,7 @@
           "message": "Das zu verwendende Verbindungs-Timeout in Millisekunden (Standard: 45 Sekunden)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Verbindungs-Timeout"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Nimmt die angegebene Codierung an, wenn der Server keinen `charset`-Wert sendet"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.YXNzdW1lX2VuY29kaW5n.display_name": {
-          "source": "Assume Character Encoding",
+          "source": "Assume character encoding",
           "message": "Zeichencodierung annehmen"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.YXNzdW1lX2VuY29kaW5n.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Deaktiviert automatische Pings; nützlich für getaktete oder ratenbegrenzte Verbindungen"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.display_name": {
-          "source": "Disable Automatic Pings?",
+          "source": "Disable automatic pings?",
           "message": "Automatische Pings deaktivieren?"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Zusätzliche Zeichen, die in URLs Prozentkodierung unterzogen werden sollen"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZW5jb2RlX2NoYXJz.display_name": {
-          "source": "Encode URL Characters",
+          "source": "Encode URL characters",
           "message": "URL-Zeichen kodieren"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZW5jb2RlX2NoYXJz.short_desc": {
@@ -124,7 +124,7 @@
           "message": "Wenn `True`, führen HTTP-Statuscodes, die Fehler anzeigen, nicht zum Auslösen einer `HTTP-CLIENT-RECEIVE-ERROR`-Ausnahme; stattdessen werden solche Antworten wie jede andere Antwort an den Aufrufer durchgereicht"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Error Passthrough",
+          "source": "Error passthrough",
           "message": "Fehler-Passthrough"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Legt HTTP-Header fest, die in jeder ausgehenden Anfrage enthalten sein sollen"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "HTTP-Header"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aGVhZGVycw.short_desc": {
@@ -168,7 +168,7 @@
           "message": "Die zu verwendende HTTP-Version: `auto` (HTTP/3-First Happy Eyeballs für HTTPS, Standard), `1.0`, `1.1`, `2.0` oder `3.0`. HTTP/2 erfordert TLS und wird über ALPN ausgehandelt. HTTP/3 erfordert TLS und verwendet QUIC als Transportprotokoll"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
+          "source": "HTTP version",
           "message": "HTTP-Version"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aHR0cF92ZXJzaW9u.short_desc": {
@@ -180,7 +180,7 @@
           "message": "Legt die maximale Anzahl von HTTP-Weiterleitungen fest, die in einer einzelnen Anfrage unterstützt werden"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max Redirects",
+          "source": "Max redirects",
           "message": "Maximale Weiterleitungen"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -192,7 +192,7 @@
           "message": "Die maximale Größe in Bytes eines Antworttexts, der in den Speicher empfangen wird, wie empfangen und nach dem Dekodieren seiner Inhaltskodierung (z. B. `gzip`); `0` (der Standardwert) bedeutet keine Begrenzung.\n\nEine größere Antwort lässt die Anfrage fehlschlagen, sodass eine sehr große Antwort oder eine kleine komprimierte Antwort, die sich auf eine sehr große Größe ausdehnt, den Speicher nicht erschöpfen kann."
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.display_name": {
-          "source": "Max Response Body Size",
+          "source": "Max response body size",
           "message": "Maximale Größe des Antworttexts"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.short_desc": {
@@ -204,7 +204,7 @@
           "message": "Aktiviert Kerberos/SPNEGO HTTP-Negotiate-Authentifizierung für REST-Clients, die dies unterstützen; reine HTTPClient-Pfade weisen diese Option mit HTTP-NEGOTIATE-AUTH-ERROR ab"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2F1dGg.display_name": {
-          "source": "Kerberos Negotiate Auth?",
+          "source": "Kerberos Negotiate auth?",
           "message": "Kerberos-Negotiate-Authentifizierung?"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2F1dGg.short_desc": {
@@ -216,7 +216,7 @@
           "message": "Anmeldedaten-Cache, der für Kerberos/SPNEGO HTTP-Negotiate-Authentifizierung verwendet werden soll"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.display_name": {
-          "source": "Kerberos Credential Cache",
+          "source": "Kerberos credential cache",
           "message": "Kerberos-Anmeldedaten-Cache"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.short_desc": {
@@ -240,7 +240,7 @@
           "message": "Delegierungsmodus für Kerberos/SPNEGO HTTP-Negotiate-Authentifizierung"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.display_name": {
-          "source": "Kerberos Delegation Mode",
+          "source": "Kerberos delegation mode",
           "message": "Kerberos-Delegierungsmodus"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.short_desc": {
@@ -252,7 +252,7 @@
           "message": "Client-Keytab, die für Kerberos/SPNEGO HTTP-Negotiate-Authentifizierung verwendet werden soll"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2tleXRhYg.display_name": {
-          "source": "Kerberos Client Keytab",
+          "source": "Kerberos client keytab",
           "message": "Kerberos-Client-Keytab"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2tleXRhYg.short_desc": {
@@ -276,7 +276,7 @@
           "message": "Der Kerberos-Service-Principal, der für die HTTP-Negotiate-Authentifizierung verwendet werden soll; wenn weggelassen, leiten REST-Clients einen hostbasierten HTTP-Dienstnamen aus der URL ab"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.display_name": {
-          "source": "Kerberos Service Principal",
+          "source": "Kerberos service principal",
           "message": "Kerberos-Service-Principal"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.short_desc": {
@@ -288,7 +288,7 @@
           "message": "Die X.509-Zertifikatdaten im PEM-Format (Zeichenfolge) oder im DER-Format (Binär); wenn diese Option gesetzt ist, wird `ssl_cert_path` ignoriert"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.display_name": {
-          "source": "SSL Certificate Data",
+          "source": "SSL certificate data",
           "message": "SSL-Zertifikatdaten"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.short_desc": {
@@ -300,7 +300,7 @@
           "message": "Der Speicherort einer X.509-Clientzertifikat-Datei im PEM-Format; wird mit `FileLocationHandler` verarbeitet, daher kann es sich um einen einfachen Pfad oder einen beliebigen registrierten Schema handeln (`file://`, `http(s)://`, `sftp://`, ...)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfcGF0aA.display_name": {
-          "source": "SSL Certificate Location",
+          "source": "SSL certificate location",
           "message": "SSL-Zertifikatsort"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfcGF0aA.short_desc": {
@@ -312,7 +312,7 @@
           "message": "Die X.509-private Schlüsseldaten im PEM-Format (Zeichenkette) oder im DER-Format (Binär); wenn diese Option gesetzt ist, wird `ssl_key_path` ignoriert"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9kYXRh.display_name": {
-          "source": "SSL Key Data",
+          "source": "SSL key data",
           "message": "SSL-Schlüsseldaten"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9kYXRh.short_desc": {
@@ -324,7 +324,7 @@
           "message": "Das Passwort für den mit `ssl_key_path` angegebenen privaten Schlüssel"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXNzd29yZA.display_name": {
-          "source": "SSL Key Password",
+          "source": "SSL key password",
           "message": "SSL-Schlüssel-Passwort"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXNzd29yZA.short_desc": {
@@ -336,7 +336,7 @@
           "message": "Der Pfad zu einer privaten Schlüsseldatei im PEM-Format für das X.509-Clientzertifikat; verarbeitet mit `FileLocationHandler`, daher kann es ein einfacher Pfad oder ein beliebiger registrierter Schema-Name (`file://`, `http(s)://`, `sftp://`, ...) sein"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXRo.display_name": {
-          "source": "SSL Key Location",
+          "source": "SSL key location",
           "message": "SSL-Schlüsselstandort"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXRo.short_desc": {
@@ -348,7 +348,7 @@
           "message": "Wenn `True` dann wird das Serverzertifikat nur akzeptiert, wenn es verifiziert ist"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
-          "source": "SSL Verify Certificate",
+          "source": "SSL verify certificate",
           "message": "SSL-Zertifikat überprüfen"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.short_desc": {
@@ -372,7 +372,7 @@
           "message": "Beliebiger Nachrichtentext, der beim Durchführen einer erweiterten Ping-Operation gesendet werden soll; wird ignoriert, wenn `ping_method` oder `ping_path` nicht festgelegt sind oder wenn `ping_method` den Wert `GET` hat"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19ib2R5.display_name": {
-          "source": "Ping Body",
+          "source": "Ping body",
           "message": "Ping-Body"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19ib2R5.short_desc": {
@@ -384,7 +384,7 @@
           "message": "Beliebige HTTP-Header, die beim Durchführen einer erweiterten Ping-Operation gesendet werden sollen; wird ignoriert, wenn `ping_method` oder `ping_path` nicht festgelegt sind"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.display_name": {
-          "source": "Ping Headers",
+          "source": "Ping headers",
           "message": "Ping-Header"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.short_desc": {
@@ -396,7 +396,7 @@
           "message": "Die für einen erweiterten Ping zu verwendende HTTP-Methode; diese und `ping_path` müssen festgelegt sein, um eine HTTP-Anfrage im Rahmen der Socket-Polling-Ping-Operation durchzuführen; muss ein gültiger HTTP-Methodenname sein"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.display_name": {
-          "source": "Ping Method",
+          "source": "Ping method",
           "message": "Ping-Methode"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Der URI-Pfad zur Verwendung bei einem erweiterten Ping; dies und `ping_method` müssen gesetzt sein, um eine HTTP-Anfrage als Teil des Socket-Polling-Ping-Vorgangs durchzuführen. Wenn der Wert dieser Option mit einem `/`-Zeichen beginnt, ersetzt er den Verbindungs-Pfad für den HTTP-Client, andernfalls wird der Wert an den Verbindungs-Pfad für den HTTP-Client angehängt."
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19wYXRo.display_name": {
-          "source": "Ping Path",
+          "source": "Ping path",
           "message": "Ping-Pfad"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19wYXRo.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Wenn `true`, wird angenommen, dass alle URI-Pfade in URLs bereits [prozentkodiert](https://en.wikipedia.org/wiki/Percent-encoding) sind; wenn dieses Flag gesetzt ist und nicht kodierte Zeichen in einer URL mit einer neuen Anfrage gesendet werden, wird eine Ausnahme ausgelöst"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJlX2VuY29kZWRfdXJscw.display_name": {
-          "source": "Pre-Encoded URLs",
+          "source": "Pre-encoded URLs",
           "message": "Vorkodierte URLs"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJlX2VuY29kZWRfdXJscw.short_desc": {
@@ -432,7 +432,7 @@
           "message": "Die zu verwendende HTTP-Proxy-URL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "HTTP-Proxy"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Wenn `True`, werden Weiterleitungsantworten an den Aufrufer übergeben, anstatt verarbeitet zu werden"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
-          "source": "Redirect Passthrough",
+          "source": "Redirect passthrough",
           "message": "Weiterleitungs-Passthrough"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cmVkaXJlY3RfcGFzc3RocnU.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Das zu verwendende Übertragungs-Timeout in Millisekunden (Standard: 45 Sekunden)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "E/A-Timeout"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {

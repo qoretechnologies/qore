@@ -16,7 +16,7 @@
           "message": "Identyfikator klucza AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Key ID",
+          "source": "AWS key ID",
           "message": "ID klucza AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Region AWS do użycia (np. `us-east-1`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.display_name": {
-          "source": "AWS Region",
+          "source": "AWS region",
           "message": "Region AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Wartość klucza dostępu do tajnego AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret",
+          "source": "AWS secret",
           "message": "Tajny klucz AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Usługa AWS do użycia (np. `iam`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.display_name": {
-          "source": "AWS Service",
+          "source": "AWS service",
           "message": "Usługa AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Czasowy token sesji z AWS Security Token Service dla tej sesji HTTP"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Token",
+          "source": "AWS token",
           "message": "Token AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Opcje serializacji danych są ograniczone do `json` z tym obiektem"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializacja danych"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Połączenie z magazynem obiektów obsługującym protokół Amazon S3, ale nie będące Amazon S3, takie jak [MinIO](https://min.io) lub [Ceph](https://ceph.io).\n\nWymaga adresu URL dostępu do usługi, klucza dostępu i tajnego klucza dostępu. Region to ten, z którym usługa została skonfigurowana, i często pozostaje ustawiony na `us-east-1`, co jest domyślną wartością większości usług kompatybilnych z S3.\n\nUżyj połączenia **Amazon S3** dla samego Amazon S3; to połączenie wyprowadza adres URL z regionu i nie wymaga adresu URL"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "Magazyn kompatybilny z S3"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {
@@ -120,7 +120,7 @@
           "message": "Adresuj zasoby w ścieżce URI (`https://<host>/<bucket>/<key>`) zamiast w nazwie hosta (`https://<bucket>.<host>/<key>`).\n\nTo jest domyślne i obecnie jedyna obsługiwana metoda: adresowanie wirtualne hosta wymaga osobnego punktu końcowego na każdy zasób, który moduł dostawcy danych jeszcze nie tworzy. Większość usług kompatybilnych z S3 wymaga w każdym razie adresowania typu path-style"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.display_name": {
-          "source": "Path-Style Addressing",
+          "source": "Path-style addressing",
           "message": "Adresowanie typu path-style"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.short_desc": {

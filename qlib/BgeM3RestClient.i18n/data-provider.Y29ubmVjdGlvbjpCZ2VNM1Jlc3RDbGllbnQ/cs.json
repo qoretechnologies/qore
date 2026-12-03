@@ -8,7 +8,7 @@
           "message": "Připojení k [BGE-M3](https://huggingface.co/BAAI/bge-m3) sidecaru pro vektorová vstupní zpracování FastAPI.\n\nBGE-M3 je mnohojazyčný model pro vektorové reprezentace textu podporující husté, řídké a vícevektorové reprezentace. Sidecar poskytuje:\n- `POST /embed` — generování hustých a/nebo řídkých vektorů\n- `GET /health` — stav živosti s informacemi o tlaku paměti hostitele\n- `GET /metrics` — metriky ve formátu Prometheus text\n\nSidecar poskytuje jediný model; volba `model` výchozí hodnotu má `bge-m3` a je hlášena zpět prostřednictvím `getModel()` pro účely sběru metadat.\n\nPokud nasazení vyžaduje ověření, nastavte `apikey`; je odesílán jako hlavička `Authorization: Bearer`.\n\nPřipojení používá schéma URL `bge-m3://`; jako alias je přijímáno `bge-m3-fastapi://`."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "Připojení BGE-M3 FastAPI"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Volitelný klíč API pro nasazení sidecaru s povoleným ověřením; odesílán jako hlavička `Authorization: Bearer`. Místní nasazení obvykle klíč nepotřebují.\n\n**Poznámka: Ping tohoto připojení nemůže ověřit tuto volbu.** Sidecar BGE-M3 poskytuje `/health`, `/metrics` a `/embed` bez ověření, a `/health` — cíl pingu — je také cestou pro zjištění živosti a připravenosti v Kubernetes, takže musí zůstat neověřený i tam, kde gateway ověření v přední části sidecaru vyžaduje. Neexistuje tedy žádný koncový bod, který odpoví 401 chybějícím nebo špatným klíčem. Úspěšný ping znamená, že sidecar je dosažitelný a model je načten; neznamená to, že je tento klíč správný. Když gateway ověření vyžaduje, chybný nebo chybějící klíč se projeví při prvním volání `/embed`."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Název modelu hlášený prostřednictvím `getModel()`. Sidecar BGE-M3 FastAPI vždy poskytuje model `bge-m3`; tato volba existuje, aby bylo možné ukládat název modelu v metadatech kolekce bez navíc požadavku na serverové informace."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Název modelu"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

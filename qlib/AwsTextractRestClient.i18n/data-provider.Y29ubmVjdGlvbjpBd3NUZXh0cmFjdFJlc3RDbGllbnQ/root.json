@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
-          "message": "AWS Textract Connection"
+          "source": "AWS Textract connection",
+          "message": "AWS Textract connection"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to AWS Textract document-extraction services",
@@ -16,8 +16,8 @@
           "message": "A connection to [AWS Textract](https://aws.amazon.com/textract/) for document text and structure extraction via SigV4-signed REST calls.  Inherits all AWS credential modes from AwsRestConnection (static keys, env vars, ECS task-role, IMDSv2, STS AssumeRole). The ping authenticates with `ListAdapters` and requires `textract:ListAdapters`; an authorization denial is reported as a failure."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.display_name": {
-          "source": "STS External ID",
-          "message": "STS External ID"
+          "source": "STS external ID",
+          "message": "STS external ID"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.short_desc": {
           "source": "Optional external ID required by the role",
@@ -28,8 +28,8 @@
           "message": "External ID for an STS role requiring cross-account verification."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2ltZHNfZGlzYWJsZWQ.display_name": {
-          "source": "Disable Instance Credentials",
-          "message": "Disable Instance Credentials"
+          "source": "Disable instance credentials",
+          "message": "Disable instance credentials"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2ltZHNfZGlzYWJsZWQ.short_desc": {
           "source": "Disable ECS and instance metadata credential lookup",
@@ -40,8 +40,8 @@
           "message": "Set to `True` when credentials must come from explicit options or the environment."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfYXJu.display_name": {
-          "source": "STS Role ARN",
-          "message": "STS Role ARN"
+          "source": "STS role ARN",
+          "message": "STS role ARN"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfYXJu.short_desc": {
           "source": "Optional AWS role to assume",
@@ -52,8 +52,8 @@
           "message": "Role ARN to assume after resolving the base credentials."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.display_name": {
-          "source": "STS Role Session Name",
-          "message": "STS Role Session Name"
+          "source": "STS role session name",
+          "message": "STS role session name"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.short_desc": {
           "source": "Name of the assumed-role session",

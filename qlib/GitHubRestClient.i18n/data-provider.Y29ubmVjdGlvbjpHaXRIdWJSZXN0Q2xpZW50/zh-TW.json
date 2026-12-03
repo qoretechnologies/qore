@@ -8,7 +8,7 @@
           "message": "用於儲存庫、問題、拉取請求、發行版本和 Actions 秘密的 [GitHub](https://github.com) 連接。\n\n**驗證** 可以是：\n- 在 `token` 中的 **個人存取權杖**，可細粒度或傳統類型，以承載權杖形式傳送。細粒度權杖可限定於單一儲存庫，這是範圍最窄的選項；或\n- 在 GitHub 上註冊的 OAuth 應用程式中使用 **OAuth2 授權碼流程**，並提供 `oauth2_client_id` 和 `oauth2_client_secret`。\n\n每個請求都會傳送 `X-GitHub-Api-Version: 2022-11-28`，因為 GitHub 以日期版本化其 REST API，若未傳送版本，則表示接受其目前的預設版本。\n\nGitHub 是 GitHub, Inc. 的商標。"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "GitHub REST 連接"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {
@@ -20,7 +20,7 @@
           "message": "以承載權杖形式傳送的 GitHub 個人存取權杖。\n\n**取得方式：** **設定 > 開發者設定 > 個人存取權杖**。細粒度權杖可限定於所選儲存庫與權限，是範圍更窄的選擇；傳統權杖則使用如 `repo` 之類的範圍。\n\n若要使用 OAuth2 流程，請保持此項未設定。"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "存取權杖"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

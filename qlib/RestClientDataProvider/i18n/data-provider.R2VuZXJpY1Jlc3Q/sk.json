@@ -184,7 +184,7 @@
           "message": "Akékoľvek hlavičky, ktoré sa majú zahrnúť do požiadavky"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2F1dGg.display_name": {
-          "source": "Kerberos Negotiate Auth?",
+          "source": "Kerberos Negotiate auth?",
           "message": "Overenie Kerberos Negotiate?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2F1dGg.short_desc": {
@@ -196,8 +196,8 @@
           "message": "Povolí overovanie Kerberos/SPNEGO HTTP Negotiate pre REST klientov, ktorí ho podporujú; priame cesty HTTPClient túto možnosť odmietnu s chybou HTTP-NEGOTIATE-AUTH-ERROR"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.display_name": {
-          "source": "Kerberos Service Principal",
-          "message": "Kerberos Service Principal"
+          "source": "Kerberos service principal",
+          "message": "Kerberos service principal"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.short_desc": {
           "source": "The Kerberos HTTP service principal",
@@ -208,7 +208,7 @@
           "message": "Hlavný názov služby Kerberos (service principal) na použitie pri overovaní HTTP Negotiate; ak sa vynechá, REST klienti odvodia hostiteľský názov služby HTTP z URL"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2tleXRhYg.display_name": {
-          "source": "Kerberos Client Keytab",
+          "source": "Kerberos client keytab",
           "message": "Klientsky keytab Kerberos"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2tleXRhYg.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Klientsky keytab na použitie pri overovaní Kerberos/SPNEGO HTTP Negotiate"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.display_name": {
-          "source": "Kerberos Credential Cache",
+          "source": "Kerberos credential cache",
           "message": "Vyrovnávacia pamäť poverení Kerberos"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Ak je nastavené na True, pošle počiatočný token Negotiate ešte pred prijatím výzvy 401"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.display_name": {
-          "source": "Kerberos Delegation Mode",
+          "source": "Kerberos delegation mode",
           "message": "Režim delegácie Kerberos"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Delegovať poverenie iniciátora priamo, kde je to podporované"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.YXNzdW1lX2VuY29kaW5n.display_name": {
-          "source": "Assume Character Encoding",
+          "source": "Assume character encoding",
           "message": "Predpokladať kódovanie znakov"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.YXNzdW1lX2VuY29kaW5n.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Predpokladá dané kódovanie, ak server neodošle hodnotu `charset`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Časový limit pripojenia"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Časový limit pripojenia v milisekundách (predvolené: 45 sekúnd)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.display_name": {
-          "source": "Disable Automatic Pings?",
+          "source": "Disable automatic pings?",
           "message": "Zakázať automatické pingy?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Zakáže automatické pingy; užitočné pre pripojenia s obmedzeným limitom požiadaviek alebo meraným objemom dát"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZW5jb2RlX2NoYXJz.display_name": {
-          "source": "Encode URL Characters",
+          "source": "Encode URL characters",
           "message": "Kódovať znaky URL"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZW5jb2RlX2NoYXJz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Množina dodatočných znakov, ktoré sa majú v URL adresách kódovať pomocou percentuálneho kódovania (percent encoding)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Error Passthrough",
+          "source": "Error passthrough",
           "message": "Priame odovzdanie chýb"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Ak je `True`, stavové kódy HTTP indikujúce chyby nespôsobia vyvolanie výnimky `HTTP-CLIENT-RECEIVE-ERROR`, ale takéto odpovede budú odovzdané volajúcemu ako akákoľvek iná odpoveď"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19tZXRob2Q.display_name": {
-          "source": "Ping Method",
+          "source": "Ping method",
           "message": "Metóda pre ping"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19tZXRob2Q.short_desc": {
@@ -340,7 +340,7 @@
           "message": "Metóda HTTP, ktorá sa má použiť pre pokročilý ping; táto možnosť a `ping_path` musia byť nastavené na vykonanie požiadavky HTTP v rámci operácie ping dotazovaním socketu; musí ísť o platný názov metódy HTTP"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19wYXRo.display_name": {
-          "source": "Ping Path",
+          "source": "Ping path",
           "message": "Cesta pre ping"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19wYXRo.short_desc": {
@@ -352,7 +352,7 @@
           "message": "Cesta URI, ktorá sa má použiť pre pokročilý ping; táto možnosť a `ping_method` musia byť nastavené na vykonanie požiadavky HTTP v rámci operácie ping dotazovaním socketu. Ak sa hodnota tejto možnosti začína znakom `/`, nahradí akúkoľvek cestu pripojenia pre klienta REST, inak sa hodnota pripojí k ceste pripojenia pre klienta REST."
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19oZWFkZXJz.display_name": {
-          "source": "Ping Headers",
+          "source": "Ping headers",
           "message": "Hlavičky pre ping"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19oZWFkZXJz.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Akékoľvek hlavičky HTTP, ktoré sa majú odoslať pri vykonávaní pokročilej operácie ping; ignoruje sa, ak aspoň jedna z možností `ping_method` a `ping_path` nie je nastavená"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19ib2R5.display_name": {
-          "source": "Ping Body",
+          "source": "Ping body",
           "message": "Telo pingu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cGluZ19ib2R5.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Ľubovoľné telo správy na odoslanie pri vykonávaní pokročilej operácie ping; ignoruje sa, ak niektorá z možností `ping_method` a `ping_path` nie je nastavená alebo ak je `ping_method` `GET`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
+          "source": "HTTP version",
           "message": "Verzia HTTP"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.aHR0cF92ZXJzaW9u.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Vyžadovať HTTP/3 (QUIC), zlyhať, ak nie je k dispozícii (vyžaduje sa TLS)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max Redirects",
+          "source": "Max redirects",
           "message": "Max. počet presmerovaní"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Nastavuje maximálny počet HTTP presmerovaní podporovaných v rámci jednej požiadavky"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.display_name": {
-          "source": "Max Response Body Size",
+          "source": "Max response body size",
           "message": "Maximálna veľkosť tela odpovede"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Heslo na overenie; používa sa iba vtedy, ak v URL nie je nastavené používateľské meno ani heslo a zároveň sa použije možnosť `username`; je v konflikte s možnosťou `token`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJlX2VuY29kZWRfdXJscw.display_name": {
-          "source": "Pre-Encoded URLs",
+          "source": "Pre-encoded URLs",
           "message": "Vopred zakódované URL"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJlX2VuY29kZWRfdXJscw.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Ak je nastavené `true`, predpokladá sa, že všetky cesty URI v URL adresách sú už [percentuálne kódované](https://en.wikipedia.org/wiki/Percent-encoding); ak je tento príznak nastavený a v URL adrese s novou požiadavkou sa odošlú akékoľvek nekódované znaky, vyvolá sa výnimka"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "HTTP proxy"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJveHk.short_desc": {
@@ -468,7 +468,7 @@
           "message": "URL adresa HTTP proxy, ktorá sa má použiť"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
-          "source": "Redirect Passthrough",
+          "source": "Redirect passthrough",
           "message": "Prepúšťanie presmerovania"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVkaXJlY3RfcGFzc3RocnU.short_desc": {
@@ -480,7 +480,7 @@
           "message": "Ak je nastavené `True`, odpovede presmerovania sa namiesto spracovania odovzdajú volajúcemu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Časový limit I/O"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dGltZW91dA.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Používateľské meno na autentifikáciu; použije sa iba vtedy, ak v URL adrese nie je nastavené používateľské meno ani heslo; je v konflikte s možnosťou `token`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.YWxsb3dfYW55X3Jlc3BvbnNl.display_name": {
-          "source": "Allow Any Response?",
+          "source": "Allow any response?",
           "message": "Povoliť akúkoľvek odpoveď?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.YWxsb3dfYW55X3Jlc3BvbnNl.short_desc": {
@@ -544,7 +544,7 @@
           "message": "nepoužívať žiadne kódovanie obsahu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX2F1dGg.display_name": {
-          "source": "Custom Token Refresh Auth Method",
+          "source": "Custom token refresh auth method",
           "message": "Metóda autentifikácie vlastného obnovenia tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX2F1dGg.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Zahrnúť používateľské meno a heslo do tela správy; nemožno použiť s `custom_token_method` = `GET`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX2xvY2F0aW9u.display_name": {
-          "source": "Custom Token Refresh Location",
+          "source": "Custom token refresh location",
           "message": "Umiestnenie vlastného obnovenia tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX2xvY2F0aW9u.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Prevziať token z tela odpovede bez akejkoľvek deserializácie"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.display_name": {
-          "source": "Custom Token Refresh Method",
+          "source": "Custom token refresh method",
           "message": "Metóda vlastného obnovenia tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Metóda HTTP `PUT`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX3BhdGg.display_name": {
-          "source": "Custom Token Refresh URI Path",
+          "source": "Custom token refresh URI path",
           "message": "Cesta URI vlastného obnovenia tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.Y3VzdG9tX3Rva2VuX3BhdGg.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Nastavuje cestu URI požiadavky pre vlastné akcie obnovenia tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializácia dát"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.ZGF0YQ.short_desc": {
@@ -696,7 +696,7 @@
           "message": "použiť iba serializáciu YAML"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FsdF90b2tlbl91cmw.display_name": {
-          "source": "OAuth2 Alternate Token URL",
+          "source": "OAuth2 alternate token URL",
           "message": "Alternatívna URL tokenu OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FsdF90b2tlbl91cmw.short_desc": {
@@ -708,7 +708,7 @@
           "message": "Alternatívna URL tokenu, ktorá sa použije na obalenie volania na získanie tokenu; ak je nastavená, má prednosť pred `oauth2_token_url`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FsdF91cmxfc3Vic3Q.display_name": {
-          "source": "OAuth2 Alternate URL Substitution Info",
+          "source": "OAuth2 alternate URL substitution info",
           "message": "Informácie o substitúcii alternatívnej URL OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FsdF91cmxfc3Vic3Q.short_desc": {
@@ -720,7 +720,7 @@
           "message": "Voliteľné informácie o substitúcii URL pre požiadavky na token voči alternatívnemu serveru"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FwcA.display_name": {
-          "source": "OAuth2 Application",
+          "source": "OAuth2 application",
           "message": "Aplikácia OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2FwcA.short_desc": {
@@ -732,7 +732,7 @@
           "message": "Toto je nápoveda pre externé programy spracúvajúce požiadavky OAuth2 k externej konfigurácii pre konfiguráciu OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dGhfYXJncw.display_name": {
-          "source": "OAuth2 Authorization Args",
+          "source": "OAuth2 authorization args",
           "message": "Autorizačné argumenty OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dGhfYXJncw.short_desc": {
@@ -744,7 +744,7 @@
           "message": "Voliteľné argumenty pre autentifikačné požiadavky pre typ udelenia prístupu `authorization_code`; ignorované, ak je nastavená možnosť `token`. Všimnite si, že typ udelenia prístupu `authorization_code` vyžaduje externú autorizáciu používateľa na získanie prístupového tokenu. Zadajte nekódované kľúče a hodnoty; pri vytváraní adresy URL na udelenie súhlasu sa kľúče a hodnoty zakódujú pre URL práve raz, vrátane zoznamov oprávnení"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dGhfdXJs.display_name": {
-          "source": "OAuth2 Auth URL",
+          "source": "OAuth2 auth URL",
           "message": "Autorizačná URL OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dGhfdXJs.short_desc": {
@@ -756,7 +756,7 @@
           "message": "Autorizačná URL OAuth2 pre typ udelenia prístupu `authorization_code`; ignorované, ak je nastavená možnosť `token`. Všimnite si, že typ udelenia prístupu `authorization_code` vyžaduje externú autorizáciu používateľa na získanie prístupového tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dG9fcmVmcmVzaA.display_name": {
-          "source": "OAuth2 Auto Refresh",
+          "source": "OAuth2 auto refresh",
           "message": "Automatická obnova OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2F1dG9fcmVmcmVzaA.short_desc": {
@@ -768,7 +768,7 @@
           "message": "Či sa majú tokeny OAuth2 automaticky obnovovať"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2NsaWVudF9pZA.display_name": {
-          "source": "OAuth2 Client ID",
+          "source": "OAuth2 client ID",
           "message": "Klientske ID OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2NsaWVudF9pZA.short_desc": {
@@ -780,7 +780,7 @@
           "message": "Klientske ID OAuth2; ignorované pri prihlasovaní, ak je nastavená možnosť `token` (môže sa však použiť pri obnove tokenov)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "OAuth2 Client Secret",
+          "source": "OAuth2 client secret",
           "message": "Klientsky tajný kľúč OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.short_desc": {
@@ -792,7 +792,7 @@
           "message": "Nastavuje klientsky tajný kľúč OAuth2; ignorované pri prihlasovaní, ak je nastavená možnosť `token` (môže sa však použiť pri obnove tokenov)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2dyYW50X3R5cGU.display_name": {
-          "source": "OAuth2 Grant Type",
+          "source": "OAuth2 grant type",
           "message": "Typ udelenia prístupu OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX2dyYW50X3R5cGU.short_desc": {
@@ -848,7 +848,7 @@
           "message": "Pri použití PKCE sa kódová výzva odošle ako URL-kódovaný SHA-256 digest"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZGlyZWN0X3VybA.display_name": {
-          "source": "OAuth2 Redirect URL",
+          "source": "OAuth2 redirect URL",
           "message": "URL presmerovania OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZGlyZWN0X3VybA.short_desc": {
@@ -860,7 +860,7 @@
           "message": "URL presmerovania OAuth2 pre typ udelenia prístupu `authorization_code`; ignorované, ak je nastavená možnosť `token`. Všimnite si, že typ udelenia prístupu `authorization_code` vyžaduje externú autorizáciu používateľa na získanie prístupového tokenu; špeciálna hodnota `auto` (predvolené) je určená na interpretáciu servermi, ktoré implementujú klientske spracovanie autorizačného kódu OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZnJlc2hfdG9rZW4.display_name": {
-          "source": "OAuth2 Refresh Token",
+          "source": "OAuth2 refresh token",
           "message": "Obnovovací token OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZnJlc2hfdG9rZW4.short_desc": {
@@ -872,7 +872,7 @@
           "message": "Nastavuje obnovovací token OAuth2, ak existuje (dopĺňa možnosť `token`)"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Njb3Blcw.display_name": {
-          "source": "OAuth2 Scopes",
+          "source": "OAuth2 scopes",
           "message": "OAuth2 rozsahy"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Njb3Blcw.short_desc": {
@@ -884,7 +884,7 @@
           "message": "Zoznam reťazcov OAuth2 rozsahov, ktoré sa majú vyžiadať; ignoruje sa, ak je nastavená možnosť `token`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Njb3BlX3NlcGFyYXRvcl9jaGFy.display_name": {
-          "source": "OAuth2 Scope Separator",
+          "source": "OAuth2 scope separator",
           "message": "Oddeľovač OAuth2 rozsahov"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Njb3BlX3NlcGFyYXRvcl9jaGFy.short_desc": {
@@ -896,7 +896,7 @@
           "message": "Oddeľovací znak pre rozsahy platnosti (scopes) OAuth2 v argumentoch URI"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2FyZ3M.display_name": {
-          "source": "OAuth2 Token Refresh Args",
+          "source": "OAuth2 token refresh args",
           "message": "Argumenty obnovenia OAuth2 tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2FyZ3M.short_desc": {
@@ -908,7 +908,7 @@
           "message": "Voliteľné dodatočné argumenty pre požiadavky na obnovenie tokenu; ak je nastavená táto možnosť aj `oauth2_alt_token_url`, hodnota `oauth2_token_url` sa k tomu pridá aj pri odoslaní požiadavky na `oauth2_alt_token_url`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2F1dGhfc2VjcmV0X29ubHk.display_name": {
-          "source": "OAuth2 Token Auth Client Secret Only?",
+          "source": "OAuth2 token auth client secret only?",
           "message": "Overenie tokenu OAuth2 iba s klientskym tajomstvom?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2F1dGhfc2VjcmV0X29ubHk.short_desc": {
@@ -920,7 +920,7 @@
           "message": "Pri odosielaní požiadaviek na token použiť základnú autorizáciu iba s klientskym tajomstvom"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2V4cGlyeQ.display_name": {
-          "source": "OAuth2 Token Expiry Date",
+          "source": "OAuth2 token expiry date",
           "message": "Dátum vypršania platnosti OAuth2 tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2V4cGlyeQ.short_desc": {
@@ -932,7 +932,7 @@
           "message": "Dátum vypršania platnosti tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2V4cGlyeV9oaW50.display_name": {
-          "source": "OAuth2 Token Lifetime Hint in Minutes",
+          "source": "OAuth2 token lifetime hint in minutes",
           "message": "Nápoveda životnosti OAuth2 tokenu v minútach"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX2V4cGlyeV9oaW50.short_desc": {
@@ -944,7 +944,7 @@
           "message": "Očakávaný počet minút, počas ktorých zostane token platný pred nutnosťou jeho obnovenia. Táto možnosť sa používa iba vtedy, keď pripojenie má obnovovací token a server v odpovediach s tokenom neuvádza jeho životnosť"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VybA.display_name": {
-          "source": "OAuth2 Token URL",
+          "source": "OAuth2 token URL",
           "message": "URL OAuth2 tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VybA.short_desc": {
@@ -956,7 +956,7 @@
           "message": "URL tokenu pre OAuth2 toky; ignoruje sa pri prihlasovaní, ak je nastavená možnosť `token`"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 Token Use Basic Auth?",
+          "source": "OAuth2 token use Basic auth?",
           "message": "Použiť základné overenie pre OAuth2 token?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
@@ -968,7 +968,7 @@
           "message": "Pri odosielaní požiadaviek na token použiť základnú autorizáciu s ID klienta a klientskym tajomstvom"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZGlyZWN0X3Bhc3N0aHJvdWdoX3N0YXRl.display_name": {
-          "source": "OAuth2 Redirect Passthrough State?",
+          "source": "OAuth2 redirect passthrough state?",
           "message": "OAuth2 presmerovanie – odovzdať parameter state?"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b2F1dGgyX3JlZGlyZWN0X3Bhc3N0aHJvdWdoX3N0YXRl.short_desc": {
@@ -980,7 +980,7 @@
           "message": "Podľa špecifikácie OAuth2 (RFC 6749) by mal parameter state vracať autorizačný server. Niektorí poskytovatelia (ako napr. Trello) parameter state nevracajú. Nastavte túto možnosť na False, aby sa stav vložil do redirect_uri ako alternatívne riešenie pre nekompatibilných poskytovateľov. Predvolené: True (správanie v súlade so špecifikáciou)."
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVzdF9ib2R5X2F1dGhfZXJyb3JfY2hlY2s.display_name": {
-          "source": "REST Body Auth Error Check",
+          "source": "REST body auth error check",
           "message": "Kontrola chýb autentifikácie v tele REST"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVzdF9ib2R5X2F1dGhfZXJyb3JfY2hlY2s.short_desc": {
@@ -992,7 +992,7 @@
           "message": "Haš na kontrolu všetkých deserializovaných tiel zo servera na chyby autentifikácie"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9lbmNvZGluZw.display_name": {
-          "source": "Send Compression",
+          "source": "Send compression",
           "message": "Kompresia pri odosielaní"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9lbmNvZGluZw.short_desc": {
@@ -1020,7 +1020,7 @@
           "message": "nepoužívať žiadne kódovanie obsahu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Autorizačný token"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW4.short_desc": {
@@ -1032,7 +1032,7 @@
           "message": "Akýkoľvek autorizačný token, ktorý sa má použiť pre pripojenie; odošle sa ako `Authorization: Bearer ...` (za predpokladu, že `token_type` je `Bearer`) v hlavičkách požiadavky; túto možnosť nie je možné použiť s možnosťami používateľského mena a hesla ani s autentifikačnými údajmi v URL adrese; ak je táto možnosť nastavená, väčšina možností OAuth2 sa pri prihlasovaní ignoruje"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW5fYXBpX2tleV9oZWFkZXI.display_name": {
-          "source": "API Key Header",
+          "source": "API key header",
           "message": "Hlavička kľúča API"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW5fYXBpX2tleV9oZWFkZXI.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Názov hlavičky HTTP, v ktorej sa `token` odošle ako kľúč API; táto možnosť je nekompatibilná s možnosťami OAuth2"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Typ autorizačného tokenu"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.dG9rZW5fdHlwZQ.short_desc": {

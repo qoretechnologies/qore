@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: parent - its Programs run in its own process, and a program compiled with qcc in a child
-# test-platform: macos - AOT compilation and linking of top-level code with qcc
 
 %modern
 %no-child-restrictions

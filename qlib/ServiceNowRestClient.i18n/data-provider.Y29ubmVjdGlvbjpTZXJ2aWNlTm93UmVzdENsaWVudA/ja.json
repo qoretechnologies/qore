@@ -8,7 +8,7 @@
           "message": "REST API を使用した ServiceNow インスタンスへの接続"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ServiceNow REST Connection",
+          "source": "ServiceNow REST connection",
           "message": "ServiceNow REST 接続"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.option.YXBp.desc": {
@@ -16,7 +16,7 @@
           "message": "ServiceNow の API バージョン；設定されていない場合、最新バージョンが使用されます"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "REST API キー"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "REST API キー ヘッダー"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5X2hlYWRlcg.display_name": {
-          "source": "API Key Header",
+          "source": "API key header",
           "message": "APIキーヘッダー"
         },
         "connection.U2VydmljZU5vd1Jlc3RDbGllbnQ.scheme.U2VydmljZU5vd1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5X2hlYWRlcg.short_desc": {

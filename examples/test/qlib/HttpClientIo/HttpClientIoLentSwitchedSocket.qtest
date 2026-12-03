@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - TCP sockets taken over after a 101 response, and the network policy check of their connects
 # Copyright 2026 Qore Technologies, s.r.o.
 
 # After a 101 response, the connection of a streamed HttpClientIo request belongs to its caller, who takes its socket

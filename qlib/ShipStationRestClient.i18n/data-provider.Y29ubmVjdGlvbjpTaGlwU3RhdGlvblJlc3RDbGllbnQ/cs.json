@@ -8,7 +8,7 @@
           "message": "Připojení k REST API ShipStation pro správu doručování a plnění objednávek.\n\nShipStation je webový software pro doručování, který zjednodušuje plnění objednávek pro e-commerce podniky. Tato integrace umožňuje spravovat objednávky, zásilky, dopravce, produkty, obchody a skladové prostory.\n\n**Důležité:** Tato integrace používá ShipStation **rozhraní API V1** a vyžaduje přihlašovací údaje V1 (pár klíčů API + tajný klíč API). Klíče API V2 nejsou kompatibilní."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ShipStation REST Connection",
+          "source": "ShipStation REST connection",
           "message": "Připojení REST ShipStation"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Klíč ShipStation **V1** API používaný jako uživatelské jméno pro HTTP Basic Auth.\n\n**Chcete-li získat své přihlašovací údaje V1:**\n1. Přihlaste se do ShipStation na https://app.shipstation.com\n2. Klikněte na ikonu kolečka (Nastavení) v pravém horním rohu\n3. Přejděte na **Účet > Nastavení API**\n4. Pokud nemáte žádné klíče, klikněte na 'Vygenerovat klíče API'\n5. Zkopírujte svůj klíč API\n\n**Důležité:** Toto musí být klíč V1 API (část páru klíč + tajný klíč). Klíče API ShipStation V2 (jeden token) nejsou kompatibilní s touto integrací. Klíče V1 API jsou dostupné na plánech ShipStation Gold, Scale nebo vyšších."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Tajný klíč ShipStation **V1** API používaný jako heslo pro HTTP Basic Auth.\n\n**Chcete-li získat své přihlašovací údaje V1:**\n1. Přihlaste se do ShipStation na https://app.shipstation.com\n2. Klikněte na ikonu kolečka (Nastavení) v pravém horním rohu\n3. Přejděte na **Účet > Nastavení API**\n4. Váš tajný klíč je uveden vedle vašeho klíče API\n\n**Poznámka:** Tajný klíč se zobrazí pouze jednou při generování. Pokud jej ztratíte, budete muset vygenerovat nové přihlašovací údaje."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.display_name": {
-          "source": "API Secret",
+          "source": "API secret",
           "message": "Tajný klíč API"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.short_desc": {

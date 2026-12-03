@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
-# test-platform: macos - JIT and AOT code generation of the exception paths of map, select and hash map
 
 %modern
 

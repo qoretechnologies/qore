@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST Lemlist do prowadzenia kampanii sprzedażowych i zarządzania e-mailami.\n\nLemlist to platforma do angażowania sprzedaży umożliwiająca kampanie zindywidualizowanej komunikacji, zarządzanie leadami i automatyzację e-maili.\n\n**Limitowanie szybkości:**\n- 20 żądań co 2 sekundy na klucz API\n- Nagłówki limitów szybkości są zawarte we wszystkich odpowiedziach"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Połączenie REST Lemlist"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Klucz API Lemlist do uwierzytelniania.\n\nAby znaleźć swój klucz API, zaloguj się do Lemlist i przejdź do **Ustawień** → **Integracje** → **API i Webhooks**, a następnie kliknij **Generuj klucz**."
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

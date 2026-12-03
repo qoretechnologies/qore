@@ -667,66 +667,177 @@ static bool yaml_core_is_float(const char* val, size_t len, ExceptionSink* xsink
     return p == end;
 }
 
+enum class CoreScalarType { String, Null, True, False, Decimal, Octal, Hexadecimal, Infinity, NaN, Float };
+
+// Classify the spelling before converting it. Emitters also need the type of keys too large to convert.
+static CoreScalarType yaml_core_plain_type(const char* val, size_t len, ExceptionSink* xsink) {
+    if (!len || !strcmp(val, "~") || !strcmp(val, "null") || !strcmp(val, "Null") || !strcmp(val, "NULL")) {
+        return CoreScalarType::Null;
+    }
+    if (!strcmp(val, "true") || !strcmp(val, "True") || !strcmp(val, "TRUE")) {
+        return CoreScalarType::True;
+    }
+    if (!strcmp(val, "false") || !strcmp(val, "False") || !strcmp(val, "FALSE")) {
+        return CoreScalarType::False;
+    }
+    bool sign = *val == '-' || *val == '+';
+    if (yaml_core_all(val + sign, len - sign, isdigit, xsink)) {
+        return CoreScalarType::Decimal;
+    }
+    if (len > 2 && val[0] == '0' && (val[1] == 'o' || val[1] == 'x')) {
+        bool octal = val[1] == 'o';
+        if (yaml_core_all(val + 2, len - 2, octal ? yaml_core_is_octal : isxdigit, xsink)) {
+            return octal ? CoreScalarType::Octal : CoreScalarType::Hexadecimal;
+        }
+    }
+    const char* f = val + sign;
+    if (len - sign == 4 && (!strcmp(f, ".inf") || !strcmp(f, ".Inf") || !strcmp(f, ".INF"))) {
+        return CoreScalarType::Infinity;
+    }
+    if (!sign && (!strcmp(val, ".nan") || !strcmp(val, ".NaN") || !strcmp(val, ".NAN"))) {
+        return CoreScalarType::NaN;
+    }
+    return !*xsink && yaml_core_is_float(val, len, xsink) ? CoreScalarType::Float : CoreScalarType::String;
+}
+
+// YAML 1.1 readers also resolve booleans, merge/value keys, timestamps and additional numeric spellings.
+static bool yaml_legacy_key_needs_quotes(const char* key, ExceptionSink* xsink) {
+    for (const char* word : {"y", "Y", "n", "N", "yes", "Yes", "YES", "no", "No", "NO",
+            "on", "On", "ON", "off", "Off", "OFF", "<<", "="}) {
+        if (!strcmp(key, word)) {
+            return true;
+        }
+    }
+
+    auto span = [xsink](const char* text, const char* chars) -> size_t {
+        size_t n = 0;
+        while (text[n] && strchr(chars, text[n])) {
+            if (++n % 100 == 0 && qore_check_cancel(xsink, "YAML mapping key emission")) {
+                break;
+            }
+        }
+        return n;
+    };
+    const char* p = key;
+    if (*p == '+' || *p == '-') {
+        ++p;
+    }
+    if (*p == '0' && (p[1] == 'b' || p[1] == 'x')) {
+        const char* digits = p[1] == 'b' ? "01_" : "0123456789abcdefABCDEF_";
+        p += 2;
+        return *p && !p[span(p, digits)];
+    }
+    const char* digits = "0123456789";
+    const char* digits_sep = "0123456789_";
+    bool whole = *p >= '0' && *p <= '9';
+    if (!whole && !(*p == '.' && p[1] >= '0' && p[1] <= '9')) {
+        return false;
+    }
+    p += span(p, digits_sep);
+    if (*p == '-' && p - key == 4 && span(key, digits) == 4) {
+        // A date or timestamp. Include the single-digit month, day, and hour used by YAML 1.1.
+        ++p;
+        size_t month = span(p, digits);
+        if (!month || month > 2 || p[month] != '-') {
+            return false;
+        }
+        p += month + 1;
+        size_t day = span(p, digits);
+        if (!day || day > 2) {
+            return false;
+        }
+        p += day;
+        if (!*p) {
+            return true;
+        }
+        if (*p != 'T' && *p != 't' && *p != ' ' && *p != '\t') {
+            return false;
+        }
+        ++p;
+        // Quote time-like suffixes without interpreting their calendar or timezone values.
+        return *p && !p[span(p, "0123456789:.+-Z \t")];
+    }
+
+    unsigned components = 0;
+    while (*p == ':') {
+        if (++components % 100 == 0 && qore_check_cancel(xsink, "YAML mapping key emission")) {
+            return false;
+        }
+        ++p;
+        size_t component = span(p, digits);
+        if (!component || component > 2 || (component == 2 && *p > '5')) {
+            return false;
+        }
+        p += component;
+    }
+    if (*p == '.') {
+        ++p;
+        p += span(p, digits_sep);
+    }
+    if (*p == 'e' || *p == 'E') {
+        ++p;
+        if (*p == '+' || *p == '-') {
+            ++p;
+        }
+        size_t exponent = span(p, digits);
+        if (!exponent) {
+            return false;
+        }
+        p += exponent;
+    }
+    return !*p;
+}
+
+bool yaml_key_needs_quotes(const char* key, size_t len, ExceptionSink* xsink) {
+    return yaml_core_plain_type(key, len, xsink) != CoreScalarType::String
+        || (!*xsink && yaml_legacy_key_needs_quotes(key, xsink));
+}
+
 QoreValue yaml_parse_core_schema_scalar(const char* val, size_t len, yaml_scalar_style_t style,
                                         ExceptionSink* xsink) {
     // https://yaml.org/spec/1.2.2/#1032-tag-resolution: only plain scalars are resolved
     if (style != YAML_PLAIN_SCALAR_STYLE && style != YAML_ANY_SCALAR_STYLE) {
         return new QoreStringNode(val, len, QCS_UTF8);
     }
-    if (!len || !strcmp(val, "~") || !strcmp(val, "null") || !strcmp(val, "Null") || !strcmp(val, "NULL")) {
-        return QoreValue();
-    }
-    if (!strcmp(val, "true") || !strcmp(val, "True") || !strcmp(val, "TRUE")) {
-        return true;
-    }
-    if (!strcmp(val, "false") || !strcmp(val, "False") || !strcmp(val, "FALSE")) {
-        return false;
-    }
-
-    // integers
-    bool sign = *val == '-' || *val == '+';
-    if (yaml_core_all(val + sign, len - sign, isdigit, xsink)) {
-        errno = 0;
-        char* end;
-        long long v = strtoll(val, &end, 10);
-        if (!errno && end == val + len) {
-            return static_cast<int64>(v);
-        }
-        // out of the integer range: the value is kept exactly
-        return new QoreNumberNode(val);
-    }
+    CoreScalarType type = yaml_core_plain_type(val, len, xsink);
     if (*xsink) return QoreValue();
-    if (len > 2 && val[0] == '0' && (val[1] == 'o' || val[1] == 'x')) {
-        bool octal = val[1] == 'o';
-        if (yaml_core_all(val + 2, len - 2, octal ? yaml_core_is_octal : isxdigit, xsink)) {
+    switch (type) {
+        case CoreScalarType::String:
+            return new QoreStringNode(val, len, QCS_UTF8);
+        case CoreScalarType::Null:
+            return QoreValue();
+        case CoreScalarType::True:
+            return true;
+        case CoreScalarType::False:
+            return false;
+        case CoreScalarType::Decimal: {
             errno = 0;
             char* end;
-            unsigned long long v = strtoull(val + 2, &end, octal ? 8 : 16);
+            long long v = strtoll(val, &end, 10);
+            if (!errno && end == val + len) {
+                return static_cast<int64>(v);
+            }
+            return new QoreNumberNode(val);
+        }
+        case CoreScalarType::Octal:
+        case CoreScalarType::Hexadecimal: {
+            errno = 0;
+            char* end;
+            unsigned long long v = strtoull(val + 2, &end, type == CoreScalarType::Octal ? 8 : 16);
             if (!errno && end == val + len && v <= static_cast<unsigned long long>(LLONG_MAX)) {
                 return static_cast<int64>(v);
             }
             xsink->raiseException(QY_PARSE_ERR, "integer value '%s' is out of range", val);
             return QoreValue();
         }
+        case CoreScalarType::Infinity:
+            return *val == '-' ? -INFINITY : INFINITY;
+        case CoreScalarType::NaN:
+            return static_cast<double>(NAN);
+        case CoreScalarType::Float:
+            return q_strtod(val);
     }
-
-    if (*xsink) return QoreValue();
-
-    // floats
-    const char* f = val + sign;
-    size_t flen = len - sign;
-    if (flen == 4 && (!strcmp(f, ".inf") || !strcmp(f, ".Inf") || !strcmp(f, ".INF"))) {
-        return *val == '-' ? -INFINITY : INFINITY;
-    }
-    if (!sign && (!strcmp(val, ".nan") || !strcmp(val, ".NaN") || !strcmp(val, ".NAN"))) {
-        return static_cast<double>(NAN);
-    }
-    if (yaml_core_is_float(val, len, xsink)) {
-        return q_strtod(val);
-    }
-
-    if (*xsink) return QoreValue();
-    return new QoreStringNode(val, len, QCS_UTF8);
+    return QoreValue();
 }
 
 QoreValue yaml_parse_implicit_scalar(const char* val, size_t len, yaml_scalar_style_t style,

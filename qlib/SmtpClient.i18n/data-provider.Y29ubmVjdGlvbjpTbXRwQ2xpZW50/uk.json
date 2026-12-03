@@ -8,7 +8,7 @@
           "message": "Підключення до SMTP-сервера"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.display_name": {
-          "source": "SMTP Connection",
+          "source": "SMTP connection",
           "message": "Підключення SMTP"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.allowed_values.c3RyaW5nOk9BVVRIQkVBUkVS.desc": {
@@ -48,7 +48,7 @@
           "message": "Примусово встановлює певний механізм аутентифікації SASL замість автоматичного вибору з механізмів, які сервер оголошує у своїй відповіді `EHLO`.\n\nЗалиште це значення `auto` , крім випадків, коли сервер оголошує механізм, який не може бути успішно завершений; автоматичний вибір завжди використовує список можливостей, прочитаний після `STARTTLS`, що відображає реальні можливості безпечного з’єднання"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "Механізм автентифікації"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Встановлює параметр безпеки для об’єкта; зазначте, що якщо цей параметр встановлено в будь-яке значення, відмінне від `default`, він перекриває будь-яку безпеку, що визначається схемою URL"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "Тип безпеки"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Токен OAuth2 bearer, який використовується для автентифікації.\n\nПри встановленні з'єднання автентифікується за допомогою механізму SASL bearer-токену (`XOAUTH2` або `OAUTHBEARER`), замість пароля, що вимагають постачальники, які відмовилися від входу за паролем.\n\n**Вимагає параметра `username`** і несумісний із параметром `password` та з обліковими даними, вказаними в URL. Токени засобів доступу мають термін дії; оновлюйте їх під час з'єднання, а не покладайтеся на токен, отриманий один раз"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Токен авторизації"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

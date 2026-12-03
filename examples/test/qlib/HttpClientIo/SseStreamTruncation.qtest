@@ -1,0 +1,845 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  SseStreamTruncation.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8101: the Queue of an HTTP/2 SSE stream (HttpClientStreamHandle::startSseStreaming(), or the SSE parser
+    installed on a streaming response with installSseState()) that the server reset with RST_STREAM ended with
+    NOTHING alone, as a complete stream does, so the consumer could not tell that events were lost; a reset with
+    NO_ERROR before END_STREAM was also taken for a complete response.  Such a stream now ends with an error item (a
+    hash with "err" and "desc") before NOTHING, while RST_STREAM(NO_ERROR) after END_STREAM (RFC 9113 section 8.1)
+    stays a clean end.  qore#8105: an HTTP/3 response that the server resets with H3_NO_ERROR before its FIN ends in
+    the same way.  The HTTP/1.1 and HTTP/3 cases check that those protocols end a truncated stream in the same
+    way.
+
+    qore#8130: the header and the data of an HTTP/2 streaming response that the client received in the same read as
+    the reset of the stream were dropped with the stream, so the error item came before events that the server had
+    sent; the HTTP/2 cases send the reset with the frames before it, so that the client receives them together.
+
+    Each case reads the events that the server sent before the server ends the stream, so the events are known to
+    precede the end of the stream in the Queue.  The HTTP/2 cases that are not served by HttpServer use
+    RawHttp2TestServer, which sends the frames of the test as they are.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class SseStreamTruncationTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! The events that the server sends before it ends the stream
+const Events = ("data: a\n\n", "data: b\n\n");
+
+#! The data of Events
+const EventData = ("a", "b");
+
+#! Hands the test each SSE response stream that the server sets up, so that the test writes to and ends it
+class PushHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        #! receives {proto, sock, stream_id, session_id, wake} for each stream
+        Queue streams();
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none", "heartbeat": 0}) {
+    }
+
+    HttpServerAsyncIo::Http2SseStream setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int stream_id, *code<nothing()> wake_callback) {
+        HttpServerAsyncIo::Http2SseStream rv = ServerSentEventHandler::setupAsyncSseConnectionHttp2(sock, cx, hdr,
+            cid, stream_id, wake_callback);
+        streams.push({"proto": "h2", "sock": sock, "stream_id": stream_id, "wake": wake_callback});
+        return rv;
+    }
+
+    HttpServerAsyncIo::Http3SseStream setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int session_id, int stream_id, *code<nothing()> wake_callback) {
+        HttpServerAsyncIo::Http3SseStream rv = ServerSentEventHandler::setupAsyncSseConnectionHttp3(sock, cx, hdr,
+            cid, session_id, stream_id, wake_callback);
+        streams.push({"proto": "h3", "sock": sock, "session_id": session_id, "stream_id": stream_id,
+            "wake": wake_callback});
+        return rv;
+    }
+}
+
+#! Answers a plain request, whose response starts a read pass of the client's connection
+class PingHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "pong", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Writes to, ends and resets an SSE response stream of HttpServer
+class ServerStream {
+    private {
+        hash<auto> st;
+    }
+
+    constructor(hash<auto> st) {
+        self.st = st;
+    }
+
+    #! Writes data to the stream
+    write(string d) {
+        if (st.proto == "h2") {
+            st.sock.sendHttp2StreamData(st.stream_id, binary(d), False);
+        } else {
+            st.sock.submitQuicStreamData(st.session_id, st.stream_id, d, False);
+        }
+        wake();
+    }
+
+    #! Ends the stream (END_STREAM, or the FIN of the QUIC stream)
+    end() {
+        if (st.proto == "h2") {
+            st.sock.sendHttp2StreamData(st.stream_id, NOTHING, True);
+        } else {
+            st.sock.submitQuicStreamData(st.session_id, st.stream_id, "", True);
+        }
+        wake();
+    }
+
+    #! Resets the stream (RST_STREAM, or RESET_STREAM with STOP_SENDING)
+    reset() {
+        if (st.proto == "h2") {
+            st.sock.resetHttp2Stream(st.stream_id);
+        } else {
+            st.sock.cancelQuicStream(st.session_id, st.stream_id);
+        }
+        wake();
+    }
+
+    #! Waits until the client has acknowledged everything that the server sent on the stream's connection (HTTP/3)
+    /** @return False if the wait timed out
+    */
+    bool waitIdle() {
+        return call_function("dbg_quic_wait_idle", st.session_id, HangGuard.durationMilliseconds());
+    }
+
+    private wake() {
+        if (st.wake) {
+            st.wake();
+        }
+    }
+}
+
+public class SseStreamTruncationTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        PushHandler handler();
+        int tls_port;
+    }
+
+    constructor() : Test("SseStreamTruncationTest", "1.0") {
+        # HTTP/2 frames sent by the test
+        addTestCase("h2: END_STREAM ends the queue with NOTHING", \h2CompleteTest());
+        addTestCase("h2: RST_STREAM(CANCEL) ends the queue with an error", \h2ResetTest());
+        addTestCase("h2: RST_STREAM(NO_ERROR) before END_STREAM ends the queue with an error",
+            \h2ResetNoErrorBeforeEndTest());
+        addTestCase("h2: RST_STREAM(NO_ERROR) after END_STREAM is a clean end", \h2ResetNoErrorAfterEndTest());
+        addTestCase("h2: a GOAWAY that excludes the stream ends the queue with an error", \h2GoawayExcludedTest());
+        addTestCase("h2: a connection closed after GOAWAY ends the queue with an error", \h2GoawayCloseTest());
+        addTestCase("h2: a closed connection ends the queue with an error", \h2CloseTest());
+        addTestCase("h2: an SSE parser installed after the reset ends its queue with an error",
+            \h2InstallAfterResetTest());
+        addTestCase("h2: the header, the events and the reset received together: each event precedes the error",
+            \h2ResetWithDataTest());
+        # RFC 9113 section 8.1: a response that ends before the request, with the request body still open
+        foreach string mode in (("sse", "raw")) {
+            addTestCase("h2: request open: a complete response and RST_STREAM(NO_ERROR) end cleanly (" + mode + ")",
+                \h2RequestOpenTest(), (mode, "complete"));
+            addTestCase("h2: request open: a complete response with trailers and RST_STREAM(NO_ERROR) end cleanly ("
+                + mode + ")", \h2RequestOpenTest(), (mode, "trailers"));
+            addTestCase("h2: request open: a partial response and RST_STREAM(NO_ERROR) end with an error (" + mode
+                + ")", \h2RequestOpenTest(), (mode, "partial"));
+        }
+        # HttpServer
+        foreach string proto in (("h2", "h3")) {
+            addTestCase(proto + ": HttpServer: the end of the stream ends the queue with NOTHING",
+                \serverCompleteTest(), proto);
+            addTestCase(proto + ": HttpServer: a reset stream ends the queue with an error", \serverResetTest(),
+                proto);
+        }
+        # qore#8105: RESET_STREAM(H3_NO_ERROR) before the FIN, which a debug hook makes the server send
+        addTestCase("h3: HttpServer: RESET_STREAM(H3_NO_ERROR) before the FIN ends the queue with an error",
+            \serverResetNoErrorTest());
+        # qore#8140: the events and the reset processed in one read pass
+        addTestCase("h3: HttpServer: the events and the reset received together: each event precedes the error",
+            \h3ResetWithDataTest(), ("sse",));
+        addTestCase("h3: HttpServer: the header, the body and the reset received together: the header and the body "
+            "precede the error (raw)", \h3ResetWithDataTest(), ("raw",));
+        # HTTP/1.1
+        addTestCase("h1: the last chunk ends the queue with NOTHING", \h1ChunkedCompleteTest());
+        addTestCase("h1: a connection closed between chunks ends the queue with an error",
+            \h1ChunkedCloseTest());
+        addTestCase("h1: a connection closed inside a chunk ends the queue with an error",
+            \h1ChunkedCloseInChunkTest());
+        addTestCase("h1: a connection closed before the end of a Content-Length body ends the queue with an error",
+            \h1ContentLengthCloseTest());
+        addTestCase("h1: the close of a close-delimited body ends the queue with NOTHING", \h1CloseDelimitedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("sse-stream-truncation", LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        server.setDefaultHandler("push", handler);
+        server.setHandler("ping", "^ping$", NOTHING, new PingHandler());
+        server.waitForAsyncIo();
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! Reads the events of Events from the queue
+    private readEvents(Queue q) {
+        foreach string data in (EventData) {
+            auto e = q.get(HangGuard);
+            assertEq(NT_HASH, e.typeCode(), "an event arrives");
+            assertFalse(e.hasKey("err"), "the item is an event, not an error");
+            assertEq(data, e.data);
+        }
+    }
+
+    #! Reads the end of the stream from the queue: NOTHING, or an error item and then NOTHING
+    /** @return the error item, if any
+    */
+    private *hash<auto> readEnd(Queue q) {
+        auto v = q.get(HangGuard);
+        if (exists v) {
+            assertEq(NT_HASH, v.typeCode(), "the item after the events is an error");
+            assertEq(NT_STRING, v.err.typeCode(), "the error item has an error code");
+            assertEq(NT_STRING, v.desc.typeCode(), "the error item has a description");
+            assertNothing(q.get(HangGuard), "NOTHING follows the error");
+        }
+        assertEq(0, q.size(), "nothing follows the end of the stream");
+        return v;
+    }
+
+    private HttpClientConnectionManager getH2Manager() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+    }
+
+    #! Acquires a stream to the raw HTTP/2 server; the connection is accepted on this thread meanwhile
+    /** @return a hash with the client's \c stream and the server's \c conn
+    */
+    private hash<auto> acquireRawH2(HttpClientConnectionManager mgr, RawHttp2Listener srv) {
+        Queue handoff();
+        background sub () {
+            try {
+                handoff.push(mgr.acquireStream(srv.getUrl()));
+            } catch (hash<ExceptionInfo> ex) {
+                handoff.push(ex);
+            }
+        }();
+        RawHttp2Connection conn = srv.accept(HangGuard);
+        auto v = handoff.get(HangGuard);
+        if (v.fullType() == "hash<ExceptionInfo>") {
+            conn.close();
+            throw v.err, v.desc, v.arg;
+        }
+        # an untyped hash: the case adds values of other types to it
+        hash<auto> rv = {};
+        rv.stream = v;
+        rv.conn = conn;
+        return rv;
+    }
+
+    #! Starts an SSE stream on the raw HTTP/2 server; the server sends Events, which the client reads
+    /** @return a hash with the client's \c stream and \c q, and the server's \c conn and \c sid
+    */
+    private hash<auto> startRawH2Sse(HttpClientConnectionManager mgr, RawHttp2Listener srv) {
+        hash<auto> rv = acquireRawH2(mgr, srv);
+        rv.q = rv.stream.startSseStreaming("GET", "/sse", {"Accept": MimeTypeSse});
+        rv.sid = rv.conn.readRequest(HangGuard);
+        rv.conn.respondHeaders(rv.sid, MimeTypeSse);
+        map rv.conn.sendFrame(FrameData, 0, rv.sid, binary($1)), Events;
+        readEvents(rv.q);
+        return rv;
+    }
+
+    #! Makes a request on the connection of the raw HTTP/2 server and returns when its response has arrived
+    /** The frames that the server sent before the response have been processed by the client then
+    */
+    private syncRawH2(HttpClientConnectionManager mgr, RawHttp2Listener srv, RawHttp2Connection conn) {
+        Queue q();
+        background sub () {
+            try {
+                q.push(mgr.request(srv.getUrl(), "GET", "/sync"));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex);
+            }
+        }();
+        int sid = conn.readRequest(HangGuard);
+        conn.respond(sid, "synced");
+        auto v = q.get(HangGuard);
+        if (v.fullType() == "hash<ExceptionInfo>") {
+            throw v.err, v.desc, v.arg;
+        }
+        assertEq("synced", v.body);
+        assertEq(1, mgr.getStats().per_host.firstValue().connections, "the request used the same connection");
+    }
+
+    #! Runs an HTTP/2 case with the raw server
+    /** @param end ends the stream: called with the stream's context; the stream's queue is read after it returns
+        @param check checks the error item, if any, of the queue
+
+        The client and the server are closed when the case ends.
+    */
+    private h2Case(code end, code check) {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = getH2Manager();
+        on_exit mgr.closeAll();
+        hash<auto> s = startRawH2Sse(mgr, srv);
+        on_exit s.conn.close();
+        on_exit {
+            try {
+                s.stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        s.mgr = mgr;
+        s.srv = srv;
+        end(s);
+        check(readEnd(s.q), s);
+    }
+
+    h2CompleteTest() {
+        h2Case(sub (hash<auto> s) {
+            s.conn.sendFrame(FrameData, FlagEndStream, s.sid);
+        }, sub (*hash<auto> err, hash<auto> s) {
+            assertNothing(err, "a complete stream has no error");
+        });
+    }
+
+    h2ResetTest() {
+        h2Case(sub (hash<auto> s) {
+            s.conn.rstStream(s.sid, Cancel);
+        }, sub (*hash<auto> err, hash<auto> s) {
+            assertEq("HTTP2-STREAM-RESET", err.err);
+            assertRegex("error_code=8", err.desc);
+        });
+    }
+
+    h2ResetNoErrorBeforeEndTest() {
+        h2Case(sub (hash<auto> s) {
+            s.conn.rstStream(s.sid, NoError);
+        }, sub (*hash<auto> err, hash<auto> s) {
+            assertEq("HTTP2-STREAM-RESET", err.err);
+            assertRegex("before the end of the response", err.desc);
+        });
+    }
+
+    h2ResetNoErrorAfterEndTest() {
+        h2Case(sub (hash<auto> s) {
+            # the reset is received with the end of the stream
+            s.conn.sendFrames((
+                RawHttp2Connection::makeFrame(FrameData, FlagEndStream, s.sid),
+                RawHttp2Connection::makeFrame(FrameRstStream, 0, s.sid, <00000000>),
+            ));
+        }, sub (*hash<auto> err, hash<auto> s) {
+            assertNothing(err, "RST_STREAM(NO_ERROR) after END_STREAM is a clean end");
+            # the reset has been processed when a later response on the connection has arrived: it adds nothing
+            syncRawH2(s.mgr, s.srv, s.conn);
+            assertEq(0, s.q.size(), "the reset adds nothing to the queue");
+        });
+    }
+
+    h2GoawayExcludedTest() {
+        h2Case(sub (hash<auto> s) {
+            # last stream ID 0: the server says that it did not process the request (its events notwithstanding)
+            s.conn.goaway(0);
+        }, sub (*hash<auto> err, hash<auto> s) {
+            assertEq("HTTP2-STREAM-REFUSED", err.err);
+        });
+    }
+
+    h2GoawayCloseTest() {
+        h2Case(sub (hash<auto> s) {
+            # the server processes the stream, but closes the connection before the stream ends
+            s.conn.goaway(s.sid);
+            s.conn.close();
+        }, sub (*hash<auto> err, hash<auto> s) {
+            assertEq("HTTP2-CONNECTION-CLOSED", err.err);
+        });
+    }
+
+    h2CloseTest() {
+        h2Case(sub (hash<auto> s) {
+            s.conn.close();
+        }, sub (*hash<auto> err, hash<auto> s) {
+            assertEq("HTTP2-CONNECTION-CLOSED", err.err);
+        });
+    }
+
+    h2InstallAfterResetTest() {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = getH2Manager();
+        on_exit mgr.closeAll();
+        hash<auto> s = acquireRawH2(mgr, srv);
+        on_exit s.conn.close();
+        HttpClientStreamHandle stream = s.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        # the action of the response is kept past its end for the parser installed later
+        stream.startStreaming("GET", "/sse", {"Accept": MimeTypeSse}, False, NOTHING, NOTHING, True);
+        int sid = s.conn.readRequest(HangGuard);
+        s.conn.respondHeaders(sid, MimeTypeSse);
+        hash<auto> rv = stream.readData(HangGuard);
+        assertEq(200, rv.status_code, "the response header is read before the parser is installed");
+        # the events and the reset are sent with one write, so that the client receives them together: the data
+        # of the events, which the client has not delivered when the reset closes the stream, precedes the error
+        # (qore#8130)
+        s.conn.sendFrames(getEventFrames(sid) + RawHttp2Connection::makeFrame(FrameRstStream, 0, sid,
+            parse_hex_string(sprintf("%08x", Cancel))));
+        # the reset has been processed when a later response on the connection has arrived
+        syncRawH2(mgr, srv, s.conn);
+        Queue q();
+        stream.installSseState(q, NOTHING, rv.body);
+        readEvents(q);
+        *hash<auto> err = readEnd(q);
+        assertEq("HTTP2-STREAM-RESET", err.err);
+    }
+
+    #! Returns a DATA frame without END_STREAM for each event of Events
+    private static list<binary> getEventFrames(int sid) {
+        return map RawHttp2Connection::makeFrame(FrameData, 0, sid, binary($1)), Events;
+    }
+
+    #! Returns the HEADERS frame of an SSE response with status 200
+    private static binary getSseHeadersFrame(int sid) {
+        # ":status: 200" (static entry 8), then content-type (entry 31) as a literal with its indexed name
+        return RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders, sid,
+            parse_hex_string(sprintf("880f10%02x", MimeTypeSse.size())) + binary(MimeTypeSse));
+    }
+
+    #! The response header, the events and the reset of a stream arrive together: each event precedes the error
+    /** qore#8130: the data that the client received in the read with the reset was dropped with the stream, and
+        with the header that it received in the same read, a response's header as well
+    */
+    h2ResetWithDataTest() {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = getH2Manager();
+        on_exit mgr.closeAll();
+        hash<auto> s = acquireRawH2(mgr, srv);
+        on_exit s.conn.close();
+        HttpClientStreamHandle stream = s.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        Queue q = stream.startSseStreaming("GET", "/sse", {"Accept": MimeTypeSse});
+        int sid = s.conn.readRequest(HangGuard);
+        # one write: the client receives the frames together
+        s.conn.sendFrames((getSseHeadersFrame(sid),) + getEventFrames(sid)
+            + RawHttp2Connection::makeFrame(FrameRstStream, 0, sid, parse_hex_string(sprintf("%08x", Cancel))));
+        readEvents(q);
+        *hash<auto> err = readEnd(q);
+        assertEq("HTTP2-STREAM-RESET", err.err);
+        assertRegex("error_code=8", err.desc);
+    }
+
+    #! Reads frames until the HEADERS frame of a request arrives, and returns its stream ID
+    /** The request's body may stay open: no END_STREAM is waited for
+    */
+    private static int readRequestHeaders(RawHttp2Connection conn) {
+        while (True) {
+            hash<auto> f = conn.readFrame(HangGuard);
+            if (f.type == FrameHeaders) {
+                return f.stream_id;
+            }
+        }
+    }
+
+    #! A response that the server sends while the request body is still open, followed by RST_STREAM(NO_ERROR)
+    /** @param mode \c "sse": the events are read from a Queue (installSseState()); \c "raw": the body is read with
+        readData()
+        @param ending \c "complete": the response ends with END_STREAM on its last DATA frame; \c "trailers": with
+        trailers (a HEADERS frame with END_STREAM); \c "partial": without END_STREAM
+
+        The response and the reset are sent with one write, so that the client receives them together.  Only a
+        reset after the end of the response is a clean end (RFC 9113 section 8.1)
+    */
+    h2RequestOpenTest(string mode, string ending) {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = getH2Manager();
+        on_exit mgr.closeAll();
+        hash<auto> s = acquireRawH2(mgr, srv);
+        on_exit s.conn.close();
+        HttpClientStreamHandle stream = s.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        # the request body stays open (body_streaming); the SSE parser is installed after the response header
+        stream.startStreaming("POST", "/sse", {"Accept": MimeTypeSse}, True, NOTHING, NOTHING, mode == "sse");
+        int sid = SseStreamTruncationTest::readRequestHeaders(s.conn);
+        list<binary> frames = (getSseHeadersFrame(sid),);
+        foreach string e in (Events) {
+            bool last = $# == (Events.size() - 1);
+            push frames, RawHttp2Connection::makeFrame(FrameData, last && ending == "complete" ? FlagEndStream : 0,
+                sid, binary(e));
+        }
+        if (ending == "trailers") {
+            # a literal field without indexing with a new name: "x-trailer: 1"
+            push frames, RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders | FlagEndStream, sid,
+                <0009> + binary("x-trailer") + <01> + binary("1"));
+        }
+        # the header and the data that the client receives in the read with the reset precede the error
+        # (qore#8130)
+        push frames, RawHttp2Connection::makeFrame(FrameRstStream, 0, sid, <00000000>);
+        s.conn.sendFrames(frames);
+
+        *hash<auto> err;
+        if (mode == "sse") {
+            hash<auto> rv = stream.readData(HangGuard);
+            assertEq(200, rv.status_code, "the response header is read before the parser is installed");
+            Queue q();
+            stream.installSseState(q, NOTHING, rv.body);
+            readEvents(q);
+            err = readEnd(q);
+        } else {
+            string body;
+            while (True) {
+                auto rv = stream.readData(HangGuard);
+                if (!exists rv) {
+                    throw "TEST-ERROR", "the stream did not end within the hang guard";
+                }
+                if (rv.typeCode() == NT_HASH) {
+                    if (rv.error) {
+                        err = rv.error;
+                        break;
+                    }
+                    if (rv.end_stream) {
+                        break;
+                    }
+                    continue;
+                }
+                body += rv.typeCode() == NT_BINARY ? rv.toString() : rv;
+            }
+            # the body arrives before the error of a partial response as well (qore#8130)
+            assertEq((foldl $1 + $2, Events), body, "the whole body arrives");
+        }
+        if (ending == "partial") {
+            assertEq("HTTP2-STREAM-RESET", err.err, "a response without END_STREAM is truncated");
+            assertRegex("before the end of the response", err.desc);
+        } else {
+            assertNothing(err, "RST_STREAM(NO_ERROR) after a complete response is a clean end");
+        }
+    }
+
+    private HttpClientConnectionManager getServerManager(string proto) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+    }
+
+    #! Runs a case with HttpServer
+    /** @param proto the protocol
+        @param end ends the stream after the client has read Events
+        @param check checks the error item, if any, of the queue
+    */
+    private serverCase(string proto, code end, code check) {
+        HttpClientConnectionManager mgr = getServerManager(proto);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/", tls_port));
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        Queue q = stream.startSseStreaming("GET", "/", {"Accept": MimeTypeSse});
+        ServerStream ss(handler.streams.get(HangGuard));
+        map ss.write($1), Events;
+        readEvents(q);
+        end(ss);
+        check(readEnd(q));
+    }
+
+    serverCompleteTest(string proto) {
+        serverCase(proto, sub (ServerStream ss) {
+            ss.end();
+        }, sub (*hash<auto> err) {
+            assertNothing(err, "a complete stream has no error");
+        });
+    }
+
+    serverResetTest(string proto) {
+        serverCase(proto, sub (ServerStream ss) {
+            ss.reset();
+        }, sub (*hash<auto> err) {
+            assertEq(proto == "h2" ? "HTTP2-STREAM-RESET" : "QUIC-STREAM-RESET", err.err);
+        });
+    }
+
+    serverResetNoErrorTest() {
+        # the debug hook is registered only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_quic_next_cancel_resets_send_no_error()");
+        }
+        serverCase("h3", sub (ServerStream ss) {
+            # the reset of the server's stream sends RESET_STREAM with H3_NO_ERROR, and no STOP_SENDING
+            call_function("dbg_quic_next_cancel_resets_send_no_error", True);
+            on_exit call_function("dbg_quic_next_cancel_resets_send_no_error", False);
+            ss.reset();
+        }, sub (*hash<auto> err) {
+            assertEq("QUIC-STREAM-RESET", err.err, "a response reset before its FIN is truncated");
+            assertRegex("before the end of the response", err.desc);
+        });
+    }
+
+    #! The events (and, in raw mode, the response header) that the client receives before a reset are delivered before
+    #! the error when the client finds them with the reset in one read pass (qore#8140)
+    /** @param mode \c "sse": the events are read from the queue of startSseStreaming(), whose response header was
+        delivered before; \c "raw": the body is read with readData(), and the response header arrives with it
+    */
+    h3ResetWithDataTest(string mode) {
+        # the debug hooks are registered only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_client_hold_outputs()");
+        }
+        string url = sprintf("https://127.0.0.1:%d/", tls_port);
+        HttpClientConnectionManager mgr = getServerManager("h3");
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        # the client keeps what it receives in the stream's record, without delivering it, until the hold is
+        # released: what the server sends and the reset are then found in one read pass
+        on_exit call_function("dbg_http_client_hold_outputs", False);
+        *Queue q;
+        if (mode == "sse") {
+            q = stream.startSseStreaming("GET", "/", {"Accept": MimeTypeSse});
+        } else {
+            # held from before the request: the response header is found with the body and the reset
+            call_function("dbg_http_client_hold_outputs", True);
+            stream.startStreaming("GET", "/", {"Accept": MimeTypeSse}, False, NOTHING, NOTHING, False);
+        }
+        ServerStream ss(handler.streams.get(HangGuard));
+        if (mode == "sse") {
+            call_function("dbg_http_client_hold_outputs", True);
+        }
+        map ss.write($1), Events;
+        # the client has acknowledged the events before the reset is sent, so the reset discards none of them
+        assertTrue(ss.waitIdle(), "the client received the events");
+        ss.reset();
+        assertTrue(ss.waitIdle(), "the client received the reset");
+        call_function("dbg_http_client_hold_outputs", False);
+        # the response to a later request on the connection starts the read pass that finds the stream (a pass also
+        # runs on the connection's QUIC timer, at least once a second, if the request takes another connection)
+        hash<auto> resp = mgr.requestAsync(url, "GET", "/ping").get(HangGuard);
+        assertEq(200, resp.status_code, "the later request got its response");
+        *hash<auto> err;
+        if (mode == "sse") {
+            readEvents(q);
+            err = readEnd(q);
+        } else {
+            *int status_code;
+            string body;
+            while (True) {
+                auto rv = stream.readData(HangGuard);
+                if (!exists rv) {
+                    throw "TEST-ERROR", "the stream did not end within the hang guard";
+                }
+                if (rv.typeCode() == NT_HASH) {
+                    if (rv.error) {
+                        err = rv.error;
+                        break;
+                    }
+                    if (rv.status_code) {
+                        status_code = rv.status_code;
+                    }
+                    if (rv.body) {
+                        body += rv.body.toString();
+                    }
+                    if (rv.end_stream) {
+                        break;
+                    }
+                    continue;
+                }
+                body += rv.typeCode() == NT_BINARY ? rv.toString() : rv;
+            }
+            assertEq(200, status_code, "the response header arrives before the error");
+            assertEq((foldl $1 + $2, Events), body, "the whole body arrives before the error");
+        }
+        assertEq("QUIC-STREAM-RESET", err.err);
+        assertRegex("peer reset stream", err.desc);
+    }
+
+    #! Runs an HTTP/1.1 case with a server on a plain socket
+    /** @param header the response header (the status line and the header fields, without the blank line)
+        @param body the body sent before the client reads the events; it holds Events
+        @param end the data that the server sends after the client has read the events, before it closes the
+        connection
+        @param check checks the error item, if any, of the queue
+    */
+    private h1Case(string header, string body, string end, code check) {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+        # the client signals that it has read the events; the server then ends the response
+        Queue read_events();
+        Counter served(1);
+        *hash<ExceptionInfo> server_err;
+        background sub () {
+            on_exit served.dec();
+            try {
+                *Socket s = listener.accept(HangGuard);
+                if (!s) {
+                    throw "TEST-ERROR", "no connection was accepted";
+                }
+                on_exit s.close();
+                s.readHTTPHeader(HangGuard);
+                s.send(header + "\r\n\r\n" + body);
+                read_events.get(HangGuard);
+                if (end.val()) {
+                    s.send(end);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                server_err = ex;
+            }
+        }();
+        on_exit {
+            # the server ends if the client fails before it has read the events
+            read_events.push(True);
+            served.waitForZero(HangGuard);
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream("http://127.0.0.1:" + port);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        Queue q = stream.startSseStreaming("GET", "/", {"Accept": MimeTypeSse});
+        readEvents(q);
+        read_events.push(True);
+        check(readEnd(q));
+        assertEq(0, served.waitForZero(HangGuard));
+        assertNothing(server_err, "the server sent the response");
+    }
+
+    #! Returns the chunked encoding of the events
+    private static string chunks() {
+        return foldl $1 + $2, (map sprintf("%x\r\n%s\r\n", $1.size(), $1), Events);
+    }
+
+    h1ChunkedCompleteTest() {
+        h1Case("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked",
+            SseStreamTruncationTest::chunks(), "0\r\n\r\n", sub (*hash<auto> err) {
+            assertNothing(err, "a complete stream has no error");
+        });
+    }
+
+    h1ChunkedCloseTest() {
+        h1Case("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked",
+            SseStreamTruncationTest::chunks(), "", sub (*hash<auto> err) {
+            assertEq("SOCKET-CLOSED", err.err, "a stream without its last chunk has an error");
+        });
+    }
+
+    h1ChunkedCloseInChunkTest() {
+        h1Case("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked",
+            SseStreamTruncationTest::chunks(), "20\r\ndata: c", sub (*hash<auto> err) {
+            assertEq("SOCKET-CLOSED", err.err);
+        });
+    }
+
+    h1ContentLengthCloseTest() {
+        string body = foldl $1 + $2, Events;
+        h1Case(sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: %d",
+            body.size() + 100), body, "data: c", sub (*hash<auto> err) {
+            assertEq("SOCKET-CLOSED", err.err);
+        });
+    }
+
+    h1CloseDelimitedTest() {
+        # the close of the connection is the end of a body without Content-Length or chunked encoding (RFC 9112
+        # section 6.3)
+        h1Case("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close",
+            (foldl $1 + $2, Events), "", sub (*hash<auto> err) {
+            assertNothing(err, "a close-delimited stream ends with the close of the connection");
+        });
+    }
+}

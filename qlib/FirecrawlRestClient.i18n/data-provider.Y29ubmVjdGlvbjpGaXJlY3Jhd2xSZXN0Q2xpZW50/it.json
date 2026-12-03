@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Firecrawl per il web scraping, il crawling e l'estrazione dei dati"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Firecrawl REST Connection",
+          "source": "Firecrawl REST connection",
           "message": "Connessione REST di Firecrawl"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La chiave API di Firecrawl utilizzata per l'autenticazione; inviata come token Bearer nell'intestazione `Authorization`. Per ottenere una chiave, accedi su [firecrawl.dev](https://www.firecrawl.dev) e vai alla tua dashboard"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Připojení k [GitLab](https://gitlab.com) pro zdrojový kód, problémy, požadavky na slučování, proměnné CI/CD a wiki.\n\n**Instancí je připojení.** `hostname` určuje instalaci GitLab, proti které toto připojení pracuje – `https://gitlab.com` nebo vlastní instance – a cílová adresa a obě koncové body OAuth2 jsou z ní odvozeny. GitLab.com a vlastní instance provozují stejné API nad zcela odlišnými daty, takže integrace směřující na špatnou instanci se nezakládá; úspěšně pracuje s nesprávnými úložišti.\n\n**Autentizace** je buď přístupový token nebo tok autorizace OAuth2:\n- osobní, projektový nebo skupinový přístupový token s oprávněním `api`, vytvořený v **Nastavení uživatele > Přístupové tokeny**, odesílaný jako nosič tokenu; nebo\n- `oauth2_client_id` a `oauth2_client_secret` z aplikace zaregistrované přímo v instanci. Žádná sdílená aplikace neexistuje, takže vlastní instance potřebuje svou vlastní.\n\nGitLab je ochranná známka společnosti GitLab B.V."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "REST připojení k GitLabu"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
@@ -16,7 +16,7 @@
           "message": "Základní adresa GitLab instalace, proti které se tato připojení provádí, např. `https://gitlab.com` nebo `https://gitlab.example.com`.\n\nToto je rozhodující volba připojení: cílová adresa a obě koncová body OAuth2 jsou odvozeny z ní, a uložená adresa, která se od ní liší, je ignorována místo toho, aby určovala, kam jsou požadavky odesílány.\n\nPro základní hostitele je použita `https`."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
-          "source": "GitLab Hostname",
+          "source": "GitLab hostname",
           "message": "Hostitel GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Přístupový token GitLab, odesílaný jako nosný token.\n\n**Jak získat:**\n1. Přihlaste se k instanci GitLab, proti které se tato připojení provádí\n2. Přejděte na **Nastavení uživatele > Přístupové tokeny** (nebo k projektu nebo skupině **Nastavení > Přístupové tokeny**)\n3. Vytvořte token s rozsahem `api` nebo `read_api` pro jen čtení\n\nNechte prázdné, pokud chcete použít tok OAuth2."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Přístupový token"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

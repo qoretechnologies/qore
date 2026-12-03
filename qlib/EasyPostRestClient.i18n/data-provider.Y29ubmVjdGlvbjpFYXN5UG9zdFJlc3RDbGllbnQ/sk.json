@@ -8,7 +8,7 @@
           "message": "Spojenie s REST rozhraním EasyPost pre generovanie štítkov, sledovanie, overovanie adries, porovnávanie cien a plnenie cez viac ako 100 dopravcov.\n\nEasyPost poskytuje jednotné rozhranie pre viac ako 100 dopravcov (USPS, UPS, FedEx, DHL a ďalší).\n\n**Autentizácia:** Používa sa jediný API kľúč ako používateľské meno pre HTTP Basic Auth (s prázdnym heslom).\n\n**Testovacie vs. produkčné kľúče:**\n- Testovacie kľúče (s predponou `EZTK...`) vracajú len simulované údaje o štítkoch/sledovaní a sú zadarmo\n- Produkčné kľúče (s predponou `EZAK...`) účtujú poplatky z EasyPost peňaženky za skutočné doručenia"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "EasyPost REST Connection",
+          "source": "EasyPost REST connection",
           "message": "Spojenie EasyPost REST"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Váš kľúč API EasyPost. Testovacie kľúče majú predponu `EZTK...` a vrátia len náhodné údaje o štítkoch/sledovaní; produkčné kľúče majú predponu `EZAK...` a účtujú poplatky z peňaženky za skutočné doručenia. Získajte kľúč na https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

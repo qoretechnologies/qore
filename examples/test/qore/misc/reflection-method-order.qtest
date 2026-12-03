@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - class and method reflection of programs compiled with qcc (AOT)
 
 /*  reflection-method-order.qtest Copyright 2026 Qore Technologies, s.r.o.
 

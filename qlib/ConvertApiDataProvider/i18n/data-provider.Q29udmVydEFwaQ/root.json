@@ -28,8 +28,8 @@
           "message": "Make a custom HTTP / REST API call to **ConvertAPI** using the configured connection's authentication.\n\nSpecify the HTTP method, the URI path (relative to the connection's API base URL), optional query parameters, headers, and request body. The response is returned as a hash containing the status code, response headers, and response body.\n\nUse this action for endpoints that are not yet exposed as first-class actions on this app."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
-          "message": "HTTP Method"
+          "source": "HTTP method",
+          "message": "HTTP method"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
           "source": "The HTTP method to use for the request",
@@ -136,8 +136,8 @@
           "message": "HTTP `TRACE`"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
-          "message": "URI Path"
+          "source": "URI path",
+          "message": "URI path"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
           "source": "The URI path relative to the connection's API base URL",
@@ -148,16 +148,16 @@
           "message": "The URI path relative to the connection's API base URL. May contain `{name}` placeholders that are replaced from `path_vars`. Example: `/users/{id}/comments`."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
-          "message": "Body Type"
+          "source": "Body type",
+          "message": "Body type"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
           "source": "How the body is serialized and what Content-Type is sent",
           "message": "How the body is serialized and what Content-Type is sent"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
-          "message": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on."
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
+          "message": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -196,8 +196,8 @@
           "message": "Serialize a hash of form fields as `application/x-www-form-urlencoded`. The body must be a hash whose values are scalars (strings/numbers/booleans)."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
-          "message": "Multipart Form"
+          "source": "Multipart form",
+          "message": "Multipart form"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
           "source": "Upload a file using multipart/form-data",
@@ -232,8 +232,8 @@
           "message": "Send the body as YAML. If the body is a hash it is serialized to YAML; if it is a string it is sent verbatim. Sets `Content-Type: application/x-yaml`."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
-          "message": "Plain Text"
+          "source": "Plain text",
+          "message": "Plain text"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
           "source": "Send body as text/plain",
@@ -244,8 +244,8 @@
           "message": "Send the body as plain text. The body must be a string. Sets `Content-Type: text/plain`."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
-          "message": "Raw Binary"
+          "source": "Raw binary",
+          "message": "Raw binary"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
           "source": "Send body as raw bytes",
@@ -268,8 +268,8 @@
           "message": "The request body. The effective type depends on `body_type`: JSON/form/YAML expect a hash, XML/text expect a string, multipart expects a file structure, binary expects raw bytes."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
-          "message": "Path Variables"
+          "source": "Path variables",
+          "message": "Path variables"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
           "source": "Values for {name} placeholders in path",
@@ -280,8 +280,8 @@
           "message": "Hash of values substituted into `{name}` placeholders in the URI path. Example: with `path = /users/{id}` and `path_vars = {id: 123}` the framework sends `/users/123`. Values are URL-encoded."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
-          "message": "Query Arguments"
+          "source": "Query arguments",
+          "message": "Query arguments"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
           "source": "Query string parameters",
@@ -292,8 +292,8 @@
           "message": "Hash of query string parameters to append to the URI path. Values are URL-encoded; list values are joined with `,`."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
-          "message": "Custom Headers"
+          "source": "Custom headers",
+          "message": "Custom headers"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
           "source": "Extra request headers",
@@ -304,8 +304,8 @@
           "message": "Hash of custom headers added to the request. These override any default headers set by `body_type` (e.g. supplying `Content-Type` here wins over the body-type default)."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
-          "message": "Expected Status Codes"
+          "source": "Expected status codes",
+          "message": "Expected status codes"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
           "source": "Response status codes treated as success",
@@ -316,8 +316,8 @@
           "message": "Optional list of HTTP status codes treated as success. If set and the response status is not in this list, the action throws `REST-STATUS-ERROR`. When unset, the REST client's default behavior applies (typically: 2xx is success, non-2xx throws)."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
-          "message": "Return Errors as Data"
+          "source": "Return errors as data",
+          "message": "Return errors as data"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
           "source": "Return non-2xx responses normally instead of throwing",
@@ -328,8 +328,8 @@
           "message": "If `True`, non-2xx HTTP responses return as the normal response hash (with the actual status code) instead of raising `REST-RESPONSE-ERROR`. Useful for handling 4xx/5xx as data - e.g. checking whether a resource exists. Overrides the connection's `error_passthru` setting for this call only."
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
-          "message": "Include Debug Info"
+          "source": "Include debug info",
+          "message": "Include debug info"
         },
         "app.Q29udmVydEFwaQ.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
           "source": "Include request/timing/size debug info in the response",
@@ -400,8 +400,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -544,8 +544,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1maWxl.option.ZmlsZXM.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -784,8 +784,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC13b3JkLXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -1120,8 +1120,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -1328,8 +1328,8 @@
           "message": "Landscape"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.short_desc": {
           "source": "The page size",
@@ -1484,8 +1484,8 @@
           "message": "The decimal separator of the numbers in the PDF; the default is `.`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGF0ZUZvcm1hdA.display_name": {
-          "source": "Date Format",
-          "message": "Date Format"
+          "source": "Date format",
+          "message": "Date format"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGF0ZUZvcm1hdA.short_desc": {
           "source": "The format of dates",
@@ -1616,8 +1616,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wb3dlcnBvaW50LXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -1940,8 +1940,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -2320,8 +2320,8 @@
           "message": "The scale of the web page in percent, from `10` to `200`; the default is `100`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVNpemU.short_desc": {
           "source": "The PDF page size",
@@ -2436,8 +2436,8 @@
           "message": "Landscape"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVdpZHRo.display_name": {
-          "source": "Page Width",
-          "message": "Page Width"
+          "source": "Page width",
+          "message": "Page width"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVdpZHRo.short_desc": {
           "source": "A custom page width in millimeters",
@@ -2448,8 +2448,8 @@
           "message": "A custom page width in millimeters, from `10` to `30000`, which overrides `PageSize`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZUhlaWdodA.display_name": {
-          "source": "Page Height",
-          "message": "Page Height"
+          "source": "Page height",
+          "message": "Page height"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZUhlaWdodA.short_desc": {
           "source": "A custom page height in millimeters",
@@ -2595,6 +2595,18 @@
           "source": "The page with its print styles",
           "message": "The page with its print styles"
         },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.display_name": {
+          "source": "Convert form fields",
+          "message": "Convert form fields"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.short_desc": {
+          "source": "Create fillable PDF fields from HTML form controls",
+          "message": "Create fillable PDF fields from HTML form controls"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.desc": {
+          "source": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`.",
+          "message": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`."
+        },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.display_name": {
           "source": "Load Lazy Content",
           "message": "Load Lazy Content"
@@ -2692,8 +2704,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -2880,8 +2892,8 @@
           "message": "The image resolution in DPI; the default is `200`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VXaWR0aA.display_name": {
-          "source": "Image Width",
-          "message": "Image Width"
+          "source": "Image width",
+          "message": "Image width"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VXaWR0aA.short_desc": {
           "source": "The image width in pixels",
@@ -2892,8 +2904,8 @@
           "message": "The width of the images in pixels, from `10` to `10000`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VIZWlnaHQ.display_name": {
-          "source": "Image Height",
-          "message": "Image Height"
+          "source": "Image height",
+          "message": "Image height"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VIZWlnaHQ.short_desc": {
           "source": "The image height in pixels",
@@ -3276,8 +3288,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.ZmlsZXM.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",
@@ -3456,8 +3468,8 @@
           "message": "Set to `True` to include the fonts used by several of the merged files only once"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZVNpemU.display_name": {
-          "source": "Page Size",
-          "message": "Page Size"
+          "source": "Page size",
+          "message": "Page size"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZVNpemU.short_desc": {
           "source": "The page size that every page is scaled to",
@@ -3628,8 +3640,8 @@
           "message": "Base64-encoded file data or raw data to be encoded with base64 encoding"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
-          "message": "MIME Type"
+          "source": "MIME type",
+          "message": "MIME type"
         },
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
           "source": "The MIME type string for the file",

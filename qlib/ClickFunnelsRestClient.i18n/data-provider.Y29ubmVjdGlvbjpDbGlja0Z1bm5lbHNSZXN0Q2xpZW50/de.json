@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur ClickFunnels REST-API zum Verwalten von Kontakten, Bestellungen, Produkten, Funnels, Kursen, Formularen und Erfüllungen\n\n**Authentifizierung** erfolgt über OAuth2 mit einer ClickFunnels-Plattformanwendung, das die API-URL auf den von Ihnen autorisierten Workspace setzt, oder ersatzweise über ein **API-Token** mit Ihrer Team-Unterdomain."
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "ClickFunnels REST-Verbindung"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Der ClickFunnels API-Bearertoken zur Authentifizierung. Generieren Sie diesen Token in ClickFunnels unter **Teams Liste > Ihr Team > Team-Einstellungen > Entwickler-Portal**"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Der ClickFunnels-Team-Unterdomäne, der zur Erstellung der API-URL verwendet wird. Zum Beispiel, wenn Ihre ClickFunnels-URL `https://myteam.myclickfunnels.com` lautet, ist der Teamwert `myteam`"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.display_name": {
-          "source": "Team Subdomain",
+          "source": "Team subdomain",
           "message": "Team-Unterdomäne"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.short_desc": {

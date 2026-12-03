@@ -8,7 +8,7 @@
           "message": "Pripojenie k verejnému API Segment pre správu pracovného priestoru vašej platformy zákazníckych údajov.\n\nSegment vám pomáha zbierať, čistiť a riadiť vaše údaje o zákazníkoch.\n\n**Podporované operácie:**\n- Zdroje: Spravujte body zbierania dát\n- Ciele: Nastavte ciele integrácie\n- Úložiská: Spravujte pripojenia k úložiskám dát\n- Plány sledovania: Definujte a uplatňujte schémy udalostí\n- Popisky: Organizujte a označujte zdroje"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Segment REST Connection",
+          "source": "Segment REST connection",
           "message": "REST pripojenie Segment"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Verejný token API Segment používaný pre overenie cez Bearer token.\n\n**Ako získať svoj token API:**\n1. Prihláste sa do [Segment](https://app.segment.com)\n2. Prejdite na **Nastavenia > Nastavenia pracovného priestoru > Manažment prístupu > Toky**\n3. Vytvorte nový verejný token API\n\n**Poznámka:** Len vlastníci pracovného priestoru môžu vytvárať tokeny API."
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

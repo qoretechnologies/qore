@@ -16,8 +16,8 @@
           "message": "A connection to AWS cloud REST API services"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Key ID",
-          "message": "AWS Key ID"
+          "source": "AWS key ID",
+          "message": "AWS key ID"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.short_desc": {
           "source": "The AWS key ID",
@@ -28,8 +28,8 @@
           "message": "The AWS key ID"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.display_name": {
-          "source": "AWS Region",
-          "message": "AWS Region"
+          "source": "AWS region",
+          "message": "AWS region"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.short_desc": {
           "source": "The AWS region to use",
@@ -52,8 +52,8 @@
           "message": "Set to `True` to flag this object for use with AWS S3, which requires special message encoding"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret",
-          "message": "AWS Secret"
+          "source": "AWS secret",
+          "message": "AWS secret"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.short_desc": {
           "source": "The AWS secret access key value",
@@ -64,8 +64,8 @@
           "message": "The AWS secret access key value"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.display_name": {
-          "source": "AWS Service",
-          "message": "AWS Service"
+          "source": "AWS service",
+          "message": "AWS service"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.short_desc": {
           "source": "The AWS service to use",
@@ -76,8 +76,8 @@
           "message": "The AWS service to use (ex: `iam`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Token",
-          "message": "AWS Token"
+          "source": "AWS token",
+          "message": "AWS token"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.short_desc": {
           "source": "A temporary session token",
@@ -88,8 +88,8 @@
           "message": "A temporary session token from AWS Security Token Service for this HTTP session"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
-          "message": "Data Serialization"
+          "source": "Data serialization",
+          "message": "Data serialization"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.short_desc": {
           "source": "The data serialization to use",
@@ -352,8 +352,8 @@
           "message": "South America (São Paulo)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
-          "message": "S3-Compatible Storage"
+          "source": "S3-compatible storage",
+          "message": "S3-compatible storage"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to S3-compatible object storage such as MinIO or Ceph",
@@ -368,8 +368,8 @@
           "message": "The region the service was configured with; most S3-compatible services default to `us-east-1` and ignore the value beyond using it to sign requests"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.display_name": {
-          "source": "Path-Style Addressing",
-          "message": "Path-Style Addressing"
+          "source": "Path-style addressing",
+          "message": "Path-style addressing"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.short_desc": {
           "source": "Address buckets in the URI path rather than in the hostname",

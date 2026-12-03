@@ -8,7 +8,7 @@
           "message": "З'єднання з REST API Insightly CRM для керування контактами, організаціями, можливостями, проектами, завданнями, потенційними клієнтами та іншими даними CRM.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть у свій обліковий запис Insightly\n2. Натисніть іконку свого профілю у верхньому правому куті\n3. Перейдіть до **Налаштувань користувача**\n4. Знайдіть розділ **API** і скопіюйте свій ключ API\n\n**Під/Регіон:**\nВаш під визначає URL-адресу API. Він відображається у URL Insightly (наприклад, `na1.insightly.com` означає під `na1`). Якщо не вказано, з'єднання за замовчуванням використовуватиме `na1`.\n\n**Обмеження швидкості:** 10 запитів/секунду з щоденними лімітами, залежно від вашого плану. Інформація про ліміти повертається в заголовках `X-RateLimit-Limit` та `X-RateLimit-Remaining`."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Insightly CRM REST Connection",
+          "source": "Insightly CRM REST connection",
           "message": "З’єднання REST Insightly CRM"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Ключ API Insightly, що використовується для автентифікації через HTTP Basic Auth.\n\nКлюч API надсилається як ім’я користувача з порожнім паролем.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть у свій обліковий запис Insightly\n2. Натисніть іконку свого аватара в правому верхньому куті\n3. Перейдіть до **Налаштувань користувача**\n4. Знайдіть розділ **API** і скопіюйте свій ключ API"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Під (pod)/регіон Insightly, який визначає URL-адресу API.\n\nДоступні піди:\n- `na1` - Північна Америка (за замовчуванням)\n- `eu1` - Європа\n- `au1` - Австралія\n\nВаш під видно в URL Insightly (наприклад, `na1.insightly.com` означає під `na1`). Якщо не вказано, за замовчуванням використовується `na1`."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.display_name": {
-          "source": "Pod/Region",
+          "source": "Pod/region",
           "message": "Під/Регіон"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.short_desc": {

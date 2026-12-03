@@ -59,7 +59,7 @@ public class WaveIncomeExpenseCreateDataType inherits HashDataType {
             },
             "lineItems": {
                 "type": new ListDataType("TransactionLineItemInputList", new WaveTransactionLineItemInputDataType(), True),
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "The transaction line items",
                 "desc": "The line items for the transaction (accountId, amount, balance type)",
             },

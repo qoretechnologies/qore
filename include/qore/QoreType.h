@@ -33,6 +33,23 @@
 
 #define _QORE_QORETYPE_H
 
+#include <qore/QoreNumberNode.h>
+#include <qore/DateTimeNode.h>
+#include <qore/QoreStringNode.h>
+#include <qore/QoreHashNode.h>
+#include <qore/QoreListNode.h>
+
+class QoreString;
+class QoreEncoding;
+class QoreValue;
+class ExceptionSink;
+
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class DateTimeNode;
+class QoreNumberNode;
+
 #include <qore/common.h>
 #include <qore/node_types.h>
 

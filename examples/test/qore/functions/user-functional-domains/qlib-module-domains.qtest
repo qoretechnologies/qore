@@ -97,7 +97,7 @@ class QlibModuleDomainsTest inherits QUnit::Test {
             \testRawDatasource());
         addTestCase("the APIs that declare a domain work in an unrestricted Program", \testUnrestricted());
         addTestCase("a QUnit test runs in a restricted Program and never exits the process", \testQUnit());
-        addTestCase("a module that does not declare its domains stays refused", \testUndeclared());
+        addTestCase("a library module that does not declare its domains has its own options", \testUndeclared());
         addTestCase("QoreMLUtils works in a restricted Program", \testMlUtilsRestricted());
 
         set_return_value(main());
@@ -254,12 +254,13 @@ printf(\"end\\n\");
     }
 
     testUndeclared() {
-        # the language server, the debugger modules and the REPL use process and thread control and are not meant for
-        # restricted Programs
+        # the language server, the debugger modules and the REPL use process and thread control without declaring it
+        # (QlibAllModulesLoad checks that they stay undeclared); as library code they are parsed with their own
+        # options, so a restricted Program is not refused them by restrictions that it would otherwise give them when
+        # it loads them first, the same as when another Program loaded them first (qore#6874)
         foreach string mod in ("QLS", "DebugUtil", "QoreRepl", "HttpServer", "UrlDownloader") {
             string out = run(InterfaceRestrictions, mod);
-            assertRegex("PO_NO_PROCESS_CONTROL|PO_NO_THREAD_CONTROL|AOT-MODULE-RESTRICTED", out, mod);
-            assertEq(-1, out.find("loaded\n"), mod);
+            assertNRegex("PO_NO_PROCESS_CONTROL|PO_NO_THREAD_CONTROL|AOT-MODULE-RESTRICTED", out, mod);
         }
     }
 

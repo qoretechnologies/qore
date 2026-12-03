@@ -8,7 +8,7 @@
           "message": "Połączenie z [Google Document AI](https://cloud.google.com/document-ai) — zarządzaną usługą wyodrębniania dokumentów. Uwierzytelnianie odbywa się za pomocą GcpAuth przy użyciu domyślnych poświadczeń aplikacji lub jawnego pliku poświadczeń konta usługi lub użytkownika autoryzowanego."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "Połączenie z Google Document AI"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {
@@ -16,7 +16,7 @@
           "message": "ID projektu GCP (wymagane dla adresu URL procesu)"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "ID projektu GCP"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Zastępuje `GOOGLE_CLOUD_QUOTA_PROJECT` i `quota_project_id` z pliku poświadczeń. Wysyłane jako `x-goog-user-project`; niezależne od projektu zasobów. Poświadczenia wymagają `serviceusage.services.use` na tym projekcie."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "Quota Project",
+          "source": "Quota project",
           "message": "Projekt limitów"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Strefa Document AI (np. `us`, `eu`). Określa nazwę hosta punktu końcowego regionalnego."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.display_name": {
-          "source": "GCP Region",
+          "source": "GCP region",
           "message": "Strefa GCP"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Lokalizacja pliku JSON usługi GCP lub pliku uwierzytelniającego użytkownika; przetwarzana przez `FileLocationHandler::getTextFileFromLocation()`, więc może być ścieżką bezwzględną lub dowolnym zarejestrowanym schematem (np. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`). Gdy pominięta, używane są domyślne poświadczenia aplikacji."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Google Credential Location",
+          "source": "Google credential location",
           "message": "Lokalizacja poświadczeń Google"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

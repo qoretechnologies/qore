@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.display_name": {
-          "source": "MLLP Connection",
-          "message": "MLLP Connection"
+          "source": "MLLP connection",
+          "message": "MLLP connection"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to an MLLP endpoint",
@@ -16,8 +16,8 @@
           "message": "A TCP or TLS connection to an MLLP endpoint for HL7 v2 message exchange"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
-          "message": "Connect Timeout"
+          "source": "Connect timeout",
+          "message": "Connect timeout"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
           "source": "The connect timeout in milliseconds",
@@ -28,8 +28,8 @@
           "message": "The connection timeout to use in milliseconds (default: 30 seconds)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Payload Encoding",
-          "message": "Payload Encoding"
+          "source": "Payload encoding",
+          "message": "Payload encoding"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.short_desc": {
           "source": "The HL7 payload character encoding",
@@ -40,8 +40,8 @@
           "message": "The character encoding used to decode and encode HL7 payloads"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.display_name": {
-          "source": "Maximum Frame Size",
-          "message": "Maximum Frame Size"
+          "source": "Maximum frame size",
+          "message": "Maximum frame size"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.short_desc": {
           "source": "The maximum inbound MLLP payload size in bytes",
@@ -52,8 +52,8 @@
           "message": "Rejects inbound MLLP frames larger than this byte count"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
-          "message": "I/O Timeout"
+          "source": "I/O timeout",
+          "message": "I/O timeout"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {
           "source": "The read/write timeout in milliseconds",

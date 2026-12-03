@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem [MongoDB](https://www.mongodb.com)-Server oder einem [MongoDB Atlas](https://www.mongodb.com/atlas)-Cluster für Dokumentenspeicherung, -Abruf, -Aggregation und Atlas Vector Search.\n\nVerwenden Sie eine `mongodb://`-URL für einen Server oder Replikatset mit bekannten Hosts, und eine `mongodb+srv://`-URL für Atlas, bei der die Hosts über DNS ermittelt werden und TLS impliziert ist. Eine Atlas-Verbindungszeichenfolge sieht wie `mongodb+srv://cluster0.abcde.mongodb.net` aus.\n\nGeben Sie die Anmeldeinformationen als `username`- und `password`-Optionen an, anstatt sie in der URL zu übergeben: Sie werden dann als Verbindungsparameter gespeichert – das Passwort als Passwort – und bei der Erstellung des Clients URL-codiert, sodass ein Passwort mit `@`, `:` oder `/` funktioniert, ohne dass der Aufrufer es codieren muss."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "MongoDB-Verbindung"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "Wie lange auf die Herstellung einer Verbindung gewartet wird, als `connectTimeoutMS`-URI-Option gesendet."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Verbindungs-Timeout"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Der Name, den dieser Client dem Server meldet, als `appName`-URI-Option gesendet.\n\nAtlas zeigt ihn bei jeder Operation im Monitoring des Clusters an, was es ermöglicht, die Last einer Anwendung von der einer anderen zu unterscheiden. Standardmäßig ist `qore-mongodb` festgelegt, wenn weder diese Option noch die URL einen Wert festlegt."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.display_name": {
-          "source": "Application Name",
+          "source": "Application name",
           "message": "Anwendungsname"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Die Datenbank, die die Anmeldeinformationen des Benutzers enthält, als `authSource`-URI-Option gesendet.\n\nAtlas speichert Datenbankbenutzer in `admin`, was auch der Server annimmt, wenn diese Option nicht gesetzt ist; setzen Sie sie nur, wenn die Anmeldeinformationen an einer anderen Stelle gespeichert sind."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.display_name": {
-          "source": "Authentication Database",
+          "source": "Authentication database",
           "message": "Authentifizierungsdatenbank"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Die Datenbank, die verwendet wird, wenn eine Aktion keine angibt, und die Standard-Authentifizierungsdatenbank, wenn `authsource` nicht gesetzt ist."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.display_name": {
-          "source": "Default Database",
+          "source": "Default database",
           "message": "Standarddatenbank"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Wie lange auf eine Antwort bei einer hergestellten Verbindung gewartet wird, als `socketTimeoutMS`-URI-Option gesendet.\n\nDies ist der einzige Timeout, der eine Serverbindung begrenzt, die die TCP-Verbindung hergestellt hat, aber dann keine Antworten mehr sendet – ein gehängter `mongod`, ein Firewall-Blockieren eines hergestellten Flows, eine veraltete NAT-Zuordnung, ein suspendierter Container – da `connect_timeout` und `server_selection_timeout` beide abgeschlossen sind, wenn auf eine Antwort gewartet wird.\n\n**Es gilt für jede Operation auf dem Client**, daher muss es länger sein als die langsamste Abfrage, die die Verbindung ausführen soll; um einen unbeaufsichtigten Monitor-Ping zu begrenzen, sollte `ping_timeout` gesetzt werden, anstatt diesen Wert zu verringern."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.display_name": {
-          "source": "Socket Timeout",
+          "source": "Socket timeout",
           "message": "Socket-Timeout"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Wie lange auf einen geeigneten Server gewartet wird, als `serverSelectionTimeoutMS`-URI-Option übergeben.\n\nDies ist der Timeout, den eine Verbindung zu einem nicht erreichbaren Cluster tatsächlich wartet, da der Treiber einen Server auswählt, bevor eine Verbindung hergestellt wird."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.display_name": {
-          "source": "Server Selection Timeout",
+          "source": "Server selection timeout",
           "message": "Server-Auswahl-Timeout"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Die obere Grenze für einen einzelnen Verbindungs-Ping.\n\nEin Ping läuft unüberwacht, in einem Timer-Thread, auf dem etwas anderes wartet, daher ist er unabhängig von den Zeitüberschreitungen für Datenoperationen begrenzt: der Client, den der Ping verwendet, begrenzt `connectTimeoutMS`, `serverSelectionTimeoutMS` und `socketTimeoutMS` auf diesen Wert, unabhängig von der URL oder anderen Optionen, und der für Datenoperationen zurückgegebene Client bleibt unverändert."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.display_name": {
-          "source": "Ping Timeout",
+          "source": "Ping timeout",
           "message": "Ping-Timeout"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.short_desc": {

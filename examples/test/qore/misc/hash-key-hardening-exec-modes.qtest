@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in an executable
-# test-platform: macos - JIT and AOT code generation of constant hash key accesses with hashes computed in advance
 
 %modern
 %no-child-restrictions

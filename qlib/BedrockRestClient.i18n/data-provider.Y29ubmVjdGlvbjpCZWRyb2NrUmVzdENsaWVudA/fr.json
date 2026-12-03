@@ -8,7 +8,7 @@
           "message": "Une connexion à [AWS Bedrock](https://aws.amazon.com/bedrock/) pour les échanges de messages, les embeddings et les actions de gestion des modèles via des appels REST signés avec SigV4.\n\nL’URL d’exécution est dérivée de `aws_region`. L’authentification utilise des clés d’accès explicites si fournies, sinon la configuration AWS standard, le rôle de tâche ECS ou la chaîne de crédentials IMDSv2. Un ARN de rôle facultatif applique STS AssumeRole après avoir résolu les crédentials de base. La vérification de connexion effectue une requête `ListFoundationModels` authentifiée, sans inférence."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "Connexion AWS Bedrock"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {
@@ -16,7 +16,7 @@
           "message": "ID externe envoyé à AWS STS lorsque le rôle cible en a besoin."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.display_name": {
-          "source": "STS External ID",
+          "source": "STS external ID",
           "message": "ID externe STS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "ID de clé d’accès AWS pour des crédentials explicites. Laissez ce champ et `aws_secret` vides pour utiliser la configuration AWS, le rôle de tâche ECS ou la chaîne de crédentials IMDSv2."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Access Key ID",
+          "source": "AWS access key ID",
           "message": "ID de clé d'accès AWS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.short_desc": {
@@ -280,7 +280,7 @@
           "message": "ARN de rôle AWS à supposer après résolution des identifiants de base. Les identifiants temporaires résultants signent les requêtes Bedrock."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.display_name": {
-          "source": "STS Role ARN",
+          "source": "STS role ARN",
           "message": "ARN du rôle STS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Nom de session envoyé à AWS STS lorsque `aws_role_arn` est défini."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.display_name": {
-          "source": "STS Role Session Name",
+          "source": "STS role session name",
           "message": "Nom de session du rôle STS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Clé secrète d'accès AWS associée à `aws_keyid`. Laissez les deux champs vides pour utiliser la chaîne d'identifiants AWS standard."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret Access Key",
+          "source": "AWS secret access key",
           "message": "Clé d'accès secrète AWS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Jeton de session AWS fourni avec les identifiants de clé d'accès temporaires."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Session Token",
+          "source": "AWS session token",
           "message": "Jeton de session AWS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.short_desc": {

@@ -102,12 +102,12 @@ public class ClickFunnelsCreateProductRequestDataType inherits HashDataType {
     public {
         const Fields = ClickFunnelsDataProviderBase::WorkspaceIdField + {
             "name": { "type": StringType, "display_name": "Name", "short_desc": "The product name", "desc": "The name of the product", "required": True, "example_value": "Online Course" },
-            "current_path": { "type": StringOrNothingType, "display_name": "Current Path", "short_desc": "The product URL path", "desc": "The URL path for the product" },
+            "current_path": { "type": StringOrNothingType, "display_name": "Current path", "short_desc": "The product URL path", "desc": "The URL path for the product" },
             "visible_in_store": { "type": SoftBoolOrNothingType, "display_name": "Visible in Store", "short_desc": "Whether visible in store", "desc": "Whether the product is visible in the store" },
             "visible_in_customer_center": { "type": SoftBoolOrNothingType, "display_name": "Visible in Customer Center", "short_desc": "Whether visible in customer center", "desc": "Whether the product is visible in the customer center" },
             "seo_title": { "type": StringOrNothingType, "display_name": "SEO Title", "short_desc": "The SEO title", "desc": "The SEO title for the product" },
-            "seo_description": { "type": StringOrNothingType, "display_name": "SEO Description", "short_desc": "The SEO description", "desc": "The SEO meta description" },
-            "seo_image_url": { "type": StringOrNothingType, "display_name": "SEO Image URL", "short_desc": "The SEO image URL", "desc": "The SEO image URL for the product" },
+            "seo_description": { "type": StringOrNothingType, "display_name": "SEO description", "short_desc": "The SEO description", "desc": "The SEO meta description" },
+            "seo_image_url": { "type": StringOrNothingType, "display_name": "SEO image URL", "short_desc": "The SEO image URL", "desc": "The SEO image URL for the product" },
             "commissionable": { "type": SoftBoolOrNothingType, "display_name": "Commissionable", "short_desc": "Whether commissionable", "desc": "Whether eligible for affiliate commissions" },
         };
     }
@@ -139,12 +139,12 @@ public class ClickFunnelsUpdateProductRequestDataType inherits HashDataType {
         const Fields = ClickFunnelsDataProviderBase::WorkspaceIdField + {
             "product_id": { "type": StringType, "display_name": "Product ID", "short_desc": "The product to update", "desc": "The unique identifier of the product to update", "required": True, "ref_data": "products" },
             "name": { "type": StringOrNothingType, "display_name": "Name", "short_desc": "The product name", "desc": "The new name for the product" },
-            "current_path": { "type": StringOrNothingType, "display_name": "Current Path", "short_desc": "The product URL path", "desc": "The new URL path for the product" },
+            "current_path": { "type": StringOrNothingType, "display_name": "Current path", "short_desc": "The product URL path", "desc": "The new URL path for the product" },
             "visible_in_store": { "type": SoftBoolOrNothingType, "display_name": "Visible in Store", "short_desc": "Whether visible in store", "desc": "Whether the product is visible in the store" },
             "visible_in_customer_center": { "type": SoftBoolOrNothingType, "display_name": "Visible in Customer Center", "short_desc": "Whether visible in customer center", "desc": "Whether the product is visible in the customer center" },
             "seo_title": { "type": StringOrNothingType, "display_name": "SEO Title", "short_desc": "The SEO title", "desc": "The new SEO title" },
-            "seo_description": { "type": StringOrNothingType, "display_name": "SEO Description", "short_desc": "The SEO description", "desc": "The new SEO description" },
-            "seo_image_url": { "type": StringOrNothingType, "display_name": "SEO Image URL", "short_desc": "The SEO image URL", "desc": "The new SEO image URL" },
+            "seo_description": { "type": StringOrNothingType, "display_name": "SEO description", "short_desc": "The SEO description", "desc": "The new SEO description" },
+            "seo_image_url": { "type": StringOrNothingType, "display_name": "SEO image URL", "short_desc": "The SEO image URL", "desc": "The new SEO image URL" },
             "commissionable": { "type": SoftBoolOrNothingType, "display_name": "Commissionable", "short_desc": "Whether commissionable", "desc": "Whether eligible for affiliate commissions" },
         };
     }

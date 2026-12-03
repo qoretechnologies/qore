@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST Firecrawl do skrapowania stron, przeszukiwania i wyodrębniania danych"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Firecrawl REST Connection",
+          "source": "Firecrawl REST connection",
           "message": "Połączenie REST Firecrawl"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Klucz API Firecrawl używany do uwierzytelniania; wysyłany jako token Bearer w nagłówku `Authorization`. Aby uzyskać klucz, zaloguj się na [firecrawl.dev](https://www.firecrawl.dev) i przejdź do swojego panelu sterowania"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

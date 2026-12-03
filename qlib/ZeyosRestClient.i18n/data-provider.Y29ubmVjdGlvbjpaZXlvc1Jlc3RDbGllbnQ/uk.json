@@ -8,7 +8,7 @@
           "message": "З’єднання з екземпляром ZeyOS через REST API"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ZeyOS Connection",
+          "source": "ZeyOS connection",
           "message": "З’єднання ZeyOS"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.desc": {
@@ -16,7 +16,7 @@
           "message": "Встановлює секрет додатку Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.display_name": {
-          "source": "Zeyos App Secret",
+          "source": "Zeyos app secret",
           "message": "Секрет додатку Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Встановлює назву екземпляра Zeyos (перший сегмент шляху URI)"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aW5zdGFuY2U.display_name": {
-          "source": "Zeyos Instance",
+          "source": "Zeyos instance",
           "message": "Екземпляр Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aW5zdGFuY2U.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Встановлює ідентифікатор Zeyos; якщо він не вказаний, використовується випадковий рядок ідентифікатора"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aWRlbnRpZmllcg.display_name": {
-          "source": "Zeyos Identifier",
+          "source": "Zeyos identifier",
           "message": "Ідентифікатор Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aWRlbnRpZmllcg.short_desc": {

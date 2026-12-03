@@ -24,7 +24,7 @@ public class KatanaCustomerAddressesDataProvider inherits KatanaDataProviderBase
                 "desc": "Filter by parent customer ID",
                 "ref_data": "customers"},
             "entity_type": <DataProviderOptionInfo>{
-                "display_name": "Entity Type", "short_desc": "Address type",
+                "display_name": "Entity type", "short_desc": "Address type",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by address type (`billing` or `shipping`)",
                 "allowed_values": AddressEntityTypeAllowed},

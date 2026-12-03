@@ -8,7 +8,7 @@
           "message": "Připojení k REST API [ElevenLabs](https://elevenlabs.io) pro syntézu hlasu AI, text-to-speech a zpracování zvuku.\n\nPro autentizaci je vyžadován API klíč. Chcete-li si ho získat, přihlaste se do svého účtu ElevenLabs a přejděte do **Profil + API klíč** v levém dolním menu na [elevenlabs.io](https://elevenlabs.io)"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
+          "source": "ElevenLabs REST connection",
           "message": "Spojení ElevenLabs REST"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "API klíč ElevenLabs používaný pro ověření; odesílán jako hlavička `xi-api-key`. Chcete-li získat klíč, přihlaste se na [elevenlabs.io](https://elevenlabs.io) a přejděte v levém dolním menu na **Profil + API klíč**"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

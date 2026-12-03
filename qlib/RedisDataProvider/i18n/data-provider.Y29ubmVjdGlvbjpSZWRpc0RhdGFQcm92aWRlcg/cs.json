@@ -8,7 +8,7 @@
           "message": "Spojení s Redis serverem pomocí protokolu `redis` nebo `rediss` (TLS)"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.display_name": {
-          "source": "Redis Connection",
+          "source": "Redis connection",
           "message": "Spojení s Redis"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "Časový limit spojení v sekundách"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Časový limit připojení"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Časový limit I/O pro čtení a zápis v sekundách"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Časový limit I/O"
         },
         "connection.UmVkaXNEYXRhUHJvdmlkZXI.scheme.UmVkaXNDb25uZWN0aW9u.option.dGltZW91dA.short_desc": {

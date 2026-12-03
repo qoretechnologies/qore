@@ -6,7 +6,8 @@
 # rename_no_replace() never replaces a target, also one that is created concurrently: of the threads that rename
 # different sources to the same absent target at the same time, exactly one succeeds, the others raise
 # PATH-EXISTS-ERROR, and their sources are left as they were (qore#8069).  It makes the same checks as rename() for
-# restricted code and under the file-system policy of a sandbox.
+# restricted code; under the file-system policy of a sandbox, it needs delete access to the source and create access
+# to the target, but unlike rename() no delete access to the target, which it never deletes or replaces (qore#8211).
 
 %modern
 %no-child-restrictions
@@ -45,7 +46,10 @@ class RenameNoReplaceTest inherits QUnit::Test {
             \concurrentDirsTest());
         addTestCase("rename() still replaces an existing target", \renameReplacesTest());
         addTestCase("restricted code is refused as for rename()", \restrictedTest());
-        addTestCase("the sandbox file-system policy is checked as for rename()", \sandboxPolicyTest());
+        addTestCase("the sandbox file-system policy: create access to the target, no delete access",
+            \sandboxPolicyTest());
+        addTestCase("FsUtil under a sandbox policy that allows only creating files in the target directory",
+            \sandboxCreateOnlyFsUtilTest());
         set_return_value(main());
     }
 
@@ -360,6 +364,24 @@ class RenameNoReplaceTest inherits QUnit::Test {
         assertFalse(exists hlstat(dst));
     }
 
+    #! the code of the sandbox of sandboxCreateOnlyFsUtilTest(): each call returns "ok" or the error raised
+    const FsUtilSandboxCode = '
+string sub move(string a, string b, bool o) {
+    try { FsUtil::move_path(a, b, o); return "ok"; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+string sub create(string a) {
+    try {
+        FsUtil::create_file_no_replace(a, sub (File f) { f.write("c"); });
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub copy(string a, string b) {
+    try { FsUtil::copy_file(a, b, False); return "ok"; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+';
+
     sandboxPolicyTest() {
         string sdir = path("sandbox");
         mkdir(sdir);
@@ -379,8 +401,9 @@ class RenameNoReplaceTest inherits QUnit::Test {
         sandbox.parse("string sub run(string f, string a, string b) { try { call_function(f, a, b); return \"ok\"; } "
             "catch (hash<ExceptionInfo> ex) { return ex.err; } }", "sandbox");
 
-        # every combination of the source and the target directory: rename_no_replace() is allowed and denied as
-        # rename() is
+        # every combination of the source and the target directory: rename() needs delete access to the source and
+        # create and delete access to the target; rename_no_replace() needs no delete access to the target, which it
+        # never deletes or replaces (qore#8211)
         list<string> dirs = (allowed, create_only, read_only, denied);
         int n = 0;
         foreach string from in (dirs) {
@@ -400,11 +423,15 @@ class RenameNoReplaceTest inherits QUnit::Test {
                     }
                 }
                 string label = sprintf("%s -> %s", basename(from), basename(to));
-                assertEq(got.rename, got.rename_no_replace, label + ": the same result as rename()");
                 if (from == allowed && to == allowed) {
-                    assertEq("ok", got.rename_no_replace, label);
+                    assertEq("ok", got.rename, label + ": rename()");
                 } else {
-                    assertEq("FILESYSTEM-ACCESS-DENIED", got.rename_no_replace, label);
+                    assertEq("FILESYSTEM-ACCESS-DENIED", got.rename, label + ": rename()");
+                }
+                if (from == allowed && (to == allowed || to == create_only)) {
+                    assertEq("ok", got.rename_no_replace, label + ": rename_no_replace()");
+                } else {
+                    assertEq("FILESYSTEM-ACCESS-DENIED", got.rename_no_replace, label + ": rename_no_replace()");
                 }
             }
         }
@@ -417,6 +444,105 @@ class RenameNoReplaceTest inherits QUnit::Test {
         assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("run", "rename_no_replace", src, dst));
         assertEq("kept", readFile(dst));
         assertEq("new", readFile(src));
+
+        # nor in a directory that allows only creating files: the target is kept, and rename() is denied, as it would
+        # replace it
+        dst = create_only + DirSep + "sb-dst";
+        writeFile(dst, "kept");
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("run", "rename_no_replace", src, dst));
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("run", "rename", src, dst));
+        assertEq("kept", readFile(dst));
+        assertEq("new", readFile(src));
+    }
+
+    # FsUtil's no-replace move needs only create access to the target under a sandbox policy; a move with overwrite
+    # still needs delete access to it (qore#8211).  An exclusive create and a no-overwrite copy write a temporary file
+    # in the target's directory and remove its name with the rename, which needs delete access there; in a directory
+    # that allows only creating files, they write an unnamed file and link it to the target instead (qore#8259)
+    sandboxCreateOnlyFsUtilTest() {
+        string sdir = path("sandbox-fsutil");
+        mkdir(sdir);
+        string allowed = sdir + DirSep + "allowed";
+        string create_only = sdir + DirSep + "create-only";
+        map mkdir($1), (allowed, create_only);
+
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        manager.addFilesystemAllowedPath(create_only, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.loadModule("FsUtil");
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(FsUtilSandboxCode, "sandbox-fsutil");
+
+        # a move without overwrite into the create-only directory
+        string src = allowed + DirSep + "m-src";
+        string dst = create_only + DirSep + "m-dst";
+        writeFile(src, "moved");
+        assertEq("ok", sandbox.callFunction("move", src, dst, False), "move_path() without overwrite");
+        assertFalse(exists hlstat(src), "the source is moved");
+        assertEq("moved", readFile(dst));
+
+        # a second move to the same target is refused and keeps it
+        writeFile(src, "second");
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("move", src, dst, False));
+        assertEq("moved", readFile(dst));
+        assertEq("second", readFile(src));
+
+        # a move with overwrite needs delete access to the target, also when the target does not exist
+        string absent = create_only + DirSep + "m-new";
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("move", src, dst, True),
+            "move_path() with overwrite of an existing target");
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("move", src, absent, True),
+            "move_path() with overwrite of an absent target");
+        assertEq("moved", readFile(dst));
+        assertEq("second", readFile(src));
+        assertFalse(exists hlstat(absent));
+
+        # an exclusive create and a no-overwrite copy into the create-only directory cannot remove the name of a
+        # temporary file there, so they write an unnamed file and link it to the target, which needs no delete access
+        # (qore#8259); where unnamed files are not supported, they are refused before anything is written.  Either
+        # way, no temporary file is left in the directory
+        bool unnamed;
+        try {
+            File f();
+            f.openUnnamed(create_only);
+            unnamed = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "UNNAMED-FILE-UNSUPPORTED") {
+                rethrow;
+            }
+        }
+        string c_new = create_only + DirSep + "c-new";
+        string cp_new = create_only + DirSep + "cp-new";
+        string cr = sandbox.callFunction("create", c_new);
+        string cpr = sandbox.callFunction("copy", src, cp_new);
+        if (unnamed) {
+            assertEq("ok", cr, "create_file_no_replace() in a create-only directory");
+            assertEq("c", readFile(c_new));
+            assertEq("ok", cpr, "copy_file() without overwrite into a create-only directory");
+            assertEq("second", readFile(cp_new));
+            assertEq(("c-new", "cp-new", "m-dst"), sort(listNames(create_only)), "no temporary file is left");
+        } else {
+            assertEq("UNNAMED-FILE-UNSUPPORTED", cr, "create_file_no_replace() in a create-only directory");
+            assertEq("UNNAMED-FILE-UNSUPPORTED", cpr, "copy_file() without overwrite into a create-only directory");
+            assertEq(("m-dst",), listNames(create_only), "nothing is created");
+        }
+
+        # neither replaces an existing file in the create-only directory
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", dst),
+            "create_file_no_replace() of an existing file in a create-only directory");
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("copy", src, dst),
+            "copy_file() without overwrite to an existing file in a create-only directory");
+        assertEq("moved", readFile(dst), "the existing file is kept");
+        assertEq((unnamed ? ("c-new", "cp-new", "m-dst") : ("m-dst",)), sort(listNames(create_only)),
+            "nothing else is created");
+
+        # with delete access to the directory, both work
+        assertEq("ok", sandbox.callFunction("create", allowed + DirSep + "c-new"));
+        assertEq("c", readFile(allowed + DirSep + "c-new"));
+        assertEq("ok", sandbox.callFunction("copy", src, allowed + DirSep + "cp-new"));
+        assertEq("second", readFile(allowed + DirSep + "cp-new"));
     }
 
     #! Renames the sources to the target in a thread each, all started together; returns the result of each

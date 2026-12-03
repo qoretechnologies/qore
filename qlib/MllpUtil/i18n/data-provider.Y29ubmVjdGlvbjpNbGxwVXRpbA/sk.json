@@ -8,7 +8,7 @@
           "message": "TCP alebo TLS spojenie s koncovým bodom MLLP pre výmenu správ HL7 v2"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.display_name": {
-          "source": "MLLP Connection",
+          "source": "MLLP connection",
           "message": "Spojenie MLLP"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "Časový limit spojenia v milisekundách (predvolené: 30 sekúnd)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Časový limit pripojenia"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Kódovanie znakov používané na dekódovanie a kódovanie telies správ HL7"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Payload Encoding",
+          "source": "Payload encoding",
           "message": "Kódovanie dátového prúdu"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Zamietne prichádzajúce rámce MLLP väčšie ako tento počet bytov"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.display_name": {
-          "source": "Maximum Frame Size",
+          "source": "Maximum frame size",
           "message": "Maximálna veľkosť rámu"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Časový limit čítania/zápisu socketu v milisekundách (predvolené: 30 sekúnd)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Časový limit I/O"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {

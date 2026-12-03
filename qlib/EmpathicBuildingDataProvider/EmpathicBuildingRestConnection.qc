@@ -542,7 +542,7 @@ public class EmpathicBuildingRestConnection inherits RestClient::RestConnection 
                     "default_value": EmpathicBuildingRestClient::DefaultPingPath,
                 }),
                 "refresh_token": <ConnectionOptionInfo>{
-                    "display_name": "Refresh Token",
+                    "display_name": "Refresh token",
                     "short_desc": "Sets the Haltian refresh token",
                     "type": "string",
                     "desc": "Sets the Haltian refresh token, if any (complements option `token`)",

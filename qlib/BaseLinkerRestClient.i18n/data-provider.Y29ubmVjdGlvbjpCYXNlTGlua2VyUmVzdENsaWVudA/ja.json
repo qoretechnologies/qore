@@ -8,7 +8,7 @@
           "message": "注文、製品、在庫、配送業者、および外部ストレージ統合を管理するためのBaseLinker REST APIへの接続。\n\nBaseLinkerはRPC-over-HTTP APIを提供しています：すべての操作は単一のエンドポイント (`https://api.baselinker.com/connector.php`) へのPOSTで、形式は `method=<name>&parameters=<URL-encoded JSON>` のフォームエンコードされたボディです。\n\n認証は、`X-BLToken` HTTPヘッダーに生のAPIトークンを送信することで行われます（`Bearer` プレフィックスは不要です）。\n\n**APIトークンの取得方法：**\n1. BaseLinkerパネルにログイン\n2. **アカウントとその他** → **マイアカウント** を開く\n3. **API** タブを開く\n4. 新しいトークンを生成し、その値をコピー\n\n**注意：** トークンはすべてのリクエストで `X-BLToken` ヘッダーとして送信されます。"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "BaseLinker REST Connection",
+          "source": "BaseLinker REST connection",
           "message": "BaseLinker REST 接続"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "認証に使用される BaseLinker API トークンです。すべてのリクエストで `X-BLToken` HTTP ヘッダーとして送信されます（プレフィックス `Bearer` なしで、そのままのトークン）。\n\n**API トークンの取得方法：**\n1. BaseLinker パネルにログイン\n2. **アカウントとその他** → **マイアカウント** を開く\n3. **API** タブを開く\n4. 新しいトークンを生成し、その値をコピー"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "APIトークン"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "與 [Google Document AI](https://cloud.google.com/document-ai) 的連接 — 一項管理式文件擷取服務。透過 GcpAuth 進行驗證，使用應用程式預設憑證，或明確指定服務帳戶或授權使用者憑證檔案。"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "Google Document AI 連接"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {
@@ -16,7 +16,7 @@
           "message": "GCP 專案 ID（用於處理 URL 的必要項目）"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "GCP 專案 ID"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "覆蓋 `GOOGLE_CLOUD_QUOTA_PROJECT` 和憑證檔案中的 `quota_project_id`。以 `x-goog-user-project` 傳送；與資源專案無關。憑證需在此專案上具有 `serviceusage.services.use` 權限。"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "Quota Project",
+          "source": "Quota project",
           "message": "配額專案"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Document AI 區域（例如 `us`，`eu`）。決定區域端點主機名稱。"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.display_name": {
-          "source": "GCP Region",
+          "source": "GCP region",
           "message": "GCP 區域"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "GCP 服務帳戶或已授權使用者 JSON 檔案的位置；以 `FileLocationHandler::getTextFileFromLocation()` 處理，因此可以是裸路徑或任何註冊的方案（例如：`file:///etc/gcp/sa.json`、`http(s)://`、`sftp://`）。若省略，則使用應用程式預設憑證。"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Google Credential Location",
+          "source": "Google credential location",
           "message": "Google 憑證位置"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

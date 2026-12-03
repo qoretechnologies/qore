@@ -259,6 +259,9 @@ public class OneDriveDataProviderTest inherits QUnit::Test {
     }
 
     actionCatalogTest() {
+        assertEq("Order by",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("OneDrive", "search-items")
+                .options{"orderby"}.display_name);
         # test get-drive-info action
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppAction(
             OneDriveDataProvider::OneDriveDataProvider::AppName, "get-drive-info"

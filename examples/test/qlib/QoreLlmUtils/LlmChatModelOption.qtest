@@ -100,7 +100,7 @@ public class LlmChatModelOptionTest inherits QUnit::Test {
             *hash<ConnectionOptionInfo> o = info.options."chat-model";
             assertTrue(exists o, sprintf("%y declares a chat-model option", scheme));
             assertEq("string", o.type, sprintf("%y chat-model type", scheme));
-            assertEq("Chat Model", o.display_name,
+            assertEq("Chat model", o.display_name,
                 sprintf("%y chat-model display name", scheme));
             assertEq(ExpectedDefaults{scheme}, o.default_value,
                 sprintf("%y chat-model default", scheme));

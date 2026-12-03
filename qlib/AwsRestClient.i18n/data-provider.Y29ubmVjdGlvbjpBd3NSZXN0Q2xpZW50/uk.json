@@ -16,7 +16,7 @@
           "message": "Ідентифікатор ключа AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Key ID",
+          "source": "AWS key ID",
           "message": "Ідентифікатор ключа AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Регіон AWS для використання (наприклад: `us-east-1`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.display_name": {
-          "source": "AWS Region",
+          "source": "AWS region",
           "message": "Регіон AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Значення секретного ключа AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret",
+          "source": "AWS secret",
           "message": "Секрет AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Сервіс AWS для використання (наприклад: `iam`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.display_name": {
-          "source": "AWS Service",
+          "source": "AWS service",
           "message": "Сервіс AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Тимчасовий сеансовий токен від AWS Security Token Service для цього HTTP-сесії"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Token",
+          "source": "AWS token",
           "message": "Токен AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Опції серіалізації даних обмежені `json` для цього об’єкта"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Серіалізація даних"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Підключення до об’єктного сховища, що використовує протокол Amazon S3, але не є Amazon S3, наприклад [MinIO](https://min.io) або [Ceph](https://ceph.io).\n\nПотрібен URL-адреса служби, а також ідентифікатор ключа доступу та секретний ключ доступу. Регіон — це те, з яким була налаштована служба, і часто залишається `us-east-1`, що є значенням за замовчуванням для більшості служб, сумісних із S3.\n\nВикористовуйте підключення **Amazon S3** для самого Amazon S3; воно визначає URL-адресу з регіону і не потребує URL-адреси взагалі"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "Сховище, сумісне з S3"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {
@@ -120,7 +120,7 @@
           "message": "Вказувати контейнери в шляху URI (`https://<host>/<bucket>/<key>`) замість у хості (`https://<bucket>.<host>/<key>`).\n\nЦе значення за замовчуванням і зараз єдиний підтримуваний режим: вирішення за віртуальним хостом потребує окремого точки входу для кожного контейнера, яку модуль даних ще не створює. Більшість служб, сумісних із S3, вимагають адресації за шляхом"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.display_name": {
-          "source": "Path-Style Addressing",
+          "source": "Path-style addressing",
           "message": "Адресація за шляхом"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.short_desc": {

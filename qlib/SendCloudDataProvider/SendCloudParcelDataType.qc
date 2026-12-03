@@ -37,7 +37,7 @@ public class SendCloudParcelDataType inherits HashDataType {
             },
             "name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Recipient Name",
+                "display_name": "Recipient name",
                 "short_desc": "Name of the recipient",
                 "desc": "Full name of the parcel's recipient",
             },
@@ -55,7 +55,7 @@ public class SendCloudParcelDataType inherits HashDataType {
             },
             "address_2": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "Secondary address line",
                 "desc": "Additional recipient address line",
             },
@@ -73,7 +73,7 @@ public class SendCloudParcelDataType inherits HashDataType {
             },
             "postal_code": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "ZIP / postal code",
                 "desc": "Recipient postal code",
             },
@@ -103,25 +103,25 @@ public class SendCloudParcelDataType inherits HashDataType {
             },
             "order_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Order Number",
+                "display_name": "Order number",
                 "short_desc": "Customer-visible order number",
                 "desc": "Merchant order number associated with this parcel",
             },
             "external_order_id": {
                 "type": SoftStringOrNothingType,
-                "display_name": "External Order ID",
+                "display_name": "External order ID",
                 "short_desc": "External system order ID",
                 "desc": "Reference order ID from the originating system",
             },
             "external_reference": {
                 "type": SoftStringOrNothingType,
-                "display_name": "External Reference",
+                "display_name": "External reference",
                 "short_desc": "Free-form external reference",
                 "desc": "Extra reference attached to the parcel by the merchant",
             },
             "tracking_number": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Tracking Number",
+                "display_name": "Tracking number",
                 "short_desc": "Carrier tracking number",
                 "desc": "The tracking number for the parcel",
             },
@@ -163,13 +163,13 @@ public class SendCloudParcelDataType inherits HashDataType {
             },
             "length_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Length Unit",
+                "display_name": "Length unit",
                 "short_desc": "Dimension unit",
                 "desc": "Unit used for `length`/`width`/`height` (e.g., `cm`, `in`)",
             },
             "weight_unit": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Weight Unit",
+                "display_name": "Weight unit",
                 "short_desc": "Weight unit",
                 "desc": "Unit used for `weight` (e.g., `kg`, `g`, `lb`, `oz`)",
             },
@@ -271,13 +271,13 @@ public class SendCloudParcelDataType inherits HashDataType {
             },
             "is_return": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Return",
+                "display_name": "Is return",
                 "short_desc": "Whether this parcel is a return",
                 "desc": "`True` if this parcel is a return shipment",
             },
             "date_created": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the parcel was created",
             },

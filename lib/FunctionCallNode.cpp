@@ -44,6 +44,7 @@
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 #include <string>
 #include <vector>
@@ -563,6 +564,10 @@ QORE_INTERN_ALWAYS_INLINE QoreValue AbstractMethodCallNode::execByNameImpl(Lexic
             return QoreValue();
         }
         const qore_class_private* priv = qore_class_private::get(*o->getClass());
+        if (priv->mayNeedCrossProgramDispatchEntry(o->getProgram())) {
+            // out of line: the dispatch entry would enlarge the frame of exec()
+            return execByNameTmpArgsDispatchEntry<Lexical>(policy, o, c_str, ctx, rc, xsink);
+        }
         const QoreMethod* w = priv->getMethodForEval(c_str, o->getProgram(), ctx, xsink);
         if (*xsink) {
             return QoreValue();
@@ -576,6 +581,31 @@ QORE_INTERN_ALWAYS_INLINE QoreValue AbstractMethodCallNode::execByNameImpl(Lexic
         }
     }
     return qore_class_private::get(*o->getClass())->evalMethodWithPolicy<Lexical>(policy, o, c_str, args, ctx, rc, xsink, explicit_inst);
+}
+
+// documented in FunctionCallNode.h
+template <bool Lexical>
+QORE_INTERN_NOINLINE QoreValue AbstractMethodCallNode::execByNameTmpArgsDispatchEntry(LexicalSemanticPolicy policy,
+        QoreObject* o, const char* c_str, const qore_class_private* ctx, RuntimeConfig& rc, ExceptionSink* xsink)
+        const {
+    const QoreTypeParamInstantiation* explicit_inst = getExplicitTypeParamInstantiation();
+    const qore_class_private* priv = qore_class_private::get(*o->getClass());
+    {
+        // released before the fallback below, as when the method is not found
+        QoreMethodDispatchEntry dispatch_entry(xsink);
+        const QoreMethod* w = priv->getMethodForEval(c_str, o->getProgram(), ctx, xsink, &dispatch_entry);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (w) {
+            if (reusable_tmp_args && args) {
+                return execReusableTmpArgs<Lexical>(policy, *w, rc, o, ctx, nullptr, xsink);
+            }
+            return qore_method_private::evalTmpArgsWithPolicy<Lexical>(policy, *w, xsink, rc, o, args, ctx, nullptr,
+                nullptr, explicit_inst);
+        }
+    }
+    return priv->evalMethodWithPolicy<Lexical>(policy, o, c_str, args, ctx, rc, xsink, explicit_inst);
 }
 
 QoreValue AbstractMethodCallNode::exec(QoreObject* o, const char* c_str, const qore_class_private* ctx,
@@ -605,10 +635,12 @@ __attribute__((noinline, cold)) QoreValue AbstractMethodCallNode::execNamed(Lexi
             o->getClassName(), c_str);
         return QoreValue();
     }
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
     if (!m) {
         // the method of the class of the object, which inherits or overrides the method that the call was parsed with
         const qore_class_private* cls = qore_class_private::get(*o->getClass());
-        m = cls->getMethodForEval(c_str, o->getProgram(), ctx, xsink);
+        dispatch_entry.emplace(xsink);
+        m = cls->getMethodForEval(c_str, o->getProgram(), ctx, xsink, &*dispatch_entry);
         if (*xsink) {
             return QoreValue();
         }
@@ -780,6 +812,45 @@ static void check_flags(const QoreProgramLocation* loc, QoreFunction* func, int6
     }
 }
 
+void FunctionCallBase::copyExplicitParseTypeArgs(const ptype_vec_t& src) {
+    assert(!src.empty());
+    assert(explicit_parse_type_args.empty());
+    try {
+#ifdef DEBUG
+        if (qore_dbg_call_setup_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
+        explicit_parse_type_args.reserve(src.size());
+        for (const QoreParseTypeInfo* pti : src) {
+#ifdef DEBUG
+            if (pti && qore_dbg_call_setup_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
+            // cannot grow the vector: it has room for every copy
+            explicit_parse_type_args.push_back(pti ? pti->copy() : nullptr);
+        }
+    } catch (...) {
+        for (QoreParseTypeInfo* pti : explicit_parse_type_args) {
+            delete pti;
+        }
+        explicit_parse_type_args.clear();
+        throw;
+    }
+}
+
+#ifdef DEBUG
+void FunctionCallBase::dbgFailCopy() const {
+    for (size_t n : {type_param_instantiation.type_args.size(), explicit_type_args.size(),
+            parsed_arg_type_info.size(), explicit_runtime_type_param_instantiation.type_args.size()}) {
+        if (n && qore_dbg_call_setup_fails()) {
+            throw std::bad_alloc();
+        }
+    }
+}
+#endif
+
 void FunctionCallBase::resolveParseArgs() {
     if (!parse_args || args) {
         return;
@@ -895,11 +966,11 @@ int FunctionCallBase::parseCommitVirtualNamedCall() {
 
 int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, bool infer_class_receiver_from_args,
-        const char* receiver_inference_call_desc) {
+        const char* receiver_inference_call_desc, int64* out_call_flags) {
     QoreParseCallArgs call_args;
     int err = parseInitCallArgs(parse_context, call_args);
     if (parseFindCallVariant(loc, parse_context, func, ns, call_args, infer_class_receiver_from_args,
-            receiver_inference_call_desc) && !err) {
+            receiver_inference_call_desc, false, out_call_flags) && !err) {
         err = -1;
     }
     return err;
@@ -946,7 +1017,10 @@ int FunctionCallBase::parseInitCallArgs(QoreParseContext& parse_context, QorePar
 
 int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, QoreParseCallArgs& call_args, bool infer_class_receiver_from_args,
-        const char* receiver_inference_call_desc, bool dispatch_on_receiver) {
+        const char* receiver_inference_call_desc, bool dispatch_on_receiver, int64* out_call_flags) {
+    if (out_call_flags) {
+        *out_call_flags = QCF_NO_FLAGS;
+    }
     int err = 0;
     const QoreParseAnalysis& arg_analysis = call_args.arg_analysis;
     const bool named_args = call_args.named_args;
@@ -1077,6 +1151,7 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
             QoreTypeInfo::getName(func->parseGetUniqueReturnTypeInfo()));
         */
 
+        int64 call_flags = QCF_NO_FLAGS;
         if (variant) {
             printd(5, "FunctionCallBase::parseArgsVariant() this: %p (%s::)%s variant: %p f: %lld (%lld) (%lld) " \
                 "rt: %s\n", this, func->className() ? func->className() : "", func->getName(), variant,
@@ -1088,6 +1163,9 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 if (mv->isAbstract()) {
                     //printd(5, "FunctionCallBase::parseArgsVariant() found abstract %s::%s\n", qc->getName(),
                     //    func->getName());
+                    if (mv->getFlags() & QCF_DEPRECATED) {
+                        warn_deprecated(loc, func);
+                    }
                     // issue #3387: set return type before clearing variant
                     parse_context.typeInfo = qore_substitute_type_params_if_needed(mv->parseGetReturnTypeInfo(),
                         receiver_type_info, &type_param_instantiation);
@@ -1120,6 +1198,7 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 }
                 int64 flags = variant->getFlags();
                 check_flags(loc, func, flags, parse_context.pflag);
+                call_flags = flags;
                 // a local variable that cannot have been assigned gives NOTHING to its parameter (qore#5937): only
                 // checked for a call of a function written in Qore that can resolve to this variant only, as another
                 // variant (an overload with fewer parameters, varargs, a builtin's) or a method of a subclass can
@@ -1146,7 +1225,8 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     }
                 }
             }
-            check_flags(loc, func, func->parseGetUniqueFlags(), parse_context.pflag);
+            call_flags = func->parseGetUniqueCallFlags(class_ctx);
+            check_flags(loc, func, call_flags, parse_context.pflag);
         }
 
         // a call resolved at run time has a type that does not name the callee's type parameters (qore#5896,
@@ -1158,8 +1238,17 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
             receiver_type_info, &type_param_instantiation);
         // a named call of a method that a class can override is resolved at run time, after the checks of its variant
         // and with its type (qore#5990)
+        bool had_variant = variant != nullptr;
         if (parseCommitVirtualNamedCall() || dispatch_on_receiver) {
             variant = nullptr;
+            if (dispatch_on_receiver) {
+                call_flags = QCF_NO_FLAGS;
+            } else if (had_variant) {
+                call_flags = func->parseGetUniqueCallFlags(class_ctx);
+            }
+        }
+        if (out_call_flags) {
+            *out_call_flags = call_flags;
         }
 
         if (dispatch_on_receiver) {
@@ -1349,7 +1438,12 @@ QoreValue SelfFunctionCallNode::evalUnresolvedQualified(LexicalSemanticPolicy po
         return QoreValue();
     }
     const qore_class_private* qcp = qore_class_private::get(*qc);
-    const QoreMethod* m = qcp->getMethodForEval(name, self->getProgram(), ctx, xsink);
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
+    if (qcp->mayNeedCrossProgramDispatchEntry(self->getProgram())) {
+        dispatch_entry.emplace(xsink);
+    }
+    const QoreMethod* m = qcp->getMethodForEval(name, self->getProgram(), ctx, xsink,
+        dispatch_entry ? &*dispatch_entry : nullptr);
     if (*xsink) {
         return QoreValue();
     }
@@ -1361,6 +1455,9 @@ QoreValue SelfFunctionCallNode::evalUnresolvedQualified(LexicalSemanticPolicy po
     }
     if (qore_method_private::get(*m)->isAbstract()) {
         // exec() sets the call site
+        if (dispatch_entry) {
+            dispatch_entry->release();
+        }
         return execImpl<Lexical>(policy, self, name, ctx, xsink);
     }
     // the location of this call is the location of the call stack frame of the called code
@@ -1716,8 +1813,11 @@ QoreString* FunctionCallNode::getAsString(bool& del, int foff, ExceptionSink* xs
 
 FunctionCallNode* FunctionCallNode::makeRuntimeNamed(FunctionCallNode* call) {
     assert(call->getRuntimeArgNames());
-    // the arguments as parsed (not temporary) are taken over by the new call
-    FunctionCallNode* rv = new RuntimeNamedFunctionCallNode(*call, call->takeArgs(), call->tmp_args);
+    // the new call is made before it takes over the arguments, so that a failed allocation (std::bad_alloc) leaves
+    // the call as it was, owned by the caller (qore#8071)
+    FunctionCallNode* rv = new RuntimeNamedFunctionCallNode(*call, nullptr, call->tmp_args);
+    // the arguments as parsed (not temporary) are taken over by the new call; this cannot fail
+    rv->args = call->takeArgs();
     rv->parse_args = call->takeParseArgs();
     call->deref();
     return rv;
@@ -1742,8 +1842,39 @@ QoreListNode* AbstractFunctionCallNode::copyEvalTmpArgs(ReferenceHolder<QoreList
     return *holder;
 }
 
+void qore_release_call_args(QoreListNode* args) {
+    if (args) {
+        ExceptionSink xsink;
+        args->deref(&xsink);
+    }
+}
+
 FunctionCallNode* FunctionCallNode::copyWithArgs(QoreListNode* n_args) const {
-    return qore_make_function_call(getSemanticPolicy(), *this, n_args);
+    // the copy is made without the arguments, which it takes over once it exists (this cannot fail): the node's
+    // storage is allocated before its constructor runs, so a copy given the arguments that could not be allocated
+    // lost them (qore#8071)
+    FunctionCallNode* rv;
+    try {
+        rv = qore_make_function_call(getSemanticPolicy(), *this, static_cast<QoreListNode*>(nullptr));
+    } catch (...) {
+        qore_release_call_args(n_args);
+        throw;
+    }
+    rv->args = n_args;
+    return rv;
+}
+
+FunctionCallNode* RuntimeNamedFunctionCallNode::copyWithArgs(QoreListNode* n_args) const {
+    // see FunctionCallNode::copyWithArgs()
+    RuntimeNamedFunctionCallNode* rv;
+    try {
+        rv = new RuntimeNamedFunctionCallNode(*this, nullptr);
+    } catch (...) {
+        qore_release_call_args(n_args);
+        throw;
+    }
+    rv->args = n_args;
+    return rv;
 }
 
 // a named call resolved at run time by parameter name
@@ -2174,8 +2305,16 @@ NewObjectCallNode::NewObjectCallNode(const QoreClass* qc, QoreListNode* args,
         return;
     }
     ExceptionSink xsink;
-    variant = qore_method_private::get(*constructor)->getFunction()->runtimeFindVariant(&xsink, args, false, nullptr,
-        object_type_info);
+    // a variant resolved from the values of the arguments is bound only if the result depends on nothing else: when
+    // the search can have depended on whether a variant with QCF_CONDITIONAL_ACCESS can be called now, the call is
+    // left to the search made when it runs, as its module tells then whether the variant can be called (qore#8285)
+    bool content_dependent = false;
+    const QoreFunction* ctor_func = qore_method_private::get(*constructor)->getFunction();
+    variant = ctor_func->runtimeFindVariant(&xsink, args, false, nullptr, object_type_info, nullptr, nullptr,
+        &content_dependent);
+    if (ctor_func->searchDependsOnCallableCheck(content_dependent)) {
+        variant = nullptr;
+    }
 
     ExceptionSink* pxs = qore_program_ops(pgm).getParseExceptionSink();
     if (pxs) {
@@ -2207,11 +2346,15 @@ int ScopedObjectCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
         if (!defer_source_class && (oc = qore_root_ns_private::parseFindScopedClass(loc, *name, false))) {
             qore_aot_record_resolved_source_parse_class_import(
                 parse_context.pgm ? parse_context.pgm : getProgram(), loc, oc);
+            qore_class_private::get(*oc)->parseCheckDeprecated(loc);
             // check if parse options allow access to this class
             int64 cflags = oc->getDomain();
-            if (cflags && qore_program_private::parseAddDomain(parse_context.pgm, cflags)) {
-                parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' " \
-                    "class", oc->getName());
+            QoreParseOptions denied = cflags ? qore_program_private::parseAddDomain(parse_context.pgm, cflags)
+                : QoreParseOptions();
+            if (denied) {
+                // the domains that the parse options deny, and the options that deny them (qore#152)
+                parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' "
+                    "class; functional domain: %s", oc->getName(), qore_describe_source_domains(denied.getLo()).c_str());
                 err = -1;
             }
         } else if (qore_aot_source_parse_active()) {
@@ -2777,6 +2920,11 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                 }
             }
             return -1;
+        }
+
+        // a call that names a deprecated class (qore#95)
+        if (scope->size() > 1) {
+            qore_class_private::get(*qc)->parseCheckDeprecated(loc);
         }
 
         // check class capabilities against parse options

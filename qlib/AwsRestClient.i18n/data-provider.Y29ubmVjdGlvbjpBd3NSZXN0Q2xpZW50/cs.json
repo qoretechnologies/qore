@@ -16,7 +16,7 @@
           "message": "ID klíče AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Key ID",
+          "source": "AWS key ID",
           "message": "ID klíče AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "AWS oblast pro použití (např.: `us-east-1`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.display_name": {
-          "source": "AWS Region",
+          "source": "AWS region",
           "message": "Region AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Hodnota tajného přístupového klíče AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret",
+          "source": "AWS secret",
           "message": "AWS tajný klíč"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.short_desc": {
@@ -64,7 +64,7 @@
           "message": "AWS služba pro použití (např.: `iam`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.display_name": {
-          "source": "AWS Service",
+          "source": "AWS service",
           "message": "AWS služba"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Dočasný relační token z AWS Security Token Service pro tuto HTTP relaci"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Token",
+          "source": "AWS token",
           "message": "Token AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Možnosti serializace dat jsou omezeny na `json` s tímto objektem"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializace dat"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Připojení k úložišti objektů, které používá protokol Amazon S3, ale není Amazon S3, například [MinIO](https://min.io) nebo [Ceph](https://ceph.io).\n\nVyžaduje URL adresa služby, přístupové ID a tajný přístupový klíč. Oblast je ta, se kterou byla služba nakonfigurována, a často zůstává na `us-east-1`, což je výchozí hodnota pro většinu služeb kompatibilních s S3.\n\nPro samotné Amazon S3 použijte připojení **Amazon S3**; to získává URL z oblasti a nemusí mít URL zadáno"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "Úložiště kompatibilní s S3"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {
@@ -120,7 +120,7 @@
           "message": "Adresujte kontejnery v cestě URI (`https://<host>/<bucket>/<key>`) místo v názvu hostitele (`https://<bucket>.<host>/<key>`).\n\nToto je výchozí a zatím jediný podporovaný režim: virtuální adresování vyžaduje samostatný koncový bod pro každý kontejner, který modul poskytovatele dat zatím nevytváří. Většina služeb kompatibilních s S3 toto adresování v cestě vyžaduje."
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.display_name": {
-          "source": "Path-Style Addressing",
+          "source": "Path-style addressing",
           "message": "Adresování podle cesty"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.short_desc": {

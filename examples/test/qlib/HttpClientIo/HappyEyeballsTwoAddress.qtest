@@ -1,0 +1,220 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Connects to a name that resolves to ::1 and 127.0.0.1 race the two address families on every platform, as every
+    connect to "localhost" does on macOS (issue #7054): the IPv6 attempt goes to a port that never answers, so it is
+    still in progress when the IPv4 attempt starts after the stagger, and the IPv4 attempt wins; the attempt counters
+    of the library show that the race ran.  A close of a socket whose two attempts are in progress ends the connect at
+    once.  See examples/test/HappyEyeballsRace.qm.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../HappyEyeballsRace.qm
+
+%exec-class HappyEyeballsTwoAddressTest
+
+#! Answers every request with "ok"
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeText}, "body": "ok"};
+    }
+}
+
+public class HappyEyeballsTwoAddressTest inherits QUnit::Test {
+    public {
+        #! the bound of the waits of the test; only reached if a connect does not end
+        const HangGuard = 60s;
+        #! the most attempts to find a port that is silent on ::1 and free on 127.0.0.1
+        const PortTries = 5;
+    }
+
+    constructor() : Test("HappyEyeballsTwoAddressTest", "1.0") {
+        addTestCase("HTTP: a connect races the two families and the IPv4 attempt wins", \raceTest());
+        addTestCase("Socket: a close while both attempts are in progress ends the connect at once", \closeTest());
+        addTestCase("a server bound to the name starts and serves it", \boundToNameTest());
+        set_return_value(main());
+    }
+
+    #! skips the test case if the race cannot be made here
+    private checkRace() {
+        *string reason = HappyEyeballsRace::skipReason();
+        if (reason) {
+            testSkip(reason);
+        }
+    }
+
+    #! returns the temporary directory of the test
+    private string tmpDir() {
+        return tmp_location();
+    }
+
+    #! starts a server on 127.0.0.1 on a port that is silent on ::1, and checks one race to it; returns its port
+    /** On Linux and macOS a race that is not won by IPv4 after racing fails the test (see
+        HappyEyeballsRace::checkRace())
+    */
+    private int startRaceServer(HappyEyeballsRace race, HttpServer server) {
+        for (int i = 0; i < PortTries; ++i) {
+            *int port = race.makeSilentPort("::1");
+            if (!port) {
+                # the port is used on ::1: another one is tried
+                continue;
+            }
+            try {
+                server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": port});
+            } catch (hash<ExceptionInfo> ex) {
+                # the port is used on 127.0.0.1: another one is tried
+                continue;
+            }
+            assertEq(NOTHING, race.checkRace(port), "one race to the server is won by IPv4 after racing");
+            return port;
+        }
+        fail(sprintf("no port that is free on ::1 and 127.0.0.1 was found in %d tries", PortTries));
+    }
+
+    raceTest() {
+        checkRace();
+        HappyEyeballsRace race(tmpDir());
+        on_exit race.close();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = startRaceServer(race, server);
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+        race.resetCounters();
+        hash<auto> resp = mgr.request(sprintf("http://%s:%d", HappyEyeballsRace::Host, port), "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("ok", resp.body);
+
+        hash<auto> c = race.getCounters();
+        assertEq({"inet": 1, "inet6": 1}, c.started, "one attempt of each family is started");
+        assertEq({"inet": 1, "inet6": 0}, c.started_while_racing,
+            "the IPv4 attempt starts while the IPv6 attempt is in progress (if not, the silent port did not hold the "
+            "IPv6 attempt in progress)");
+        assertEq({"inet": 0, "inet6": 1}, c.lost_in_progress,
+            "the IPv6 attempt is given up in progress when the IPv4 attempt wins");
+        assertEq({"inet": 0, "inet6": 0}, c.ended_in_progress, "no attempt is left when the connect ends");
+    }
+
+    closeTest() {
+        checkRace();
+        HappyEyeballsRace race(tmpDir());
+        on_exit race.close();
+        # both families are silent: both attempts stay in progress
+        # whether the ports really do not answer is shown by the connect events and the attempt counters asserted
+        # below: the connect must still be in progress, with both attempts started, when the socket is closed
+        *int port;
+        for (int i = 0; i < PortTries && !port; ++i) {
+            *int p6 = race.makeSilentPort("::1");
+            if (p6 && race.makeSilentPort("127.0.0.1", p6)) {
+                port = p6;
+            }
+        }
+        if (!port) {
+            fail(sprintf("no port that is free on ::1 and 127.0.0.1 was found in %d tries", PortTries));
+        }
+
+        race.resetCounters();
+        Socket s();
+        Queue events();
+        s.setEventQueue(events);
+        Queue result();
+        background sub () {
+            try {
+                s.connect(sprintf("%s:%d", HappyEyeballsRace::Host, port), HangGuard);
+                result.push("connected");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        # the background thread ends once the socket is closed
+        on_exit {
+            s.close();
+            result.get(HangGuard);
+        }
+
+        # the connect reports each attempt as it starts it: the IPv6 one, then the IPv4 one after the stagger
+        list<int> families = ();
+        while (families.size() < 2) {
+            hash<auto> ev = events.get(HangGuard);
+            if (ev.event == EVENT_CONNECTING) {
+                push families, ev.type;
+            }
+        }
+        assertEq((AF_INET6, AF_INET), families, "both attempts are started, IPv6 first");
+
+        # a close of the socket by this thread while both attempts are in progress ends the connect at once
+        s.close();
+        string err = result.get(HangGuard);
+        result.push(err);
+        assertEq("SOCKET-CLOSED", err, "the connect ends with the close");
+
+        hash<auto> c = race.getCounters();
+        assertEq({"inet": 1, "inet6": 1}, c.started, "one attempt of each family is started");
+        assertEq({"inet": 1, "inet6": 0}, c.started_while_racing,
+            "the IPv4 attempt starts while the IPv6 attempt is in progress (if not, the silent port did not hold the "
+            "IPv6 attempt in progress)");
+        assertEq({"inet": 1, "inet6": 1}, c.ended_in_progress, "both attempts end in progress");
+        assertEq({"inet": 0, "inet6": 0}, c.lost_in_progress, "no attempt wins");
+    }
+
+    boundToNameTest() {
+        checkRace();
+        HappyEyeballsRace race(tmpDir());
+        on_exit race.close();
+        # the server binds the name: ::1, and the port held on 127.0.0.1 where the system needs it
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": HappyEyeballsRace::Host, "service": 0}).port;
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+        race.resetCounters();
+        hash<auto> resp = mgr.request(sprintf("http://%s:%d", HappyEyeballsRace::Host, port), "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("ok", resp.body);
+        hash<auto> c = race.getCounters();
+        assertEq(1, c.started.inet6, "the client's IPv6 attempt is made");
+        assertEq(0, c.lost_in_progress.inet6, "the IPv6 attempt is not given up");
+    }
+}

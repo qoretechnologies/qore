@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST ClickFunnels do zarządzania kontaktami, zamówieniami, produktami, funelami, kursami, formularzami i realizacją zleceń\n\n**Uwierzytelnianie** odbywa się przez OAuth2 z aplikacją platformy ClickFunnels, który ustawia URL API na autoryzowany przez Ciebie obszar roboczy, lub, jako rozwiązanie zapasowe, przez **token API** z subdomeną Twojego zespołu."
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "Połączenie REST ClickFunnels"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Token Bearer ClickFunnels do uwierzytelniania. Wygeneruj go w ClickFunnels w sekcji **Lista zespołów > Twój zespół > Ustawienia zespołu > Portal dewelopera**"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Poddomena zespołu ClickFunnels używana do tworzenia adresu URL API. Na przykład, jeśli adres URL ClickFunnels to `https://myteam.myclickfunnels.com`, wartość zespołu to `myteam`"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.display_name": {
-          "source": "Team Subdomain",
+          "source": "Team subdomain",
           "message": "Poddomena zespołu"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.short_desc": {

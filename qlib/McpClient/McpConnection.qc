@@ -47,20 +47,20 @@ public class McpConnection inherits ConnectionProvider::HttpBasedConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("McpClient",
             "McpConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "MCP Connection",
+            "display_name": "MCP connection",
             "short_desc": "A connection to an MCP (Model Context Protocol) server",
             "desc": "A connection to an MCP server for accessing AI tools, resources, and prompts",
             "cls": Class::forName("McpClient::McpConnection"),
             "options": HttpConnection::ConnectionScheme.options + {
                 "client_name": <ConnectionOptionInfo>{
-                    "display_name": "Client Name",
+                    "display_name": "Client name",
                     "short_desc": "The client name to use for MCP initialization",
                     "type": "string",
                     "desc": "The name of this client to report to the MCP server during initialization",
                     "default_value": McpClientName,
                 },
                 "client_version": <ConnectionOptionInfo>{
-                    "display_name": "Client Version",
+                    "display_name": "Client version",
                     "short_desc": "The client version to use for MCP initialization",
                     "type": "string",
                     "desc": "The version of this client to report to the MCP server during initialization",

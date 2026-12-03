@@ -1,0 +1,441 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread records of Program entries, the teardown waits for them, fork() with an entry held
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ReferenceFastEntryTest
+
+#! The use of a lvalue of another Program through a reference held by a member or a global variable enters the Program
+#! without its lock (a fast entry)
+/** The thread enters the Program without switching to it (qore_program_private::enterWithoutContext()), which now
+    publishes a record in the thread's data instead of counting the thread under the Program's lock; the Program's
+    teardown and the readers of its threads (Program::getThreadList(), getThreadCount(), waitForThreads(),
+    cancelThread(), cancelThreads(), the ACTIVITY events, the check of a reparse) find the record.  New fast entries
+    take the locked path while the Program's teardown has marked it, while a subscription takes its ACTIVITY events,
+    for a foreign thread, and when the thread's records are all in use.
+
+    The debug build counts the entries of a thread that take the locked path (dbg_program_locked_entries()), holds a
+    thread right after it published its record (dbg_hold_fast_program_entry()) or after it assigned the lvalue
+    (dbg_hold_reference_lvalue()), and holds the teardown (dbg_hold_program_teardown()).  See "Fast entries" in
+    design/program-teardown-lifetime.md.
+*/
+#! holds a reference in a member: its use enters the Program of the reference without switching to it
+class Holder {
+    public {
+        reference<*int> r;
+    }
+}
+
+class ReferenceFastEntryTest inherits QUnit::Test {
+    public {
+        #! milliseconds to wait for each step
+        const StepTimeout = 60000;
+
+        #! the code of the Program whose variable is referenced
+        const Code = "%new-style\n"
+            "our *int gx;\n"
+            "our *int gy;\n"
+            "reference<*int> sub get_g() { return \\gx; }\n"
+            "reference<*int> sub get_y() { return \\gy; }\n";
+
+        #! the code of a Program of a chain of references: its global variable holds a reference to the variable of
+        #! the next Program
+        const ChainCode = "%new-style\n"
+            "our reference<*int> r;\n"
+            "sub bind(code getter) { r = getter(); }\n"
+            "reference<*int> sub get_r() { return \\r; }\n";
+
+        #! the code of a Program that can be parsed again
+        const ReparseCode = "%new-style\n"
+            "our *int gx;\n"
+            "reference<*int> sub get_g() { return \\gx; }\n";
+
+        #! the number of uses of the loops
+        const Uses = 50;
+
+        #! the value assigned by a held thread
+        const Value = 4242424243;
+    }
+
+
+    constructor() : QUnit::Test("ReferenceFastEntryTest", "1.0", \ARGV) {
+        addTestCase("uses of a reference held by a member take no locked entry", \lockedEntriesTest());
+        addTestCase("a nested use takes no locked entry", \nestedTest());
+        addTestCase("a chain through more Programs than records takes one locked entry", \fullTest());
+        addTestCase("a foreign thread takes the locked entry", \foreignTest());
+        addTestCase("a subscription to ACTIVITY events makes the entries locked", \activityTest());
+        addTestCase("the teardown waits for a fast entry published before it", \teardownWaitsTest());
+        addTestCase("an entry after the teardown has marked the Program is refused", \teardownRefusesTest());
+        addTestCase("a deleted Program refuses the use", \deletedTest());
+        addTestCase("the readers of the threads of a Program see a fast entry", \readersTest());
+        addTestCase("cancelThreads() takes a thread in a fast entry", \cancelTest());
+        addTestCase("cancelThreads() closes new fast entries until the cancellation is published", \cancelGapTest());
+        addTestCase("a reparse is refused while a thread is in a fast entry", \reparseTest());
+        addTestCase("a child process deletes a Program that another thread is in", \forkTest());
+        set_return_value(main());
+    }
+
+    #! skips a test that needs the hooks of the debug build
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the fast entry hooks require a debug build");
+        }
+    }
+
+    #! returns a new Program with the code given
+    private static Program makeProgram(string code = Code, int opts = PO_NEW_STYLE) {
+        Program p(opts);
+        p.parse(code, "reference-fast-entry");
+        return p;
+    }
+
+    #! returns the entries of the current thread that took the locked path
+    private static int lockedEntries() {
+        return call_function("dbg_program_locked_entries");
+    }
+
+    #! assigns the lvalue through the reference \a n times; returns the locked entries taken
+    private static int useLoop(Holder h, int n) {
+        int before = ReferenceFastEntryTest::lockedEntries();
+        for (int i = 0; i < n; ++i) {
+            h.r = i;
+        }
+        return ReferenceFastEntryTest::lockedEntries() - before;
+    }
+
+    lockedEntriesTest() {
+        checkDebug();
+        Program p = makeProgram();
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        assertEq(0, useLoop(h, Uses), "the uses take no locked entry");
+        assertEq(Uses - 1, p.getGlobalVariable("gx"), "the uses assigned the lvalue");
+        # the thread's locked entry, for the comparison
+        call_function("dbg_fast_program_entries", False);
+        on_exit call_function("dbg_fast_program_entries", True);
+        assertEq(Uses, useLoop(h, Uses), "without fast entries, each use takes a locked entry");
+        call_function("dbg_fast_program_entries", True);
+        assertEq(0, useLoop(h, Uses), "the fast entries are taken again");
+        assertEq((), p.getThreadList(), "no thread is left in the Program");
+        assertEq(0, p.getThreadCount(), "no entry is left in the Program");
+    }
+
+    nestedTest() {
+        checkDebug();
+        # a reference to a variable of the Program holding a reference to another variable of the same Program
+        Program p = makeProgram(ChainCode + "our *int x;\nreference<*int> sub get_x() { return \\x; }\n");
+        p.callFunction("bind", p.getCallReference("get_x"));
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_r");
+        assertEq(0, useLoop(h, Uses), "the nested uses take no locked entry");
+        assertEq(Uses - 1, p.getGlobalVariable("x"), "the uses assigned the lvalue");
+        assertEq(0, p.getThreadCount(), "no entry is left in the Program");
+    }
+
+    fullTest() {
+        checkDebug();
+        # a chain of references through one Program more than a thread has records
+        list<Program> chain;
+        for (int i = 0; i < 8; ++i) {
+            chain += makeProgram(ChainCode);
+        }
+        Program last = makeProgram();
+        for (int i = 7; i >= 0; --i) {
+            chain[i].callFunction("bind", i == 7 ? last.getCallReference("get_g")
+                : chain[i + 1].getCallReference("get_r"));
+        }
+        Holder h();
+        # bound by its first assignment
+        h.r = chain[0].callFunction("get_r");
+        # in a new thread, which has no fast entry of its own yet (this one has: the call of the test method from the
+        # Program of the QUnit module is one)
+        int locked;
+        int tid = background sub () { locked = useLoop(h, 1); }();
+        assertTrue(thread_join(tid, StepTimeout));
+        assertEq(1, locked, "the entry into the last Program of the chain takes the locked path");
+        assertEq(0, last.getGlobalVariable("gx"), "the use assigned the lvalue");
+        foreach Program p in (chain + last) {
+            assertEq(0, p.getThreadCount(), "no entry is left in the Programs");
+        }
+    }
+
+    foreignTest() {
+        checkDebug();
+        Program p = makeProgram();
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        int locked;
+        *string err = call_function("dbg_run_in_foreign_thread", sub () {
+            locked = useLoop(h, Uses);
+        });
+        assertEq(NOTHING, err, "the foreign thread ran the uses");
+        assertEq(Uses, locked, "a foreign thread takes the locked entry");
+        assertEq(Uses - 1, p.getGlobalVariable("gx"));
+    }
+
+    activityTest() {
+        checkDebug();
+        Program p = makeProgram();
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        Queue q();
+        hash<ProgramThreadSubscription> s = p.subscribeThreadEvents(q,
+            <ProgramThreadEventOptions>{"events": PTE_ACTIVITY});
+        assertTrue(s.idle);
+        assertEq(Uses, useLoop(h, Uses), "the entries are locked while a subscription takes ACTIVITY events");
+        # each locked entry published its activity
+        assertEq(Uses * 2, q.size(), "the activity of each use is published");
+        p.unsubscribeThreadEvents(s.id);
+        assertEq(0, useLoop(h, Uses), "the entries are fast again");
+    }
+
+    #! the thread publishes its record and is held before it checks whether new fast entries are closed; the
+    #! Program is deleted meanwhile: the teardown waits for the record, and the use completes
+    teardownWaitsTest() {
+        checkDebug();
+        Program p = makeProgram();
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        call_function("dbg_hold_fast_program_entry", p);
+        on_exit {
+            call_function("dbg_continue_program_entry", StepTimeout);
+        }
+        Queue result();
+        background sub () {
+            try {
+                h.r = Value;
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_wait_program_entry_held", StepTimeout), "the thread published its record");
+        call_function("dbg_hold_program_teardown", p);
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete p;
+        }();
+        assertTrue(call_function("dbg_wait_program_teardown_waiting", StepTimeout),
+            "the teardown waits for the thread with the record");
+        assertTrue(call_function("dbg_continue_program_entry", StepTimeout), "the thread continued");
+        assertEq("ok", result.get(StepTimeout), "the use completed");
+        # the teardown has waited for the thread, which has left the Program, before the cleanup callback
+        assertTrue(call_function("dbg_wait_program_teardown_held", StepTimeout), "the teardown went on");
+        assertTrue(call_function("dbg_continue_program_teardown", StepTimeout), "the teardown continued");
+        assertEq(0, deleted.waitForZero(StepTimeout), "the deletion completed");
+    }
+
+    #! a thread enters the Program while its teardown runs the cleanup callback, and is held in it; the teardown marks
+    #! the Program and waits for it: another thread's use is refused, and the held thread's use completes
+    teardownRefusesTest() {
+        checkDebug();
+        Program p = makeProgram();
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        Holder hy();
+        hy.r = p.callFunction("get_y");
+        call_function("dbg_hold_program_teardown", p);
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete p;
+        }();
+        assertTrue(call_function("dbg_wait_program_teardown_held", StepTimeout), "the teardown is held");
+        # a thread enters the Program, which its teardown has not marked yet, and is held after its assignment
+        call_function("dbg_hold_reference_lvalue", Value);
+        on_exit if (call_function("dbg_wait_reference_lvalue_held", 0)) {
+            call_function("dbg_continue_reference_lvalue", StepTimeout);
+        }
+        Queue result();
+        background sub () {
+            try {
+                h.r = Value;
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_wait_reference_lvalue_held", StepTimeout), "the thread is in the Program");
+        assertTrue(call_function("dbg_continue_program_teardown", StepTimeout), "the teardown marked the Program");
+        assertTrue(call_function("dbg_wait_program_teardown_final_waiting", StepTimeout),
+            "the teardown waits for the thread in the Program");
+        # a new entry is refused (through another holder: the held thread holds the locks of the first one)
+        assertThrows("PROGRAM-ERROR", sub () { hy.r = 1; });
+        assertTrue(call_function("dbg_continue_reference_lvalue", StepTimeout), "the held thread continued");
+        assertEq("ok", result.get(StepTimeout), "the held thread's use completed");
+        assertEq(0, deleted.waitForZero(StepTimeout), "the deletion completed");
+    }
+
+    deletedTest() {
+        Program p = makeProgram();
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        h.r = 1;
+        delete p;
+        assertThrows("PROGRAM-ERROR", sub () { h.r = 2; });
+    }
+
+    #! runs a thread that assigns the lvalue and is held after the assignment; calls \a check with its TID
+    private runHeld(Holder h, code check) {
+        Queue result();
+        call_function("dbg_hold_reference_lvalue", Value);
+        on_error {
+            if (call_function("dbg_wait_reference_lvalue_held", 0)) {
+                call_function("dbg_continue_reference_lvalue", StepTimeout);
+            }
+        }
+        int tid = background sub () {
+            try {
+                h.r = Value;
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_wait_reference_lvalue_held", StepTimeout), "the thread is held");
+        check(tid);
+        assertTrue(call_function("dbg_continue_reference_lvalue", StepTimeout), "the thread continued");
+        assertEq("ok", result.get(StepTimeout), "the held thread's use completed");
+        assertTrue(thread_join(tid, StepTimeout), "the thread terminated");
+    }
+
+    readersTest() {
+        checkDebug();
+        Program p = makeProgram();
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        Queue q();
+        hash<ProgramThreadSubscription> s;
+        runHeld(h, sub (int tid) {
+            assertEq((tid,), p.getThreadList(), "the thread list names the thread in the fast entry");
+            assertEq(1, p.getThreadCount(), "the thread count counts the fast entry");
+            assertFalse(p.waitForThreads(-1), "waitForThreads() does not return while the thread is in the Program");
+            # a subscription made now sees an active Program, and the end of the entry
+            s = p.subscribeThreadEvents(q, <ProgramThreadEventOptions>{"events": PTE_ACTIVITY});
+            assertFalse(s.idle, "the subscription sees the Program active");
+        });
+        hash<ProgramThreadEvent> ev = q.get(StepTimeout);
+        assertEq("ACTIVITY", ev.event);
+        assertTrue(ev.idle, "the end of the fast entry is published");
+        p.unsubscribeThreadEvents(s.id);
+        assertTrue(p.waitForThreads(-1));
+        assertEq((), p.getThreadList());
+        assertEq(0, p.getThreadCount());
+        assertEq(0, useLoop(h, Uses), "the entries are fast again");
+    }
+
+    cancelTest() {
+        checkDebug();
+        Program p = makeProgram();
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        # another variable: the held thread holds the lock of the first one
+        Holder hy();
+        hy.r = p.callFunction("get_y");
+        runHeld(h, sub (int tid) {
+            # the cancellation is scoped to the Program, whose code the thread does not run: it is not cancelled
+            assertEq(1, p.cancelThreads(), "cancelThreads() takes the thread in the fast entry");
+            assertEq(1, useLoop(hy, 1), "a new entry takes the locked path while the cancellation lasts");
+        });
+        assertEq((), p.getThreadList());
+        # the cancellation has ended with the thread's entry: the entries are fast again
+        assertEq(0, useLoop(hy, Uses), "the entries are fast again");
+    }
+
+    #! between its adoption of the fast entries and the publication of the cancellation, Program::cancelThreads()
+    #! keeps new fast entries closed: a thread that enters then takes the locked path and is counted, so the
+    #! cancellation lasts until it has left as well
+    cancelGapTest() {
+        checkDebug();
+        Program p = makeProgram(Code
+            + "sub start_bg(Queue q, Counter c) { background sub () { c.dec(); try { q.get(); } catch () {} }(); }\n");
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        # a thread of the Program, which is counted in it: no fast entry is adopted, and the cancellation is published
+        # once the thread count is read
+        Queue q();
+        Counter running(1);
+        p.callFunction("start_bg", q, running);
+        running.waitForZero();
+        assertEq(1, p.cancelThreads(), "the cancellation takes the thread of the Program");
+        assertNeq(0, call_function("dbg_last_cancel_fast_closed"), "new fast entries are closed after the adoption");
+        assertTrue(p.waitForThreads(StepTimeout), "the cancelled thread ended");
+        Holder hy();
+        hy.r = p.callFunction("get_y");
+        runHeld(h, sub (int tid) {
+            assertEq(1, p.cancelThreads());
+            assertNeq(0, call_function("dbg_last_cancel_fast_closed"),
+                "new fast entries are closed after the adoption of a thread's entry");
+        });
+        assertEq(0, useLoop(hy, Uses), "the entries are fast again once the cancellation has ended");
+    }
+
+    reparseTest() {
+        checkDebug();
+        Program p = makeProgram(ReparseCode, PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        runHeld(h, sub (int tid) {
+            assertThrows("PARSE-ERROR", "threads are active", \p.parse(), ("int sub f() { return 1; }", "reparse"));
+        });
+        p.parse("int sub f() { return 1; }", "reparse");
+        assertEq(1, p.callFunction("f"));
+    }
+
+    forkTest() {
+        checkDebug();
+        if (!Option::HAVE_FORK) {
+            testSkip("no fork()");
+        }
+        Program p = makeProgram();
+        Holder h();
+        # bound by its first assignment
+        h.r = p.callFunction("get_g");
+        # the thread is held right after it published the record of its entry, holding no lock
+        call_function("dbg_hold_fast_program_entry", p);
+        on_exit {
+            call_function("dbg_continue_program_entry", StepTimeout);
+        }
+        Queue result();
+        int tid = background sub () {
+            try {
+                h.r = Value;
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertTrue(call_function("dbg_wait_program_entry_held", StepTimeout), "the thread published its record");
+        assertEq((tid,), p.getThreadList(), "the parent's thread list names the thread");
+        int status = call_function("dbg_fork_child_bounded", int sub () {
+            # the held thread does not exist in the child: the deletion does not wait for it
+            if (p.getThreadList()) {
+                return 1;
+            }
+            delete p;
+            return 0;
+        });
+        assertEq(0, status, "the child deleted the Program");
+        assertTrue(call_function("dbg_continue_program_entry", StepTimeout), "the thread continued");
+        assertEq("ok", result.get(StepTimeout), "the held thread's use completed");
+        assertEq(Value, p.getGlobalVariable("gx"));
+    }
+}

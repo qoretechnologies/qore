@@ -8,7 +8,7 @@
           "message": "[Mistral AI](https://mistral.ai) のチャット（Mistral Large/Small/Nemo）、埋め込み（mistral-embed）、ドキュメント OCR (`mistral-ocr`) 用 REST API への接続。\n\nBearer 認証には API キーが必要です。[Mistral Console](https://console.mistral.ai/api-keys/) から API キーを取得してください。"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mistral AI REST Connection",
+          "source": "Mistral AI REST connection",
           "message": "Mistral AI REST 接続"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "この接続がチャットに選択された場合、LLM クライアントで使用される Mistral チャットモデル。\n\nチャットモデルは埋め込みモデルとは別系列であり、互換性がありません。\n\n例: `mistral-large-latest`（デフォルト）"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "チャットモデル"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -24,11 +24,11 @@
           "message": "Mistral チャットモデル名"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.allowed_values.c3RyaW5nOnYy.display_name": {
-          "source": "V2",
+          "source": "v2",
           "message": "V2"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.desc": {
@@ -36,7 +36,7 @@
           "message": "直接REST呼び出しのデフォルトAPIバージョン。アプリケーションアクションはドキュメントに記載されたバージョンを選択します。接続のピングは常に`v1`を使用します。"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -48,7 +48,7 @@
           "message": "Bearer認証に使用されるMistral AI APIキー。"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.TWlzdHJhbFJlc3RDbGllbnQ.scheme.TWlzdHJhbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

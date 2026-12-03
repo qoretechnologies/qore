@@ -54,6 +54,34 @@ DLLLOCAL extern std::atomic<int64> qore_dbg_spare_lists;
 
 #define LIST_PAD   15
 
+//! Takes the value of a holder for a conversion and gives the value back to the holder when it goes out of scope
+/** The conversion of a value for a typed list (QoreTypeInfo::acceptAssignment()) takes the value by reference and
+    can replace it; it can also fail with std::bad_alloc (the allocation of a converted string, for example).  The
+    holder gets the value back also then, so that it releases it, and the value is not lost (qore#8071)
+*/
+class QoreListConvertedValueHelper {
+public:
+    DLLLOCAL explicit QoreListConvertedValueHelper(ValueHolder& holder) : holder(holder), v(holder.release()) {
+    }
+
+    DLLLOCAL ~QoreListConvertedValueHelper() {
+        // the holder is empty: its assignment releases nothing and cannot fail
+        holder = v;
+    }
+
+    QoreListConvertedValueHelper(const QoreListConvertedValueHelper&) = delete;
+    QoreListConvertedValueHelper& operator=(const QoreListConvertedValueHelper&) = delete;
+
+    //! returns the value, which the conversion can replace
+    DLLLOCAL QoreValue& operator*() {
+        return v;
+    }
+
+private:
+    ValueHolder& holder;
+    QoreValue v;
+};
+
 struct qore_list_private {
     QoreValue* entry = nullptr;
     size_t length = 0;
@@ -231,8 +259,33 @@ struct qore_list_private {
     DLLLOCAL QoreListNode* copy(const QoreTypeInfo* newComplexTypeInfo) const {
         QoreListNode* l = new QoreListNode;
         l->priv->complexTypeInfo = newComplexTypeInfo;
-        copyIntern(*l->priv);
+        return fillCopy(l);
+    }
+
+    //! copies the entries to \a l, a new list, and returns it
+    /** If the copy fails (std::bad_alloc: the storage of the copy, or the copy of a container that a weak reference
+        designates, after other entries were copied), the new list and the values it took are released before the
+        exception goes on (releaseFailedCopy(); qore#7950, qore#8117)
+    */
+    DLLLOCAL QoreListNode* fillCopy(QoreListNode* l) const {
+        try {
+            copyIntern(*l->priv);
+        } catch (...) {
+            releaseFailedCopy(l);
+            throw;
+        }
         return l;
+    }
+
+    //! releases \a l, a new list whose copy failed
+    /** Its entries are this list's values or copies of them, which no other value holds, so releasing them runs no
+        destructor of this list's values; a destructor of a copied value, if one could run, would raise its exception
+        in the local sink, which is cleared, as the copy's own exception goes on (qore#7950, qore#8117)
+    */
+    DLLLOCAL static void releaseFailedCopy(QoreListNode* l) {
+        ExceptionSink xsink;
+        l->deref(&xsink);
+        xsink.clear();
     }
 
     //! A copy of a freed list cannot be changed either (qore#7163)
@@ -255,15 +308,21 @@ struct qore_list_private {
     DLLLOCAL QoreListNode* copy(bool strip = false) const {
         // issue #2791 perform type stripping at the source
         if (!strip || !complexTypeInfo) {
-            QoreListNode* l = getCopy();
-            copyIntern(*l->priv);
+            QoreListNode* l = fillCopy(getCopy());
             copyFreedState(*l->priv);
             return l;
         }
         QoreListNode* l = new QoreListNode;
-        l->priv->reserve(length);
-        for (size_t i = 0; i < length; ++i) {
-            l->priv->pushIntern(copy_strip_complex_types(entry[i]));
+        // the new list, and the values it took, are released if the copy fails (std::bad_alloc), also when the copy of
+        // a typed entry fails after other entries were copied (releaseFailedCopy(); qore#7950, qore#8117)
+        try {
+            l->priv->reserve(length);
+            for (size_t i = 0; i < length; ++i) {
+                l->priv->pushIntern(copy_strip_complex_types(entry[i]));
+            }
+        } catch (...) {
+            releaseFailedCopy(l);
+            throw;
         }
         copyFreedState(*l->priv);
         return l;
@@ -272,9 +331,7 @@ struct qore_list_private {
     //! Returns a copy of the list to compute a new value from (ex: to sort), which can be changed also when the list
     //! was freed (see copyFreedState())
     DLLLOCAL QoreListNode* copyValue() const {
-        QoreListNode* l = getCopy();
-        copyIntern(*l->priv);
-        return l;
+        return fillCopy(getCopy());
     }
 
     DLLLOCAL void copyIntern(qore_list_private& l) const {
@@ -344,23 +401,7 @@ struct qore_list_private {
             const QoreTypeInfo* src_ti;
             if (QoreTypeInfo::hasType(vti) && vti != (src_ti = vtype ? vtype : holder->getTypeInfo())
                     && !QoreTypeInfo::superSetOf(vti, src_ti)) {
-                QoreValue v(holder.release());
-                // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller
-                // with a long-lived sink silently drops elements after an unrelated error
-                ScopedTypeCheckSink ts(xsink);
-                if constexpr (Native) {
-                    QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", v, *ts,
-                        qore_get_native_semantic_policy(), QLVTS_List);
-                } else {
-                    QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", v, *ts, QLVTS_List);
-                }
-                holder = v;
-                if (ts.raised()) {
-                    (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
-                        QoreTypeInfo::getName(vti));
-                    return -1;
-                }
-                return 0;
+                return convertVal<Native ? ConvertNative : ConvertDefault>(holder, vti, xsink);
             }
             return 0;
         } else {
@@ -379,22 +420,50 @@ struct qore_list_private {
             const QoreTypeInfo* src_ti;
             if (QoreTypeInfo::hasType(vti) && vti != (src_ti = vtype ? vtype : holder->getTypeInfo())
                     && !QoreTypeInfo::superSetOf(vti, src_ti)) {
-                QoreValue v(holder.release());
-                // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller
-                // with a long-lived sink silently drops elements after an unrelated error
-                ScopedTypeCheckSink ts(xsink);
-                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", v, *ts, policy, QLVTS_List);
-                holder = v;
-                if (ts.raised()) {
-                    (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
-                        QoreTypeInfo::getName(vti));
-                    return -1;
-                }
-                return 0;
+                return convertVal<ConvertPolicy>(holder, vti, xsink, policy);
             }
             return 0;
         } else {
             return stripVal(holder, xsink);
+        }
+        return 0;
+    }
+
+    //! the semantic policy of a conversion of a value for the element type (convertVal())
+    enum ConvertMode {
+        //! the policy of the conversion's default
+        ConvertDefault,
+        //! the policy of native (C++) code (qore_get_native_semantic_policy())
+        ConvertNative,
+        //! the policy given
+        ConvertPolicy,
+    };
+
+    //! converts the value of \a holder for \a vti, the element type of the list: the rare path of the checks above
+    /** Out of line, so that the common path of the checks, a value that needs no conversion, does not carry the
+        cleanup of the holder's value that the conversion needs, which cost the check an instruction for every element
+        assigned (qore#7950)
+    */
+    template <ConvertMode Mode>
+    DLLLOCAL QORE_INTERN_NOINLINE int convertVal(ValueHolder& holder, const QoreTypeInfo* vti, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy = LexicalSemanticPolicy()) const {
+        // the holder gets the value back, also when the conversion fails with std::bad_alloc (qore#8071)
+        QoreListConvertedValueHelper v(holder);
+        // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller with a
+        // long-lived sink silently drops elements after an unrelated error
+        ScopedTypeCheckSink ts(xsink);
+        if constexpr (Mode == ConvertNative) {
+            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts,
+                qore_get_native_semantic_policy(), QLVTS_List);
+        } else if constexpr (Mode == ConvertPolicy) {
+            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, policy, QLVTS_List);
+        } else {
+            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, QLVTS_List);
+        }
+        if (ts.raised()) {
+            (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
+                QoreTypeInfo::getName(vti));
+            return -1;
         }
         return 0;
     }
@@ -459,7 +528,21 @@ struct qore_list_private {
     DLLLOCAL int pushNative(QoreValue val, ExceptionSink* xsink) {
         ValueHolder holder(val, xsink);
         if (checkValNative(holder, xsink)) return -1;
-        pushIntern(holder.release());
+        // the storage is grown before the value is taken from the holder: memory that cannot be allocated fails with
+        // std::bad_alloc as before, and the value is then released with the holder and the list left unchanged
+        // (qore#7466, qore#7950)
+        if (__builtin_expect(length + 1 >= allocated, 0)) {
+            growOrRaise(length + 1, nullptr);
+        }
+        // the value is prepared before the entry is committed: a list or hash that a weak reference designates is
+        // replaced by a copy of its own (qore#7342), whose allocation can fail with std::bad_alloc; the value is
+        // released then (qore_weak_share_copy()), and the list is left unchanged (qore#7950)
+        QoreValue v = holder.release();
+        bool scan = qore_store_needs_scan(v);
+        entry[length++] = v;
+        if (scan) {
+            incScanCount(1);
+        }
         return 0;
     }
 
@@ -486,11 +569,15 @@ struct qore_list_private {
         reused (see prepareReuse()); its type is reset to that of a new list (\c autoTypeInfo), which the values pushed
         to it change as they change a new list's.
 
+        @param max_allocated the largest storage, in entries, of a list that is kept: that of a new list's
+        (LIST_PAD + 1) by default; a list that code grew beyond it is freed (qore#8056)
+
         @return true if the list was emptied for reuse; false if it cannot be reused, and the caller releases it: it
         is left unchanged, or it was emptied and code that a destructor ran while its values were released took a
         reference to it
     */
-    DLLLOCAL static bool releaseForReuse(QoreListNode& list, ExceptionSink* xsink);
+    DLLLOCAL static bool releaseForReuse(QoreListNode& list, ExceptionSink* xsink,
+            size_t max_allocated = LIST_PAD + 1);
 
     //! Prepares a list that releaseForReuse() emptied to be pushed to again: its storage is charged as the storage of
     //! a new list would be
@@ -630,9 +717,20 @@ struct qore_list_private {
             return -1;
         }
         // the storage holds the entry: it is stored as initEntry() stores it, without growing the list; a list or hash
-        // that a weak reference designates is replaced by a copy of its own (qore#7342)
+        // that a weak reference designates is replaced by a copy of its own (qore#7342), whose allocation can fail
+        // with std::bad_alloc: the value is released then (qore_weak_share_copy()), the list is left unchanged, and
+        // the failure is raised in the sink, as that of the growth (qore#7950)
         QoreValue val = holder.release();
-        bool scan = qore_store_needs_scan(val);
+        bool scan;
+        try {
+            scan = qore_store_needs_scan(val);
+        } catch (std::bad_alloc&) {
+            if (!xsink) {
+                throw;
+            }
+            qore_raise_allocation_failure(xsink, "the copy of a container for a list");
+            return -1;
+        }
         entry[length++] = val;
         if (scan) {
             incScanCount(1);
@@ -852,7 +950,9 @@ struct qore_list_private {
         return rv;
     }
 
-    DLLLOCAL QoreValue& getEntryReference(size_t num) {
+    //! inlined explicitly: the IR interpreter's stores to list elements call it, and GCC's decision to inline it
+    //! there depended on the size of the libqore unit (qore#8024)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue& getEntryReference(size_t num) {
         if (num >= length) {
             resize(num + 1);
         }

@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API SendCloud do automatyzacji wysyłek.\n\nSendCloud to platforma do wysyłek używana przez e-commerce w Europie do zarządzania przesyłkami, kurierami, etykietami, zwrotami i śledzeniem. Publiczne API SendCloud jest uwierzytelniane za pomocą **HTTP Basic Auth**, gdzie nazwa użytkownika to **public_key** Twojej integracji, a hasło to **secret_key**.\n\n**Uwaga:** SendCloud **nie oferuje** środowiska testowego. Podczas pisania testów integracji użyj identyfikatora metody wysyłki `8` (*List bez znaczka*) — nie spowoduje to wytworzenia rzeczywistej przesyłki ani rozliczenia.\n\nZamiast HTTP Basic Auth połączenie może uwierzytelniać się przez **OAuth2** (client credentials): ustaw identyfikator klienta i sekret OAuth2 na klucz publiczny i tajny integracji; token dostępu jest pobierany z zakresem `api` i odnawiany po wygaśnięciu."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "Połączenie REST SendCloud"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Klucz tajny API SendCloud używany jako hasło dla uwierzytelniania HTTP Basic Auth.\n\n**Aby uzyskać dane uwierzytelniające:**\n1. Zaloguj się do [Panelu Sendcloud](https://panel.sendcloud.sc)\n2. Przejdź do **Ustawienia > Integracje**\n3. Kliknij **+ Dodaj integrację** i wybierz **API Sendcloud**\n4. Po utworzeniu integracji skopiuj **Klucz publiczny** i **Klucz tajny** widoczne na stronie szczegółów integracji\n\nPrzechowuj tę wartość bezpiecznie; jest ona widoczna tylko na stronie szczegółów integracji."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.display_name": {
-          "source": "Secret Key",
+          "source": "Secret key",
           "message": "Klucz tajny"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Klucz publiczny API SendCloud używany jako nazwa użytkownika dla uwierzytelniania HTTP Basic Auth.\n\n**Aby uzyskać dane uwierzytelniające:**\n1. Zaloguj się do [Panelu Sendcloud](https://panel.sendcloud.sc)\n2. Przejdź do **Ustawienia > Integracje**\n3. Kliknij **+ Dodaj integrację** i wybierz **API Sendcloud**\n4. Po utworzeniu integracji skopiuj **Klucz publiczny** i **Klucz tajny** widoczne na stronie szczegółów integracji\n\nDo uwierzytelnienia każdego żądania wymagane są zarówno klucz publiczny, jak i tajny."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "Klucz publiczny"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Wersja API SendCloud używana w adresie URL podstawowym.\n\n- `v2` — **stabilna**; jest to jedyna wersja obecnie skonfigurowana w tej integracji.\n- `v3` — zarezerwowana na przyszłą aktualizację i **jeszcze nie zaimplementowana**; wybór jej spowoduje niepowodzenie żądań z błędem `SENDCLOUD-UNSUPPORTED-VERSION`."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Wersja API"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.short_desc": {

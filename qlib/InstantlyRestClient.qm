@@ -300,7 +300,7 @@ public class InstantlyRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("InstantlyRestClient",
             "InstantlyRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Instantly REST Connection",
+            "display_name": "Instantly REST connection",
             "short_desc": "A connection to the Instantly REST API",
             "desc": "A connection to the Instantly REST API for email outreach and sales automation.\n\n"
                 "Instantly is a platform for cold email outreach that enables managing campaigns, "
@@ -320,7 +320,7 @@ public class InstantlyRestConnection inherits RestClient::RestConnection {
                     "default_value": InstantlyRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Instantly API key for Bearer token authentication",
                     "type": "string",
                     "desc": "The Instantly API key used for Bearer token authentication.\n\n"

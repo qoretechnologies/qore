@@ -8,7 +8,7 @@
           "message": "[Black Forest Labs](https://bfl.ai) への接続 — FLUX画像および動画生成モデルの開発元。\n\n`x-key` ヘッダー経由でAPIキーを送信する必要があります。APIキーは[BFLポータル](https://api.bfl.ai) から取得できます。"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Black Forest Labs Connection",
+          "source": "Black Forest Labs connection",
           "message": "Black Forest Labs 接続"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "BFL APIキー — `x-key` ヘッダーとして送信されます。"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

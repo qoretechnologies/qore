@@ -72,8 +72,9 @@ protected:
     ExceptionSink* xsink;
 
 public:
-    DLLLOCAL QoreFunctionalRangeOperator(int64 start, int64 stop, bool broken_range, ExceptionSink* xs)
-        : RangeIterator(start, stop, 1, &Nothing, broken_range, xs), xsink(xs) {
+    //! the range from \a start to \a stop, both included, in either direction
+    DLLLOCAL QoreFunctionalRangeOperator(int64 start, int64 stop, ExceptionSink* xs)
+        : RangeIterator(start, stop, 1, &Nothing, true, xs), xsink(xs) {
     }
 
     DLLLOCAL virtual ~QoreFunctionalRangeOperator() {

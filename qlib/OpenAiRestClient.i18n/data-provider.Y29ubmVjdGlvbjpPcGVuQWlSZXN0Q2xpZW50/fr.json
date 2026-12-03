@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST OpenAI"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "OpenAi REST Connection",
+          "source": "OpenAi REST connection",
           "message": "Connexion REST OpenAI"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Le modèle de conversation OpenAI utilisé par les clients LLM lorsque cette connexion est sélectionnée pour la conversation.\n\nLes modèles de conversation constituent une famille distincte des modèles d’encodage et ne sont pas interchangeables.\n\nValeurs d'exemple : `gpt-4o-mini` (par défaut), `gpt-4o`, `o3-mini`"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Modèle de conversation"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Version de l'API à utiliser"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Le modèle d'embedding OpenAI utilisé par les clients d'embedding lorsque cette connexion est sélectionnée pour les embeddings"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Modèle d'embedding"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Utilisez le schéma OpenAPI pour la validation de l'API ; OpenAI peut modifier le schéma à tout moment, donc celui-ci peut être obsolète et entraîner l'échec d'appels API valides"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.dXNlX3NjaGVtYQ.display_name": {
-          "source": "Use OpenAPI Schema",
+          "source": "Use OpenAPI schema",
           "message": "Utiliser le schéma OpenAPI"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.dXNlX3NjaGVtYQ.short_desc": {

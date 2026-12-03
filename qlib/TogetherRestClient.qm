@@ -177,7 +177,7 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("TogetherRestClient",
             "TogetherRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Together AI REST Connection",
+            "display_name": "Together AI REST connection",
             "short_desc": "A connection to the Together AI REST API",
             "desc": "A connection to the [Together AI](https://www.together.ai) REST API.\n\n"
                 "Together serves OSS chat (Llama, Qwen, DeepSeek, Mixtral), embedding "
@@ -194,7 +194,7 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
                     "default_value": "json",
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Together AI API key for authentication",
                     "type": "string",
                     "desc": "The Together AI API key used for Bearer authentication.\n\n"
@@ -204,15 +204,15 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The API version to use.",
                     "type": "string",
                     "default_value": TogetherRestClientBase::DefaultApiVersion,
-                    "allowed_values": (<AllowedValueInfo>{"value": "v1", "display_name": "V1"},),
+                    "allowed_values": (<AllowedValueInfo>{"value": "v1", "display_name": "v1"},),
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Together chat model name",
                     "desc": "The Together chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"

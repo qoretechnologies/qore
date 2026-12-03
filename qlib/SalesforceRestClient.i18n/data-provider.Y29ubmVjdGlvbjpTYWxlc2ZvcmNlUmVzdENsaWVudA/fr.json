@@ -8,7 +8,7 @@
           "message": "Une connexion à une instance Salesforce avec l’API REST"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Salesforce REST Connection",
+          "source": "Salesforce REST connection",
           "message": "Connexion REST Salesforce"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.desc": {
@@ -16,7 +16,7 @@
           "message": "La version de l’API Salesforce à utiliser ; utilisez `auto` (par défaut) pour utiliser la dernière version de l’API"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "L’URL du service d’identité Salesforce.com retournée lors du processus de connexion OAuth2 (définie automatiquement lors de la connexion)"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.aWRfc2VydmljZV91cmw.display_name": {
-          "source": "ID Service URL",
+          "source": "ID service URL",
           "message": "URL du service d’identification"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.aWRfc2VydmljZV91cmw.short_desc": {
@@ -60,7 +60,7 @@
           "message": "L’URL de déconnexion OAuth / révocation du jeton"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2xvZ291dF91cmw.display_name": {
-          "source": "OAuth2 Revocation URL",
+          "source": "OAuth2 revocation URL",
           "message": "URL de révocation OAuth2"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2xvZ291dF91cmw.short_desc": {

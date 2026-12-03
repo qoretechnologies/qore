@@ -8,7 +8,7 @@
           "message": "用於網址縮短、品牌連結、QR 碼、活動與點擊分析的 Bitly REST API 連接"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Bitly REST Connection",
+          "source": "Bitly REST connection",
           "message": "Bitly REST 連接"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "用於 Bearer 權杖驗證的 Bitly API 存取金鑰。\n\n**取得您的存取金鑰：**\n1. 登入您的 Bitly 帳戶\n2. 前往 **設定** > **開發者設定** > **API**\n3. 產生新的存取金鑰\n\n速率限制：最多 5 個並行連接，每小時與每月限制依方案而定"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Access Token",
+          "source": "API access token",
           "message": "API 存取金鑰"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "連接到 [Bitbucket Cloud](https://bitbucket.org) 的連接，用於儲存庫、提交、拉取請求、部署和程式碼搜尋。\n\n**驗證** 可以是下列三種憑證之一：\n- 在 `token` 中的 **存取權杖**：在相關的 **設定 > 存取權杖** 下建立的儲存庫、專案或工作區權杖。最精細的選項，也是建議使用的選項；\n- 在 `username` 和 `password` 中的 **應用程式密碼**，以基本驗證傳送。使用者名稱為 Atlassian 帳戶使用者名稱，**不是** 電子郵件地址；\n- **OAuth2 授權碼流程**，使用在工作區設定中建立的 OAuth 消費者所產生的 `oauth2_client_id` 和 `oauth2_client_secret`。\n\n此連接針對 Bitbucket **雲端**。Bitbucket Data Center 是另一個產品，擁有不同的 API，且不受支援。\n\nBitbucket 是 Atlassian Pty Ltd. 的商標。"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Bitbucket REST Connection",
+          "source": "Bitbucket REST connection",
           "message": "Bitbucket REST 連接"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.cGFzc3dvcmQ.desc": {
@@ -20,7 +20,7 @@
           "message": "Bitbucket 存取權杖，以承載權杖形式傳送。\n\n**取得方式：** 開啟儲存庫、專案或工作區 **設定 > 存取權杖**，建立權杖，並僅授予整合所需的範圍。\n\n若要使用應用程式密碼或 OAuth2 流程進行驗證，請保持未設定。"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "存取權杖"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

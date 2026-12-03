@@ -8,7 +8,7 @@
           "message": "이미지 생성 및 편집, 오디오, 3D 자산을 위한 [Stability AI](https://stability.ai) REST API에 연결합니다.\n\nBearer 인증을 위해 API 키가 필요합니다. [Stability AI 대시보드](https://platform.stability.ai)에서 API 키를 획득하세요."
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Stability AI Connection",
+          "source": "Stability AI connection",
           "message": "Stability AI 연결"
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Bearer 인증에 사용되는 Stability AI API 키입니다."
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.U3RhYmlsaXR5QWlSZXN0Q2xpZW50.scheme.U3RhYmlsaXR5QWlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

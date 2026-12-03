@@ -112,6 +112,13 @@ set(QORE_AOT_MODULE_OPT_LEVEL "3" CACHE STRING "Optimization level (0-3) for AOT
 option(QORE_QMOD_DEBUGGING
        "Compile the AOT user modules with debugging (qcc -g): their calls report entry and exit to any debugger"
        OFF)
+# the optional-module variants of the AOT user modules (qore#7005): <module>.without-<name>.qmod, compiled without an
+# optional module that the module requests with %try-module, which the module loader uses when that module is missing
+option(QORE_QMOD_OPTIONAL_VARIANTS
+       "Compile the optional-module variants of the AOT user modules (without the modules of QORE_QMOD_OPTIONAL_VARIANT_MODULES)"
+       ON)
+set(QORE_QMOD_OPTIONAL_VARIANT_MODULES "xml;msgpack" CACHE STRING
+    "The optional modules that the AOT user modules that request them with %try-module get variants without")
 
 option(QORE_REQUIRE_SYSTEM_DEPENDENCIES
        "Require installed dependencies instead of downloading and bundling fallback sources"
@@ -371,6 +378,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_FileOutputStream.qpp
     lib/QC_EncodingConversionOutputStream.qpp
     lib/QC_StreamPipe.qpp
+    lib/QC_CallContext.qpp
     lib/QC_Digest.qpp
     lib/QC_WebSocketCloseRecord.qpp
     lib/QC_PipeInputStream.qpp
@@ -507,6 +515,7 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/160_overloading.dox.tmpl
     doxygen/lang/165_time_zones.dox.tmpl
     doxygen/lang/170_character_encoding.dox.tmpl
+    doxygen/lang/172_streams.dox.tmpl
     doxygen/lang/175_expressions.dox.tmpl
     doxygen/lang/180_operators.dox.tmpl
     doxygen/lang/185_qore_regex.dox.tmpl
@@ -556,6 +565,8 @@ if(NOT OPENSSL_ROOT_DIR AND DEFINED ENV{OPENSSL_ROOT_DIR})
     set(OPENSSL_ROOT_DIR $ENV{OPENSSL_ROOT_DIR})
 endif()
 find_package(OpenSSL REQUIRED)
+include("${CMAKE_SOURCE_DIR}/cmake/QoreCheckOpenSslVersion.cmake")
+qore_check_openssl_version("${OPENSSL_VERSION}" "${OPENSSL_INCLUDE_DIR}")
 find_package(ZLIB REQUIRED)
 find_package(MPFR REQUIRED)
 # libqore calls GMP directly (qore#6278): it is linked explicitly, not only through libmpfr
@@ -633,6 +644,7 @@ if(DEFINED QORE_LLVM_LIBRARY_FINGERPRINT AND
         NOT QORE_LLVM_LIBRARY_FINGERPRINT STREQUAL "${_qore_llvm_lib_fingerprint}")
     unset(QORE_LLVM_SYSTEM_LIBRARY CACHE)
     unset(LLVM_LIBRARIES CACHE)
+    unset(QORE_LLVM_HAVE_UNCONDBRINST CACHE)
 endif()
 set(QORE_LLVM_LIBRARY_FINGERPRINT "${_qore_llvm_lib_fingerprint}"
     CACHE INTERNAL "LLVM dir+version the cached LLVM library was resolved for")
@@ -1239,7 +1251,9 @@ if (NOT NGHTTP2_FOUND_SYSTEM)
     set(_SAVE_NG2_ENABLE_DOC ${ENABLE_DOC})
     set(_SAVE_NG2_PIC ${CMAKE_POSITION_INDEPENDENT_CODE})
     set(_QORE_NGHTTP2_DISABLE_FIND_PACKAGE_DEFINED)
-    set(_QORE_NGHTTP2_DISABLED_FIND_PACKAGES Jansson Libevent Jemalloc)
+    # nghttp2 looks for ngtcp2 and nghttp3 only for its HTTP/3 applications, which a lib-only build does not build;
+    # a cached path of an ngtcp2 or nghttp3 that is no longer installed would otherwise fail the configuration
+    set(_QORE_NGHTTP2_DISABLED_FIND_PACKAGES Jansson Libevent Jemalloc Libngtcp2 Libnghttp3)
     foreach(_qore_pkg IN LISTS _QORE_NGHTTP2_DISABLED_FIND_PACKAGES)
         set(_qore_var "CMAKE_DISABLE_FIND_PACKAGE_${_qore_pkg}")
         if (DEFINED ${_qore_var})
@@ -1556,13 +1570,12 @@ check_cxx_atomic()
 
 # other checks
 qore_os_checks()
-qore_openssl_checks()
 qore_mpfr_checks()
 
 qore_check_headers_cxx(arpa/inet.h cxxabi.h dlfcn.h fcntl.h getopt.h glob.h grp.h iconv.h inttypes.h linux/if_packet.h memory.h netdb.h
     netinet/in.h netinet/tcp.h poll.h pwd.h spawn.h stdbool.h stddef.h stdint.h stdlib.h string.h strings.h sys/select.h
     sys/socket.h sys/socket.h sys/stat.h sys/statvfs.h sys/time.h sys/types.h sys/un.h sys/wait.h termios.h umem.h
-    unistd.h vfork.h winsock2.h ws2tcpip.h openssl/engine.h
+    unistd.h vfork.h winsock2.h ws2tcpip.h
 )
 
 # Build the documentation environment after feature detection. On a fresh
@@ -1625,6 +1638,38 @@ int main() {
     return rv > 0.0 ? 0 : 1;
 }"
 HAVE_USELOCALE)
+
+# LLVM 23 split BranchInst into UncondBrInst / CondBrInst and deprecated
+# BranchInst::Create(BasicBlock*, BasicBlock*) and BranchInst::isUnconditional()
+# (qore#8387).  Detect llvm::UncondBrInst by compiling against the resolved LLVM
+# headers rather than guessing a major version; use STATIC_LIBRARY so the probe
+# does not need to link libLLVM (LLVM headers reference DisableABIBreakingChecks).
+include(CMakePushCheckState)
+cmake_push_check_state()
+list(APPEND CMAKE_REQUIRED_INCLUDES ${LLVM_INCLUDE_DIRS})
+set(_qore_saved_try_compile_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+check_cxx_source_compiles("#include <llvm/IR/Instructions.h>
+#include <llvm/Support/Casting.h>
+int main() {
+    llvm::BasicBlock* bb = nullptr;
+    llvm::Instruction* inst = nullptr;
+    using CreateTy = decltype(llvm::UncondBrInst::Create(bb, bb));
+    using CastTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst));
+    using SuccTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst)->getSuccessor(0));
+    (void)sizeof(CreateTy);
+    (void)sizeof(CastTy);
+    (void)sizeof(SuccTy);
+    return 0;
+}"
+QORE_LLVM_HAVE_UNCONDBRINST)
+if(_qore_saved_try_compile_type)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_qore_saved_try_compile_type}")
+else()
+    unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
+endif()
+unset(_qore_saved_try_compile_type)
+cmake_pop_check_state()
 
 # net/if_dl.h is not self-contained
 include(CheckIncludeFiles)
@@ -2060,10 +2105,13 @@ set(LIBQORE_CPP_SRC
     lib/QoreBigFloatNode.cpp
     lib/StreamPipe.cpp
     lib/CompressionTransforms.cpp
+    lib/Base64Transforms.cpp
     lib/EncryptionTransforms.cpp
     lib/Transform.cpp
     lib/QorePseudoMethods.cpp
     lib/xxhash.cpp
+    lib/QoreBcrypt.cpp
+    lib/QorePasswordHash.cpp
     lib/FunctionalOperator.cpp
     lib/FunctionalOperatorInterface.cpp
     lib/QoreQuestionMarkOperatorNode.cpp
@@ -2410,6 +2458,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/FunctionalOperator.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/StreamPipe.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/CompressionTransforms.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/Base64Transforms.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/EncryptionTransforms.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/Transform.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSerializable.cpp\"
@@ -2539,6 +2588,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_StringOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_FileOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_StreamPipe.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_CallContext.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Digest.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_WebSocketCloseRecord.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_PipeInputStream.cpp\"
@@ -2590,6 +2640,8 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/QorePseudoMethods.cpp\"
 
 #include \"${CMAKE_SOURCE_DIR}/lib/xxhash.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreBcrypt.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QorePasswordHash.cpp\"
 
 #ifndef HAVE_GLOB
 #include \"${CMAKE_SOURCE_DIR}/lib/glob.cpp\"
@@ -2615,7 +2667,6 @@ if (SINGLE_COMPILATION_UNIT)
 // JIT/IR/AOT compilation support
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreJIT.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/JITRuntime.cpp\"
-#include \"${CMAKE_SOURCE_DIR}/lib/QoreIRInterpreter.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreIRIntrinsic.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreIRBuilder.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreIRAnalysis.cpp\"
@@ -2718,10 +2769,12 @@ if (SINGLE_COMPILATION_UNIT)
     # - QoreAOTStringRuntime.cpp: the AOT calls of the canonical <string>::split() and trim() builtins without an
     #   argument list (issue #5578); in the SCU, it would change how the compiler inlines the call helpers that it
     #   shares with the other calls, and so their code
+    # - QoreIRInterpreter.cpp: compiled with -fsemantic-interposition, while the rest of libqore is compiled with
+    #   -fno-semantic-interposition (qore#7936, see the symbol binding below and design/libqore-symbol-binding.md)
     set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
         lib/JITRuntimeGivenArgs.cpp lib/QoreIRInterpreterGivenArgs.cpp lib/QoreIRTakeOver.cpp
         lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp lib/QoreIRToLLVMOwnedEntries.cpp
-        lib/QoreAOTStringRuntime.cpp)
+        lib/QoreAOTStringRuntime.cpp lib/QoreIRInterpreter.cpp)
     if (SINGLE_COMPILATION_UNIT_CHUNKS GREATER 1)
         # sources that cannot share a translation unit with the LLVM users (see cmake/QoreScuChunks.cmake)
         list(APPEND LIBQORE_EXTRA_SRC ${LIBQORE_SCU_ISOLATED_SRC})
@@ -2865,6 +2918,10 @@ foreach(_qore_llvm_dir IN LISTS LLVM_LIBRARY_DIRS)
     list(APPEND _QORE_AOT_LLVM_LDIR "-L${_qore_llvm_dir}")
 endforeach()
 qore_aot_link_arguments(_QORE_AOT_STATIC_LIBS ${QORE_LIBS} ${_QORE_AOT_LLVM_LDIR} ${LLVM_LIBS})
+if (APPLE)
+    # A static runtime also needs the frameworks linked privately by shared libqore.
+    list(APPEND _QORE_AOT_STATIC_LIBS -framework Security -framework CoreFoundation)
+endif()
 
 # On macOS, supply the SDK sysroot (unversioned symlink, see note above) so the
 # full-path toolchain clang++ can find libc++/system libraries when linking AOT
@@ -2899,6 +2956,28 @@ set(_QORE_AOT_EMIT_RPATH 1)
 if(CMAKE_SKIP_RPATH OR CMAKE_SKIP_INSTALL_RPATH)
     set(_QORE_AOT_EMIT_RPATH 0)
 endif()
+if(APPLE AND _QORE_AOT_EMIT_RPATH)
+    # A static Qore executable can still load shared LLVM from an @rpath install name.
+    set(_qore_aot_llvm_rpaths)
+    foreach(_lib IN LISTS LLVM_LIBS)
+        if(TARGET "${_lib}")
+            get_target_property(_type "${_lib}" TYPE)
+            if(_type STREQUAL "SHARED_LIBRARY" OR _type STREQUAL "UNKNOWN_LIBRARY")
+                list(APPEND _qore_aot_llvm_rpaths "$<TARGET_FILE_DIR:${_lib}>")
+            endif()
+        elseif(IS_ABSOLUTE "${_lib}" AND _lib MATCHES "[.]dylib$")
+            get_filename_component(_dir "${_lib}" DIRECTORY)
+            list(APPEND _qore_aot_llvm_rpaths "${_dir}")
+        elseif(NOT IS_ABSOLUTE "${_lib}")
+            list(APPEND _qore_aot_llvm_rpaths ${LLVM_LIBRARY_DIRS})
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES _qore_aot_llvm_rpaths)
+    foreach(_dir IN LISTS _qore_aot_llvm_rpaths)
+        list(APPEND _QORE_AOT_STATIC_LIBS -Xlinker -rpath -Xlinker "${_dir}")
+    endforeach()
+endif()
+
 string(CONCAT _QORE_AOT_CONFIG_BASE
 "# Qore AOT link configuration - generated by CMake, do not edit\n"
 "cxx=${CMAKE_CXX_COMPILER}\n"
@@ -2943,13 +3022,19 @@ endif()
 # call that libqore makes to one of its own exported out-of-line functions went through the PLT: thousands of calls
 # (QoreValue constructors, AbstractQoreNode::deref(), QoreValue::discard(), getProgram(), ...).  -Bsymbolic-functions
 # makes the linker bind them to libqore's own definitions, so that they are direct calls; a function of libqore can
-# then no longer be interposed for libqore's own callers (other code still calls the exported definitions).  The
-# compiler still treats the functions as interposable, so it inlines none of them: -fno-semantic-interposition, which
-# would let it, is not used, as the inlining makes the frame of QoreIRInterpreter::execute() grow by about 770 bytes
-# (GCC 15, x86_64), which every level of a recursion of IR code pays (tools/stack-usage-budgets.txt).  A target link
-# option, not part of CMAKE_CXX_FLAGS, so it does not change the AOT identity.  ELF only: on Mach-O, the static linker
-# binds a library's references to its own symbols already (unless it is linked with -interposable), and Windows
-# exports differently; see design/libqore-symbol-binding.md
+# then no longer be interposed for libqore's own callers (other code still calls the exported definitions).
+# -fno-semantic-interposition lets the compiler also inline them, which it may not do while they can be interposed;
+# it is used only with -Bsymbolic-functions, which already binds the calls that it would inline.  Both are target
+# options of libqore, not part of CMAKE_CXX_FLAGS, so they do not change the AOT identity.  ELF only: on Mach-O, the
+# static linker binds a library's references to its own symbols already (unless it is linked with -interposable), and
+# Windows exports differently; see design/libqore-symbol-binding.md
+#
+# lib/QoreIRInterpreter.cpp keeps -fsemantic-interposition, in a translation unit of its own: inlining the small
+# exported functions into QoreIRInterpreter::execute() makes its frame, which every level of a recursion of IR code
+# pays, about 770 bytes larger, far over its budget (tools/stack-usage-budgets.txt).  The file is compiled outside the
+# single compilation unit in every build, with or without these options, so that with GCC its frame is the same in all
+# of them; Clang, which by default already inlines exported functions that it may interpose, inlines less in this file
+# with -fsemantic-interposition than in a build without these options, which leaves it its default
 OPTION(QORE_DISABLE_SYMBOLIC_FUNCTIONS "let libqore's own calls of its exported functions be interposed" OFF)
 if (NOT QORE_DISABLE_SYMBOLIC_FUNCTIONS AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
         AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
@@ -2965,7 +3050,19 @@ if (NOT QORE_DISABLE_SYMBOLIC_FUNCTIONS AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
         target_link_options(libqore PRIVATE -Wl,-Bsymbolic-functions)
         set(_qore_bsymbolic_used 1)
     endif()
+    set(_qore_no_semantic_interposition_used 0)
+    if (_qore_bsymbolic_used)
+        check_cxx_compiler_flag(-fno-semantic-interposition QORE_HAVE_NO_SEMANTIC_INTERPOSITION)
+        check_cxx_compiler_flag(-fsemantic-interposition QORE_HAVE_SEMANTIC_INTERPOSITION)
+        if (QORE_HAVE_NO_SEMANTIC_INTERPOSITION AND QORE_HAVE_SEMANTIC_INTERPOSITION)
+            target_compile_options(libqore PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-semantic-interposition>)
+            # after the target's options on its command line, so it wins
+            set_source_files_properties(lib/QoreIRInterpreter.cpp PROPERTIES COMPILE_OPTIONS -fsemantic-interposition)
+            set(_qore_no_semantic_interposition_used 1)
+        endif()
+    endif()
     message(STATUS "libqore symbol binding: -Bsymbolic-functions: ${_qore_bsymbolic_used}")
+    message(STATUS "libqore symbol binding: -fno-semantic-interposition: ${_qore_no_semantic_interposition_used}")
 endif()
 
 # warnings about code that nothing uses: libqore and qcc were compiled without any warning flag, so static functions
@@ -3233,6 +3330,11 @@ add_executable(qore-asn1-time-test EXCLUDE_FROM_ALL
 target_include_directories(qore-asn1-time-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include ${OPENSSL_INCLUDE_DIR})
 target_link_libraries(qore-asn1-time-test PRIVATE libqore ${OPENSSL_LIBRARIES})
+# the thread cleanup list changed while foreign threads end (qore#8090)
+add_executable(qore-thread-cleanup-list-test examples/test/qore/threads/thread_cleanup_list.cpp)
+target_include_directories(qore-thread-cleanup-list-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-thread-cleanup-list-test PRIVATE libqore Threads::Threads)
 add_executable(qore-native-thread-cleanup-test
     examples/test/qore/classes/ThreadPool/native_thread_cleanup.cpp)
 target_include_directories(qore-native-thread-cleanup-test PRIVATE
@@ -3288,6 +3390,10 @@ target_include_directories(qore-ir-phase0-smoke PRIVATE
     ${ZLIB_INCLUDE_DIRS}
     ${LLVM_INCLUDE_DIRS})
 target_link_libraries(qore-ir-phase0-smoke PRIVATE ${QORE_LIBS})
+if (APPLE)
+    # These executables compile the runtime themselves, including the module signature check.
+    target_link_libraries(qore-ir-phase0-smoke PRIVATE ${SECURITY_FRAMEWORK} ${CORE_FOUNDATION_FRAMEWORK})
+endif()
 if(LLVM_LIBS)
     target_link_libraries(qore-ir-phase0-smoke PRIVATE ${LLVM_LIBS})
 elseif(TARGET LLVM::LLVM)
@@ -3362,6 +3468,10 @@ target_include_directories(qore-ir-plugin-registry-smoke PRIVATE
     ${ZLIB_INCLUDE_DIRS}
     ${LLVM_INCLUDE_DIRS})
 target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${QORE_LIBS})
+if (APPLE)
+    # These executables compile the runtime themselves, including the module signature check.
+    target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${SECURITY_FRAMEWORK} ${CORE_FOUNDATION_FRAMEWORK})
+endif()
 if(LLVM_LIBS)
     target_link_libraries(qore-ir-plugin-registry-smoke PRIVATE ${LLVM_LIBS})
 elseif(TARGET LLVM::LLVM)
@@ -3879,11 +3989,8 @@ if (DOXYGEN_FOUND)
     add_custom_target(QORE_DOX_FILES DEPENDS ${QORE_DOX_SRC})
     add_dependencies(QORE_DOX_FILES qpp)
 
-    # get space-separated string from list of generated files
-    string(REPLACE ";" " " QORE_DOX_SRC_STRING "${QORE_DOX_SRC}")
-
-    # get space-separated string from list of generated files
-    string(REPLACE ";" " " QPP_DOX_SRC_STRING "${QPP_DOX_SRC}")
+    _qore_doxygen_paths(QORE_DOX_SRC_STRING ${QORE_DOX_SRC})
+    _qore_doxygen_paths(QPP_DOX_SRC_STRING ${QPP_DOX_SRC})
 
     add_dependencies(libqore QORE_DOX_FILES)
 

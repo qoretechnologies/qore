@@ -75,7 +75,7 @@ public class PdfCoDocumentClassifierResponseDataType inherits HashDataType {
             },
             "pageCount": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Page Count",
+                "display_name": "Page count",
                 "short_desc": "Number of pages analyzed",
                 "desc": "The number of pages analyzed by the document classifier",
             },

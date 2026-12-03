@@ -249,6 +249,36 @@ application's sandbox even though the I/O executes in the module's program.
   the access. Interrupt checks and thread-slot reservations include all contributing managers.
 - If neither the Program stack nor active or inherited provenance contributes a manager, the helper resolves
   to false and the operation runs unrestricted.
+- A `Policy` lookup **fails closed** (issue #6942): when it resolves no manager while the current Program is
+  governed by a policy sandbox (`qore_program_has_policy_sandbox()`), it retries the lookup once and then returns a
+  deny-all manager, so every check made with it is refused instead of allowed.  Code that no policy sandbox governs
+  (also a Program created in a system-policy capability) and a library's module initialization
+  (`qore_module_init_library()`, as for sockets, #6913) still get no manager.  The
+  rule costs unrestricted code one relaxed load of a process-wide flag (`qore_sandboxed_code_active()`, set once code
+  in the process is sandboxed) on the null path.  Debug builds can drop the resolved policy of the calling thread with
+  `dbg_sandbox_drop_policy()` (`examples/test/qore/security/sandbox-policy-lookup-fail-closed.qtest`).
+  The deny-all manager is created once, before the gate of sandboxed code (`qore_sandboxed_code_present`) first
+  opens (`qore_sandbox_prepare_deny_all()`, called by `qore_program_private::setSandboxedFlag()` and first thing by
+  `setOwnSandboxManager()`), so the lookup, which runs inside a policy check, only takes a reference and never
+  allocates; a failure to create it fails the operation that sandboxes the Program with `std::bad_alloc` before the
+  gate opens (qore#8286).  It is not created at library initialization: a manager's constructor marks the process as
+  one with sandboxed code, which would take the trusted fast paths from every process (qore#7374).  Debug builds
+  show it with `dbg_sandbox_deny_all_state()` and fail its creation with `dbg_sandbox_deny_all_fail()` and
+  `dbg_sandbox_deny_all_fail_set_manager()` (`examples/test/qore/security/sandbox-deny-all-eager.qtest`).
+  Every place that resolves a policy without the helper applies the same rule
+  (`qore_sandbox_policy_fail_closed()`): a capture of the sandbox (`QoreSandboxCapture`, the context that a thread,
+  task or operation continues), the creator policy of a Program that the code creates, and the policy that a
+  datasource records for the code that configures it.  The `Policy` check of uncontrolled APIs
+  (`qore_sandbox_allows_uncontrolled_apis()`, which visits the managers without combining them) refuses them when
+  no manager is visited for such code.
+- The walk itself fails closed at each Program that it visits (issue #8133), as a defense in depth: a manager set on
+  a Program is always referenced by it (its slots are written under `sm_lock`, and a manager is released only after it
+  is taken out of its slot), but a policy lookup that found one that it could not reference
+  (`qore_program_private::getSandboxManagerRefs()` with `policy` true) would get the deny-all manager in its place,
+  so the checks of trusted code that runs for a sandboxed caller would deny, as the checks of the caller's own code
+  do.  A policy barrier or a system-policy
+  capability is honoured: the Programs that it hides are not visited.  Debug builds simulate such a Program with
+  `dbg_sandbox_unresolve_program()` (`examples/test/qore/security/sandbox-policy-walk-fail-closed.qtest`).
 - The explicit `QoreSandboxManagerHelper(QoreProgram* pgm)` constructor still means "this
   specific program" and does **not** walk the stack; use the no-arg form for I/O on behalf
   of user code.
@@ -522,19 +552,24 @@ calls it.
   must govern the Program, restrictions need a restricted Program, a library module's Program is the module's code)
   for each builtin frame of the walk and for the frame of the calling code.  The record holds the Program that the
   calling code runs in (`ThreadData::current_pgm`, which its builtin calls record; the frame of that code records the
-  Program of its own caller) and the Program that the call enters: for user code the Program that the code runs in (a
-  closure's own Program, a function's Program, the Program that defines the class of the method that the call runs;
-  `qore_call_entered_program()`), which is not the reference's or the object's Program for code that a Program
-  inherited or imported from another one (qore#8010); the calling code's for a builtin, as the own frame of a builtin
-  method or static method that a reference calls records the calling code's Program.  A builtin call that reports the
-  calling code's Program, of a call that enters another Program, is an argument expression of the call (which the
-  calling code evaluates inside the call or before it, depending on the mode and path; the called code and its default
-  argument values run in the Program that it enters) and is not judged by the record.  Every other builtin call of a
-  recorded call is judged: a call of a builtin as a whole, and a call that enters the calling code's own Program,
-  where an argument evaluated inside the call cannot be told from a default argument value of the called code (it
-  fails closed in the modes that evaluate it inside the call).  `dbg_fail_next_call_site_records()` (debug builds)
-  makes the next records fail as if no memory could be allocated, for the test of the lost state.  A `background`
-  expression's builtin fails closed if the sandbox that its thread inherited
+  Program of its own caller) and the Program that the call enters: for user code the Program that the code runs in
+  (for a closure created in the code of a class the source Program of that class, its class context, as for a method,
+  which is not the Program of the closure's object when that is an object of a subclass that another Program declares;
+  for another closure its own Program; a function's Program; the Program that defines the class of the method that the
+  call runs; `qore_call_entered_program()`), which is not the reference's or the object's Program for code that a
+  Program inherited or imported from another one (qore#8010, qore#8025); the calling code's for a method whose call
+  can run a variant inherited from another class, as the variant and its Program are chosen only when the call is
+  dispatched (qore#8025: such a variant runs as code of the Program that compiled it in the Program of the subclass,
+  which the API reports, and the records judge that report as well); the calling code's for a builtin, as the own
+  frame of a builtin method or static method that a reference calls records the calling code's Program.  A builtin
+  call that reports the calling code's Program, of a call that enters another Program, is an argument expression of
+  the call (which the calling code evaluates inside the call or before it, depending on the mode and path; the called
+  code and its default argument values run in the Program that it enters) and is not judged by the record.  Every
+  other builtin call of a recorded call is judged: a call of a builtin as a whole, and a call that enters the calling
+  code's own Program, where an argument evaluated inside the call cannot be told from a default argument value of the
+  called code (it fails closed in the modes that evaluate it inside the call).  `dbg_fail_next_call_site_records()`
+  (debug builds) makes the next records fail as if no memory could be allocated, for the test of the lost state.  A
+  `background` expression's builtin fails closed if the sandbox that its thread inherited
   (`ThreadData::thread_start_sandbox_context`) does not govern the expression's Program.  A reference or closure that
   a Program's own code creates while sandboxed code called it records that sandbox, so it fails closed too, while
   `Program::callFunction()` of the same user function by that sandboxed code still reports the Program (its builtin
@@ -795,7 +830,8 @@ is no unreadable state; a module that gets the policy another way and cannot rea
 
 ### Key Principle: Sandbox Manager May Be Absent
 
-When `QoreSandboxManagerHelper` evaluates to false, no sandboxing is active. Modules must:
+When `QoreSandboxManagerHelper` evaluates to false, no sandboxing is active (a `Policy` lookup for code governed by a
+policy sandbox never evaluates to false: it fails closed with a deny-all manager, see above). Modules must:
 - Check for this and use fast paths when no sandbox is present
 - Never fail or behave incorrectly when sandboxing is disabled
 

@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Zoho Inventory REST Connection",
-          "message": "Zoho Inventory REST Connection"
+          "source": "Zoho Inventory REST connection",
+          "message": "Zoho Inventory REST connection"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Zoho Inventory REST API",
@@ -120,8 +120,8 @@
           "message": "Japan data center"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
-          "message": "Sub Domain"
+          "source": "Sub domain",
+          "message": "Sub domain"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.short_desc": {
           "source": "Zoho subdomain",

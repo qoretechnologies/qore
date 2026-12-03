@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Unleashed Software для управління запасами.\n\nUnleashed — потужна хмарна платформа для управління запасами, яка дозволяє керувати товарами, замовленнями на продаж, замовленнями на закупівлю, клієнтами, постачальниками та рівнем запасів.\n\n**Функції:**\n- Керування клієнтами та контактами клієнтів\n- Створення та відстеження замовлень на продаж\n- Обробка кредитних нотаток\n- Управління товарами та запасами\n- Відстеження рівня запасів у різних складах\n\n**Аутентифікація:**\nUnleashed використовує автентифікацію за допомогою підпису HMAC-SHA256. Потрібні як API ID, так і API Key."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Підключення до REST API Unleashed"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -36,7 +36,7 @@
           "message": "Ваш ключ API Unleashed, який використовується для обчислення підписів HMAC-SHA256.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть до Unleashed як власник облікового запису\n2. Перейдіть до Налаштування > Інтеграція > Доступ до API\n3. Скопіюйте свій **ключ API**\n\n**Примітка:** Тільки власник облікового запису може отримати доступ до ключів API.\nЗберігайте свій ключ API в безпеці — він надає повний доступ до API вашого облікового запису."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

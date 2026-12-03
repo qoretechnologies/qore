@@ -258,7 +258,7 @@ public class ConvertApiRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ConvertApiRestClient",
             "ConvertApiRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "ConvertAPI REST Connection",
+            "display_name": "ConvertAPI REST connection",
             "short_desc": "A connection to the ConvertAPI file conversion REST API",
             "desc": "A connection to the [ConvertAPI](https://www.convertapi.com) file conversion REST API.\n\n"
                 "ConvertAPI converts files between more than 300 format pairs, including:\n"
@@ -279,7 +279,7 @@ public class ConvertApiRestConnection inherits RestClient::RestConnection {
                     "default_value": ConvertApiRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Token",
+                    "display_name": "API token",
                     "short_desc": "ConvertAPI API token",
                     "type": "string",
                     "desc": "The ConvertAPI API token used for authentication; it is sent as a bearer token.\n\n"

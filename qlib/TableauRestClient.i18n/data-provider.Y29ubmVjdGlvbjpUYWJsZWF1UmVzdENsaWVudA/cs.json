@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Tableau pro analýzu a správu dat"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Tableau REST Connection",
+          "source": "Tableau REST connection",
           "message": "Připojení k Tableau REST"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Adres URL obsahu (název webu) pro web Tableau. Použijte prázdný řetězec pro výchozí web."
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Název účtu"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Verze Tableau REST API (např. `3.27`"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Název osobního přístupového tokenu pro ověření"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.display_name": {
-          "source": "Token Name",
+          "source": "Token name",
           "message": "Název tokenu"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Tajná hodnota osobního přístupového tokenu"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.display_name": {
-          "source": "Token Secret",
+          "source": "Token secret",
           "message": "Tajný klíč tokenu"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.short_desc": {

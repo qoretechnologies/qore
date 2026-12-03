@@ -8,7 +8,7 @@
           "message": "Połącz się z zasobem Azure OpenAI w celu inferencji modelu, plików, partii i pobierania. Uwierzytelnij się przy użyciu klucza interfejsu API zasobu lub identyfikatora Microsoft Entra. Testy pingów połączenia potwierdzają uwierzytelnienie bez generowania treści."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Azure OpenAI Connection",
+          "source": "Azure OpenAI connection",
           "message": "Połączenie z Azure OpenAI"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.desc": {
@@ -16,7 +16,7 @@
           "message": "Klucz 1 lub Klucz 2 ze strony Klucze i punkt końcowy zasobu Azure. Działa każdy z nich."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Identyfikator aplikacji (klienta) aplikacji Entra. Przypisz mu dostęp do tego zasobu Azure OpenAI."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X2lk.display_name": {
-          "source": "Entra Client ID",
+          "source": "Entra client ID",
           "message": "Identyfikator klienta Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X2lk.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Wartość tajnego klucza aplikacji Entra, a nie identyfikator tajnego klucza."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X3NlY3JldA.display_name": {
-          "source": "Entra Client Secret",
+          "source": "Entra client secret",
           "message": "Tajny klucz klienta Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfY2xpZW50X3NlY3JldA.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Wersja interfejsu API dla dostawcy LLM i starszych adresów URL wdrożeń. Akcje v1 nie wymagają wersji interfejsu API. Użyj obsługiwanej daty lub wersji wersji zapoznawczej."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfYXBpX3ZlcnNpb24.display_name": {
-          "source": "Legacy API Version",
+          "source": "Legacy API version",
           "message": "Stara wersja interfejsu API"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfYXBpX3ZlcnNpb24.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Wdrożenie używane przez dostawcę LLM. W portalu Azure Foundry otwórz sekcję Modele i punkty końcowe i skopiuj nazwę wdrożenia. Działania mogą wybrać inne wdrożenie."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZGVwbG95bWVudA.display_name": {
-          "source": "Default Model Deployment",
+          "source": "Default model deployment",
           "message": "Domyślne wdrożenie modelu"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZGVwbG95bWVudA.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Pozostaw puste, aby automatycznie wybrać zakres tokenu dla tego punktu końcowego. Projektu Foundry używają `https://ai.azure.com/.default`; zasoby Azure OpenAI używają `https://cognitiveservices.azure.com/.default`."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZW50cmFfc2NvcGU.display_name": {
-          "source": "Entra Scope",
+          "source": "Entra scope",
           "message": "Zakres Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfZW50cmFfc2NvcGU.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Pozostaw puste, aby użyć tożsamości przypisanej przez system hosta. W przypadku tożsamości przypisanej przez użytkownika podaj jej identyfikator klienta. Host musi zapewnić dostęp do tożsamości zarządzanej w Azure."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfbWFuYWdlZF9pZGVudGl0eV9jbGllbnRfaWQ.display_name": {
-          "source": "Managed Identity Client ID",
+          "source": "Managed identity client ID",
           "message": "Identyfikator klienta tożsamości zarządzanej"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfbWFuYWdlZF9pZGVudGl0eV9jbGllbnRfaWQ.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Identyfikator dzierżawy lub domena aplikacji Entra używanej do uwierzytelniania."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfdGVuYW50X2lk.display_name": {
-          "source": "Entra Tenant ID",
+          "source": "Entra tenant ID",
           "message": "Identyfikator dzierżawy Entra"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXp1cmVfdGVuYW50X2lk.short_desc": {

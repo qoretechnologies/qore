@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Instantly REST-API für E-Mail-Outreach und Vertriebsautomatisierung.\n\nInstantly ist eine Plattform für kalt E-Mail-Outreach, die die Verwaltung von Kampagnen, Leads, E-Mail-Konten und die Verfolgung von Engagement-Metriken ermöglicht.\n\n**API-Version:** v2\n**Authentifizierung:** Bearer-Token (API-Schlüssel)"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Sofortige REST-Verbindung"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Der Sofortig-API-Schlüssel für die Authentifizierung mit Bearer-Token.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrem Sofortig-Konto unter https://app.instantly.ai an\n2. Gehen Sie zu Einstellungen > Integrationen > API\n3. Erstellen Sie einen neuen API-Schlüssel mit den erforderlichen Bereichen\n\n**Hinweis:** API-Zugriff erfordert einen Growth-Plan oder höher."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Spojenie s lokálnym [Ollama](https://ollama.com) behom poskytujúcim otvorené modely LLM z lokálneho počítača.\n\nOllama beží prednastavené lokálne na `http://localhost:11434`. Pre lokálne nasadenia nie je vyžadované žiadne overenie; poskytnite `apikey` iba pre hostované nasadenia Ollama Cloud alebo pre reverzné proxy.\n\nSpojenie používa schému URL `ollama://` pre bežný HTTP a `ollamas://` pre servery za TLS."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Lokálne spojenie Ollama s LLM"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Ollama chatový model používaný klientmi LLM, keď je toto spojenie vybrané pre chat.\n\nChatové modely tvoria samostatnú skupinu od modelov pre vektorizáciu a nemôžu byť navzájom nahrádzané.\n\nOllama poskytuje všetky modely, ktoré boli stiahnuté na cieľovom hostiteľovi, preto táto voľba nemá prednastavenú hodnotu; nastavte ju na model, ktorý hostiteľ poskytuje"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatovací model"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Voliteľný Bearer token. Lokálne nasadenia Ollama nepotrebujú overenie; poskytnite len pre hostované Ollama Cloud alebo pre proxy nasadenia."
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

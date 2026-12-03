@@ -8,7 +8,7 @@
           "message": "ShipStation REST API による配送および受注処理管理の接続。\n\nShipStation は、eコマース事業者の受注処理を簡素化するウェブベースの配送ソフトウェアです。この統合により、注文、出荷、運送業者、製品、ストア、倉庫の管理が可能になります。\n\n**重要:** この統合では ShipStation **V1 API** を使用し、V1 API 認証情報（API キー + API シークレットのペア）が必要です。ShipStation V2 API キーは互換性がありません。"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ShipStation REST Connection",
+          "source": "ShipStation REST connection",
           "message": "ShipStation REST 接続"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "HTTP Basic 認証のユーザー名として使用される ShipStation **V1** API キー。\n\n**V1 API 認証情報を取得するには:**\n1. https://app.shipstation.com で ShipStation にログイン\n2. 右上隅のギアアイコン（設定）をクリック\n3. **アカウント > API 設定** に移動\n4. 認証情報がなければ **API キーの生成** をクリック\n5. API キーをコピー\n\n**重要:** これは V1 API キー（API キー + API シークレットのペア）でなければなりません。ShipStation V2 API キー（単一のトークン）はこの統合と互換性がありません。V1 API キーは ShipStation Gold、Scale、またはそれ以上のプランで利用可能です。"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "ShipStation **V1** API シークレットは、HTTP Basic 認証のパスワードとして使用されます。\n\n**V1 API 資格情報を取得するには：**\n1. https://app.shipstation.com で ShipStation にログインします\n2. 右上隅のギアアイコン（設定）をクリックします\n3. **アカウント > API 設定** に移動します\n4. API キーの隣に API シークレットが表示されます\n\n**注意：** API シークレットは生成時に一度だけ表示されます。紛失した場合、新しい資格情報を生成する必要があります。"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.display_name": {
-          "source": "API Secret",
+          "source": "API secret",
           "message": "API シークレット"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.short_desc": {

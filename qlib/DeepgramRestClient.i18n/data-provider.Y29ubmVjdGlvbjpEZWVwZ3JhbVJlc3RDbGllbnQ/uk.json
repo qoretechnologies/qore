@@ -8,7 +8,7 @@
           "message": "З’єднання з [Deepgram](https://deepgram.com) API розпізнавання мовлення.\n\nDeepgram надає автоматичне розпізнавання мовлення (ASR) через `/v1/listen` та перетворення тексту у мовлення (TTS) через `/v1/speak`, а також реальний час WebSocket-стрімінг у обох напрямках.\n\nПотрібен ключ API для автентифікації `Authorization: Token` (зауваження: Deepgram використовує `Token`, НЕ `Bearer`). Отримайте свій ключ API у [консолі Deepgram](https://console.deepgram.com)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Deepgram REST Connection",
+          "source": "Deepgram REST connection",
           "message": "З’єднання REST Deepgram"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Ключ API Deepgram — надсилається як заголовок `Authorization: Token <key>` (НЕ `Authorization: Bearer`)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

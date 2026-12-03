@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Salesforce REST Connection",
-          "message": "Salesforce REST Connection"
+          "source": "Salesforce REST connection",
+          "message": "Salesforce REST connection"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to a Salesforce instance with the REST API",
@@ -16,8 +16,8 @@
           "message": "A connection to a Salesforce instance with the REST API"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
           "source": "The API version to use",
@@ -28,8 +28,8 @@
           "message": "The Salesforce API version to use; use `auto` (the default) to use the latest API version"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.aWRfc2VydmljZV91cmw.display_name": {
-          "source": "ID Service URL",
-          "message": "ID Service URL"
+          "source": "ID service URL",
+          "message": "ID service URL"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.aWRfc2VydmljZV91cmw.short_desc": {
           "source": "The Salesforce.com identity service URL",
@@ -60,8 +60,8 @@
           "message": "The OAuth2 client_secret and also the Salesforce \"consumer secret\" for the Connected App"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2xvZ291dF91cmw.display_name": {
-          "source": "OAuth2 Revocation URL",
-          "message": "OAuth2 Revocation URL"
+          "source": "OAuth2 revocation URL",
+          "message": "OAuth2 revocation URL"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2xvZ291dF91cmw.short_desc": {
           "source": "The OAuth logout / revoke token URL",

@@ -31,7 +31,7 @@ public class CustomerIoMergeCustomersRequestDataType inherits HashDataType {
         const Fields = {
             "primary_type": {
                 "type": StringType,
-                "display_name": "Primary Type",
+                "display_name": "Primary type",
                 "short_desc": "Primary identifier type",
                 "desc": "Primary identifier type (id, email, or cio_id)",
                 "required": True,
@@ -44,7 +44,7 @@ public class CustomerIoMergeCustomersRequestDataType inherits HashDataType {
             },
             "primary_value": {
                 "type": StringType,
-                "display_name": "Primary Value",
+                "display_name": "Primary value",
                 "short_desc": "Primary identifier value",
                 "desc": "Primary identifier value",
                 "required": True,

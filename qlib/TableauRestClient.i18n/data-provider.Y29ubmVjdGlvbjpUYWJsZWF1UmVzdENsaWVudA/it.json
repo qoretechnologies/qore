@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Tableau per analisi e gestione dei dati"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Tableau REST Connection",
+          "source": "Tableau REST connection",
           "message": "Connessione REST di Tableau"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "L'URL del contenuto (nome del sito) per il sito Tableau. Usare una stringa vuota per il sito predefinito."
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Nome del sito"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.short_desc": {
@@ -36,7 +36,7 @@
           "message": "La versione dell'API REST di Tableau (ad esempio, `3.27`"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Versione API"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Il nome del token di accesso personale per l'autenticazione"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.display_name": {
-          "source": "Token Name",
+          "source": "Token name",
           "message": "Nome del token"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Il valore segreto del token di accesso personale"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.display_name": {
-          "source": "Token Secret",
+          "source": "Token secret",
           "message": "Segreto del token"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.short_desc": {

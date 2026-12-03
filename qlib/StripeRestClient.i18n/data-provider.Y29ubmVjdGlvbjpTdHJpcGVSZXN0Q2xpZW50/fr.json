@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST [Stripe](https://stripe.com) pour les paiements, la facturation et les comptes connectés.\n\nStripe traite les paiements et gère les objets associés – clients, charges, factures, abonnements, remboursements et paiements – de sorte qu'une intégration puisse facturer un client, émettre une facture, reconcilier un paiement ou intégrer un compte connecté sans manipuler les données de carte elle-même.\n\n**Authentification** est un jeton Bearer, qui est soit :\n- une clé secrète ou restreinte depuis le tableau de bord Stripe, définie comme `api_key`, pour une intégration agissant en tant que votre propre compte ; soit\n- un jeton d'accès provenant du flux OAuth2 de Stripe Connect, pour une plateforme agissant en tant qu'intermédiaire pour des comptes ayant autorisé son accès.\n\nUne **clé restreinte** peut être limitée aux ressources dont l'intégration a réellement besoin et est le choix recommandé en production ; une clé secrète accorde un accès complet au compte.\n\n**Limites de débit** : 100 lectures et 100 écritures par seconde en mode production et 25 de chaque en mode test ; Stripe renvoie une réponse HTTP 429 lorsqu'elles sont dépassées.\n\nStripe est une marque déposée de Stripe, Inc."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
+          "source": "Stripe REST connection",
           "message": "Connexion REST Stripe"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {
@@ -16,7 +16,7 @@
           "message": "Une clé secrète Stripe (`sk_live_…` ou `sk_test_…`) ou une clé restreinte (`rk_live_…` ou `rk_test_…`), envoyée comme jeton Bearer.\n\n**Pour en obtenir une :**\n1. Connectez-vous au tableau de bord Stripe\n2. Allez dans Développeurs > Clés API\n3. Affichez la clé secrète, ou créez une clé restreinte limitée aux ressources nécessaires à cette intégration\n\n**Remarque :** une clé en mode test ne voit que des données de test, ce qui en fait le bon choix lors de la construction d'une intégration. Laissez ce champ vide lors de l'authentification via le flux OAuth2 de Stripe Connect."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "L’ID d’un compte Stripe Connect (`acct_…`) sur lequel chaque requête effectuée via cette connexion agit en tant qu’intermédiaire, envoyé dans l’en-tête `Stripe-Account`.\n\nLaissez ce champ vide si l’intégration fonctionne avec votre propre compte. Définissez-le lorsque une plateforme gère un compte connecté via cette connexion ; une plateforme gérant plusieurs comptes devrait au contraire le laisser vide et fournir le compte pour chaque requête."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Compte connecté"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "La version de l’API Stripe envoyée dans l’en-tête `Stripe-Version` avec chaque requête.\n\nStripe modifie les structures de réponse entre les versions, donc les requêtes sont verrouillées sur une version spécifique plutôt que de suivre la version par défaut du compte. La version par défaut ici est celle décrite par les actions de l’application **Stripe**.\n\n**Changer cette version n’est pas pris en charge** : rediriger la connexion vers une version différente fait que les types de réponse déclarés ne correspondent plus à ce que Stripe renvoie réellement."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.short_desc": {

@@ -8,7 +8,7 @@
           "message": "[MongoDB](https://www.mongodb.com) サーバーまたは [MongoDB Atlas](https://www.mongodb.com/atlas) クラスタへの接続。ドキュメントの格納、取得、集計、Atlas Vector Search に使用。\n\nホストが既知のサーバーまたはレプリカセットには `mongodb://` URL を、DNS からホストを検出する Atlas には `mongodb+srv://` URL を使用してください。Atlas 接続文字列は `mongodb+srv://cluster0.abcde.mongodb.net` のようになります。\n\n認証情報を URL ではなく `username` および `password` オプションで指定してください。これにより、認証情報は接続オプションとして保存され、パスワードはパスワードとして扱われ、クライアント作成時に URL エンコードされます。そのため、`@`、`:`、`/` を含むパスワードも、呼び出し元がエンコードする必要なく動作します。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "MongoDB 接続"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "接続確立までの待機時間。`connectTimeoutMS` URI オプションとして送信されます。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "接続タイムアウト"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "このクライアントがサーバーに報告する名前。`appName` URI オプションとして送信されます。\n\nAtlas では、クラスタのモニタリングで各操作にこの名前が表示され、これにより1つのアプリケーションの負荷と他のアプリケーションの負荷を区別できます。このオプションおよび URL で名前が設定されていない場合、デフォルトは `qore-mongodb` です。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.display_name": {
-          "source": "Application Name",
+          "source": "Application name",
           "message": "アプリケーション名"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "ユーザーの認証情報が格納されているデータベース。`authSource` URI オプションとして送信されます。\n\nAtlas では、データベースユーザーは `admin` に保持され、このオプションが設定されていない場合、サーバーも同様にそのデータベースを想定します。認証情報が別途の場所にある場合にのみ設定してください。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.display_name": {
-          "source": "Authentication Database",
+          "source": "Authentication database",
           "message": "認証データベース"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "アクションでデータベースが指定されていない場合に使用されるデータベースで、`authsource` が設定されていない場合のデフォルト認証データベースです。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.display_name": {
-          "source": "Default Database",
+          "source": "Default database",
           "message": "デフォルトデータベース"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.short_desc": {
@@ -64,7 +64,7 @@
           "message": "確立された接続上で応答を待つ時間で、`socketTimeoutMS` URI オプションとして送信されます。\n\nこれは、TCPハンドシェイクを完了した後、応答を停止するサーバー（応答が止まった`mongod`、確立されたフローをドロップするファイアウォール、古くなったNATマッピング、一時停止されたコンテナなど）に対してのみタイムアウトを設定する唯一のタイムアウトです。`connect_timeout` および `server_selection_timeout` が応答を待つ時点で既に完了しているためです。\n\n**これはクライアント上のすべての操作に適用されます**。したがって、この接続で予期される最遅のクエリよりも長く設定する必要があります。未監視のモニターピングを制限するには、この値を下げず、`ping_timeout` を設定してください。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.display_name": {
-          "source": "Socket Timeout",
+          "source": "Socket timeout",
           "message": "ソケットタイムアウト"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "適切なサーバーが見つかるまで待つ時間で、`serverSelectionTimeoutMS` URI オプションとして送信されます。\n\nこれは、クラスタに到達できない場合に接続が実際に待つタイムアウトであり、ドライバーがサーバーを選択した後に接続するためです。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.display_name": {
-          "source": "Server Selection Timeout",
+          "source": "Server selection timeout",
           "message": "サーバー選択のタイムアウト"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.short_desc": {
@@ -100,7 +100,7 @@
           "message": "単一の接続ピンの上限時間。\n\nピンはタイマーで自動実行され、別の処理が待つスレッドで実行されるため、データ操作に適用されるタイムアウトとは独立して制限されます。ピンに使用されるクライアントは、この値で `connectTimeoutMS`、`serverSelectionTimeoutMS`、`socketTimeoutMS` を制限します。URLや他のオプションに関係なく、データ操作用に返されるクライアントはそのままです。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.display_name": {
-          "source": "Ping Timeout",
+          "source": "Ping timeout",
           "message": "ピンのタイムアウト"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.short_desc": {

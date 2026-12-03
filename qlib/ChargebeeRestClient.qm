@@ -298,7 +298,7 @@ public class ChargebeeRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ChargebeeRestClient",
             "ChargebeeRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Chargebee REST Connection",
+            "display_name": "Chargebee REST connection",
             "short_desc": "A connection to the Chargebee REST API",
             "desc": "A connection to the Chargebee REST API for subscription billing and revenue management.\n\n"
                 "Chargebee is a subscription billing and revenue management platform that helps "
@@ -321,7 +321,7 @@ public class ChargebeeRestConnection inherits RestClient::RestConnection {
                     "default_value": ChargebeeRestClientBase::DefaultData,
                 }),
                 "api_key": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Chargebee API key for authentication",
                     "type": "string",
                     "desc": "The Chargebee API key used as the username for HTTP Basic Auth.\n\n"
@@ -334,7 +334,7 @@ public class ChargebeeRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "site": <ConnectionOptionInfo>{
-                    "display_name": "Site Name",
+                    "display_name": "Site name",
                     "short_desc": "Chargebee site name",
                     "type": "string",
                     "desc": "Your Chargebee site name. This is the subdomain of your Chargebee URL.\n\n"

@@ -108,7 +108,7 @@ public class VoyageRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("voyage");
-        assertEq("Voyage AI REST Connection", info.display_name);
+        assertEq("Voyage AI REST connection", info.display_name);
         assertTrue(info.schemes.voyage);
         assertEq("apikey", info.required_options);
 
@@ -121,7 +121,7 @@ public class VoyageRestClientTest inherits QUnit::Test {
             emb.default_value);
 
         hash<ConnectionOptionInfo> rr = info.options."rerank-model";
-        assertEq("Reranking Model", rr.display_name);
+        assertEq("Reranking model", rr.display_name);
         assertEq("string", rr.type);
         assertEq("rerank-2.5-lite", rr.default_value);
         assertEq(VoyageRestClient::VoyageRestClientBase::DefaultRerankModel,

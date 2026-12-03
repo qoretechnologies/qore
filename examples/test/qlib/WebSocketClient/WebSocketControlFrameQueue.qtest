@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connections over TLS on HTTP/2 to a node server, flow control and control frames
 
 /*  WebSocketControlFrameQueue.qtest Copyright 2026 Qore Technologies, s.r.o.
 

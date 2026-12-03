@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API Chargebee pre správu predplátaní a príjmy.\n\nChargebee je platforma na správu predplátaní a príjmov, ktorá pomáha podnikom riadiť ich opakujúce sa príjmy. Táto integrácia umožňuje spravovať predplatné, zákazníkov, faktúry, kupóny a prijímať oznámenia o udalostiach.\n\n**Obmedzenia rýchlosti:**\n- Približne 150 požiadaviek za minútu pre testovacie stránky\n- Závislé od plánu pre živé stránky\n- HTTP 429 s hlavičkou Retry-After, ak sú prekročené"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Pripojenie k Chargebee REST"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Kľúč API Chargebee používaný ako používateľské meno pri HTTP Basic Auth.\n\n**Ako získať kľúč API:**\n1. Prihláste sa do svojej stránky Chargebee\n2. Choďte na Nastavenia > Konfigurácia Chargebee > Kľúče API (pod API a Webhooks)\n3. Skopírujte existujúci kľúč API alebo vytvorte nový\n\n**Poznámka:** Používajte kľúče testovacej stránky pre vývoj a kľúče živej stránky pre produkčné prostredie."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Názov vášho Chargebee miesta. Toto je poddoména vašej adresy Chargebee.\n\nNapríklad, ak je vaša adresa Chargebee https://acme-test.chargebee.com, názov miesta je 'acme-test'."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Názov miesta"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

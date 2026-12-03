@@ -1,0 +1,30 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the SqlUtil driver module of the "dbitargetprobe" test driver for datasource-raw-provider.qtest (qore#8320): the
+# data provider that DataProvider::checkSymbol() creates for a datasource name calls get_database() with the
+# datasource; this one opens the datasource, so that the test sees whether the open is allowed, and raises
+# RAW-PROVIDER-OPENED, as it has no database support
+#
+# datasource-sandbox-targets-qlib/ has another module of this name, as SqlUtil loads the module named for the driver;
+# each test puts only its own directory in its module path
+
+%modern
+
+module DbitargetprobeSqlUtil {
+    version = "1.0";
+    desc = "a SqlUtil driver module stub for the raw datasource policy tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace DbitargetprobeSqlUtil {
+    #! opens the datasource and raises RAW-PROVIDER-OPENED
+    public auto sub get_database(AbstractDatasource ds, *hash<auto> opts) {
+        # beginTransaction() opens the datasource
+        ds.beginTransaction();
+        ds.rollback();
+        throw "RAW-PROVIDER-OPENED", "the datasource was opened";
+    }
+}

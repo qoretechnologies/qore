@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST Unleashed Software pour la gestion des stocks.\n\nUnleashed est une puissante plateforme cloud de gestion des stocks qui vous permet de gérer les produits, les commandes clients, les commandes fournisseurs, les clients, les fournisseurs et les niveaux de stock.\n\n**Fonctionnalités :**\n- Gérer les clients et leurs contacts\n- Créer et suivre les commandes clients\n- Traiter les bons de crédit\n- Gérer les produits et les stocks\n- Suivre les niveaux de stock dans les entrepôts\n\n**Authentification :**\nUnleashed utilise l'authentification par signature HMAC-SHA256. Les deux éléments, ID API et clé API, sont requis."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Connexion API REST Unleashed"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -36,7 +36,7 @@
           "message": "Votre clé API Unleashed utilisée pour calculer les signatures HMAC-SHA256.\n\n**Pour obtenir votre clé API :**\n1. Connectez-vous à Unleashed en tant que propriétaire du compte\n2. Allez dans Paramètres > Intégration > Accès API\n3. Copiez votre **clé API**\n\n**Remarque :** Seul le propriétaire du compte peut accéder aux identifiants API.\nGardez votre clé API sécurisée — elle donne un accès complet à votre compte via l'API."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

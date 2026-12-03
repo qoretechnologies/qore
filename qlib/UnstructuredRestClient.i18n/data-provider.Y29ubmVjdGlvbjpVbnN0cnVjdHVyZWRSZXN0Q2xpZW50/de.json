@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [Unstructured.io](https://unstructured.io), die Dokumente in Daten für eine KI-Anwendung umwandelt.\n\nEine Verbindung dient beiden APIs von Unstructured mit demselben Schlüssel:\n- der **Partition API**, die PDFs, Office-Dateien, HTML, Bilder und E-Mails in einen typisierten Elementbaum aufteilt\n- der **Platform API**, die die Quell- und Ziel-Connector, die Workflows, die sie verbinden, und die Jobs, die sie ausführen, verwaltet\n\nFunktioniert mit Unstructured's gehosteten und selbst gehosteten Bereitstellungen – derselbe Modul, unterschiedliche URL. Ein API-Schlüssel wird für eine Bereitstellung ausgestellt und wird von anderen abgelehnt; wenn die konfigurierte Bereitstellung den Schlüssel ablehnt, versucht die Verbindung beim nächsten Ping die anderen bekannten Bereitstellungen und wechselt selbst zu der, die ihn akzeptiert.\n\nAuth: der `unstructured-api-key`-Header, den der Ping überprüft."
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unstructured.io Connection",
+          "source": "Unstructured.io connection",
           "message": "Verbindung zu Unstructured.io"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Der Unstructured.io-API-Schlüssel – gesendet als `unstructured-api-key`-Kopfzeile."
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

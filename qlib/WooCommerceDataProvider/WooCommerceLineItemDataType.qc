@@ -89,13 +89,13 @@ public class WooCommerceLineItemDataType inherits HashDataType {
                 "desc": "The line total (after discounts)",
             },
             "tax_class": {
-                "display_name": "Tax Class",
+                "display_name": "Tax class",
                 "short_desc": "Tax class slug",
                 "type": StringOrNothingType,
                 "desc": "Tax class slug applied to this line",
             },
             "meta_data": {
-                "display_name": "Meta Data",
+                "display_name": "Meta data",
                 "short_desc": "Line item meta data",
                 "type": new ListDataType("LineItemMetaData", new WooCommerceMetaDataType(), True),
                 "desc": "Per-line metadata key-value pairs",

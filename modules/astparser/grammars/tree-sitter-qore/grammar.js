@@ -82,6 +82,8 @@ module.exports = grammar({
     // a function name followed by '<': the type parameters of the declaration, or an expression
     [$.function_declaration, $.primary_expression],
     [$.argument_list, $.parameter_list],
+    // a modified declaration and a closure share the same prefix before their names or parameter lists
+    [$.closure_expression, $.modifier],
     [$._statement, $._top_level_item],
     [$.module_spec],
     // type keywords as expressions conflict with type usage
@@ -1228,19 +1230,14 @@ module.exports = grammar({
 
     parenthesized_expression: $ => seq('(', $._expression, ')'),
 
-    closure_expression: $ => choice(
-      // lib/scanner.lpp reads a return type such as hash<auto> before "sub" as a type, not as comparisons
-      prec.dynamic(1, seq(
-        field('return_type', $.type),
-        'sub',
-        $.parameter_list,
-        $.block,
-      )),
-      seq(
-        'sub',
-        $.parameter_list,
-        $.block,
+    closure_expression: $ => seq(
+      optional(alias($._closure_modifiers, $.modifiers)),
+      choice(
+        // lib/scanner.lpp reads a return type such as hash<auto> before "sub" as a type, not as comparisons
+        prec.dynamic(1, seq(field('return_type', $.type), 'sub', $.parameter_list)),
+        seq('sub', $.parameter_list, optional(seq('returns', field('returns', $.type)))),
       ),
+      $.block,
     ),
 
     // Higher-order functions
@@ -1763,14 +1760,18 @@ module.exports = grammar({
     // ==================== Modifiers ====================
     modifiers: $ => repeat1($.modifier),
 
-    modifier: $ => choice(
+    // lib/parser.ypp accepts method_modifiers on closures; transient is a member modifier.
+    _closure_modifiers: $ => repeat1(alias($._method_modifier, $.modifier)),
+
+    modifier: $ => choice($._method_modifier, 'transient'),
+
+    _method_modifier: $ => choice(
       $.access_modifier,
       'abstract',
       'final',
       'static',
       'synchronized',
       'deprecated',
-      'transient',
     ),
 
     access_modifier: $ => choice(

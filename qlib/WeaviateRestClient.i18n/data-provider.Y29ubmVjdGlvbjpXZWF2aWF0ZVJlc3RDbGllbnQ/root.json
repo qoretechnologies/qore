@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
-          "message": "Weaviate Vector DB Connection"
+          "source": "Weaviate vector DB connection",
+          "message": "Weaviate vector DB connection"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to a Weaviate vector database",
@@ -16,8 +16,8 @@
           "message": "A connection to [Weaviate](https://weaviate.io) — an open-source vector database supporting hybrid search (vector + keyword), multi-tenancy, and a wide range of vectorizer modules.\n\nAuthentication: optional Bearer token (Weaviate Cloud Services / WCD) or anonymous (local deployments).\n\nThe connection uses the `weaviate://` URL scheme for plain HTTP and `weaviates://` for servers behind TLS."
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
-          "message": "API Key"
+          "source": "API key",
+          "message": "API key"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
           "source": "Optional Bearer token (WCD / proxied)",

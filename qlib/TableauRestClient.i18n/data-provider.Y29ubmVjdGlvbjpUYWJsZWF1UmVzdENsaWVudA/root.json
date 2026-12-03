@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Tableau REST Connection",
-          "message": "Tableau REST Connection"
+          "source": "Tableau REST connection",
+          "message": "Tableau REST connection"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Tableau REST API",
@@ -24,8 +24,8 @@
           "message": "Enter your Tableau Cloud pod name (subdomain) and Personal Access Token credentials.\n\n- **Subdomain**: The pod name from your Tableau Cloud URL (e.g., `us-east-23b` from https://us-east-23b.online.tableau.com)\n- **Token Name / Secret**: Create a Personal Access Token in your Tableau account settings"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.short_desc": {
           "source": "Tableau REST API version",
@@ -36,8 +36,8 @@
           "message": "The Tableau REST API version (e.g., `3.27`)"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.display_name": {
-          "source": "Site Name",
-          "message": "Site Name"
+          "source": "Site name",
+          "message": "Site name"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.short_desc": {
           "source": "Tableau site content URL",
@@ -60,8 +60,8 @@
           "message": "The Tableau Cloud pod name (e.g., `us-east-23b`, `10ax`, `10ay`). For Tableau Cloud, the server address must contain the pod name."
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.display_name": {
-          "source": "Token Name",
-          "message": "Token Name"
+          "source": "Token name",
+          "message": "Token name"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.short_desc": {
           "source": "Personal Access Token name",
@@ -72,8 +72,8 @@
           "message": "The name of the Personal Access Token for authentication"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.display_name": {
-          "source": "Token Secret",
-          "message": "Token Secret"
+          "source": "Token secret",
+          "message": "Token secret"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.short_desc": {
           "source": "Personal Access Token secret",

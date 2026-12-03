@@ -8,7 +8,7 @@
           "message": "Підключення до [AWS Bedrock](https://aws.amazon.com/bedrock/) для діалогів, векторизації та керування моделями через REST-виклики з підписом SigV4.\n\nТочка доступу виконання визначається з `aws_region`. Аутентифікація використовує явні ключі доступу, якщо вони надані, інакше стандартна AWS-середовища, роль ECS task або ланцюжок credentіалів IMDSv2. Опціонально може застосовуватися ARN ролі для STS AssumeRole після розв’язання базових credentіалів. Пінг підключення виконує автентифікований, без інференції `ListFoundationModels` запит."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "Підключення до AWS Bedrock"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {
@@ -16,7 +16,7 @@
           "message": "Зовнішній ID, що надсилається AWS STS, коли цільова роль вимагає його."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.display_name": {
-          "source": "STS External ID",
+          "source": "STS external ID",
           "message": "Зовнішній ідентифікатор STS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.short_desc": {
@@ -28,8 +28,8 @@
           "message": "Ключ доступу AWS ID для явних credentіалів. Залиште це поле та `aws_secret` порожніми, щоб використовувати AWS-середовище, роль ECS task або ланцюжок credentіалів IMDSv2."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Access Key ID",
-          "message": "AWS Access Key ID"
+          "source": "AWS access key ID",
+          "message": "AWS access key ID"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.short_desc": {
           "source": "Optional access key ID for SigV4 authentication",
@@ -280,7 +280,7 @@
           "message": "ARN ролі AWS, яку слід прийняти після розв’язання базових облікових даних. Отримані тимчасові облікові дані підписують запити до Bedrock."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.display_name": {
-          "source": "STS Role ARN",
+          "source": "STS role ARN",
           "message": "ARN ролі STS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Ім’я сесії, що надсилається AWS STS, коли встановлено `aws_role_arn`."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.display_name": {
-          "source": "STS Role Session Name",
+          "source": "STS role session name",
           "message": "Ім’я сесії ролі STS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.short_desc": {
@@ -304,8 +304,8 @@
           "message": "Секретний ключ AWS, який парується з `aws_keyid`. Залиште обидва поля порожніми, щоб використовувати стандартний ланцюжок облікових даних AWS."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret Access Key",
-          "message": "AWS Secret Access Key"
+          "source": "AWS secret access key",
+          "message": "AWS secret access key"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.short_desc": {
           "source": "Optional secret key for SigV4 authentication",
@@ -316,7 +316,7 @@
           "message": "Токен сесії AWS, що надається разом із тимчасовими ключами доступу."
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Session Token",
+          "source": "AWS session token",
           "message": "Токен сесії AWS"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.short_desc": {

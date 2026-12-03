@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
-          "message": "AssemblyAI REST Connection"
+          "source": "AssemblyAI REST connection",
+          "message": "AssemblyAI REST connection"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the AssemblyAI speech-to-text REST API",
@@ -16,8 +16,8 @@
           "message": "A connection to the [AssemblyAI](https://www.assemblyai.com) speech-to-text REST API.\n\nAssemblyAI offers recorded and real-time transcription, short-audio dictation, language models, voice agents, and speech analysis (summarization, sentiment, entity detection, content safety, topic detection).\n\nRequires an API key for `Authorization` header authentication (note: AssemblyAI sends the bare key with no `Bearer` / `Token` prefix).  Get your API key from the [AssemblyAI dashboard](https://www.assemblyai.com/app)."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
-          "message": "API Key"
+          "source": "API key",
+          "message": "API key"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
           "source": "AssemblyAI API key (sent as bare Authorization header)",

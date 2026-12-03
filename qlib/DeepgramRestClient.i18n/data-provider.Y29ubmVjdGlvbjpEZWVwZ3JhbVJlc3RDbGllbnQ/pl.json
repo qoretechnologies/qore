@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem API mowy [Deepgram](https://deepgram.com).\n\nDeepgram oferuje rozpoznawanie mowy (ASR) przez `/v1/listen` i przekształcanie tekstu na mowę (TTS) przez `/v1/speak`, a także strumieniowe przesyłanie WebSocket w obu kierunkach.\n\nWymaga klucza API do uwierzytelniania `Authorization: Token` (zauważ: Deepgram używa `Token`, a nie `Bearer`). Uzyskaj swój klucz API w [konsoli Deepgram](https://console.deepgram.com)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Deepgram REST Connection",
+          "source": "Deepgram REST connection",
           "message": "Połączenie REST Deepgram"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Klucz API Deepgram — wysyłany jako nagłówek `Authorization: Token <key>` (a nie `Authorization: Bearer`)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

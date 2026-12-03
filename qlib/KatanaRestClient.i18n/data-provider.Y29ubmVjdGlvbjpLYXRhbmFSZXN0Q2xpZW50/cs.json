@@ -8,7 +8,7 @@
           "message": "Připojení k REST API **Katana MRP** pro správu produktů, materiálů, zásob, objednávek na prodej, objednávek na nákup, výrobních objednávek a souvisejících zdrojů pro výrobu/skladování.\n\nKatana je cloudová platforma pro správu výroby a skladu (MRP). API používá ověření pomocí přístupového tokenu; klíč API je odesílán na každém požadavku v hlavičce `Authorization: Bearer <apikey>`.\n\n**Chcete-li získat svůj klíč API:**\n1. Přihlaste se do svého účtu Katana\n2. Otevřete **Nastavení** > **API**\n3. Klikněte na **+ Přidat nový klíč API** a zkopírujte vygenerovaný klíč\n\n**Důležité:** Přístup k API vyžaduje **Professional plán** (nebo vyšší). Klíč má plný přístup k vašim datům v Katana – uchovávejte jej v bezpečí a nikdy jej nezveřejňujte."
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Katana MRP REST Connection",
+          "source": "Katana MRP REST connection",
           "message": "Připojení REST API Katana MRP"
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -16,7 +16,7 @@
           "message": "Tato integrace vyžaduje **klíč API Katana MRP**.\n\n**Kroky k vytvoření klíče:**\n1. Přihlaste se do svého účtu Katana\n2. Otevřete **Nastavení** > **API**\n3. Klikněte na **+ Přidat nový klíč API**\n4. Zkopírujte vygenerovanou hodnotu klíče\n\n**Požadavek na plán:** Přístup k API je dostupný pouze na **Professional plánu** (nebo vyšším). Pokud pod Nastavení nevidíte sekci API, aktualizujte své předplatné.\n\n**Způsob použití:**\n- Klíč je odesílán na každý požadavek jako hlavička `Authorization: Bearer <apikey>` HTTP\n- Klíč poskytuje plný přístup k vašim datům v Katana; uchovávejte jej v bezpečí a nikdy jej nezveřejňujte."
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.title": {
-          "source": "How to Obtain Your API Key",
+          "source": "How to obtain your API key",
           "message": "Jak získat svůj klíč API"
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -24,7 +24,7 @@
           "message": "Klíč API Katana MRP. Odesílán na každém požadavku v hlavičce `Authorization: Bearer <apikey>`.\n\n**Získání klíče API:**\n1. Přihlaste se do svého účtu Katana\n2. Otevřete **Nastavení** > **API**\n3. Klikněte na **+ Přidat nový klíč API** a zkopírujte vygenerovanou hodnotu\n\n**Poznámka:** Přístup k API Katana vyžaduje **Professional plán** (nebo vyšší). Klíč má plný přístup ke vašim datům v Katana — **držte jej v bezpečí** a nikdy jej nezveřejňujte veřejně."
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

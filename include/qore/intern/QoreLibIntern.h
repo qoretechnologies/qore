@@ -34,6 +34,7 @@
 #define _QORE_QORELIBINTERN_H
 
 #include <map>
+#include <new>
 #include <string>
 #include <vector>
 #include <type_traits>
@@ -58,10 +59,6 @@ class Datasource;
 #include <sys/types.h>
 
 #include <openssl/crypto.h>
-
-#if defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR >= 3
-#define OPENSSL_3_PLUS
-#endif
 
 #ifdef HAVE_SYS_STATVFS_H
 #define Q_HAVE_STATVFS
@@ -751,6 +748,47 @@ DLLLOCAL void inc_container_obj(const AbstractQoreNode* n, int dt);
 
 DLLLOCAL AbstractQoreNode* missing_openssl_feature(const char* f, ExceptionSink* xsink);
 
+//! Returns the sum of two integers
+/** Integer arithmetic wraps (64-bit two's complement), as in native code: the sum is computed as unsigned, where an
+    overflow is defined, instead of as signed, where C++ leaves it undefined (qore#8330)
+*/
+static inline int64 qore_int_add(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) + static_cast<uint64_t>(r));
+}
+
+//! Returns the difference of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_sub(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) - static_cast<uint64_t>(r));
+}
+
+//! Returns the product of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_mul(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) * static_cast<uint64_t>(r));
+}
+
+//! Returns the negation of an integer; integer arithmetic wraps: the negation of the smallest integer is itself
+static inline int64 qore_int_neg(int64 i) {
+    return static_cast<int64>(0 - static_cast<uint64_t>(i));
+}
+
+//! Returns the absolute value of an integer; integer arithmetic wraps: that of the smallest integer is itself
+static inline int64 qore_int_abs(int64 i) {
+    return i < 0 ? qore_int_neg(i) : i;
+}
+
+//! Returns an integer shifted left
+/** A shift uses the low six bits of its count, as in native code (the count modulo 64, also for a negative count):
+    C++ leaves a shift by a count that is negative or not less than 64 undefined (qore#8330)
+*/
+static inline int64 qore_int_shl(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) << (static_cast<uint64_t>(r) & 63));
+}
+
+//! Returns an integer shifted right arithmetically (the sign is kept); the count is used as by qore_int_shl()
+static inline int64 qore_int_shr(int64 l, int64 r) {
+    return l >> (static_cast<uint64_t>(r) & 63);
+}
+
 //! Returns the quotient of an integer division by a divisor that is not zero
 /** Integer arithmetic wraps: the quotient of the smallest integer and -1 is the smallest integer, where the CPU's
     division instruction traps (SIGFPE)
@@ -1287,18 +1325,6 @@ static inline long long atoll(const char* str) {
 #include <umem.h>
 #endif
 
-#ifdef HAVE_OPENSSL_CONST
-#define OPENSSL_CONST const
-#else
-#define OPENSSL_CONST
-#endif
-
-#ifdef HAVE_X509_GET0_SIGNATURE_CONST
-#define OPENSSL_X509_GET0_SIGNATURE_CONST const
-#else
-#define OPENSSL_X509_GET0_SIGNATURE_CONST
-#endif
-
 typedef std::set<const AbstractQoreNode*> const_node_set_t;
 //! Orders local variables by declaration: the order in which they were created at parse time
 /** Closures capture and release their variables in this order, whatever the addresses of the variables are (a set of
@@ -1503,6 +1529,21 @@ DLLLOCAL bool node_has_effect(const AbstractQoreNode* n);
 DLLLOCAL QoreString* q_fix_decimal(QoreString* str, size_t offset);
 DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
 
+//! concatenates the string representation of a float to the given string
+/** The value is written with \c "%.9g", a NaN as \c "nan" or \c "-nan" by its sign bit: the C library of macOS writes
+    a negative NaN without its sign, so the C library's output for a NaN would differ by platform.  As with
+    q_fix_decimal(), \c ".0" is concatenated to a value without a decimal point or an exponent.
+
+    @param str the string to concatenate the value to
+    @param f the value to render
+
+    @return \a str
+*/
+DLLLOCAL QoreString& q_concat_float(QoreString& str, double f);
+
+//! returns a new string with the string representation of a float as written by q_concat_float()
+DLLLOCAL QoreStringNode* q_float_to_string_node(double f);
+
 //! returns true if the given format offset selects one of the YAML output formats (\c "%y" and \c "%Y")
 static inline bool q_yaml_format(int foff) {
     return foff == FMT_YAML_SHORT || foff <= FMT_YAML_LONG;
@@ -1568,6 +1609,37 @@ static inline bool q_concat_yaml_nonfinite(QoreString& str, bool nan, bool inf, 
 static inline bool q_concat_yaml_nonfinite(QoreString& str, double val) {
     return q_concat_yaml_nonfinite(str, std::isnan(val), std::isinf(val), std::signbit(val));
 }
+
+//! concatenates a string to the given string quoted with the escapes of the YAML formats (\c "%y" and \c "%Y")
+/** the quote character and \c "\\" are escaped with a backslash, the control characters with a name in both %Qore
+    and YAML double-quoted strings are written as \c "\\a", \c "\\b", \c "\\t", \c "\\n", \c "\\v", \c "\\f",
+    \c "\\r" and \c "\\e", and the other C0 control characters (including NUL) and DEL as \c "\\xNN" with two
+    upper-case hexadecimal digits; in UTF-8 output, the C1 control characters (U+0080 - U+009F) and the line and
+    paragraph separators (U+2028, U+2029) are written as \c "\\uNNNN"; all other characters are copied unchanged
+    (qore#301)
+
+    the string is converted to the encoding of \a str first; if \a str has an encoding that is not ASCII-compatible,
+    the output is made in UTF-8 and converted to it
+
+    @param str the string to concatenate to
+    @param val the string to quote and escape
+    @param quote the quote character to surround the string with (\c '"' or \c '\'')
+    @param xsink Qore-language exceptions are raised here
+
+    @return 0 for OK, -1 if a Qore-language exception was raised (an encoding conversion error)
+*/
+DLLLOCAL int q_concat_yaml_quoted(QoreString& str, const QoreString& val, char quote, ExceptionSink* xsink);
+
+//! concatenates a hash key or object member name to the given string in the YAML formats (\c "%y" and \c "%Y")
+/** a key with a character that q_concat_yaml_quoted() writes as an escape, other than the quote character and
+    \c "\\", or that starts with a double quote, is quoted with \c '"' and escaped as with q_concat_yaml_quoted(), so
+    that it cannot break the line structure of the output nor be read as another quoted key; all other keys are
+    concatenated unchanged, as their bytes (qore#301)
+
+    @param str the string to concatenate to
+    @param key the key
+*/
+DLLLOCAL void q_concat_yaml_key(QoreString& str, const char* key);
 
 #ifdef _Q_WINDOWS
 // simulated block size for statvfs() on Windows
@@ -1759,6 +1831,14 @@ DLLLOCAL extern QoreThreadLock lck_gmtime;
 DLLLOCAL extern char table64[64];
 
 DLLLOCAL int get_nibble(char c, ExceptionSink* xsink);
+
+//! raises the BASE64-PARSE-ERROR exception of parse_base64_string() for a base64 string that ends at the given offset
+//! inside a group of four characters
+DLLLOCAL void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offset);
+
+//! raises the BASE64-PARSE-ERROR exception of parse_base64_string() (\a url false) or parse_base64_url_string()
+//! (\a url true) for an invalid character
+DLLLOCAL void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url);
 DLLLOCAL BinaryNode* parseHex(const QoreProgramLocation* loc, const char* buf, int len);
 //! Writes the value as text to the C stdio stream, up to the first NUL character, as print() and printf() do
 /** The text is written whole, also when the stream's descriptor is nonblocking (see qore_stdio_write()); errors
@@ -1788,8 +1868,11 @@ DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsin
     resolved.
 
     @param what the method that changes the object, such as \c "File::open"
+    @param shared_descriptor true if the call is made with a File whose descriptor is, or shares the open file
+    description of, a standard stream rather than with the object of the stream (qore#8338, qore#8347); only changes
+    the message of the exception
 */
-DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink);
+DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor = false);
 
 //! The most bytes read or written with one read(2) or write(2) call of a File, a file stream, or the standard streams
 /** macOS refuses a read or write of more than \c INT_MAX bytes with \c EINVAL, and Linux reads or writes at most
@@ -1914,6 +1997,13 @@ DLLLOCAL void qore_aot_runtime_init_once();
 //! QoreEnvironmentValue), for tests (dbg_environment_lookups(); qore#7086)
 DLLLOCAL extern std::atomic<uint64_t> qore_env_lookup_count;
 
+#ifdef DEBUG
+//! the number of private data lookups of objects that raised an exception (a deleted object, or one of another class:
+//! qore_object_private::getReferencedPrivateData() and tryGetReferencedPrivateData()), for tests
+//! (dbg_object_raised_private_data_lookups(); qore#8116)
+DLLLOCAL extern std::atomic<uint64_t> qore_raised_private_data_lookup_count;
+#endif
+
 //! the number of resolutions of the type of an AOT instanceof (qore_rt_instanceof_by_type_path()), for tests
 //! (dbg_aot_instanceof_resolves(); qore#7416)
 DLLLOCAL extern std::atomic<uint64_t> qore_aot_instanceof_resolve_count;
@@ -1948,19 +2038,29 @@ public:
     }
 
     //! returns true if the variable is set (even to an empty value)
-    DLLLOCAL bool get() const {
+    /** The read of the stored state is inlined explicitly, and the first read of the variable is out of line: GCC's
+        decision to inline the whole function at its call sites (in the IR interpreter's loop among them) depended on
+        the size of the libqore unit (qore#8024)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool get() const {
         int v = state.load(std::memory_order_acquire);
         if (v < 0) {
-            v = q_env_is_set(name) ? 1 : 0;
-            int expected = -1;
-            if (!state.compare_exchange_strong(expected, v, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                v = expected;
-            }
+            v = readFirst();
         }
         return v != 0;
     }
 
 private:
+    //! reads the variable the first time and stores the result; returns the state stored (0 or 1)
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int readFirst() const {
+        int v = q_env_is_set(name) ? 1 : 0;
+        int expected = -1;
+        if (!state.compare_exchange_strong(expected, v, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            v = expected;
+        }
+        return v;
+    }
+
     const char* name;
     //! -1 = not read yet, 0 = not set, 1 = set
     mutable std::atomic<int> state{-1};
@@ -2606,16 +2706,60 @@ public:
     }
 };
 
+#ifdef DEBUG
+//! true if the debug hook armed with qore_dbg_fail_stack_block() makes this allocation of a block of a thread's local
+//! or closure variable stack fail (dbg_fail_allocation(n, -3); qore#8106)
+DLLLOCAL bool qore_dbg_stack_block_fails();
+
+//! the frame boundaries whose push failed for a stack block that the debug hook failed (dbg_stack_block_failures())
+enum qore_dbg_stack_block_failure_site {
+    //! the frame boundary of the local variable stack
+    QDSBF_LOCAL_FRAME_BOUNDARY = 0,
+    //! the frame boundary of the closure variable stack, after the one of the local variable stack was pushed
+    QDSBF_CLOSURE_FRAME_BOUNDARY = 1,
+};
+
+//! counts a frame boundary whose push failed in the current thread (debug builds only; qore#8106)
+DLLLOCAL void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site);
+#endif
+
+//! A stack of a thread in blocks of \a S1 entries: the local variable stack and the closure variable stack
+/** The entries are in a doubly-linked list of blocks; \c curr is the block of the top of the stack.  The blocks after
+    the current one that the stack has used are kept for reuse, up to MaxSpareBlocks of them (qore#8106): a call
+    whose frame fills more than one block then allocates nothing once the thread has made one of its size, as the
+    arguments of a call do (qore#5728, qore#8056).  A stack that kept only one block after the current one freed all
+    the others when the call returned and allocated them again in the next call.
+
+    The bound is small, as the blocks kept are never trimmed while the thread runs (the stack of a thread's outermost
+    frame never empties) and a thread has a stack of each kind for each Program that it runs code of: a thread pool
+    that runs the code of many Programs keeps them for each thread and Program.  16 spare blocks (about 58 KB of
+    local variable stack, 25 KB of closure variable stack) cover the locals of calls of up to about 1000 parameters
+    and locals beyond the caller's block; a deeper recursion allocates and frees the blocks beyond them as before.
+    IRCallScratch (qore#5728) keeps up to 1 MB, but only one per thread, and trims it to that when its stack empties.
+    The bound holds at all times, so trimming the stack again when it empties would free nothing more; all blocks are
+    freed when the stack is destroyed, at the end of the thread or of the Program.
+
+    The fast paths of instantiation and uninstantiation (the test of the position in the current block) are inline in
+    the subclasses; the moves between blocks are out of line (nextBlock(), prevBlock()), so the code of the fast paths
+    is as small as it was.
+*/
 template <typename T, int S1 = QORE_THREAD_STACK_BLOCK>
 class ThreadLocalData {
 public:
     typedef ThreadBlock<T, S1> Block;
     typedef ThreadLocalDataIterator<T, S1> iterator;
 
+    //! the number of spare blocks after the current one that the stack keeps at most (qore#8106)
+    /** 16 blocks of 64 entries cover the locals of a call of up to about 1000 parameters and locals beyond the block
+        of its caller, for about 58 KB (local variable stack) or 25 KB (closure variable stack) kept for each thread
+        and Program; see the class description
+    */
+    static constexpr int MaxSpareBlocks = 16;
+
+    //! the block of the top of the stack
     Block* curr;
 
-    DLLLOCAL ThreadLocalData() {
-        curr = new Block;
+    DLLLOCAL ThreadLocalData() : curr(new Block), tail(curr) {
         //printf("this=%p: first curr=%p\n", this, curr);
     }
 
@@ -2626,10 +2770,15 @@ public:
 #endif
         assert(!curr->prev);
         assert(!curr->pos);
-        if (curr->next)
-            delete curr->next;
-        delete curr;
+        // frees the first block and the spare blocks after it
+        Block* b = curr;
+        while (b) {
+            Block* n = b->next;
+            delete b;
+            b = n;
+        }
     }
+
 #ifdef DEBUG
     DLLLOCAL bool empty() const {
         return (!curr->pos && !curr->prev);
@@ -2643,7 +2792,58 @@ public:
 protected:
     int frame_count = -1;
 
+    //! makes the next block the current one when the current block is full: a spare block, or a new one
+    /** @return the new current block
+
+        @throw std::bad_alloc if a new block cannot be allocated; the stack is then unchanged
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE Block* nextBlock() {
+        assert(curr->pos == S1);
+        if (curr->next) {
+            assert(spare_blocks > 0);
+            assert(!curr->next->pos);
+            --spare_blocks;
+        } else {
+            assert(!spare_blocks);
+            assert(curr == tail);
+#ifdef DEBUG
+            if (qore_dbg_stack_block_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
+            // allocated before the stack is changed, so that a failure leaves it unchanged
+            curr->next = new Block(curr);
+            tail = curr->next;
+        }
+        curr = curr->next;
+        return curr;
+    }
+
+    //! makes the previous block the current one when the current block is empty
+    /** The block left is kept as a spare block; the farthest spare block is freed if there are more than
+        MaxSpareBlocks then
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void prevBlock() {
+        assert(!curr->pos);
+        assert(curr->prev);
+        curr = curr->prev;
+        if (++spare_blocks > MaxSpareBlocks) {
+            Block* b = tail;
+            assert(b != curr);
+            assert(!b->pos);
+            tail = b->prev;
+            tail->next = nullptr;
+            delete b;
+            --spare_blocks;
+        }
+    }
+
 private:
+    //! the last block: the current one or the farthest spare block
+    Block* tail;
+    //! the number of spare blocks after the current one; at most MaxSpareBlocks
+    int spare_blocks = 0;
+
     DLLLOCAL ThreadLocalData(const ThreadLocalData&);
 };
 
@@ -2832,6 +3032,10 @@ DLLLOCAL std::string qore_get_source_domain_names(int64 dom);
 //! restricts it ("PROCESS_CONTROL (restricted by PO_NO_PROCESS_CONTROL)")
 DLLLOCAL std::string qore_describe_source_domains(int64 dom);
 
+//! returns the functional domains of \a domain that the parse options \a po deny: a restricting domain that is set,
+//! and a domain that the code has to allow explicitly that is not (see qore_parse_options_allow_domain(), qore#152)
+DLLLOCAL int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int64 domain);
+
 //! The parse options that code must be parsed with to be run by IR, JIT or tiered execution or compiled by qcc
 /** This is \c PO_MODERN: \c PO_ALLOW_BARE_REFS | \c PO_ASSUME_LOCAL (together \c PO_NEW_STYLE) | \c PO_REQUIRE_TYPES |
     \c PO_STRICT_ARGS | \c PO_STRONG_ENCAPSULATION.  \c PO_MODERN also implies the extended option
@@ -2878,6 +3082,10 @@ DLLLOCAL std::string q_mask_url_password(const std::string& url);
 DLLLOCAL extern QoreString YamlNullString;
 
 DLLLOCAL extern bool q_disable_gc;
+
+//! Returns the value of an option of the library for this process: an option that also depends on how the library
+//! was initialized (garbage collection, signal handling) is false when it is disabled (qore#8357)
+DLLLOCAL bool qore_option_runtime_value(const qore_option_s& o);
 
 DLLLOCAL QoreValue qore_parse_get_define_value(const QoreProgramLocation* loc, const char* str, QoreString& arg,
     bool& ok);
@@ -2977,16 +3185,19 @@ DLLLOCAL int q_get_mode(const QoreString& path);
 
 class QoreSandboxManager;
 
-//! gets the canonical path of an open file and verifies that the path names that file now
+//! gets an absolute path of an open file and verifies that the path reaches that file now
 /** The path is taken from the descriptor (F_GETPATH on macOS, /proc/self/fd on Linux), not from the name it was
     opened with: a name can reach a file other than the one it appears to name (ex: a descriptor alias such as
-    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() only where the
-    descriptor cannot be asked (no F_GETPATH and no procfs).
+    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() where the
+    descriptor cannot be asked (no F_GETPATH and no procfs), and for a linked unnamed file, whose /proc/self/fd
+    target is the name of its creation, marked as deleted.  The path reaches the file (device and inode) when it is
+    followed; its last component can be a symbolic link to it, so callers that apply a policy to the path resolve it
+    again.
 
     @param fd the descriptor of the open file
     @param sbuf the status of the open file (fstat())
     @param opened_path the path the file was opened with, or nullptr
-    @param canon the canonical path of the file
+    @param canon the path of the file
 
     @return 0 for OK, -1 if the file has no path (a pipe, a socket, a removed file), the path cannot be determined
     or it does not name the open file (it was replaced or moved)

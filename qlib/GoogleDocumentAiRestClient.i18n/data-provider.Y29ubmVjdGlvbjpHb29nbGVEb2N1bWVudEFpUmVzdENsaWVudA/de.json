@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [Google Document AI](https://cloud.google.com/document-ai) — einem verwalteten Dienst zur Dokumentenauswertung. Die Authentifizierung erfolgt über GcpAuth mit Anwendungsstandardanmeldeinformationen oder einer expliziten Dienstkonten- oder autorisierten Benutzeranmeldeinformationen-Datei."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "Google Document AI-Verbindung"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {
@@ -16,7 +16,7 @@
           "message": "GCP-Projekt-ID (erforderlich für die Prozess-URL)."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "GCP-Projekt-ID"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Überschreibt `GOOGLE_CLOUD_QUOTA_PROJECT` und die `quota_project_id` in der Anmeldeinformationen-Datei. Wird als `x-goog-user-project` gesendet; unabhängig vom Ressourcenprojekt. Die Anmeldeinformationen benötigen `serviceusage.services.use` für dieses Projekt."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "Quota Project",
+          "source": "Quota project",
           "message": "Kontingentprojekt"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Document AI Region (z. B. `us`, `eu`). Bestimmt den regionalen Endpunkt-Hostnamen."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.display_name": {
-          "source": "GCP Region",
+          "source": "GCP region",
           "message": "GCP-Region"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Pfad zu einer GCP-Dienstkonten- oder autorisierten Benutzer-JSON-Datei; verarbeitet mit `FileLocationHandler::getTextFileFromLocation()`, daher kann es ein einfacher Pfad oder ein beliebiger registrierter Schema-Name sein (z. B. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`). Wenn nicht angegeben, werden Anwendungsstandardanmeldeinformationen verwendet."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Google Credential Location",
+          "source": "Google credential location",
           "message": "Google-Anmeldeinformationen-Ort"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

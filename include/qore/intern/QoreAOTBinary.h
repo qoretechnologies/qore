@@ -3081,8 +3081,29 @@ private:
     bool old_set;
 };
 
+//! Returns the parse options that the Program of AOT module \a feature inherits from the Program \a p loading it
+/** A library module inherits none of them but PO_ENABLE_DEBUG (qore#6874), if the innermost module load of the thread
+    is the load of \a feature; otherwise the module inherits the restrictions of \a p
+*/
 DLLLOCAL QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
-        const QoreModuleParseOptionMask& mask);
+        const QoreModuleParseOptionMask& mask, const char* feature);
+
+//! Returns true if the innermost module load of the thread is the load of compiled module \a feature as library code
+/** The one test of the initialization of a compiled module for whether it is library code (qore#6874): its inherited
+    options (qore_get_masked_module_parse_options()), the restrictions of the calling code that a module that is not
+    library code takes (qore#8119, qore#7860) and the domains that its header declares; an initialization outside
+    its own load is not library code (fails closed)
+*/
+DLLLOCAL bool qore_module_load_is_own_library_load(const char* feature);
+
+//! Returns true if the innermost module load of the thread is the load of compiled module \a feature as a dependency
+//! of a library AOT module before that module's initialization (qore#6874)
+/** Such a dependency is required by the library module's compiled code, not by the code that loads the library
+    module: it takes none of the restrictions of the calling code (qore#7860), as its inherited options do not
+    (qore_get_masked_module_parse_options()); an initialization outside its own load is not such a dependency (fails
+    closed)
+*/
+DLLLOCAL bool qore_module_load_is_own_library_aot_dependency(const char* feature);
 
 //! Serialize the functional domains that the code of a Program uses into the FUNCTIONAL_DOMAIN section
 /** Nothing is written if \a dom is empty.  Loading an AOT module checks the restrictions of the Program loading it
@@ -6037,6 +6058,44 @@ bool classifyAndWriteExpr(QoreAOTBinaryWriter& writer, const QoreValue& expr,
         const std::vector<AOTLocalSlotId>& parent_locals,
         const std::vector<AOTGlobalSlotId>& parent_globals,
         const AOTConstantReverseMap* const_reverse_map = nullptr);
+
+//! Write a GLOBAL_VARREF expression for \a global_var, matching parent_globals by exact Var* pointer identity first,
+//! then falling back to a name-only slot entry or a "name:<name>" reference (qore#8291)
+bool qore_aot_write_global_varref(QoreAOTBinaryWriter& writer, const Var* global_var,
+        const char* fallback_name, const std::vector<AOTGlobalSlotId>& parent_globals);
+
+//! Write the inner lvalue expression of a ParseReferenceNode, encoding any global/thread-local VarRefNewObjectNode at
+//! the lvalue root as ASSIGN(GLOBAL_VARREF, constructor) and any local/closure VarRefNewObjectNode at the lvalue root
+//! as LOCAL_VARREF using existing AOTExprKind tags so the variable identity is preserved across AOT serialization
+//! without changing the binary format (qore#8291)
+bool qore_aot_write_parse_ref_lvalue(QoreAOTBinaryWriter& writer, const QoreValue& lv_expr,
+        const std::vector<AOTLocalSlotId>& parent_locals,
+        const std::vector<AOTGlobalSlotId>& parent_globals,
+        const AOTConstantReverseMap* const_reverse_map = nullptr);
+
+//! Scope owner for a QoreValue root that tracks in-place root replacement (e.g., by
+//! qore_aot_normalize_parse_ref_lvalue()) and discards the current root unless released (qore#8291)
+struct AOTQoreValueRootGuard {
+    QoreValue& root;
+
+    explicit AOTQoreValueRootGuard(QoreValue& r) : root(r) {}
+
+    ~AOTQoreValueRootGuard() {
+        root.discard(nullptr);
+    }
+
+    AOTQoreValueRootGuard(const AOTQoreValueRootGuard&) = delete;
+    AOTQoreValueRootGuard& operator=(const AOTQoreValueRootGuard&) = delete;
+
+    void release() {
+        root = QoreValue();
+    }
+};
+
+//! Normalize the inner lvalue expression read for a ParseReferenceNode: mark local VarRefNode roots thread-safe and
+//! reconstruct any ASSIGN(GLOBAL_VARREF, init_expr) root emitted by qore_aot_write_parse_ref_lvalue() into an
+//! AOTGlobalVarRefInitNode (qore#8291)
+void qore_aot_normalize_parse_ref_lvalue(QoreValue& inner);
 
 //! Write a default-argument value payload for AOT metadata without a fallback marker
 /** Writes either a direct QoreAOTValueTag payload or a VT_EXPR_NATIVE payload.

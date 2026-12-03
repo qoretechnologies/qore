@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Firecrawl-REST-API für Web-Scraping, Crawling und Datenextraktion"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Firecrawl REST Connection",
+          "source": "Firecrawl REST connection",
           "message": "Firecrawl-REST-Verbindung"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Der Firecrawl-API-Schlüssel zur Authentifizierung; wird als Bearer-Token im `Authorization`-Header gesendet. Um einen Schlüssel zu erhalten, melden Sie sich auf [firecrawl.dev](https://www.firecrawl.dev) an und navigieren Sie zu Ihrem Dashboard"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

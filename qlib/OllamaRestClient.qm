@@ -145,7 +145,7 @@ public class OllamaRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("OllamaRestClient",
             "OllamaRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Ollama Local LLM Connection",
+            "display_name": "Ollama local LLM connection",
             "short_desc": "A connection to a local Ollama runtime",
             "desc": "A connection to a local [Ollama](https://ollama.com) runtime serving "
                 "open-weight LLMs from the local machine.\n\n"
@@ -163,7 +163,7 @@ public class OllamaRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"http": "ollama", "https": "ollamas"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Optional Bearer token (Ollama Cloud / proxied deployments)",
                     "type": "string",
                     "desc": "Optional Bearer token.  Local Ollama deployments do not require "
@@ -173,7 +173,7 @@ public class OllamaRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Ollama chat model name",
                     "desc": "The Ollama chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"

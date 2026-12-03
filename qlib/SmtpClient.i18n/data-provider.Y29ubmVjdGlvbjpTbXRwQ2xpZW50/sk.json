@@ -8,7 +8,7 @@
           "message": "Spojenie so serverom SMTP"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.display_name": {
-          "source": "SMTP Connection",
+          "source": "SMTP connection",
           "message": "Pripojenie SMTP"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.allowed_values.c3RyaW5nOk9BVVRIQkVBUkVS.desc": {
@@ -48,7 +48,7 @@
           "message": "Vynúti konkrétny mechanizmus SASL overovania namiesto výberu z mechanizmov, ktoré server reklamuje v odpovedi `EHLO`.\n\nPonechajte to na `auto`, pokiaľ server nezverejní mechanizmus, ktorý nemôže skutočne dokončiť; automatický výber vždy používa zoznam možností načítaný po `STARTTLS`, čo je zoznam, ktorý odráža, čo skutočne podporuje bezpečné pripojenie"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "Mechanizmus overenia"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Nastaví bezpečnostnú voľbu pre objekt; všimnite si, že táto voľba, ak je nastavená na akúkoľvek hodnotu inú ako `default`, prepíše akúkoľvek bezpečnosť zdedenú zo schémy URL"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "Typ zabezpečenia"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "OAuth2 nosný token na použitie pri overení.\n\nKeď je nastavený, spojenie sa overí pomocou mechanizmu SASL s nosným tokenom (`XOAUTH2` alebo `OAUTHBEARER`) namiesto hesla, čo vyžadujú poskytovatelia, ktorí už nepodporujú prihlasovanie heslami.\n\n**Vyžaduje možnosť `username`** a je v rozpore s možnosťou `password` a s prihlasovacími údajmi uvedenými v URL. Prístupové tokeny vyprší; obnovujte ich v spojení namiesto závislosti na tokeni, ktorý bol zachytený raz"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Autorizačný token"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

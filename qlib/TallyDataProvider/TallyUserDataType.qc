@@ -35,19 +35,19 @@ public class TallyUserDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "firstName": {
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "User first name",
                 "desc": "The first name of the authenticated user",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "lastName": {
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "User last name",
                 "desc": "The last name of the authenticated user",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "fullName": {
-                "display_name": "Full Name",
+                "display_name": "Full name",
                 "short_desc": "User full name",
                 "desc": "The full display name of the authenticated user",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -83,13 +83,13 @@ public class TallyUserDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Account creation timestamp",
                 "desc": "Timestamp when the user account was created",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "updatedAt": {
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Timestamp when the user account was last updated",
                 "type": AbstractDataProviderTypeMap."*date",

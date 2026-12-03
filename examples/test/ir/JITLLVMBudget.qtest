@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - the JIT's LLVM instruction count of a lowered function and its native compilation budget
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -27,7 +26,7 @@ class JITLLVMBudgetTest inherits QUnit::Test {
     public {
         #! the trace line of a compilation of big() skipped for its lowered size, which gives the size
         const SkippedSizePattern = "^\\[JIT\\] skipped native compilation of 'big@[^']*' \\(LLVM budget exceeded; "
-            "([0-9]+) LLVM instructions";
+            "(?:at least )?([0-9]+) LLVM instructions";
     }
 
     private {

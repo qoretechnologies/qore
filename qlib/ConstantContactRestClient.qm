@@ -259,7 +259,7 @@ public class ConstantContactRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ConstantContactRestClient",
             "ConstantContactRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Constant Contact REST Connection",
+            "display_name": "Constant Contact REST connection",
             "short_desc": "A connection to the Constant Contact REST API",
             "desc": "A connection to the Constant Contact REST API for email marketing, contacts, "
                 "lists, campaigns, and segments",
@@ -273,7 +273,7 @@ public class ConstantContactRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key / Access Token",
+                    "display_name": "API key / access token",
                     "short_desc": "A Constant Contact API key or access token for Bearer auth",
                     "type": "string",
                     "desc": "A Constant Contact API key or access token used for Bearer token "

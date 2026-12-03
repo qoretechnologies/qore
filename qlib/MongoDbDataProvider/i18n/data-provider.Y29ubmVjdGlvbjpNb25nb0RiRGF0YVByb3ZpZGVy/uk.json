@@ -8,7 +8,7 @@
           "message": "Підключення до сервера [MongoDB](https://www.mongodb.com) або кластера [MongoDB Atlas](https://www.mongodb.com/atlas) для зберігання, отримання, агрегації документів та пошуку векторів у Atlas.\n\nВикористовуйте `mongodb://` URL для сервера або репліка-сету з відомими хостами, і `mongodb+srv://` URL для Atlas, де хостів виявляють через DNS, а TLS передбачається. URL-адреса підключення до Atlas має вигляд `mongodb+srv://cluster0.abcde.mongodb.net`.\n\nПідставте облікові дані як параметри `username` та `password`, а не в URL: вони зберігаються як параметри підключення — пароль як пароль — і URL-кодуються під час створення клієнта, тому пароль із `@`, `:` або `/` працює без необхідності кодування відповідно до викликача."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "Підключення до MongoDB"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "Час очікування підключення до сервера, передається як параметр URI `connectTimeoutMS`."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Тайм-аут з'єднання"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Ім'я, яке цей клієнт повідомляє серверу, передається як параметр URI `appName`.\n\nAtlas відображає його поруч із кожним операцією в моніторингу кластера, що дозволяє відрізняти навантаження одного додатку від іншого. За замовчуванням — `qore-mongodb`, якщо цей параметр і URL не встановлюють інше."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.display_name": {
-          "source": "Application Name",
+          "source": "Application name",
           "message": "Назва додатку"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "База даних, що містить облікові дані користувача, передається як параметр URI `authSource`.\n\nAtlas зберігає користувачів баз даних у `admin`, що також є значенням за замовчуванням сервера, якщо цей параметр не встановлено; встановлюйте його лише тоді, коли облікові дані знаходяться в іншому місці."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.display_name": {
-          "source": "Authentication Database",
+          "source": "Authentication database",
           "message": "База автентифікації"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "База даних, що використовується, коли дія не вказує її, і база аутентифікації за замовчуванням, коли `authsource` не встановлено."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.display_name": {
-          "source": "Default Database",
+          "source": "Default database",
           "message": "База даних за замовчуванням"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Час очікування відповіді на встановленому з’єднанні, переданий як параметр URI `socketTimeoutMS`.\n\nЦе єдиний таймаут, що обмежує сервер, який завершив TCP-рукостискання, але перестав відповідати — завислий `mongod`, брандмауер, що відкидає встановлений потік, застаріла NAT-картка, призупинений контейнер — оскільки `connect_timeout` та `server_selection_timeout` завершилися до моменту очікування відповіді.\n\n**Він діє для кожної операції на клієнті**, тому має бути довшим, ніж найдовший запит, який очікується від з’єднання; щоб обмежити пінг монітора без уваги, встановіть `ping_timeout`, а не зменшуйте цей параметр."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.display_name": {
-          "source": "Socket Timeout",
+          "source": "Socket timeout",
           "message": "Таймаут з’єднання"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Час очікування підходящого сервера, переданий як параметр URI `serverSelectionTimeoutMS`.\n\nЦе таймаут, на який очікує з’єднання з недоступним кластером, оскільки драйвер вибирає сервер перед тим, як підключитися до нього."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.display_name": {
-          "source": "Server Selection Timeout",
+          "source": "Server selection timeout",
           "message": "Час очікування вибору сервера"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Верхня межа для одного пінгу з'єднання.\n\nПінг виконується без уваги, за таймером, у потоці, на який чекає щось інше, тому він обмежений незалежно від тайм-аутів, що застосовуються до операцій з даними: клієнт, який використовується для пінгу, обмежує `connectTimeoutMS`, `serverSelectionTimeoutMS` та `socketTimeoutMS` цим значенням, незалежно від URL або інших параметрів, і клієнт, повернутий для операцій з даними, залишається без змін."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.display_name": {
-          "source": "Ping Timeout",
+          "source": "Ping timeout",
           "message": "Час очікування пінгу"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.short_desc": {

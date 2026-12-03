@@ -8,7 +8,7 @@
           "message": "連接到 [BGE-M3](https://huggingface.co/BAAI/bge-m3) FastAPI 嵌入側車。\n\nBGE-M3 是支援密集、稀疏與多向量表示的多語言文字嵌入模型。側車公開：\n- `POST /embed` — 產生密集與/或稀疏嵌入\n- `GET /health` — 主機記憶體壓力資訊的存活狀態\n- `GET /metrics` — Prometheus 文字格式指標\n\n側車僅服務單一模型；`model` 選項預設為 `bge-m3`，並透過 `getModel()` 回傳，用於收集元資料記錄。\n\n若部署需要驗證，請設定 `apikey`；它會以 `Authorization: Bearer` 標頭傳送。\n\n此連接使用 `bge-m3://` 通訊協定；`bge-m3-fastapi://` 可作為別名接受。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "BGE-M3 FastAPI 連接"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "側車部署啟用驗證時的選擇性 API 金鑰；以 `Authorization: Bearer` 標頭傳送。本地部署通常不需要金鑰。\n\n**注意：此連接的 ping 無法驗證此選項。** BGE-M3 側車在未驗證下提供 `/health`、`/metrics` 和 `/embed`，而 `/health` — ping 目標 — 也是 Kubernetes 存活與就緒探針路徑，因此即使前段有閘道器強制驗證，也必須保持未驗證。因此不存在對缺失或錯誤金鑰回應 401 的端點。成功的 ping 僅表示側車可達且模型已載入；不代表此金鑰正確。當閘道器強制驗證時，錯誤或缺失的金鑰會在第一個 `/embed` 呼叫時暴露。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "模型名稱由 `getModel()` 回傳。BGE-M3 FastAPI sidecar 始終提供 `bge-m3` 模型；此選項可讓下游收集的元資料記錄模型名稱，無需額外的伺服器資訊往返通訊。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "模型名稱"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

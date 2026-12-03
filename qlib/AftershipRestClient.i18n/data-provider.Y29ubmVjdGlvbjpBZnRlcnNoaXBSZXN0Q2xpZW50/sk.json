@@ -8,7 +8,7 @@
           "message": "Spojenie s Aftership REST API pre sledovanie balíkov a správu vrátení.\n\nVyžaduje kľúč API (nastavený ako `apikey`) z [Aftership Dashboard](https://admin.aftership.com/). Spojeenie používa schému `aftership://` a automaticky nastaví požadovaný hlavičku `as-api-key` na všetky požiadavky API"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Aftership REST Connection",
+          "source": "Aftership REST connection",
           "message": "Spojenie Aftership REST"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Kľúč Aftership API používaný na overenie; odosielaný ako hlavička `as-api-key`.\n\nZískajte svoj kľúč API z [Aftership Dashboard](https://admin.aftership.com/)"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

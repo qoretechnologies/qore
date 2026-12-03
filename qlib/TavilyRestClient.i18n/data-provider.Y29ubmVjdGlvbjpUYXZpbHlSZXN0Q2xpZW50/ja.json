@@ -8,7 +8,7 @@
           "message": "[Tavily](https://www.tavily.com) への接続 — プログラム向けに設計された検索API：意味的なウェブ検索、ページ抽出、サイトクローリングおよびマッピング、検索・読解・推論を繰り返して回答できる研究エージェント。\n\nAPIキーが必要で、Bearerトークンとして送信されます。[Tavilyダッシュボード](https://app.tavily.com/) から取得してください。"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Tavily 接続"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Tavily APIキー（Bearerトークンとして送信）。キーは `tvly-` で始まります。[Tavilyダッシュボード](https://app.tavily.com/) から取得してください。\n\n接続のピングは、このキーを使用したアカウントのクレジット使用状況を読み取ります。Tavilyが受け入れないキーでは、接続が正常に見えず失敗します。"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

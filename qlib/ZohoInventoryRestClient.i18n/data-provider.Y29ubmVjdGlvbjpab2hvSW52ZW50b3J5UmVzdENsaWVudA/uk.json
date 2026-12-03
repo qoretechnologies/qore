@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Zoho Inventory для управління запасами та замовленнями"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Zoho Inventory REST Connection",
+          "source": "Zoho Inventory REST connection",
           "message": "Підключення до REST API Zoho Inventory"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -144,7 +144,7 @@
           "message": "Виберіть піддомен Zoho для вашого облікового запису."
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
+          "source": "Sub domain",
           "message": "Піддомен"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.short_desc": {

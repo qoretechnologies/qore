@@ -110,6 +110,8 @@ printf("%y: header word b: %y\n", mime_decode_header(mime_encode_header_word_b(s
 
 
     @section mime_1_9 v1.9
+    - @ref Mime::MultiPartFormDataMessage::parseMessageParts() "parseMessageParts()" reads text or binary form
+      bodies and returns all named parts in arrival order
     - a charset that a message names (the \c charset of a part's \c Content-Type, an encoded word of a header)
       selects only an encoding that %Qore knows or a standard character set
       (@ref Qore::get_known_encoding() "get_known_encoding()"), so that untrusted messages never register encodings
@@ -1805,7 +1807,7 @@ hash<MimeHeaderValueInfo> h = mime_parse_header_value("attachment; filename=\"a 
             while (i < len && (hdr[i] == " " || hdr[i] == "\t")) {
                 ++i;
             }
-            string val;
+            string val = "";
             if (i < len && hdr[i] == "\"") {
                 # a quoted-string; a backslash quotes the next character
                 ++i;
@@ -2402,6 +2404,11 @@ hash: (2 members)
               only looks like a delimiter line is returned unchanged as part data
          */
         static hash<MessageInfo> parseBody(string boundary, data body, bool decode = True) {
+            return parseBodyIntern(boundary, body, decode, True);
+        }
+
+        #! A form field can contain a multipart file whose decoded bytes belong to the caller
+        private static hash<MessageInfo> parseBodyIntern(string boundary, data body, bool decode, bool parse_nested) {
             # issue #2936: convert body to binary for binary searches / byte offsets
             binary bin = body.typeCode() == NT_STRING ? binary(body) : body;
 
@@ -2559,17 +2566,20 @@ hash: (2 members)
 
                     # decode the part's body
                     pstr = mime_decode_transfer_data(pstr, pcte, pct, True);
-                    if (pstr.typeCode() == NT_BINARY && pct =~ /text/i) {
+                    bool text_part = parse_nested ? (pct =~ /text/i) : (mime_get_base_type(pct) =~ /^text\//i);
+                    if (pstr.typeCode() == NT_BINARY && text_part) {
                         # the text is in the charset that the part declares; it was taken as text in the default
                         # encoding, so text in another charset written as it is (8bit) was not converted; the type
                         # is matched in any case, as are the parameter names (RFC 2045 section 5.1): a part of type
                         # "TEXT/PLAIN" was returned as binary data (issue #114)
                         *string charset = mime_get_charset(pct);
                         pstr = charset ? binary_to_string(pstr, charset) : binary_to_string(pstr);
+                    } else if (!parse_nested && !text_part && pstr.typeCode() == NT_STRING) {
+                        pstr = binary(pstr);
                     }
 
                     # see if the part has parts itself
-                    if (pct =~ /multipart\//i) {
+                    if (parse_nested && pct =~ /multipart\//i) {
                         # the parameter name is matched in any case (RFC 2045 section 5.1; issue #114)
                         *string part_boundary = (pct =~ x/boundary="?([^"]+)"?/i)[0];
                         if (!exists part_boundary)
@@ -3326,14 +3336,34 @@ hash: (2 members)
             @since %Mime 1.4
         */
         static hash<string, hash<FormDataMessageInfo>> parseMessage(string content, string body) {
-            *string boundary = (content =~ x/[Bb]oundary="?([^"]+)"?/)[0];
-            if (!exists boundary)
-                throw "MULTIPART-FORMDATA-MESSAGE-ERROR", sprintf("cannot parse form-data Content-Type: %y; could "
-                    "not find message boundary", content);
-
-            hash<MessageInfo> mh = MultiPartMessage::parseBody(boundary, body);
-
             hash<string, hash<FormDataMessageInfo>> rv();
+            foreach hash<FormDataMessageInfo> part in (getMessageParts(content, body, False)) {
+                rv{part.name} = part;
+            }
+            return rv;
+        }
+
+        #! Returns the form parts in arrival order, including repeated names
+        /** @param content the complete Content-Type header, including its boundary parameter
+            @param body the multipart request body, as text or bytes
+
+            @return each part's name, optional filename, headers and decoded body
+            @throws MULTIPART-FORMDATA-MESSAGE-ERROR the boundary or a part name is missing
+            @see parseMessage()
+            @since %Mime 1.9
+        */
+        static list<hash<FormDataMessageInfo>> parseMessageParts(string content, data body) {
+            return getMessageParts(content, body, True);
+        }
+
+        #! The original name-keyed API also accepts named parts with other dispositions
+        private:internal static list<hash<FormDataMessageInfo>> getMessageParts(string content, data body, bool require_form) {
+            *string boundary = mime_parse_header_value(content).params.boundary;
+            if (!boundary.val()) {
+                throw "MULTIPART-FORMDATA-MESSAGE-ERROR", "cannot find form-data message boundary";
+            }
+            hash<MessageInfo> mh = MultiPartMessage::parseBodyIntern(boundary, body, True, !require_form);
+            list<hash<FormDataMessageInfo>> rv();
 
             foreach hash<MessageInfo> h in (mh.part) {
                 # parse Content-Disposition header
@@ -3347,7 +3377,12 @@ hash: (2 members)
                 if (!cd.val())
                     throw "MULTIPART-FORMDATA-MESSAGE-ERROR", sprintf("the Content-Disposion part header is missing "
                         "in part %d/%d", $# + 1, mh.part.size());
-                *string name_opt = (cd =~ x/name="([^"]+)"/)[0];
+                hash<MimeHeaderValueInfo> disposition = mime_parse_header_value(cd);
+                if (require_form && disposition.value.lwr() != MPT_FORM_DATA) {
+                    throw "MULTIPART-FORMDATA-MESSAGE-ERROR", sprintf("expected form-data disposition in part %d/%d",
+                        $# + 1, mh.part.size());
+                }
+                *string name_opt = disposition.params.name;
                 if (!name_opt.val())
                     throw "MULTIPART-FORMDATA-MESSAGE-ERROR", sprintf("the Content-Disposion part header is missing "
                         "the part name in part %d/%d", $# + 1, mh.part.size());
@@ -3358,10 +3393,9 @@ hash: (2 members)
                         "Content-Disposition part header of part %d/%d contains a NUL character",
                         replace(name, chr(0), "\\x00"), $# + 1, mh.part.size());
                 }
-                *string filename = (cd =~ x/filename="([^"]+)"/)[0];
-                rv{name} = cast<hash<FormDataMessageInfo>>((
+                rv += cast<hash<FormDataMessageInfo>>((
                     "name": name,
-                    "filename": filename,
+                    "filename": disposition.params.filename.val() ? disposition.params.filename : NOTHING,
                     "hdr": h.hdr,
                     "body": h.body,
                 ));

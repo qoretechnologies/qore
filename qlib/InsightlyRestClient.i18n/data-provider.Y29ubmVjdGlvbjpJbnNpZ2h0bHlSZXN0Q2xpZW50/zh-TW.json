@@ -8,7 +8,7 @@
           "message": "與 Insightly CRM REST API 的連接，用於管理聯絡人、組織、商機、專案、任務、潛在客戶及其他 CRM 資料。\n\n**取得您的 API 金鑰：**\n1. 登入您的 Insightly 帳戶\n2. 點選右上角的個人頭像\n3. 前往 **使用者設定**\n4. 找到 **API** 區段並複製您的 API 金鑰\n\n**Pod/區域：**\n您的 Pod 決定 API 端點 URL。它可於您的 Insightly URL 中查看（例如，`na1.insightly.com` 表示 Pod `na1`）。若未提供，連接將預設為 `na1`。\n\n**速率限制：** 每秒 10 筆請求，每日上限依您的方案而定。速率限制資訊會回傳於 `X-RateLimit-Limit` 與 `X-RateLimit-Remaining` 回應標頭中。"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Insightly CRM REST Connection",
+          "source": "Insightly CRM REST connection",
           "message": "Insightly CRM REST 連接"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "用於 HTTP Basic Auth 驗證的 Insightly API 金鑰。\n\nAPI 金鑰會以使用者名稱傳送，密碼為空。\n\n**取得您的 API 金鑰：**\n1. 登入您的 Insightly 帳戶\n2. 點選右上角的個人頭像\n3. 前往 **使用者設定**\n4. 找到 **API** 區段並複製您的 API 金鑰"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -68,7 +68,7 @@
           "message": "決定 API 端點 URL 的 Insightly 節點/區域。\n\n可用節點：\n- `na1` - 北美（預設）\n- `eu1` - 歐洲\n- `au1` - 澳洲\n\n您的節點可於 Insightly URL 中查看（例如 `na1.insightly.com` 表示節點 `na1`）。若未提供，則預設為 `na1`。"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.display_name": {
-          "source": "Pod/Region",
+          "source": "Pod/region",
           "message": "節點/區域"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.short_desc": {

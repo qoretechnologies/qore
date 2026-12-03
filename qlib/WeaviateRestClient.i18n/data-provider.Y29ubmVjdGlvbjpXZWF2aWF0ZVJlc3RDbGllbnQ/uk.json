@@ -8,7 +8,7 @@
           "message": "З’єднання з [Weaviate](https://weaviate.io) — відкритою векторною базою даних, що підтримує гібридний пошук (векторний + ключові слова), мульти-тенантність та широкий діапазон модулів векторизації.\n\nАутентифікація: необов’язковий Bearer-токен (Weaviate Cloud Services / WCD) або анонімна (локальні розгортання).\n\nЗ’єднання використовує схему `weaviate://` для звичайного HTTP та `weaviates://` для серверів під TLS."
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
+          "source": "Weaviate vector DB connection",
           "message": "Підключення до бази даних Weaviate Vector DB"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Необов’язковий токен Bearer. Локальні сервери Weaviate не вимагають автентифікації."
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

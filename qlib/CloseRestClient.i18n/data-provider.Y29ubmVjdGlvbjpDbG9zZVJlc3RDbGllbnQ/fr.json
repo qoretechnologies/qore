@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST de Close CRM pour gérer les prospects, contacts, opportunités, tâches et activités"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Close CRM REST Connection",
+          "source": "Close CRM REST connection",
           "message": "Connexion REST Close CRM"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "La clé d'API Close pour l'authentification HTTP Basic (alternative à OAuth2)"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

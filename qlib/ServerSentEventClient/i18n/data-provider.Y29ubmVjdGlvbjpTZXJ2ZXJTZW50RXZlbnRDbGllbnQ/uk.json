@@ -8,7 +8,7 @@
           "message": "Підключення до сервера служби ServerSentEvent"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.display_name": {
-          "source": "ServerSentEvent Connection",
+          "source": "ServerSentEvent connection",
           "message": "Підключення ServerSentEvent"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.desc": {
@@ -16,7 +16,7 @@
           "message": "URL-адреса або шлях до файлу схеми AsyncAPI, що використовується для валідації отриманих даних подій SSE"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.display_name": {
-          "source": "AsyncAPI Schema",
+          "source": "AsyncAPI schema",
           "message": "Схема AsyncAPI"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Назва каналу AsyncAPI для використання, коли налаштовано `asyncapi`"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGlfY2hhbm5lbA.display_name": {
-          "source": "AsyncAPI Channel",
+          "source": "AsyncAPI channel",
           "message": "Канал AsyncAPI"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGlfY2hhbm5lbA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Тіло запиту, що надсилається разом із запитом на підключення SSE; дійсне лише для методів, відмінних від GET. Тіло повторно надсилається при кожному спробі перепідключення"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.Ym9keQ.display_name": {
-          "source": "Request Body",
+          "source": "Request body",
           "message": "Тіло запиту"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.Ym9keQ.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Встановлює опцію серіалізації даних"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Серіалізація даних"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.ZGF0YQ.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Запит до сервера на повторне надсилання подій починаючи з цього ідентифікатора. Це буде надіслано в заголовку `Last-Event-ID` у запиті на підключення до сервера SSE"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bGFzdF9ldmVudF9pZA.display_name": {
-          "source": "Last Event ID",
+          "source": "Last event ID",
           "message": "Ідентифікатор останньої події"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bGFzdF9ldmVudF9pZA.short_desc": {
@@ -84,7 +84,7 @@
           "message": "Метод HTTP для використання в запиті на підключення SSE; за замовчуванням: GET. Використовуйте POST для API, які вимагають тіла запиту (наприклад, потокові API OpenAI, Anthropic)"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Метод HTTP"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bWV0aG9k.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Будь-який токен для використання у першому HTTP-запиті для автентифікації з сервером"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Токен авторизації"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW4.short_desc": {
@@ -120,7 +120,7 @@
           "message": "Тип `token` для використання в заголовку `Authorization`; ігнорується, якщо параметр `token` не встановлено"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Тип токена авторизації"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Версія протоколу ServerSentEvent, яку використовувати в клієнті"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dmVyc2lvbg.display_name": {
-          "source": "ServerSentEvent Version",
+          "source": "ServerSentEvent version",
           "message": "Версія ServerSentEvent"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dmVyc2lvbg.short_desc": {

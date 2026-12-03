@@ -1,0 +1,588 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() and the fork handlers of the collector's hazard wait and per-thread slots
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ForkCollectorThreadStateTest
+
+#! Counts destructor calls so that a child can show that its cycles are collected
+class FcCounted {
+    public {
+        static int dc = 0;
+    }
+
+    destructor() {
+        ++FcCounted::dc;
+    }
+}
+
+#! The objects whose lock-free release the parent holds while a scan waits for it
+class FcHzX inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+class FcHzQ inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+#! The objects whose lock-free release a child holds while a scan waits for it
+class FcCHzX inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+class FcCHzQ inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+#! The members of the cycle that the parent's scans collide on, each its own class so that a scan can be held by the
+#! class of its root
+class FcScanX inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+class FcScanY inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+class FcScanZ inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+#! The members of the cycles that a child scans
+class FcCX inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+class FcCY inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+class FcCZ inherits FcCounted {
+    public {
+        any next;
+    }
+}
+
+#! A child of fork() starts with the collector's per-thread state of its own threads only, and can wait for lock-free
+#! releases
+/** A scan that commits a set with an object whose reference another thread is releasing with no lock waits for the
+    release on the process-wide lock and condition of the hazard waits; they had no fork handler, so a child created
+    while a scan waited on the condition inherited the waiter of a thread that does not exist in it (glibc's broadcast
+    then waits forever for it), and one created while another thread held the lock waited forever for it.  The hazard
+    slots and the scan slots of the parent's other threads were kept in the child: a scan of the child that committed
+    a set with an object whose release a thread of the parent had published waited forever for that release, a thread
+    of the child that got the TID of a thread of the parent that was releasing a reference failed an assertion, and
+    one that got the TID of a thread of the parent whose scan waited for a release failed an assertion when its own
+    scan completed (its scan made the scans colliding with it start over at once instead of waiting in a release
+    build), or restored the parent thread's scan as running.  See design/fork-handlers.md.
+
+    Each child reports its result through a pipe and the parent waits for it for a limited time only: a child that does
+    not end is killed and the test fails.
+*/
+class ForkCollectorThreadStateTest inherits QUnit::Test {
+    public {
+        #! the time the parent waits for a child to report and end, and the limit of every wait in the test
+        const Timeout = 60s;
+        #! the lock-free releases that a child waits for, each with a broadcast on the condition
+        const ChildRounds = 3;
+    }
+
+    private {
+        #! the members of the cycle that the parent's scans collide on, read by the scanning threads from here
+        list<auto> graph = ();
+        #! the objects of the parent's held lock-free release: the reference released is to x; x holds q
+        *FcHzX hx;
+        *FcHzQ hq;
+        #! the objects of a child's held lock-free releases
+        *FcCHzX cx;
+        *FcCHzQ cq;
+    }
+
+    constructor() : QUnit::Test("fork collector thread state", "1.0", \ARGV) {
+        addTestCase("fork() while another thread holds the lock of the hazard waits", \hazardLockHeldTest());
+        addTestCase("fork() while a scan waits for a lock-free release", \hazardWaiterTest());
+        addTestCase("fork() while a lock-free release is published", \hazardPublishedTest());
+        addTestCase("fork() while a scan waits for another scan to complete", \scanWaitTest());
+        addTestCase("fork() while a scan waits for a release by something other than a scan", \releaseWaitTest());
+        set_return_value(main());
+    }
+
+    #! The parent forks while another thread holds the lock of the hazard waits
+    /** dbg_fork_while_type_lock_held() holds the lock in another thread until the fork handler takes it; the child
+        exits with 98 at once if it inherited the lock held.
+    */
+    hazardLockHeldTest() {
+        checkHooks();
+        hash<auto> r = call_function("dbg_fork_while_type_lock_held", "hazard_wait");
+        assertNeq(98, r.status, "the child did not inherit the lock held");
+        assertEq(0, r.status, "the child took the lock");
+        assertTrue(r.waited, "fork() waited for the thread holding the lock");
+    }
+
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
+    #! The parent forks while scan S waits for the lock-free release of thread R, which a hook holds
+    /** Each child is created from the same state of the parent.
+    */
+    hazardWaiterTest() {
+        requireGc();
+        checkHooks();
+        hx = new FcHzX();
+        hq = new FcHzQ();
+        hx.next = hq;
+        Counter go(1);
+        Counter r_held(1);
+        Counter r_release(1);
+        Counter done();
+
+        # a failed assertion releases the threads and waits for them, so that no thread is left held
+        on_exit {
+            release(go);
+            release(r_release);
+            done.waitForZero();
+        }
+
+        # S closes the cycle x -> q -> x once R holds its release of x: its scan commits the set and waits for R; x
+        # and q are held by members only, as the scan of an object that a variable refers to is deferred until that
+        # reference is released (RObject::checkDeferScan())
+        done.inc();
+        int s_tid = background closeHazardCycle(go, done);
+        # R releases a reference to x with no lock, held between its publication and its clear
+        done.inc();
+        int r_tid = background holdHxRelease(r_held, r_release, done);
+        assertEq(0, r_held.waitForZero(Timeout), "R holds its lock-free release of x");
+        go.dec();
+        assertTrue(call_function("dbg_wait_hazard_waiters", hx, 1, Timeout), "S waits for R's release");
+        hash<auto> r_state = call_function("dbg_collector_thread_state", r_tid);
+        assertTrue(r_state.hazard_published, "R's release is published");
+        assertTrue(r_state.hazard_waiter, "S waits for R's release");
+
+        # every child runs, also when an earlier one fails; their results are checked once the threads are released
+        hash<string, string> results = {
+            # the child waits for lock-free releases of its own, each scan woken with a broadcast on the condition
+            "the child waited for its lock-free releases": forkChild(\childHazardRounds()),
+            # the collector's state of R and S in the child
+            "the child has no state of R or S": forkChild(string sub () {
+                return childCheckState(r_tid) ?? childCheckState(s_tid) ?? "ok";
+            }),
+        };
+
+        release(r_release);
+        done.waitForZero();
+        checkResults(results);
+        assertTrue(hx.next == hq && hq.next == hx, "S closed the cycle");
+        FcCounted::dc = 0;
+        remove hx;
+        remove hq;
+        assertEq(2, FcCounted::dc, "the parent's cycle is collected");
+    }
+
+    #! The parent forks while the lock-free release of thread R, which a hook holds, is published in its hazard slot
+    /** No scan waits for it: the scan lock of the object that a waiting scan started at would be held in the child by
+        a thread that does not exist in it.  R is the thread started last, so a foreign thread of the child would get
+        its TID if the child gave it out again.  Each child is created from the same state of the parent.
+    */
+    hazardPublishedTest() {
+        requireGc();
+        checkHooks();
+        hx = new FcHzX();
+        hq = new FcHzQ();
+        hx.next = hq;
+        Counter r_held(1);
+        Counter r_release(1);
+        Counter done();
+
+        on_exit {
+            release(r_release);
+            done.waitForZero();
+        }
+
+        done.inc();
+        int r_tid = background holdHxRelease(r_held, r_release, done);
+        assertEq(0, r_held.waitForZero(Timeout), "R holds its lock-free release of x");
+        assertTrue(call_function("dbg_collector_thread_state", r_tid).hazard_published, "R's release is published");
+
+        hash<string, string> results = {
+            # the child closes the cycle x -> q -> x: its scan commits a set with x, whose release R published
+            "the child's scan did not wait for R's release": forkChild(\childScanHeldObject()),
+            # R's TID is given to no thread of the child; a foreign thread gets a hazard slot of its own
+            "the child's foreign thread does not get R's TID": forkChild(string sub () {
+                return childForeignThread(r_tid, \childLockFreeRelease());
+            }),
+            # the collector's state of R in the child
+            "the child has no state of R": forkChild(string sub () { return childCheckState(r_tid) ?? "ok"; }),
+        };
+
+        release(r_release);
+        done.waitForZero();
+        checkResults(results);
+        hq.next = hx;
+        FcCounted::dc = 0;
+        remove hx;
+        remove hq;
+        assertEq(2, FcCounted::dc, "the parent's cycle is collected");
+    }
+
+    #! The parent forks while scan B waits for scan A to complete, which a hook holds
+    /** B is the thread started last, so a foreign thread of the child would get its TID if the child gave it out
+        again.
+    */
+    scanWaitTest() {
+        requireGc();
+        checkHooks();
+        graph = makeCycle(new FcScanX(), new FcScanY(), new FcScanZ());
+        Counter a_held(1);
+        Counter a_release(1);
+        Counter done();
+
+        on_exit {
+            release(a_release);
+            done.waitForZero();
+        }
+
+        # A holds its root, X
+        call_function("dbg_hold_scan", "FcScanX", a_held, a_release);
+        done.inc();
+        int a_tid = background scanGraph(0, done);
+        assertEq(0, a_held.waitForZero(Timeout), "A holds its root");
+        # B reaches X and waits until A has completed
+        done.inc();
+        int b_tid = background scanGraph(1, done);
+        assertTrue(call_function("dbg_wait_scan_done_waiters", a_tid, 1, Timeout), "B waits for A's scan");
+        hash<auto> a_state = call_function("dbg_collector_thread_state", a_tid);
+        hash<auto> b_state = call_function("dbg_collector_thread_state", b_tid);
+        assertGt(0, a_state.scan, "A runs a scan");
+        assertEq(1, a_state.waiters, "B waits for A's scan");
+        assertEq(a_tid, b_state.wait_tid, "B waits for A");
+        assertEq(a_state.scan, b_state.wait_scan, "B waits for A's scan");
+        assertTrue(b_state.scan_wait_registered, "B's scan wait is registered");
+
+        hash<string, string> results = {
+            # the collector's state of A and B in the child
+            "the child has no state of A or B": forkChild(string sub () {
+                return childCheckState(a_tid) ?? childCheckState(b_tid) ?? "ok";
+            }),
+            # B's TID is given to no thread of the child; a foreign thread makes a scan with a slot of its own
+            "the child's foreign thread does not get B's TID": forkChild(string sub () {
+                return childForeignThread(b_tid, \childScanCycle());
+            }),
+        };
+
+        release(a_release);
+        done.waitForZero();
+        checkResults(results);
+        FcCounted::dc = 0;
+        graph = ();
+        assertEq(3, FcCounted::dc, "the parent's cycle is collected");
+    }
+
+    #! The parent forks while scan A waits for a release of the write lock of an object that thread H holds
+    /** A is the thread started last, so a foreign thread of the child would get its TID if the child gave it out
+        again.
+    */
+    releaseWaitTest() {
+        requireGc();
+        checkHooks();
+        graph = makeCycle(new FcScanX(), new FcScanY(), new FcScanZ());
+        Counter h_held(1);
+        Counter h_release(1);
+        Counter done();
+
+        on_exit {
+            release(h_release);
+            done.waitForZero();
+        }
+
+        # H holds the write lock of Y
+        done.inc();
+        background holdGraphLock(1, h_held, h_release, done);
+        assertEq(0, h_held.waitForZero(Timeout), "H holds Y's write lock");
+        # A cannot take Y's rsection, and waits for its release
+        done.inc();
+        int a_tid = background scanGraph(0, done);
+        assertTrue(call_function("dbg_wait_scan_release_waiting", a_tid, Timeout), "A waits for H's release");
+
+        hash<string, string> results = {
+            # the collector's state of A in the child
+            "the child has no state of A": forkChild(string sub () { return childCheckState(a_tid) ?? "ok"; }),
+            # A's TID is given to no thread of the child; a foreign thread makes a scan with a slot of its own
+            "the child's foreign thread does not get A's TID": forkChild(string sub () {
+                return childForeignThread(a_tid, \childScanCycle());
+            }),
+        };
+
+        release(h_release);
+        done.waitForZero();
+        checkResults(results);
+        FcCounted::dc = 0;
+        graph = ();
+        assertEq(3, FcCounted::dc, "the parent's cycle is collected");
+    }
+
+    #! Skips the test case in a build without fork() or without the debug hooks
+    private checkHooks() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hooks that hold releases and scans and read the collector's state are only in debug builds");
+        }
+    }
+
+    #! Checks that each child reported "ok"; the keys describe what each child checked
+    private checkResults(hash<string, string> results) {
+        foreach hash<auto> i in (results.pairIterator()) {
+            assertEq("ok", i.value, i.key);
+        }
+    }
+
+    #! Runs in thread S: closes the cycle x -> q -> x once released, which scans it and commits the set
+    private closeHazardCycle(Counter go, Counter done) {
+        on_exit done.dec();
+        go.waitForZero();
+        hq.next = hx;
+    }
+
+    #! Runs in thread R: releases a reference to the parent's x with no lock, held by the hook
+    /** The thread holds no reference to the object once it has counted itself done (the argument is a temporary of
+        the statement), so the parent's collection of the cycle afterwards is not left to this thread.
+    */
+    private holdHxRelease(Counter held, Counter release, Counter done) {
+        on_exit done.dec();
+        holdReleaseIntern(hx, held, release);
+    }
+
+    #! Runs in a thread of the child: releases a reference to the child's x with no lock, held by the hook
+    private holdCxRelease(Counter held, Counter release, Counter done) {
+        on_exit done.dec();
+        holdReleaseIntern(cx, held, release);
+    }
+
+    #! Arms the hold; the reference of the argument is released when this returns
+    private static holdReleaseIntern(object x, Counter held, Counter release) {
+        call_function("dbg_hold_fast_release", x.className(), held, release);
+    }
+
+    #! Runs in a thread: scans the parent's cycle from a member
+    private scanGraph(int i, Counter done) {
+        on_exit done.dec();
+        call_function("dbg_rset_scan", graph, i, True);
+    }
+
+    #! Runs in thread H: holds the write lock of a member of the parent's cycle
+    private holdGraphLock(int i, Counter held, Counter release, Counter done) {
+        on_exit done.dec();
+        call_function("dbg_hold_object_lock", graph[i], held, release);
+    }
+
+    #! Returns a cycle x -> z -> y -> x held only by a list, so that a scan of a member is not deferred
+    private static list<auto> makeCycle(object x, object y, object z) {
+        y.next = x;
+        x.next = z;
+        z.next = y;
+        return (x, y, z);
+    }
+
+    #! Creates a child with fork() that runs the code given and returns what it reported
+    /** A child that does not report and end within the time limit is killed; the result then says so.
+    */
+    private string forkChild(code child_work) {
+        hash<PipeInfo> pipe = File::getPipe();
+        # the child must not write the parent's buffered output again when it exits
+        flush();
+        int pid = fork();
+        if (!pid) {
+            # the child never returns to the test, also if the write fails
+            on_exit Qore::exit(0);
+            pipe.read.close();
+            string result;
+            try {
+                result = child_work();
+            } catch (hash<ExceptionInfo> ex) {
+                result = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            pipe.write.write(result);
+        }
+        pipe.write.close();
+        assertGt(0, pid);
+        string result;
+        try {
+            # the read ends when the child has exited and closed its end of the pipe
+            while (*binary data = pipe.read.readBinary(4096, Timeout)) {
+                result += data.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "FILE-READ-TIMEOUT") {
+                rethrow;
+            }
+            kill(pid, SIGKILL);
+            result += sprintf("%s(the child did not end within %y and was killed)", result ? " " : "", Timeout);
+        }
+        if (!result) {
+            result = "(the child ended without a result)";
+        }
+        return result;
+    }
+
+    #! Runs in the child: scans wait for lock-free releases of the child's threads, each woken with a broadcast
+    private string childHazardRounds() {
+        for (int round = 0; round < ChildRounds; ++round) {
+            # held by members only, as in the parent: the scan of an object that a variable refers to is deferred
+            # until that reference is released (RObject::checkDeferScan())
+            cx = new FcCHzX();
+            cq = new FcCHzQ();
+            cx.next = cq;
+            Counter go(1);
+            Counter held(1);
+            Counter rel(1);
+            Counter done();
+            {
+                on_exit {
+                    release(go);
+                    release(rel);
+                    done.waitForZero();
+                }
+
+                done.inc();
+                background closeChildCycle(go, done);
+                done.inc();
+                background holdCxRelease(held, rel, done);
+                if (held.waitForZero(Timeout)) {
+                    return sprintf("round %d: the lock-free release was not held", round);
+                }
+                go.dec();
+                if (!call_function("dbg_wait_hazard_waiters", cx, 1, Timeout)) {
+                    return sprintf("round %d: the scan did not wait for the lock-free release", round);
+                }
+            }
+            if (cx.next != cq || cq.next != cx) {
+                return sprintf("round %d: the cycle was not closed", round);
+            }
+            FcCounted::dc = 0;
+            remove cx;
+            remove cq;
+            if (FcCounted::dc != 2) {
+                return sprintf("round %d: the child's cycle was not collected (%d destructors)", round,
+                    FcCounted::dc);
+            }
+        }
+        return "ok";
+    }
+
+    #! Runs in a thread of the child: closes the cycle cx -> cq -> cx once released, which scans it and commits the set
+    private closeChildCycle(Counter go, Counter done) {
+        on_exit done.dec();
+        go.waitForZero();
+        cq.next = cx;
+    }
+
+    #! Runs in the child: closes the cycle x -> q -> x, whose scan commits a set with x, whose release R published
+    private string childScanHeldObject() {
+        hq.next = hx;
+        return hq.next == hx ? "ok" : "the cycle was not closed";
+    }
+
+    #! Runs in the child: runs the code given in a foreign thread, which does not get the TID of a thread of the parent
+    /** A foreign thread gets the last TID given out if it is free, and the thread of the parent was started last, but
+        the TID of a thread that does not exist in the child is never given out there: an object copied from the parent
+        can record it as the holder of a lock (see design/fork-handlers.md).
+    */
+    private string childForeignThread(int tid, code work) {
+        string rv;
+        *string err = call_function("dbg_run_in_foreign_thread", sub () {
+            if (gettid() == tid) {
+                rv = sprintf("the foreign thread got TID %d of a thread that does not exist in the child", tid);
+                return;
+            }
+            rv = work();
+        });
+        if (err) {
+            return sprintf("the foreign thread raised %s", err);
+        }
+        if (rv != "ok") {
+            return rv;
+        }
+        # the parent thread's slots stay idle
+        return childCheckState(tid) ?? "ok";
+    }
+
+    #! Runs in a thread of the child: releases references to an object with no lock
+    private static string childLockFreeRelease() {
+        FcCX x();
+        list<auto> l = (x, x);
+        remove l;
+        return "ok";
+    }
+
+    #! Runs in a thread of the child: makes a scan of a new cycle and collects it
+    private static string childScanCycle() {
+        list<auto> g = makeCycle(new FcCX(), new FcCY(), new FcCZ());
+        hash<auto> h = call_function("dbg_rset_scan", g, 0, True);
+        if (h.skipped) {
+            return "the scan was skipped";
+        }
+        FcCounted::dc = 0;
+        remove g;
+        if (FcCounted::dc != 3) {
+            return sprintf("the child's cycle was not collected (%d destructors)", FcCounted::dc);
+        }
+        return "ok";
+    }
+
+    #! Runs in the child: returns what is wrong with the collector's state of a thread that does not exist, if anything
+    private static *string childCheckState(int tid) {
+        *hash<auto> s = call_function("dbg_collector_thread_state", tid);
+        if (!s) {
+            return sprintf("TID %d has no slots", tid);
+        }
+        hash<auto> idle = {
+            "scan": 0,
+            "waiters": 0,
+            "wait_tid": -1,
+            "wait_scan": 0,
+            "release_waiting": False,
+            "hazard_published": False,
+            "hazard_waiter": False,
+            "scan_wait_registered": False,
+        };
+        if (s != idle) {
+            return sprintf("TID %d: %y", tid, s);
+        }
+    }
+
+    #! Lets a held thread go on, unless it has already been released
+    private static release(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+}

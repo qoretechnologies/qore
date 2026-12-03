@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.S2xhdml5b1Jlc3RDbGllbnQ.scheme.S2xhdml5b1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Klaviyo REST Connection",
-          "message": "Klaviyo REST Connection"
+          "source": "Klaviyo REST connection",
+          "message": "Klaviyo REST connection"
         },
         "connection.S2xhdml5b1Jlc3RDbGllbnQ.scheme.S2xhdml5b1Jlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Klaviyo REST API",

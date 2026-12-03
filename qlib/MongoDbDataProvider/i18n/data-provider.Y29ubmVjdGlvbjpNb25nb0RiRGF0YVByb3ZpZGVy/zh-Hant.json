@@ -8,7 +8,7 @@
           "message": "連接到 [MongoDB](https://www.mongodb.com) 伺服器或 [MongoDB Atlas](https://www.mongodb.com/atlas) 群集的連接，用於文件儲存、檢索、聚合及 Atlas 向量搜尋。\n\n使用 `mongodb://` URL 連接主機已知的伺服器或複製集，使用 `mongodb+srv://` URL 連接 Atlas，其中主機由 DNS 探測，且 TLS 隱含啟用。Atlas 連接字串的格式為 `mongodb+srv://cluster0.abcde.mongodb.net`。\n\n請以 `username` 與 `password` 選項提供憑證，而非置於 URL 中：憑證將作為連接選項儲存——密碼以密碼形式儲存，並在建立用戶端時進行 URL 編碼，因此包含 `@`、`:` 或 `/` 的密碼無需呼叫者自行編碼即可正常運作。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "MongoDB 連接"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "建立連接時等待的時間，以 `connectTimeoutMS` URI 選項傳遞。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "連線逾時"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "此用戶端向伺服器報告的名稱，以 `appName` URI 選項傳遞。\n\nAtlas 會在群集監控中顯示此名稱，使不同應用程式的負載可相互區分。若未設定此選項，也未在 URL 中指定，則預設為 `qore-mongodb`。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.display_name": {
-          "source": "Application Name",
+          "source": "Application name",
           "message": "應用程式名稱"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "儲存使用者憑證的資料庫，以 `authSource` URI 選項傳送。\n\nAtlas 將資料庫使用者儲存在 `admin` 中，若未設定此項，伺服器亦會假設為此值；僅在憑證位於其他位置時才需設定。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.display_name": {
-          "source": "Authentication Database",
+          "source": "Authentication database",
           "message": "驗證資料庫"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "當動作未指定資料庫時所使用的資料庫，以及當 `authsource` 未設定時的預設驗證資料庫。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.display_name": {
-          "source": "Default Database",
+          "source": "Default database",
           "message": "預設資料庫"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.short_desc": {
@@ -64,8 +64,8 @@
           "message": "在已建立的連接上等待回應的時間，以 `socketTimeoutMS` URI 選項傳送。\n\n這是唯一能限制伺服器完成 TCP 握手後停止回應的情況——例如，已掛起的 `mongod`、防火牆中斷已建立的流量、過期的 NAT 映射、暫停的容器——因為在等待回應時，`connect_timeout` 和 `server_selection_timeout` 均已完成。\n\n**此設定適用於客戶端上的每一項作業**，因此必須長於預期連接上最慢的查詢；若要限制未經監控的監測 ping，應設定 `ping_timeout`，而非降低此值。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.display_name": {
-          "source": "Socket Timeout",
-          "message": "Socket Timeout"
+          "source": "Socket timeout",
+          "message": "Socket timeout"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.short_desc": {
           "source": "How long to wait for a reply on an established connection",
@@ -76,7 +76,7 @@
           "message": "等待找到合適伺服器的時間，以 `serverSelectionTimeoutMS` URI 選項傳送。\n\n當連接到無法存取的叢集時，實際上連接會等待此超時時間，因為驅動程式在連接前會先選擇伺服器。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.display_name": {
-          "source": "Server Selection Timeout",
+          "source": "Server selection timeout",
           "message": "伺服器選擇超時"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.short_desc": {
@@ -100,7 +100,7 @@
           "message": "單一連接 ping 的上限時間。\n\nPing 在計時器上非同步執行，由另一個執行緒等待，因此其超時時間獨立於資料操作的超時時間：使用者端會將 `connectTimeoutMS`、`serverSelectionTimeoutMS` 和 `socketTimeoutMS` 限制在此值，無論 URL 或其他選項如何設定，資料操作所使用的用戶端則不受影響。"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.display_name": {
-          "source": "Ping Timeout",
+          "source": "Ping timeout",
           "message": "Ping 超時"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.short_desc": {

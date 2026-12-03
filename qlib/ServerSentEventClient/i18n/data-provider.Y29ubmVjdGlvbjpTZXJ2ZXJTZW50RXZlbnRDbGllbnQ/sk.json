@@ -8,7 +8,7 @@
           "message": "Pripojenie k službe ServerSentEvent servera"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.display_name": {
-          "source": "ServerSentEvent Connection",
+          "source": "ServerSentEvent connection",
           "message": "Pripojenie ServerSentEvent"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.desc": {
@@ -16,7 +16,7 @@
           "message": "URL schéma AsyncAPI alebo cesta k súboru použitá na validáciu prijatých údajov udalosti SSE"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.display_name": {
-          "source": "AsyncAPI Schema",
+          "source": "AsyncAPI schema",
           "message": "Schéma AsyncAPI"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Názov kanála AsyncAPI, ktorý sa má použiť, keď je nakonfigurovaný `asyncapi`"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGlfY2hhbm5lbA.display_name": {
-          "source": "AsyncAPI Channel",
+          "source": "AsyncAPI channel",
           "message": "Kanál AsyncAPI"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGlfY2hhbm5lbA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Telo požiadavky, ktoré sa pošle spolu s požiadavkou na pripojenie SSE; platné iba s metódami inými ako GET. Telo sa opakuje pri každej pokuse o znovupripojenie"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.Ym9keQ.display_name": {
-          "source": "Request Body",
+          "source": "Request body",
           "message": "Telo požiadavky"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.Ym9keQ.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Nastaví možnosť serializácie dát"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializácia dát"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.ZGF0YQ.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Požiadať server o opätovné odosielanie udalostí od tohto ID. Bude odoslané v hlavičke `Last-Event-ID` v požiadavke na pripojenie k serveru SSE"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bGFzdF9ldmVudF9pZA.display_name": {
-          "source": "Last Event ID",
+          "source": "Last event ID",
           "message": "ID poslednej udalosti"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bGFzdF9ldmVudF9pZA.short_desc": {
@@ -84,7 +84,7 @@
           "message": "Metóda HTTP, ktorá sa má použiť pre požiadavku na pripojenie SSE; predvolené: GET. Použite POST pre rozhrania API, ktoré vyžadujú telo požiadavky (napr. streamovacie rozhrania API OpenAI, Anthropic)"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Metóda HTTP"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bWV0aG9k.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Akýkoľvek token na použitie pri prvom HTTP požiadavku na overenie so serverom"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Autorizačný token"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW4.short_desc": {
@@ -120,7 +120,7 @@
           "message": "Typ `token`, ktorý sa má použiť pre hlavičku `Authorization`; ignoruje sa, ak nie je nastavená možnosť `token`"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Typ autorizačného tokenu"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Verzia protokolu ServerSentEvent, ktorú použiť v klientovi"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dmVyc2lvbg.display_name": {
-          "source": "ServerSentEvent Version",
+          "source": "ServerSentEvent version",
           "message": "Verzia ServerSentEvent"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dmVyc2lvbg.short_desc": {

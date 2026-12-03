@@ -8,7 +8,7 @@
           "message": "Підключення до [Tavily](https://www.tavily.com) — API пошуку, створеного для програм: семантичний веб-пошук, витягування сторінок, індексування сайтів та картографія, а також дослідницькі агенти, які шукають, читають і міркують, доки не зможуть відповісти.\n\nПотрібен ключ API, який надсилається як токен Bearer. Отримайте його на [панелі Tavily](https://app.tavily.com/)."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Підключення до Tavily"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Ключ API Tavily, який надсилається як токен Bearer. Ключі починаються з `tvly-`; отримайте його на [панелі Tavily](https://app.tavily.com/).\n\nПінг підключення читає використання кредитів облікового запису з цим ключем, тому ключ, який Tavily не приймає, призведе до помилки підключення, а не до його здорового стану."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

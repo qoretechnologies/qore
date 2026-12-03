@@ -4,7 +4,7 @@
     "fr": {
       "messages": {
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ConvertAPI REST Connection",
+          "source": "ConvertAPI REST connection",
           "message": "Connexion REST ConvertAPI"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.short_desc": {
@@ -24,7 +24,7 @@
           "message": "1. Inscrivez-vous ou connectez-vous sur https://www.convertapi.com/a\n2. Ouvrez la page **Authentication** de votre compte\n3. Copiez un jeton API (ou créez-en un nouveau) et collez-le dans le champ **Jeton API**\n\n**Remarque :** chaque conversion consomme des crédits de conversion ; vérifiez votre solde restant dans votre compte ConvertAPI."
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Jeton API"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

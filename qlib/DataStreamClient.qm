@@ -61,6 +61,11 @@ module DataStreamClient {
     this module, the @ref DataStreamClient::DataStreamClient "DataStreamClient" class inherits and extends RestClient
     for this reason.
 
+    When an HTTP error response is rethrown, the response status is available in \c ex.arg.status_code for both
+    server-defined errors and generic HTTP status errors. A server-defined error keeps its code and description.
+    Its hash argument keeps its fields alongside the status. A non-hash argument, or a hash with a conflicting
+    \c status_code, is available in \c ex.arg.arg.
+
     To use this module, use \c "%requires DataStreamClient" in your code.
 
     All the public symbols in the module are defined in the DataStreamClient namespace
@@ -151,6 +156,8 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @section datastreamclientrelnotes Release Notes
 
     @subsection datastreamclient_v1_5_1 DataStreamClient v1.5.1
+    - a server-defined error rethrown by the client carries the HTTP response status in \c ex.arg.status_code
+      and keeps its original code and description (issue #8114)
     - @ref DataStreamClient::DataStreamClient::sendDataStream() "sendDataStream()" and
       @ref DataStreamClient::DataStreamClient::sendAndDecodeResponse() "sendAndDecodeResponse()" return a streamed
       response that the server marks with the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header
@@ -656,7 +663,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
 
         # rethrow exceptions returned from the sender
         if (rhdr.status_code >= 300 && rmd.err && rmd.desc) {
-            throw rmd.err, rmd.desc, rmd.arg;
+            throw rmd.err, rmd.desc, ds_http_error_arg(rmd.arg, rhdr.status_code);
         }
 
         if (send_aborted) {
@@ -1217,13 +1224,14 @@ rest.setContentEncoding("gzip");
         if (rv.status_code >= 300 && !getErrorPassthru()) {
             if (rv.body.err && rv.body.desc) {
                 if (decode_errors && rv.body.arg.body) {
+                    on_error rethrow $1.err, $1.desc, ds_http_error_arg($1.arg, rv.status_code);
                     decodeError(rv.body.arg, \info);
                 }
                 # the server gives the location of the exception only with debugging enabled (qore#6780)
                 throw rv.body.err, rv.body.file
                     ? sprintf("server-side error: %s: %s", get_ex_pos(rv.body), rv.body.desc)
                     : sprintf("server-side error: %s", rv.body.desc),
-                    rv.body.arg;
+                    ds_http_error_arg(rv.body.arg, rv.status_code);
             }
             throw "DATASTREAM-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %y",
                 rhdr.status_code, rhdr.status_message), rv;
@@ -1239,7 +1247,7 @@ public class DataStreamConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DataStreamClient",
             "DataStreamConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "DataStream REST Connection",
+            "display_name": "DataStream REST connection",
             "short_desc": "A connection to a DataStream API server",
             "desc": "A connection to a DataStream API server",
             "cls": Class::forName("DataStreamConnection"),

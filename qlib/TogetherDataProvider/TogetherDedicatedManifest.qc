@@ -337,7 +337,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for After",
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Value for Order By",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -395,14 +395,14 @@ public class TogetherDedicatedManifest {
                         "has_dependents": True,
                     },
                     "referenceModelId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reference Model ID",
+                        "display_name": "Reference model ID",
                         "short_desc": "Value for Reference Model ID",
                         "ref_data": "dedicated-list-project-models",
                         "supports_custom_values": True,
                         "depends_on": ("projectId",),
                     },
                     "referenceModel": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reference Model",
+                        "display_name": "Reference model",
                         "short_desc": "Value for Reference Model",
                         "ref_data": "dedicated-model-resources",
                         "supports_custom_values": True,
@@ -477,7 +477,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for After",
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Value for Order By",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -507,10 +507,10 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Who can discover the endpoint",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "VISIBILITY_PRIVATE",
-                            "display_name": "Visibility Private",
+                            "display_name": "Visibility private",
                         }, <AllowedValueInfo>{
                             "value": "VISIBILITY_INTERNAL",
-                            "display_name": "Visibility Internal",
+                            "display_name": "Visibility internal",
                         },),
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -538,11 +538,11 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Updated endpoint string",
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Current endpoint version",
                     },
                     "trafficSplit": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Traffic Split",
+                        "display_name": "Traffic split",
                         "short_desc": "Replacement live traffic split",
                     },
                     "visibility": <RestSchemaFieldOverlayInfo>{
@@ -550,10 +550,10 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Who can discover the endpoint",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "VISIBILITY_PRIVATE",
-                            "display_name": "Visibility Private",
+                            "display_name": "Visibility private",
                         }, <AllowedValueInfo>{
                             "value": "VISIBILITY_INTERNAL",
-                            "display_name": "Visibility Internal",
+                            "display_name": "Visibility internal",
                         },),
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -575,7 +575,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId",),
                     },
                     "updateMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Update Mask",
+                        "display_name": "Update mask",
                         "short_desc": "Value for Update Mask",
                     },
                 },
@@ -639,7 +639,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId",),
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Value for Etag",
                     },
                 },
@@ -682,7 +682,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for After",
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Value for Order By",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -716,7 +716,7 @@ public class TogetherDedicatedManifest {
                         "has_dependents": True,
                     },
                     "modelRevisionId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Revision ID",
+                        "display_name": "Model revision ID",
                         "short_desc": "Deprecated",
                         "ref_data": "model-revisions-by-model",
                         "supports_custom_values": True,
@@ -748,40 +748,40 @@ public class TogetherDedicatedManifest {
                                     "name": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "cache_hit_rate",
-                                            "display_name": "Cache Hit Rate",
+                                            "display_name": "Cache hit rate",
                                         }, <AllowedValueInfo>{
                                             "value": "decoding_speed",
-                                            "display_name": "Decoding Speed",
+                                            "display_name": "Decoding speed",
                                         }, <AllowedValueInfo>{
                                             "value": "e2e_latency",
-                                            "display_name": "E2e Latency",
+                                            "display_name": "E2E latency",
                                         }, <AllowedValueInfo>{
                                             "value": "gpu_utilization",
-                                            "display_name": "GPU Utilization",
+                                            "display_name": "GPU utilization",
                                         }, <AllowedValueInfo>{
                                             "value": "inflight_requests",
-                                            "display_name": "Inflight Requests",
+                                            "display_name": "Inflight requests",
                                         }, <AllowedValueInfo>{
                                             "value": "throughput_per_replica",
-                                            "display_name": "Throughput Per Replica",
+                                            "display_name": "Throughput per replica",
                                         }, <AllowedValueInfo>{
                                             "value": "token_utilization",
-                                            "display_name": "Token Utilization",
+                                            "display_name": "Token utilization",
                                         }, <AllowedValueInfo>{
                                             "value": "ttft",
-                                            "display_name": "Ttft",
+                                            "display_name": "TTFT",
                                         },),
                                     },
                                     "type": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "METRIC_TARGET_TYPE_VALUE",
-                                            "display_name": "Metric Target Type Value",
+                                            "display_name": "Metric target type value",
                                         }, <AllowedValueInfo>{
                                             "value": "METRIC_TARGET_TYPE_UTILIZATION",
-                                            "display_name": "Metric Target Type Utilization",
+                                            "display_name": "Metric target type utilization",
                                         }, <AllowedValueInfo>{
                                             "value": "METRIC_TARGET_TYPE_AVERAGE_VALUE",
-                                            "display_name": "Metric Target Type Average Value",
+                                            "display_name": "Metric target type average value",
                                         },),
                                     },
                                 },
@@ -808,10 +808,10 @@ public class TogetherDedicatedManifest {
                                     "constraint": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "ENFORCEMENT_REQUIRED",
-                                            "display_name": "Enforcement Required",
+                                            "display_name": "Enforcement required",
                                         }, <AllowedValueInfo>{
                                             "value": "ENFORCEMENT_PREFERRED",
-                                            "display_name": "Enforcement Preferred",
+                                            "display_name": "Enforcement preferred",
                                         },),
                                     },
                                 },
@@ -842,7 +842,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId",),
                     },
                     "validateOnly": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Validate Only",
+                        "display_name": "Validate only",
                         "short_desc": "Value for Validate Only",
                     },
                 },
@@ -870,40 +870,40 @@ public class TogetherDedicatedManifest {
                                     "name": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "cache_hit_rate",
-                                            "display_name": "Cache Hit Rate",
+                                            "display_name": "Cache hit rate",
                                         }, <AllowedValueInfo>{
                                             "value": "decoding_speed",
-                                            "display_name": "Decoding Speed",
+                                            "display_name": "Decoding speed",
                                         }, <AllowedValueInfo>{
                                             "value": "e2e_latency",
-                                            "display_name": "E2e Latency",
+                                            "display_name": "E2E latency",
                                         }, <AllowedValueInfo>{
                                             "value": "gpu_utilization",
-                                            "display_name": "GPU Utilization",
+                                            "display_name": "GPU utilization",
                                         }, <AllowedValueInfo>{
                                             "value": "inflight_requests",
-                                            "display_name": "Inflight Requests",
+                                            "display_name": "Inflight requests",
                                         }, <AllowedValueInfo>{
                                             "value": "throughput_per_replica",
-                                            "display_name": "Throughput Per Replica",
+                                            "display_name": "Throughput per replica",
                                         }, <AllowedValueInfo>{
                                             "value": "token_utilization",
-                                            "display_name": "Token Utilization",
+                                            "display_name": "Token utilization",
                                         }, <AllowedValueInfo>{
                                             "value": "ttft",
-                                            "display_name": "Ttft",
+                                            "display_name": "TTFT",
                                         },),
                                     },
                                     "type": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "METRIC_TARGET_TYPE_VALUE",
-                                            "display_name": "Metric Target Type Value",
+                                            "display_name": "Metric target type value",
                                         }, <AllowedValueInfo>{
                                             "value": "METRIC_TARGET_TYPE_UTILIZATION",
-                                            "display_name": "Metric Target Type Utilization",
+                                            "display_name": "Metric target type utilization",
                                         }, <AllowedValueInfo>{
                                             "value": "METRIC_TARGET_TYPE_AVERAGE_VALUE",
-                                            "display_name": "Metric Target Type Average Value",
+                                            "display_name": "Metric target type average value",
                                         },),
                                     },
                                 },
@@ -911,7 +911,7 @@ public class TogetherDedicatedManifest {
                         },
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Current deployment version",
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -943,7 +943,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId",),
                     },
                     "updateMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Update Mask",
+                        "display_name": "Update mask",
                         "short_desc": "Value for Update Mask",
                     },
                 },
@@ -1027,7 +1027,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId",),
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Value for Etag",
                     },
                 },
@@ -1092,7 +1092,7 @@ public class TogetherDedicatedManifest {
                 "operation_id": "DeploymentService_AddAdapter",
                 "fields": {
                     "adapterModelId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Adapter Model ID",
+                        "display_name": "Adapter model ID",
                         "short_desc": "Adapter model identifier to attach",
                         "preselected": True,
                         "required": True,
@@ -1102,7 +1102,7 @@ public class TogetherDedicatedManifest {
                         "has_dependents": True,
                     },
                     "adapterRevisionId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Adapter Revision ID",
+                        "display_name": "Adapter revision ID",
                         "short_desc": "Optional adapter revision to pin",
                         "ref_data": "adapter-revisions",
                         "supports_custom_values": True,
@@ -1241,7 +1241,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId", "deploymentId",),
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Value for Etag",
                         "preselected": True,
                         "required": True,
@@ -1259,13 +1259,13 @@ public class TogetherDedicatedManifest {
                 "operation_id": "DeploymentService_UpdateAdapter",
                 "fields": {
                     "adapterRevisionId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Adapter Revision ID",
+                        "display_name": "Adapter revision ID",
                         "short_desc": "New adapter revision to pin",
                         "preselected": True,
                         "required": True,
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Etag",
                         "preselected": True,
                         "required": True,
@@ -1352,10 +1352,10 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for Filter",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "ROLLOUT_FILTER_ACTIVE",
-                            "display_name": "Rollout Filter Active",
+                            "display_name": "Rollout filter active",
                         }, <AllowedValueInfo>{
                             "value": "ROLLOUT_FILTER_TERMINAL",
-                            "display_name": "Rollout Filter Terminal",
+                            "display_name": "Rollout filter terminal",
                         },),
                     },
                 },
@@ -1371,7 +1371,7 @@ public class TogetherDedicatedManifest {
                 "operation_id": "RolloutService_CreateRollout",
                 "fields": {
                     "sourceDeploymentId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Deployment ID",
+                        "display_name": "Source deployment ID",
                         "short_desc": "Deployment that traffic shifts away from",
                         "preselected": True,
                         "required": True,
@@ -1380,7 +1380,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId",),
                     },
                     "targetDeploymentId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Deployment ID",
+                        "display_name": "Target deployment ID",
                         "short_desc": "Deployment that traffic shifts toward",
                         "preselected": True,
                         "required": True,
@@ -1393,7 +1393,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Canary rollout strategy configuration",
                     },
                     "blueGreen": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Blue Green",
+                        "display_name": "Blue green",
                         "short_desc": "Blue-green rollout strategy configuration",
                     },
                     "rolling": <RestSchemaFieldOverlayInfo>{
@@ -1407,28 +1407,28 @@ public class TogetherDedicatedManifest {
                             "name": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "inflight_requests",
-                                    "display_name": "Inflight Requests",
+                                    "display_name": "Inflight requests",
                                 }, <AllowedValueInfo>{
                                     "value": "router_error_rate",
-                                    "display_name": "Router Error Rate",
+                                    "display_name": "Router error rate",
                                 }, <AllowedValueInfo>{
                                     "value": "router_latency",
-                                    "display_name": "Router Latency",
+                                    "display_name": "Router latency",
                                 },),
                             },
                             "stat": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_AVG",
-                                    "display_name": "Metric Stat Type Avg",
+                                    "display_name": "Metric stat type avg",
                                 }, <AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_MIN",
-                                    "display_name": "Metric Stat Type Min",
+                                    "display_name": "Metric stat type min",
                                 }, <AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_MAX",
-                                    "display_name": "Metric Stat Type Max",
+                                    "display_name": "Metric stat type max",
                                 }, <AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_PERCENTILE",
-                                    "display_name": "Metric Stat Type Percentile",
+                                    "display_name": "Metric stat type percentile",
                                 },),
                             },
                             "thresholdCheck": <RestSchemaFieldOverlayInfo>{
@@ -1436,16 +1436,16 @@ public class TogetherDedicatedManifest {
                                     "operator": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "THRESHOLD_OPERATOR_GT",
-                                            "display_name": "Threshold Operator Gt",
+                                            "display_name": "Threshold operator gt",
                                         }, <AllowedValueInfo>{
                                             "value": "THRESHOLD_OPERATOR_GTE",
-                                            "display_name": "Threshold Operator Gte",
+                                            "display_name": "Threshold operator gte",
                                         }, <AllowedValueInfo>{
                                             "value": "THRESHOLD_OPERATOR_LT",
-                                            "display_name": "Threshold Operator Lt",
+                                            "display_name": "Threshold operator lt",
                                         }, <AllowedValueInfo>{
                                             "value": "THRESHOLD_OPERATOR_LTE",
-                                            "display_name": "Threshold Operator Lte",
+                                            "display_name": "Threshold operator lte",
                                         },),
                                     },
                                 },
@@ -1455,10 +1455,10 @@ public class TogetherDedicatedManifest {
                                     "direction": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "REGRESSION_DIRECTION_HIGHER_IS_WORSE",
-                                            "display_name": "Regression Direction Higher Is Worse",
+                                            "display_name": "Regression direction higher is worse",
                                         }, <AllowedValueInfo>{
                                             "value": "REGRESSION_DIRECTION_LOWER_IS_WORSE",
-                                            "display_name": "Regression Direction Lower Is Worse",
+                                            "display_name": "Regression direction lower is worse",
                                         },),
                                     },
                                 },
@@ -1466,11 +1466,11 @@ public class TogetherDedicatedManifest {
                         },
                     },
                     "finalSourceReplicas": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Final Source Replicas",
+                        "display_name": "Final source replicas",
                         "short_desc": "Optional final replica count for the source deployment",
                     },
                     "finalTargetReplicas": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Final Target Replicas",
+                        "display_name": "Final target replicas",
                         "short_desc": "Optional target replica floor at completion",
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -1506,7 +1506,7 @@ public class TogetherDedicatedManifest {
                 "operation_id": "RolloutService_PreviewRolloutDefaults",
                 "fields": {
                     "sourceDeploymentId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Deployment ID",
+                        "display_name": "Source deployment ID",
                         "short_desc": "Deployment that traffic shifts away from",
                         "preselected": True,
                         "required": True,
@@ -1515,7 +1515,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId",),
                     },
                     "targetDeploymentId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Deployment ID",
+                        "display_name": "Target deployment ID",
                         "short_desc": "Deployment that traffic shifts toward",
                         "preselected": True,
                         "required": True,
@@ -1528,7 +1528,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Canary rollout strategy configuration",
                     },
                     "blueGreen": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Blue Green",
+                        "display_name": "Blue green",
                         "short_desc": "Blue-green rollout strategy configuration",
                     },
                     "rolling": <RestSchemaFieldOverlayInfo>{
@@ -1542,28 +1542,28 @@ public class TogetherDedicatedManifest {
                             "name": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "inflight_requests",
-                                    "display_name": "Inflight Requests",
+                                    "display_name": "Inflight requests",
                                 }, <AllowedValueInfo>{
                                     "value": "router_error_rate",
-                                    "display_name": "Router Error Rate",
+                                    "display_name": "Router error rate",
                                 }, <AllowedValueInfo>{
                                     "value": "router_latency",
-                                    "display_name": "Router Latency",
+                                    "display_name": "Router latency",
                                 },),
                             },
                             "stat": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_AVG",
-                                    "display_name": "Metric Stat Type Avg",
+                                    "display_name": "Metric stat type avg",
                                 }, <AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_MIN",
-                                    "display_name": "Metric Stat Type Min",
+                                    "display_name": "Metric stat type min",
                                 }, <AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_MAX",
-                                    "display_name": "Metric Stat Type Max",
+                                    "display_name": "Metric stat type max",
                                 }, <AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_PERCENTILE",
-                                    "display_name": "Metric Stat Type Percentile",
+                                    "display_name": "Metric stat type percentile",
                                 },),
                             },
                             "thresholdCheck": <RestSchemaFieldOverlayInfo>{
@@ -1571,16 +1571,16 @@ public class TogetherDedicatedManifest {
                                     "operator": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "THRESHOLD_OPERATOR_GT",
-                                            "display_name": "Threshold Operator Gt",
+                                            "display_name": "Threshold operator gt",
                                         }, <AllowedValueInfo>{
                                             "value": "THRESHOLD_OPERATOR_GTE",
-                                            "display_name": "Threshold Operator Gte",
+                                            "display_name": "Threshold operator gte",
                                         }, <AllowedValueInfo>{
                                             "value": "THRESHOLD_OPERATOR_LT",
-                                            "display_name": "Threshold Operator Lt",
+                                            "display_name": "Threshold operator lt",
                                         }, <AllowedValueInfo>{
                                             "value": "THRESHOLD_OPERATOR_LTE",
-                                            "display_name": "Threshold Operator Lte",
+                                            "display_name": "Threshold operator lte",
                                         },),
                                     },
                                 },
@@ -1590,10 +1590,10 @@ public class TogetherDedicatedManifest {
                                     "direction": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "REGRESSION_DIRECTION_HIGHER_IS_WORSE",
-                                            "display_name": "Regression Direction Higher Is Worse",
+                                            "display_name": "Regression direction higher is worse",
                                         }, <AllowedValueInfo>{
                                             "value": "REGRESSION_DIRECTION_LOWER_IS_WORSE",
-                                            "display_name": "Regression Direction Lower Is Worse",
+                                            "display_name": "Regression direction lower is worse",
                                         },),
                                     },
                                 },
@@ -1601,11 +1601,11 @@ public class TogetherDedicatedManifest {
                         },
                     },
                     "finalSourceReplicas": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Final Source Replicas",
+                        "display_name": "Final source replicas",
                         "short_desc": "Optional final replica count for the source deployment",
                     },
                     "finalTargetReplicas": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Final Target Replicas",
+                        "display_name": "Final target replicas",
                         "short_desc": "Optional target replica floor at completion",
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -1708,7 +1708,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId",),
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Value for Etag",
                     },
                 },
@@ -1764,7 +1764,7 @@ public class TogetherDedicatedManifest {
                 "operation_id": "RolloutService_PauseRollout",
                 "fields": {
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Optional etag for optimistic concurrency",
                     },
                     "reason": <RestSchemaFieldOverlayInfo>{
@@ -1812,7 +1812,7 @@ public class TogetherDedicatedManifest {
                 "operation_id": "RolloutService_ResumeRollout",
                 "fields": {
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Optional etag for optimistic concurrency",
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -1862,7 +1862,7 @@ public class TogetherDedicatedManifest {
                         "required": True,
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Optional etag for optimistic concurrency",
                     },
                     "disposition": <RestSchemaFieldOverlayInfo>{
@@ -1870,10 +1870,10 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Optional cancel behavior",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "CANCEL_DISPOSITION_FREEZE",
-                            "display_name": "Cancel Disposition Freeze",
+                            "display_name": "Cancel disposition freeze",
                         }, <AllowedValueInfo>{
                             "value": "CANCEL_DISPOSITION_REVERT",
-                            "display_name": "Cancel Disposition Revert",
+                            "display_name": "Cancel disposition revert",
                         },),
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -1917,7 +1917,7 @@ public class TogetherDedicatedManifest {
                 "operation_id": "RolloutService_PromoteRollout",
                 "fields": {
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Optional etag for optimistic concurrency",
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -2023,10 +2023,10 @@ public class TogetherDedicatedManifest {
                             "role": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "AB_EXPERIMENT_MEMBER_ROLE_CONTROL",
-                                    "display_name": "A/B Experiment Member Role Control",
+                                    "display_name": "A/B experiment member role control",
                                 }, <AllowedValueInfo>{
                                     "value": "AB_EXPERIMENT_MEMBER_ROLE_VARIANT",
-                                    "display_name": "A/B Experiment Member Role Variant",
+                                    "display_name": "A/B experiment member role variant",
                                 },),
                             },
                         },
@@ -2077,16 +2077,16 @@ public class TogetherDedicatedManifest {
                             "role": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "AB_EXPERIMENT_MEMBER_ROLE_CONTROL",
-                                    "display_name": "A/B Experiment Member Role Control",
+                                    "display_name": "A/B experiment member role control",
                                 }, <AllowedValueInfo>{
                                     "value": "AB_EXPERIMENT_MEMBER_ROLE_VARIANT",
-                                    "display_name": "A/B Experiment Member Role Variant",
+                                    "display_name": "A/B experiment member role variant",
                                 },),
                             },
                         },
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Opaque version tag from a prior read for optimistic concurrency",
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -2118,7 +2118,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId",),
                     },
                     "updateMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Update Mask",
+                        "display_name": "Update mask",
                         "short_desc": "Value for Update Mask",
                     },
                 },
@@ -2202,7 +2202,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId",),
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Value for Etag",
                     },
                 },
@@ -2245,7 +2245,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for After",
                     },
                     "includeTargets": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Targets",
+                        "display_name": "Include targets",
                         "short_desc": "Value for Include Targets",
                     },
                 },
@@ -2322,7 +2322,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Updated endpoint sampling configuration",
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Opaque version tag from a prior read for optimistic concurrency",
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -2354,7 +2354,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId",),
                     },
                     "updateMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Update Mask",
+                        "display_name": "Update mask",
                         "short_desc": "Value for Update Mask",
                         "preselected": True,
                         "required": True,
@@ -2440,7 +2440,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId",),
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Value for Etag",
                     },
                 },
@@ -2511,7 +2511,7 @@ public class TogetherDedicatedManifest {
                         "required": True,
                     },
                     "targetDeploymentId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Deployment ID",
+                        "display_name": "Target deployment ID",
                         "short_desc": "Deployment under the parent endpoint that receives mirrored traffic",
                         "preselected": True,
                         "required": True,
@@ -2568,7 +2568,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Updated human-readable target name",
                     },
                     "targetDeploymentId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Target Deployment ID",
+                        "display_name": "Target deployment ID",
                         "short_desc": "Replacement deployment under the parent endpoint",
                         "ref_data": "dedicated-list-deployments",
                         "supports_custom_values": True,
@@ -2579,7 +2579,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Updated free-form target description",
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Opaque version tag from a prior read for optimistic concurrency",
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -2621,7 +2621,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId", "experimentId",),
                     },
                     "updateMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Update Mask",
+                        "display_name": "Update mask",
                         "short_desc": "Value for Update Mask",
                         "preselected": True,
                         "required": True,
@@ -2727,7 +2727,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId", "endpointId", "experimentId",),
                     },
                     "etag": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Etag",
+                        "display_name": "ETag",
                         "short_desc": "Value for Etag",
                     },
                 },
@@ -2765,15 +2765,15 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for Deployment ID",
                     },
                     "startTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Start Time",
+                        "display_name": "Start time",
                         "short_desc": "Value for Start Time",
                     },
                     "endTime": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "End Time",
+                        "display_name": "End time",
                         "short_desc": "Value for End Time",
                     },
                     "includeTimeSeries": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Include Time Series",
+                        "display_name": "Include time series",
                         "short_desc": "Value for Include Time Series",
                     },
                     "granularity": <RestSchemaFieldOverlayInfo>{
@@ -2824,20 +2824,20 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for Types",
                     },
                     "minLevel": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Min Level",
+                        "display_name": "Min level",
                         "short_desc": "Value for Min Level",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "LEVEL_DEBUG",
-                            "display_name": "Level Debug",
+                            "display_name": "Level debug",
                         }, <AllowedValueInfo>{
                             "value": "LEVEL_INFO",
-                            "display_name": "Level Info",
+                            "display_name": "Level info",
                         }, <AllowedValueInfo>{
                             "value": "LEVEL_WARN",
-                            "display_name": "Level Warn",
+                            "display_name": "Level warn",
                         }, <AllowedValueInfo>{
                             "value": "LEVEL_ERROR",
-                            "display_name": "Level Error",
+                            "display_name": "Level error",
                         },),
                     },
                     "since": <RestSchemaFieldOverlayInfo>{
@@ -2849,11 +2849,11 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for Until",
                     },
                     "deploymentIds": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Deployment Ids",
+                        "display_name": "Deployment IDs",
                         "short_desc": "Value for Deployment Ids",
                     },
                     "sourceKinds": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Source Kinds",
+                        "display_name": "Source kinds",
                         "short_desc": "Value for Source Kinds",
                     },
                     "subjectId": <RestSchemaFieldOverlayInfo>{
@@ -2885,10 +2885,10 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for Visibility",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "VISIBILITY_PRIVATE",
-                            "display_name": "Visibility Private",
+                            "display_name": "Visibility private",
                         }, <AllowedValueInfo>{
                             "value": "VISIBILITY_INTERNAL",
-                            "display_name": "Visibility Internal",
+                            "display_name": "Visibility internal",
                         },),
                     },
                     "organizationId": <RestSchemaFieldOverlayInfo>{
@@ -2935,7 +2935,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Human-readable description of the model and its intended use",
                     },
                     "baseModelId": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Base Model ID",
+                        "display_name": "Base model ID",
                         "short_desc": "ID of the supported base model from which this model was derived",
                         "preselected": True,
                         "required": True,
@@ -3037,10 +3037,10 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Who can discover the model",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "VISIBILITY_PRIVATE",
-                            "display_name": "Visibility Private",
+                            "display_name": "Visibility private",
                         }, <AllowedValueInfo>{
                             "value": "VISIBILITY_INTERNAL",
-                            "display_name": "Visibility Internal",
+                            "display_name": "Visibility internal",
                         },),
                     },
                     "projectId": <RestSchemaFieldOverlayInfo>{
@@ -3062,7 +3062,7 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId",),
                     },
                     "updateMask": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Update Mask",
+                        "display_name": "Update mask",
                         "short_desc": "Value for Update Mask",
                     },
                 },
@@ -3392,7 +3392,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for After",
                     },
                     "orderBy": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Value for Order By",
                     },
                     "filter": <RestSchemaFieldOverlayInfo>{
@@ -3446,16 +3446,16 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for Modality",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "MODALITY_TEXT",
-                            "display_name": "Modality Text",
+                            "display_name": "Modality text",
                         }, <AllowedValueInfo>{
                             "value": "MODALITY_IMAGE",
-                            "display_name": "Modality Image",
+                            "display_name": "Modality image",
                         }, <AllowedValueInfo>{
                             "value": "MODALITY_AUDIO",
-                            "display_name": "Modality Audio",
+                            "display_name": "Modality audio",
                         }, <AllowedValueInfo>{
                             "value": "MODALITY_VIDEO",
-                            "display_name": "Modality Video",
+                            "display_name": "Modality video",
                         },),
                     },
                     "product": <RestSchemaFieldOverlayInfo>{
@@ -3463,13 +3463,13 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Value for Product",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "PRODUCT_SERVERLESS",
-                            "display_name": "Product Serverless",
+                            "display_name": "Product serverless",
                         }, <AllowedValueInfo>{
                             "value": "PRODUCT_DEDICATED",
-                            "display_name": "Product Dedicated",
+                            "display_name": "Product dedicated",
                         }, <AllowedValueInfo>{
                             "value": "PRODUCT_FINE_TUNING",
-                            "display_name": "Product Fine Tuning",
+                            "display_name": "Product fine tuning",
                         },),
                     },
                     "search": <RestSchemaFieldOverlayInfo>{
@@ -3570,7 +3570,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Clip duration in seconds",
                     },
                     "fps": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Fps",
+                        "display_name": "FPS",
                         "short_desc": "Frames per second",
                     },
                     "steps": <RestSchemaFieldOverlayInfo>{
@@ -3583,30 +3583,30 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Seed to use in initializing the video generation",
                     },
                     "guidance_scale": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Guidance Scale",
+                        "display_name": "Guidance scale",
                         "short_desc": "Controls how closely the video generation follows your prompt",
                     },
                     "output_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Format",
+                        "display_name": "Output format",
                         "short_desc": "Specifies the format of the output video",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "MP4",
-                            "display_name": "Mp4",
+                            "display_name": "MP4",
                         }, <AllowedValueInfo>{
                             "value": "WEBM",
-                            "display_name": "Webm",
+                            "display_name": "WebM",
                         },),
                     },
                     "output_quality": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Quality",
+                        "display_name": "Output quality",
                         "short_desc": "Compression quality",
                     },
                     "negative_prompt": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Negative Prompt",
+                        "display_name": "Negative prompt",
                         "short_desc": "Similar to prompt, but specifies what to avoid instead of what to include",
                     },
                     "generate_audio": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Generate Audio",
+                        "display_name": "Generate audio",
                         "short_desc": "Whether to generate audio for the video",
                     },
                     "media": <RestSchemaFieldOverlayInfo>{
@@ -3614,7 +3614,7 @@ public class TogetherDedicatedManifest {
                         "short_desc": "Media inputs for video generation",
                     },
                     "frame_images": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Frame Images",
+                        "display_name": "Frame images",
                         "short_desc": "Deprecated: use media.frame_images instead",
                         "example_value": ({
                             "input_image": "https://example.test/first-frame.png",
@@ -3622,7 +3622,7 @@ public class TogetherDedicatedManifest {
                         },),
                     },
                     "reference_images": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reference Images",
+                        "display_name": "Reference images",
                         "short_desc": "Deprecated: use media.reference_images instead",
                     },
                 },

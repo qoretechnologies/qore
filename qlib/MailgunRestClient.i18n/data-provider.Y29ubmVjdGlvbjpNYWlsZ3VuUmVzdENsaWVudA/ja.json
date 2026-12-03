@@ -8,7 +8,7 @@
           "message": "メール送信および管理用の Mailgun REST API への接続。\n\n**API キーの取得手順：**\n1. https://app.mailgun.com で Mailgun アカウントにログイン\n2. 設定の「API セキュリティ」に移動\n3. 新しい API キーを作成するか、既存のプライベートキーをコピー\n\n**リージョン選択：**\n- **US**：US ホストのアカウント用（api.mailgun.net）\n- **EU**：EU データ保持を希望するアカウント用（api.eu.mailgun.net）"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Mailgun REST 接続"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -40,7 +40,7 @@
           "message": "メール操作に使用するMailgun送信ドメインです。\n\n通常、mg.example.comなどのサブドメインで、Mailgunアカウント内で確認済みのものです。"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "Sending Domain",
+          "source": "Sending domain",
           "message": "送信ドメイン"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -76,7 +76,7 @@
           "message": "アカウントのホスティング場所に応じて、Mailgun APIリージョンを選択してください。\n\n- **US**: USホスティングアカウント用（デフォルト）\n- **EU**: EUデータ保存用のEUホスティングアカウント用"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.display_name": {
-          "source": "API Region",
+          "source": "API region",
           "message": "APIリージョン"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "認証用のMailgun APIキー。\n\n**APIキーの取得手順：**\n1. https://app.mailgun.com でMailgunアカウントにログイン\n2. 設定 > APIセキュリティ へ移動\n3. 新しいAPIキーを作成するか、既存のプライベートキーをコピー\n\n**注意:** APIキーは安全に保管し、公開しないでください。"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

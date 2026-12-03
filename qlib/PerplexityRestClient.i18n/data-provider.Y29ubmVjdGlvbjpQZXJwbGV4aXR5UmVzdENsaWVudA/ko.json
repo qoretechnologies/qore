@@ -8,7 +8,7 @@
           "message": "Perplexity AI REST API에 연결"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Perplexity AI REST Connection",
+          "source": "Perplexity AI REST connection",
           "message": "Perplexity AI REST 연결"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "이 연결이 채팅에 선택되었을 때 LLM 클라이언트에서 사용하는 Perplexity 채팅 모델입니다.\n\n채팅 모델은 임베딩 모델과 별개의 계열이며, 상호 교환 사용이 불가능합니다.\n\n예시 값: `sonar` (기본값)"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "채팅 모델"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -36,7 +36,7 @@
           "message": "인증에 사용되는 Perplexity API 키; `Authorization` 헤더에 Bearer 토큰으로 전송됩니다. 키를 얻으려면 [perplexity.ai](https://www.perplexity.ai)에 로그인하여 **설정** → **API**로 이동하세요"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

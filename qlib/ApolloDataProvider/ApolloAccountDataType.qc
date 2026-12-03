@@ -81,7 +81,7 @@ public class ApolloAccountDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Created timestamp",
                 "desc": "The timestamp when the account was created",
             },

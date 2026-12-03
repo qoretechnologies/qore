@@ -1,0 +1,300 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PrivateInternalStorageTest
+
+#! counts the destructions of the values held in private:internal members
+class Tracked {
+    public {
+        static int destroyed = 0;
+    }
+
+    destructor() {
+        ++Tracked::destroyed;
+    }
+}
+
+#! logs its name when it is destroyed: the order in which a deleted object releases its private:internal members
+class OrderLog {
+    public {
+        static list<string> log = ();
+        string n;
+    }
+
+    constructor(string nn) {
+        n = nn;
+    }
+
+    destructor() {
+        OrderLog::log += n;
+    }
+}
+
+class OrderK1 {
+    private:internal { auto v; }
+    k1(string n) { v = new OrderLog(n); }
+}
+
+class OrderK2 inherits OrderK1 {
+    private:internal { auto v; }
+    k2(string n) { v = new OrderLog(n); }
+}
+
+class OrderK3 inherits OrderK2 {
+    private:internal { auto v; }
+    k3(string n) { v = new OrderLog(n); }
+}
+
+#! a class with private:internal members: the first class context of its objects
+class InternalBase {
+    private:internal {
+        auto a;
+        auto shared = "base";
+    }
+
+    setA(auto v) {
+        a = v;
+    }
+
+    auto getA() {
+        return a;
+    }
+
+    string getBaseShared() {
+        return shared;
+    }
+
+    setBaseShared(string v) {
+        shared = v;
+    }
+}
+
+#! a second class context with private:internal members, one of the same name as one of the base class
+class InternalMiddle inherits InternalBase {
+    private:internal {
+        auto b;
+        auto shared = "middle";
+    }
+
+    setB(auto v) {
+        b = v;
+    }
+
+    auto getB() {
+        return b;
+    }
+
+    string getMiddleShared() {
+        return shared;
+    }
+
+    setMiddleShared(string v) {
+        shared = v;
+    }
+}
+
+#! a third class context with private:internal members
+class InternalTop inherits InternalMiddle {
+    private:internal {
+        auto c;
+    }
+
+    setC(auto v) {
+        c = v;
+    }
+
+    auto getC() {
+        return c;
+    }
+}
+
+#! a class whose private:internal member is written only after the object is created (no initializer)
+class InternalLate {
+    private:internal {
+        auto v;
+    }
+
+    set(auto x) {
+        v = x;
+    }
+
+    auto get() {
+        return v;
+    }
+}
+
+#! The storage of the private:internal members of an object, one hash for each class context that has any
+/** The hash of the first class context is kept with the object, the others in a map (qore#6929): the members of every
+    context are written and read separately, copied with the object, released with it, and scanned for recursive
+    references in every context.
+*/
+class PrivateInternalStorageTest inherits QUnit::Test {
+    constructor() : QUnit::Test("PrivateInternalStorage", "1.0", \ARGV) {
+        addTestCase("one class context", \oneContextTest());
+        addTestCase("several class contexts", \severalContextsTest());
+        addTestCase("copy", \copyTest());
+        addTestCase("release with the object", \releaseTest());
+        addTestCase("recursive references in each class context", \recursiveTest());
+        addTestCase("the release order of the class contexts", \orderTest());
+        set_return_value(main());
+    }
+
+    oneContextTest() {
+        InternalLate o();
+        assertNothing(o.get());
+        o.set(1);
+        assertEq(1, o.get());
+        o.set("x");
+        assertEq("x", o.get());
+        # objects of the class do not share the storage
+        InternalLate o2();
+        assertNothing(o2.get());
+        o2.set(2);
+        assertEq("x", o.get());
+        assertEq(2, o2.get());
+        # no member is visible from outside the class
+        assertEq((), keys o);
+    }
+
+    severalContextsTest() {
+        InternalTop o();
+        o.setA(1);
+        o.setB(2);
+        o.setC(3);
+        assertEq(1, o.getA());
+        assertEq(2, o.getB());
+        assertEq(3, o.getC());
+        # the member of the same name in two class contexts is two members
+        assertEq("base", o.getBaseShared());
+        assertEq("middle", o.getMiddleShared());
+        o.setBaseShared("b2");
+        assertEq("b2", o.getBaseShared());
+        assertEq("middle", o.getMiddleShared());
+        o.setMiddleShared("m2");
+        assertEq("b2", o.getBaseShared());
+        assertEq("m2", o.getMiddleShared());
+        assertEq((), keys o);
+
+        # the first context to be written is not the first class of the hierarchy: the constructor writes the
+        # initializers of every context, so a class with an uninitialized member is written later
+        InternalMiddle m();
+        m.setB("b");
+        m.setA("a");
+        assertEq("a", m.getA());
+        assertEq("b", m.getB());
+    }
+
+    copyTest() {
+        Tracked t();
+        InternalTop o();
+        o.setA(t);
+        o.setB({"k": 1});
+        o.setC((1, 2));
+        o.setMiddleShared("m");
+        InternalTop c = o.copy();
+        # a shallow copy: the same object, equal containers, in each context
+        assertTrue(c.getA() == t);
+        assertEq({"k": 1}, c.getB());
+        assertEq((1, 2), c.getC());
+        assertEq("m", c.getMiddleShared());
+        assertEq("base", c.getBaseShared());
+        # the copy has storage of its own in each context
+        c.setA(2);
+        c.setB(3);
+        c.setC(4);
+        c.setMiddleShared("c");
+        assertTrue(o.getA() == t);
+        assertEq({"k": 1}, o.getB());
+        assertEq((1, 2), o.getC());
+        assertEq("m", o.getMiddleShared());
+
+        # a copy of an object whose class has private:internal members that were never written
+        InternalLate l();
+        InternalLate lc = l.copy();
+        assertNothing(lc.get());
+        l.set(1);
+        assertNothing(lc.get());
+    }
+
+    releaseTest() {
+        Tracked::destroyed = 0;
+        {
+            InternalTop o();
+            o.setA(new Tracked());
+            o.setB(new Tracked());
+            o.setC(new Tracked());
+        }
+        assertEq(3, Tracked::destroyed, "the values of every context are released with the object");
+
+        Tracked::destroyed = 0;
+        {
+            InternalLate o();
+            o.set(new Tracked());
+            delete o;
+            assertEq(1, Tracked::destroyed, "an object deleted explicitly releases its value");
+        }
+        assertEq(1, Tracked::destroyed);
+    }
+
+    recursiveTest() {
+        # a cycle through a private:internal member of the first class context
+        Tracked::destroyed = 0;
+        {
+            InternalLate o();
+            Tracked t();
+            o.set({"self": o, "t": t});
+        }
+        assertEq(1, Tracked::destroyed, "a cycle through the first context is collected");
+
+        # a cycle through a private:internal member of a later class context (the map), and of each context
+        foreach string ctx in ("a", "b", "c") {
+            Tracked::destroyed = 0;
+            {
+                InternalTop o();
+                Tracked t();
+                hash<auto> h = {"self": o, "t": t};
+                switch (ctx) {
+                    case "a": o.setA(h); break;
+                    case "b": o.setB(h); break;
+                    case "c": o.setC(h); break;
+                }
+            }
+            assertEq(1, Tracked::destroyed, "a cycle through context " + ctx + " is collected");
+        }
+
+        # two objects that reference each other through members of different contexts
+        Tracked::destroyed = 0;
+        {
+            InternalTop o1();
+            InternalTop o2();
+            o1.setC({"peer": o2, "t": new Tracked()});
+            o2.setB({"peer": o1, "t": new Tracked()});
+        }
+        assertEq(2, Tracked::destroyed, "a cycle between the contexts of two objects is collected");
+    }
+    # a deleted object releases the members of its class contexts in the order of the classes (their class IDs),
+    # whichever class context got its first member first: the first class context is kept apart from the others
+    # (qore#6929), and the order is the one of a map of all of them, as before
+    orderTest() {
+        foreach list<int> ord in ((1, 2, 3), (3, 2, 1), (2, 3, 1), (3, 1, 2), (2, 1, 3)) {
+            OrderLog::log = ();
+            {
+                OrderK3 o();
+                foreach int i in (ord) {
+                    switch (i) {
+                        case 1: o.k1("k1"); break;
+                        case 2: o.k2("k2"); break;
+                        case 3: o.k3("k3"); break;
+                    }
+                }
+            }
+            assertEq(("k1", "k2", "k3"), OrderLog::log, sprintf("written in the order %y", ord));
+        }
+    }
+}

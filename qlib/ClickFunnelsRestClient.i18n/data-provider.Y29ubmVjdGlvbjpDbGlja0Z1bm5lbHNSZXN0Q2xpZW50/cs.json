@@ -8,7 +8,7 @@
           "message": "Připojení k REST API ClickFunnels pro správu kontaktů, objednávek, produktů, funnelů, kurzů, formulářů a splnění\n\n**Ověřování** probíhá přes OAuth2 s platformní aplikací ClickFunnels, které nastaví URL API na pracovní prostor, jejž autorizujete, nebo jako záložní možnost přes **token API** s poddoménou vašeho týmu."
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "Připojení REST ClickFunnels"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Přístupový token Bearer pro ClickFunnels API pro ověření. Vytvořte jej v ClickFunnels v části **Seznam týmů > Váš tým > Nastavení týmu > Vývojářská centrála**"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Poddoména týmu ClickFunnels používaná pro sestavení adresy URL rozhraní API. Například pokud je vaše adresa ClickFunnels `https://myteam.myclickfunnels.com`, je hodnota týmu `myteam`"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.display_name": {
-          "source": "Team Subdomain",
+          "source": "Team subdomain",
           "message": "Poddoména týmu"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.short_desc": {

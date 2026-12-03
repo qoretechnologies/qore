@@ -177,7 +177,7 @@ public class Cin7CoreUpdateSupplierRequestDataType inherits HashDataType {
             },
             "TaxNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Number",
+                "display_name": "Tax number",
                 "short_desc": "Tax identification number",
                 "desc": "The supplier's tax identification number",
             },

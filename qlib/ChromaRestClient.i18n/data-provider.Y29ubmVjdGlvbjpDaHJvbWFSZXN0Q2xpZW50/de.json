@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einer [Chroma](https://www.trychroma.com) Vektor-Datenbank.\n\nChroma ist eine leichte, lokal-first Vektor-Datenbank, die sich nahtlos mit lokalen Ollama-Embeddings für selbstgehostete RAG verbindet.\n\nLokale Bereitstellungen erfordern keine Authentifizierung; geben Sie einen `apikey` für Chroma Cloud oder umgeleitete Bereitstellungen an.\n\nDie Verbindung verwendet das `chroma://`-Protokoll für reinen HTTP und `chromas://` für Server hinter TLS."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "Chroma-Vektor-Speicher-Verbindung"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Optionaler Bearer-Token. Lokale Chroma-Server erfordern keine Authentifizierung; geben Sie nur für gehostete Chroma Cloud- oder umgeleitete Bereitstellungen an."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

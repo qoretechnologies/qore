@@ -8,7 +8,7 @@
           "message": "連線至 Shippo REST API，用於運輸、寄送標籤產生與訂單管理。\n\nShippo 是一個多運輸商的運輸 API，可讓您透過單一整合連接多個運輸商（USPS、UPS、FedEx、DHL 及 85 個以上）。\n\n**功能：**\n- 比較各運輸商的運費\n- 產生運送標籤\n- 追蹤貨物\n- 驗證地址\n- 管理訂單\n\n**驗證方式：**\n您可以使用下列其中一種方式進行驗證：\n- **API 金鑰**：建議用於伺服器對伺服器整合\n- **OAuth2**：用於使用者授權存取"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "Shippo REST 連線"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "用於驗證的 Shippo API 憑證。\n\n**取得 API 憑證的方法：**\n1. 登入 https://apps.goshippo.com/\n2. 前往 **設定 > API**\n3. 複製您的 **正式環境憑證** 以供生產使用\n4. 使用 **測試憑證** 進行開發或測試\n\n**憑證格式：** `shippo_live_xxxxx` 或 `shippo_test_xxxxx`\n\n**注意：** 請使用 API 憑證或 OAuth2 驗證其中一種方式，不要同時使用兩者。"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API 金鑰"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

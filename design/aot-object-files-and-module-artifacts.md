@@ -62,6 +62,42 @@ Batch registration uses the multi-deserializer:
 The cross-session barriers are required because one `.qo` can reference classes,
 constants, or members declared in another `.qo`.
 
+### Every Slot Of The Code Is Assigned By The Slot Map Walk
+
+`qcc -m --from-objects` is a metadata-only compile: it writes the slot tables of the module (the local, global,
+expression, lvalue path and regex case slots of each function) from the slot map walk alone
+(`buildAOTSlotMap()`, `lib/QoreAOT.cpp`), without lowering the code of its objects again.  The code of a `.qo`
+uses the slot indices of the map that its own compile built, so the walk must assign every slot that the code
+generation uses, in the same order: a slot assigned only while the code is generated is missing from the linked
+module's tables, and the code reads past them (the expression slots of `find`, qore#8332).
+
+`AOTSlotMap` enforces it.  `QoreIRToLLVM::lowerFunction()` brackets the code generation of an AOT function with
+`AOTSlotMap::beginCodegen()`/`endCodegen()`; each get-or-assign accessor records a slot that it assigns in
+between (with the file and line of its call), and the compile fails with an internal AOT error that describes the
+slots.  The call targets of the overrides that the code imports (`getAdditionalMethodSlot()`, #5578 step 5a-1) are
+exempt except in a per-file object: the batch analysis of the code generation selects them, and the tables of an
+image compiled whole are written from the map.  The outermost lowering checks the slots before it commits the
+function, so a function that fails the check is removed from the LLVM module like any other failed lowering, and
+its caller can lower it again.  The error stays in the map (`AOTSlotMap::codegen_error`): a function whose
+outlined lowering fails is lowered again without outlining from the same map, which then has the slots that the
+failed lowering assigned, so the second lowering would not assign them and would hide the violation.  A debug
+build's test hook (`QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT=<function>`) makes the code generation of a function assign
+a slot, for `examples/test/ir/AOTSlotMapGuard.qtest`.
+
+The walk's slots match the code's only if the walk and the code are the same qcc's, so the links that combine
+module objects (`qcc -m --from-objects` and an archive, `qcc -a`) refuse an object whose build information records
+another AOT runtime identity than the linking qcc's (`check_link_inputs_runtime_identity()` in `qcc-main.cpp`): the
+linked module records the linking qcc's identity, so the loader could not refuse it later.  Each input must have at
+least one module fragment (a `qore_aot_<module>_<file>_fragment_blob` symbol), and each fragment must be metadata
+that the linking qcc reads, with its identity, as an input's identity cannot be known otherwise: an input that is
+not an object or has no fragment is refused, and one whose fragment has a format that this qcc does not read (or fails
+its checksum) is refused with the reader's error.  A link of script
+objects does not check it: each script object registers with its own identity, which the runtime checks
+(`AOT-RUNTIME-MISMATCH`).
+IR whose code only a compile that generates code walks (the separately lowered IR of a generic fast entry) is
+walked with `buildAOTCodegenOnlySlotMap()`, which fails the same way if the IR needs a slot that the walks of
+every compile mode did not assign, or gives one of the function's locals a slot other than the one that it has.
+
 ### Class-Static LValue Roots Resolve By Name, With A Load-Time Fallback
 
 An AOT image cannot carry the parse-time `StaticClassVarRefNode` that a `ClassName::var` lvalue root normally
@@ -809,7 +845,19 @@ artifact.
 Preflight registers dependency providers without importing their declarations into
 the host Program. Non-reexported `%requires` imports belong to the module's own
 Program, just as with source loading; AOT initialization restores that surface from
-metadata. Only explicit reexports extend the host. The caller's search-path and
+metadata. Only explicit reexports extend the host.
+The surface (`IMPORT_DEPENDENCIES`) and the reexports are recorded from the parse,
+not from the text of the source: `QoreModuleManager::parseLoadModule()` appends each
+module that a `%requires`, `%try-module` or `%try-reexport-module` directive loaded
+into the Program to `qore_program_private::parse_module_imports`, in parse order,
+with its reexport flag, and each builtin feature that such a directive requested
+(`debug`, which a compiled program records as an explicit dependency). That includes directives in `%include`d files and in sources
+with CRLF line ends, which a text scan missed (qore#8195), and leaves out a failed
+`%try-module` request and a directive in a conditional block that was not parsed.
+An executable takes its relative-path module requests (`%requires ./Other.qm`),
+which it embeds, from the same list: each with the path that the module loader
+resolved against the script dir of the parse, not the file of the module that
+was loaded, which can be an AOT module in a module dir. The caller's search-path and
 sandbox context still governs provider resolution. Otherwise a private dependency
 can incorrectly collide with an unrelated host class (for example Qorus client
 classes already linked into `qctl`). `AOTDependencyNamespaces.qtest` verifies both
@@ -1224,6 +1272,40 @@ The manifest skip check intentionally runs before Qore initialization when the
 output and sidecars are current. This makes no-op delta builds cheap and keeps
 the correctness decision close to the compiler state that can affect generated
 artifacts.
+
+### Source Identities Name the Objects of a Group
+
+The objects of a `QORE_QCC_COMPILE_OBJECTS()` group and of
+`qcc -c --output-dir` with several sources are named after each source's
+identity: `<id>.qo` and its sidecars (`<id>.qo.d`,
+`<id>.qo.declaration-contract.stamp` ...), and the `<id>.sha256` source-content
+digest. The identity is also the name in the object's register symbols
+(`qore_<id>_<id>_script_register`), and a link derives that name from the
+object's file name. It must not depend on the object directory: two sources
+with the same file name in different directories share one output directory.
+
+The identity is the canonical (real) path of the source with every byte outside
+`[A-Za-z0-9_]` replaced by `_`, as long as that is at most 128 bytes
+(`QORE_AOT_SOURCE_ID_MAX`). A longer one is `_h`, the first 32 hex digits of the
+SHA-256 digest of the canonical path, `_` and the last 93 bytes of the replaced
+path, 128 bytes in all: the whole replaced path made file names longer than the
+255-byte limit of a file name (NAME_MAX) for a source in a long directory, and
+the build failed with "File name too long" (qore#8136). The digest keeps apart
+the paths that share their last 93 bytes or that are replaced alike (`a-b` and
+`a_b`); the end of the path keeps the file name readable. Identities of at
+most 128 bytes are unchanged, so most build trees keep their objects (a longer
+one is compiled again once, and the pruner removes its old objects). 128 bytes
+leave room for the longest sidecar suffix and a temporary-file suffix.
+
+Three places derive it and must agree: `qore_aot_script_source_id()` in libqore
+(the batch compile), qcc's `get_batch_object_path()`, which calls it, and
+`QORE_QCC_SOURCE_ID()` in `cmake/QoreMacros.cmake`, which names the objects
+that the build expects (`examples/test/cmake/test_qcc_source_id.py` checks the
+two against the rule, and `test_qcc_fresh_build.py` builds a group in a long
+directory). The digest is OpenSSL's, so a long path can be named only while
+the library is initialized: `qore_cleanup()` unloads the OpenSSL providers, and
+`qcc -o` with several sources therefore names its temporary objects before it
+ends the library.
 
 ### Module Depfiles with the Makefile Generators
 

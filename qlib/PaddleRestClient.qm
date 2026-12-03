@@ -254,7 +254,7 @@ public class PaddleRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("PaddleRestClient",
             "PaddleRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Paddle REST Connection",
+            "display_name": "Paddle REST connection",
             "short_desc": "A connection to the Paddle REST API",
             "desc": "A connection to the [Paddle](https://www.paddle.com) REST API for billing, "
                 "subscriptions and payments.\n\n"
@@ -284,7 +284,7 @@ public class PaddleRestConnection inherits RestClient::RestConnection {
                     "default_value": PaddleRestClientBase::DefaultData,
                 }),
                 "instance_type": <ConnectionOptionInfo>{
-                    "display_name": "Instance Type",
+                    "display_name": "Instance type",
                     "short_desc": "The Paddle environment to connect to",
                     "type": "string",
                     "default_value": PaddleRestClientBase::DefaultInstanceType,
@@ -320,7 +320,7 @@ public class PaddleRestConnection inherits RestClient::RestConnection {
                     "default_value": PaddleRestClientBase::DefaultPingPath,
                 }),
                 "token": connection_option_override(RestConnection::ConnectionScheme.options."token", {
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "A Paddle API key",
                     "desc": "A Paddle API key (`pdl_live_apikey_…` or `pdl_sdbx_apikey_…`), sent as "
                         "a bearer token.\n\n"

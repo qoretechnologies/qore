@@ -12,6 +12,7 @@
 %requires yaml
 %requires DataStreamUtil
 %requires DataStreamClient
+%requires ConnectionProvider
 %requires QUnit
 
 %exec-class DataStreamClientTest
@@ -205,11 +206,20 @@ class DataStreamEchoHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! Handler that returns 500 error for DataStream error recovery testing
+#! Returns the configured HTTP status and YAML error body
 class DataStreamErrorHandler inherits AbstractHttpRequestHandler {
+    private {
+        int status;
+        hash<auto> error;
+    }
+
+    constructor(int status = 500, hash<auto> error = {"err": "DS-ERROR", "desc": "simulated server error"}) {
+        self.status = status;
+        self.error = error;
+    }
+
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        return makeResponse(500, make_yaml({"err": "DS-ERROR", "desc": "simulated server error"}),
-            {"Content-Type": MimeTypeYaml});
+        return makeResponse(status, make_yaml(error), {"Content-Type": MimeTypeYaml});
     }
 }
 
@@ -257,6 +267,7 @@ class DataStreamClientTest inherits QUnit::Test {
         addTestCase("error handling", \testErrorHandling());
         addTestCase("datastream keep-alive", \testDataStreamKeepAlive());
         addTestCase("datastream error recovery", \testDataStreamErrorRecovery());
+        addTestCase("HTTP status on server errors", \testServerErrorStatus());
         addTestCase("server-side error messages", \testServerErrorMessage());
         addTestCase("DS v1 protocol verification", \testDSv1ProtocolVerification());
         addTestCase("DS v1 explicit mode", \testDSv1ExplicitMode());
@@ -281,6 +292,19 @@ class DataStreamClientTest inherits QUnit::Test {
         m_http.setHandler("/ds-echo", "/ds-echo", MimeTypeYaml, new DataStreamEchoHandler());
         m_http.setHandler("/ds-error-loc", "/ds-error-loc", MimeTypeYaml, new DataStreamErrorLocationHandler());
         m_http.setHandler("/ds-error", "/ds-error", MimeTypeYaml, new DataStreamErrorHandler());
+        m_http.setHandler("/bad-arg", "/bad-arg", MimeTypeYaml, new DataStreamErrorHandler(400,
+            {"err": "ERROR-ARG-ERROR", "desc": "missing name"}));
+        m_http.setHandler("/unavailable", "/unavailable", MimeTypeYaml, new DataStreamErrorHandler(503,
+            {"err": "SERVICE-UNAVAILABLE", "desc": "try later", "arg": {"detail": "busy"}}));
+        m_http.setHandler("/scalar-error", "/scalar-error", MimeTypeYaml, new DataStreamErrorHandler(400,
+            {"err": "DS-ERROR", "desc": "bad value", "arg": "original value"}));
+        m_http.setHandler("/nested-status", "/nested-status", MimeTypeYaml, new DataStreamErrorHandler(503,
+            {"err": "DS-ERROR", "desc": "backend failed", "arg": {"status_code": 409, "detail": "conflict"}}));
+        m_http.setHandler("/nested-error", "/nested-error", MimeTypeYaml, new DataStreamErrorHandler(400,
+            {"err": "OUTER-ERROR", "desc": "upstream exception", "arg": {"content-type": MimeTypeYaml,
+                "body": make_yaml({"err": "INNER-ERROR", "desc": "invalid input", "arg": {"field": "id"}})}}));
+        m_http.setHandler("/plain-error", "/plain-error", MimeTypeYaml, new DataStreamErrorHandler(503,
+            {"message": "try later"}));
         m_http.setHandler("/released", "/released", NOTHING, new ReleasedDataStreamServer());
         port = m_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
 
@@ -360,6 +384,10 @@ class DataStreamClientTest inherits QUnit::Test {
     }
 
     testConnection() {
+        assertEq("DataStream REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("ds").display_name);
+        assertEq("DataStream REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("dss").display_name);
         # Test DataStreamConnection
         string url = "ds://localhost:" + port + "/";
         DataStreamConnection conn("test", "test", url, {"monitor": False});
@@ -496,6 +524,26 @@ class DataStreamClientTest inherits QUnit::Test {
             ("/ds-error", NOTHING, \info));
         assertThrows("DS-ERROR", "^server-side error: x\\.q:10 \\(Qore\\): simulated server error \\(REST URL",
             \client.get(), ("/ds-error-loc", NOTHING, \info));
+    }
+
+    testServerErrorStatus() {
+        DataStreamClient client({"url": "http://localhost:" + port}, True);
+        hash<auto> info;
+        assertThrows("ERROR-ARG-ERROR", "^server-side error: missing name ", {"status_code": 400}, \client.get(),
+            ("/bad-arg", NOTHING, \info));
+        assertThrows("SERVICE-UNAVAILABLE", "^server-side error: try later ", {"status_code": 503, "detail": "busy"},
+            \client.get(), ("/unavailable", NOTHING, \info));
+        assertThrows("DS-ERROR", "bad value", {"status_code": 400, "arg": "original value"},
+            \client.get(), ("/scalar-error", NOTHING, \info));
+        assertThrows("DS-ERROR", "backend failed",
+            {"status_code": 503, "arg": {"status_code": 409, "detail": "conflict"}},
+            \client.get(), ("/nested-status", NOTHING, \info));
+        assertThrows("SERVICE-UNAVAILABLE", "try later", {"status_code": 503, "detail": "busy"},
+            \client.sendDataStream(), (auto sub () { return NOTHING; }, "POST", "/unavailable", 20s, \info));
+        assertThrows("INNER-ERROR", "invalid input", {"status_code": 400, "field": "id"},
+            \client.get(), ("/nested-error", NOTHING, \info));
+        assertThrows("DATASTREAM-CLIENT-RECEIVE-ERROR", "HTTP status code 503",
+            {"status_code": 503, "body": {"message": "try later"}}, \client.get(), ("/plain-error", NOTHING, \info));
     }
 
     testDataStreamErrorRecovery() {

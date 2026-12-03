@@ -48,6 +48,8 @@ public class AzureOpenAiTest inherits QUnit::Test {
     }
 
     private factoryTest() {
+        assertEq("Azure OpenAI connection",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("azure-openai").display_name);
         QoreLlmUtils::AbstractLlmProviderFactory f =
             QoreLlmUtils::LlmProviderRegistry::getFactoryEx("azure-openai");
         assertEq("azure-openai", f.getMode());

@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de Chargebee para la facturación por suscripción y gestión de ingresos.\n\nChargebee es una plataforma de facturación por suscripción y gestión de ingresos que ayuda a las empresas a gestionar sus ingresos recurrentes. Esta integración permite gestionar suscripciones, clientes, facturas, cupones y recibir notificaciones de eventos.\n\n**Límites de tasa:**\n- ~150 solicitudes por minuto para sitios de prueba\n- Límites dependientes del plan para sitios en producción\n- HTTP 429 con encabezado Retry-After cuando se superan"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Conexión REST de Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La clave de API de Chargebee utilizada como nombre de usuario para la autenticación HTTP Basic.\n\n**Para obtener su clave de API:**\n1. Inicie sesión en su sitio de Chargebee\n2. Vaya a Configuración > Configurar Chargebee > Claves de API (en API y webhooks)\n3. Copie una clave de API existente o cree una nueva\n\n**Nota:** Use claves de sitio de prueba para desarrollo y claves de sitio en producción."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Nombre de su sitio de Chargebee. Este es el subdominio de su URL de Chargebee.\n\nPor ejemplo, si su URL de Chargebee es https://acme-test.chargebee.com, su nombre de sitio es 'acme-test'."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Nombre del sitio"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

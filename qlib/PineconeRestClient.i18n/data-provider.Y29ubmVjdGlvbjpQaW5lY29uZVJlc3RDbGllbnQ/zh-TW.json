@@ -8,7 +8,7 @@
           "message": "連接到 [Pinecone 管理](https://docs.pinecone.io/guides/organizations/manage-service-accounts) 以建立專案並管理存取權。\n\n- 使用服務帳戶的 **用戶端 ID** 和 **用戶端密碼**\n- 自動取得並更新 OAuth2 權杖\n- 透過列出可存取的專案來驗證憑證\n\n在您的 Pinecone 組織中建立服務帳戶，並授予其工作流程所需的權限。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Pinecone 管理連接"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -24,7 +24,7 @@
           "message": "服務帳戶建立或重新產生時發行的密碼。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "客戶密碼"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -40,7 +40,7 @@
           "message": "連接到 [Pinecone](https://www.pinecone.io) — 一個用於語意搜尋、混合搜尋與檢索增強生成的管理式向量資料庫。\n\n需要 API 金鑰，以 `Api-Key` 標頭傳送（非 `Authorization: Bearer`）。請在 [Pinecone 控制台](https://app.pinecone.io/) 中建立；金鑰僅限單一專案，因此此連接僅能存取該專案的索引。\n\nPinecone 具有 **雙平面架構**，此連接可同時對應兩者。控制平面位於 `https://api.pinecone.io`，用於建立和描述索引、備份與集合。資料平面——搜尋、插入與取得資料，也就是 Pinecone 的核心功能——則位於 **每個索引的獨立主機** 上，僅控制平面知曉。針對此平面的操作會選擇性地指定索引，主機會自動解析並快取，因此無需針對每個索引進行設定。\n\n此模組固定使用舊版 API 版本，並在每次呼叫時傳送，因此伺服器端預設的變更不會影響已執行流程的行為。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Pinecone 向量資料庫連接"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -48,7 +48,7 @@
           "message": "Pinecone 的 API 金鑰，以 `Api-Key` 標頭傳送（非 `Authorization: Bearer`）。\n\n於 [Pinecone 控制台](https://app.pinecone.io/) 的 **API 金鑰** 下建立。金鑰屬於單一專案，並攜帶其權限，因此可讀取的金鑰可能無法建立或刪除索引。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

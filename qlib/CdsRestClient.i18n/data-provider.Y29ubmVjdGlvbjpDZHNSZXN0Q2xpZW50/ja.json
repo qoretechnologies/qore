@@ -16,7 +16,7 @@
           "message": "CDS の API バージョンを設定する"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "CDS API に応じて API プロファイルを設定します。REST オプションが未設定の場合は、このオプションで設定します (`oauth2_scopes`, `ping_body`, `ping_headers`, および `ping_method`); 有効な値:\n- `none`: オプション未設定 (デフォルト)\n- `dynamics`: Dynamics 365 API 用のオプションを設定\n- `dynamics-business-central`: Dynamics 365 Business Central API 用のオプションを設定"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "API プロファイル"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Business Central インスタンスの種類 (例: 'sandbox', 'production', または環境 GUID); api_profile が 'dynamics-business-central' の場合に必須"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "インスタンスタイプ"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -88,7 +88,7 @@
           "message": "ERP データアクセス用の Microsoft Dynamics 365 Business Central REST サーバーへの接続"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Microsoft Business Central REST Server",
+          "source": "Microsoft Business Central REST server",
           "message": "Microsoft Business Central REST サーバー"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Microsoft Dynamics 365 Business Central REST サーバーへの接続"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Microsoft Dynamics REST Server",
+          "source": "Microsoft Dynamics REST server",
           "message": "Microsoft Dynamics REST サーバー"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmR5bmFtaWNz.desc": {

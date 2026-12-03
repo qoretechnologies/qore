@@ -8,7 +8,7 @@
           "message": "[Unstructured.io](https://unstructured.io)로의 연결, AI 애플리케이션이 사용할 수 있는 데이터로 문서를 변환합니다.\n\n하나의 연결이 Unstructured의 두 API를 동일한 키로 사용합니다:\n- **Partition API**: PDF, Office 파일, HTML, 이미지, 이메일을 유형이 지정된 요소 트리로 분할합니다.\n- **Platform API**: 소스 및 목적지 커넥터, 이를 연결하는 워크플로우, 그리고 실행되는 작업을 관리합니다.\n\nUnstructured의 호스팅된 배포와 자체 호스팅 배포 모두에서 작동합니다 — 동일한 모듈, 다른 URL입니다. API 키는 하나의 배포에 대해 발급되며 다른 배포에서는 거부됩니다. 구성된 배포에서 키가 거부되면 연결은 다음 핑에서 다른 알려진 배포를 시도하고, 허용하는 쪽으로 이동합니다.\n\n인증: `unstructured-api-key` 헤더, 핑이 이를 검증합니다."
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unstructured.io Connection",
+          "source": "Unstructured.io connection",
           "message": "Unstructured.io 연결"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Unstructured.io API 키 — `unstructured-api-key` 헤더로 전송됩니다."
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

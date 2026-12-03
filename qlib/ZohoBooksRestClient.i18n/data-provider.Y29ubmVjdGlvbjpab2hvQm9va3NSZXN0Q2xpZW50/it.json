@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Zoho Books per la contabilità e la fatturazione"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Zoho Books REST Connection",
+          "source": "Zoho Books REST connection",
           "message": "Connessione REST di Zoho Books"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -144,7 +144,7 @@
           "message": "Seleziona il sottodominio Zoho per il tuo account."
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
+          "source": "Sub domain",
           "message": "Sottodominio"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.option.c3ViZG9tYWlu.short_desc": {

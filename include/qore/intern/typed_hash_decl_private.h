@@ -486,6 +486,14 @@ public:
     DLLLOCAL int parseCheckMemberAccess(const QoreProgramLocation* loc, const char* mem,
             const QoreTypeInfo*& memberTypeInfo, int pflag) const;
 
+    //! Returns the member of the name, which can be inherited, or nullptr if there is none, without raising an error
+    /** The types of the members are resolved first, as by parseCheckMemberAccess()
+    */
+    DLLLOCAL const HashDeclMemberInfo* parseFindMember(const char* mem) const {
+        const_cast<typed_hash_decl_private*>(this)->parseInit();
+        return findMember(mem);
+    }
+
     //! Calls the function for each member declared in this hashdecl itself; see forEachMember()
     template <typename F>
     DLLLOCAL int forEachLocalMember(F& f) const {

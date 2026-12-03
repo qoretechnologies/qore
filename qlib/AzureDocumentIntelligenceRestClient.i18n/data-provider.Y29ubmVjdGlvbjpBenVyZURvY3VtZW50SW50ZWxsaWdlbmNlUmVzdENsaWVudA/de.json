@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [Azure Document Intelligence](https://azure.microsoft.com/products/ai-services/ai-document-intelligence) (ehemals Form Recognizer) – Microsofts verwalteter Dienst zur Dokumentextraktion.\n\n**Verbindungssetup**:\n- Verwenden Sie die Ressourcen-URL (`https://<resource-name>.cognitiveservices.azure.com`)\n- Geben Sie entweder einen Abonnement-Schlüssel oder ein Entra-Bearertoken an\n- Finden Sie den Endpunkt und den Schlüssel unter **Schlüssel und Endpunkt** im Azure-Portal\n\n**Entra-Authentifizierung**: Token erfordern den `https://cognitiveservices.azure.com/.default` Audience und Ressourcenberechtigungen. **Der Aufrufer verlängert ablaufende Token.** Ping liest Ressourceninformationen und überprüft die Authentifizierung; andere Operationen können zusätzliche Berechtigungen erfordern."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Azure Document Intelligence Connection",
+          "source": "Azure Document Intelligence connection",
           "message": "Azure Document Intelligence-Verbindung"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Azure Document Intelligence-Abonnement-Schlüssel – wird als `Ocp-Apim-Subscription-Key`-Header gesendet."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "Subscription Key",
+          "source": "Subscription key",
           "message": "Abonnement-Schlüssel"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Zugangstoken für `https://cognitiveservices.azure.com/.default`. Verwenden Sie stattdessen ein Abonnement-Schlüssel und ersetzen Sie es vor Ablauf."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.ZW50cmFfdG9rZW4.display_name": {
-          "source": "Entra Bearer Token",
+          "source": "Entra bearer token",
           "message": "Entra-Bearertoken"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.ZW50cmFfdG9rZW4.short_desc": {

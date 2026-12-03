@@ -195,7 +195,7 @@ public class CircleRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("CircleRestClient",
             "CircleRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Circle REST Connection",
+            "display_name": "Circle REST connection",
             "short_desc": "A connection to the Circle REST API",
             "desc": "A connection to the Circle REST API for community management including "
                 "posts, comments, members, spaces, events, and messaging",
@@ -226,7 +226,7 @@ public class CircleRestConnection inherits RestClient::RestConnection {
             ),
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Token",
+                    "display_name": "API token",
                     "short_desc": "Circle API token for authentication",
                     "type": "string",
                     "desc": "The Circle API token used for Bearer token authentication.\n\n"

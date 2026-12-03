@@ -69,7 +69,10 @@ TSAN_FLAGS="-fsanitize=thread"
 # tests (qore#6817: their child processes run with the locks that the fork handlers release; fork-before-init runs
 # qore-fork-before-init-test, a host executable of the build)
 FIXTURE_TESTS="
-examples/test/qore/threads/frame-check-stack.qtest
+examples/test/qore/threads/FrameCheckStack-1.qtest
+examples/test/qore/threads/FrameCheckStack-2.qtest
+examples/test/qore/threads/FrameCheckStack-3.qtest
+examples/test/qore/threads/FrameCheckStack-4.qtest
 examples/test/qore/threads/parse-stack-boundary.qtest
 examples/test/qore/threads/small-thread-stack.qtest
 examples/test/ir/AOTConstructorParameterReceiverLifetime.qtest

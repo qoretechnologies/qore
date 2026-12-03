@@ -106,7 +106,8 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
         }
         # the file is written to a temporary file that is renamed to the path without replacing a file when it is
         # complete: if it cannot be written, only the temporary file is removed, never a file that another process
-        # created at the path in the meantime
+        # created at the path in the meantime; in a directory where the caller's policy allows creating but not
+        # deleting files, it is written to an unnamed file that is linked to the path (qore#8259)
         try {
             create_file_no_replace(path, sub (File nf) { nf.write(data); }, mode);
         } catch (hash<ExceptionInfo> ex) {

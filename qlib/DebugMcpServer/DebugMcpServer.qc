@@ -97,7 +97,7 @@ public const DebugMcpFields = {
         "desc": "Parse defines of the script, each as `name` or `name=value`",
     },
     "time_zone": {
-        "display_name": "Time Zone",
+        "display_name": "Time zone",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "The time zone of the script: a region name, such as `Europe/Prague`, or a UTC offset, such as "
             "`+01:00`",

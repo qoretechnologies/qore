@@ -310,12 +310,14 @@ class ParallelTest inherits QUnit::Test {
             # the sender publishes its pre-send timestamp here; the main thread blocks on get()
             Queue sent();
             Counter cnt(1);
+            int receiver_tid = gettid();
 
             background sub() {
                 on_exit cnt.dec();
-                # give the main thread time to park in channel_select(); if the send lands first the
-                # sample measures the non-blocking fast path, which is harmless but uninformative
-                usleep(20ms);
+                # Give channel_select() time to park on builds without the debug hook.
+                if (!waitBlocked(receiver_tid)) {
+                    usleep(20ms);
+                }
                 sent.push(clock_get_monotonic_us());
                 ch.send(42);
             }();
@@ -353,7 +355,7 @@ class ParallelTest inherits QUnit::Test {
         Counter done(2);
 
         # Thread 1: select on ch1, ch2
-        background sub() {
+        int tid1 = background sub() {
             ready.dec();
             auto r = channel_select((
                 {"channel": ch1, "op": "recv"},
@@ -364,7 +366,7 @@ class ParallelTest inherits QUnit::Test {
         }();
 
         # Thread 2: select on ch1, ch2
-        background sub() {
+        int tid2 = background sub() {
             ready.dec();
             auto r = channel_select((
                 {"channel": ch1, "op": "recv"},
@@ -374,9 +376,13 @@ class ParallelTest inherits QUnit::Test {
             done.dec();
         }();
 
-        # Wait for both threads to start, then give extra time for waiter registration
-        ready.waitForZero(2s);
-        usleep(50ms);
+        # Wait for both threads to start and give each select time to register on builds without the hook.
+        ready.waitForZero();
+        if (waitBlocked(tid1)) {
+            waitBlocked(tid2);
+        } else {
+            usleep(50ms);
+        }
 
         # Send two values — each select should get one
         ch1.send(100);
@@ -401,10 +407,14 @@ class ParallelTest inherits QUnit::Test {
         Channel ch(0);
 
         Counter cnt(1);
+        int receiver_tid = gettid();
         background sub() {
-            usleep(20ms);
+            on_exit cnt.dec();
+            # Exercise the receiver's blocking select before sending.
+            if (!waitBlocked(receiver_tid)) {
+                usleep(20ms);
+            }
             ch.send(99);
-            cnt.dec();
         }();
 
         auto result = channel_select((
@@ -416,5 +426,19 @@ class ParallelTest inherits QUnit::Test {
         assertEq(99, result.value);
 
         cnt.waitForZero();
+    }
+
+    #! waits until the thread is blocked in a cancellable wait; returns False with builds that cannot tell
+    /** A debug build of the library reports when a thread has registered a cancellable wait, as channel_select()
+        does when no channel is ready
+    */
+    private static bool waitBlocked(int tid) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return False;
+        }
+        if (!call_function("dbg_wait_for_cancellable_wait", tid, 30000)) {
+            throw "TEST-ERROR", sprintf("thread %d did not block", tid);
+        }
+        return True;
     }
 }

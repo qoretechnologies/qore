@@ -103,11 +103,76 @@ class HoldingServer {
     }
 }
 
+#! Waits for a request's response, cancels the request when the wait ends, and reports what each step raised
+const WaitAndCancel = "%requires RestClientIo
+hash<auto> sub wait_and_cancel(RestClientIo::RestFuture future) {
+    hash<auto> rv;
+    try {
+        future.get(3600s);
+        rv.get = 'returned';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.get = ex.err;
+    }
+    try {
+        rv.cancel = future.cancel();
+    } catch (hash<ExceptionInfo> ex) {
+        rv.cancel = ex.err;
+    }
+    # the cancellation is deferred, not discarded: the next cancellation point raises it again
+    try {
+        Queue q();
+        q.get(3600s);
+        rv.next = 'returned';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.next = ex.err;
+    }
+    return rv;
+}
+";
+
 class RestClientIoCancelSubmitTest inherits QUnit::Test {
     constructor() : Test("RestClientIo cancellation around request submission", "1.0", \ARGV) {
         addTestCase("a cancel after the server has read the request, before the operation records its stream, "
             "closes the request's connection", \testCancelAfterSubmit());
+        addTestCase("a cancelled thread cancels its request when its wait ends", \testCancelInCancelledThread(),
+            False);
+        addTestCase("a cancelled thread of a Program without thread control cancels its request when its wait ends",
+            \testCancelInCancelledThread(), True);
         set_return_value(main());
+    }
+
+    #! RestFuture::cancel() completes in a thread whose wait for the response ended with \c THREAD-CANCELLED
+    /** The cancellation is still pending when the thread cancels its request, and the cancel takes locks, which are
+        cancellation points; it runs with cancellation deferred, so the request is cancelled and its connection
+        closed, and the cancellation is raised again at the thread's next cancellation point.  The thread's code needs
+        no thread control of its own: with \a restricted, it runs in a Program with \c PO_NO_THREAD_CONTROL.  The
+        request's own timeout is an hour, so only the cancellation can close its connection.
+    */
+    testCancelInCancelledThread(bool restricted) {
+        HoldingServer server();
+        on_exit server.waitDone();
+
+        RestClientIo client({"url": "http://127.0.0.1:" + server.port});
+        on_exit client.close();
+
+        # the same code runs in this Program or in a Program without thread control
+        Program pgm(restricted ? PO_NEW_STYLE | PO_STRICT_ARGS | PO_NO_THREAD_CONTROL : PO_NEW_STYLE | PO_STRICT_ARGS);
+        pgm.parse(WaitAndCancel, restricted ? "restricted" : "unrestricted");
+
+        RestFuture future = client.restDoRequestAsyncTarget("POST", <RestRequestTarget>{"path": "/held"}, {"a": 1},
+            NOTHING, False, 3600000);
+        Queue result();
+        int tid = background sub () {
+            try {
+                result.push(pgm.callFunction("wait_and_cancel", future));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"error": ex.err + ": " + ex.desc});
+            }
+        }();
+        assertEq("/held", server.requests.get(60s));
+        assertTrue(cancel_thread(tid));
+        assertEq({"get": "THREAD-CANCELLED", "cancel": True, "next": "THREAD-CANCELLED"}, result.get(60s));
+        assertEq({"closed": True}, server.closed.get(60s), "the cancellation closes the request's connection");
     }
 
     #! Cancels a request after the server has read it, before the operation has recorded its stream

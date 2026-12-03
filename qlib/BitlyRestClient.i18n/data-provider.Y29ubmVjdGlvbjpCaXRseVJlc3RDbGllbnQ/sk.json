@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API služby Bitly na skracovanie URL, značkové odkazy, QR kódy, kampane a analýzu kliknutí"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Bitly REST Connection",
+          "source": "Bitly REST connection",
           "message": "Spojenie s Bitly REST"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Prístupový token služby Bitly používaný pre overenie pomocou Bearer tokenu.\n\n**Ako získať prístupový token:**\n1. Prihláste sa do svojho účtu Bitly\n2. Prejdite na **Nastavenia** > **Nastavenia pre vývojárov** > **API**\n3. Vygenerujte nový prístupový token\n\nObmedzenie rýchlosti: 5 súčasných spojení, hodinové a mesačné limity závisia od plánu"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Access Token",
+          "source": "API access token",
           "message": "Prístupový token API"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

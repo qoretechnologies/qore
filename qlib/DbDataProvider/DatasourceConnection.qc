@@ -43,7 +43,7 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DbDataProvider",
             "DatasourceConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Database Connection",
+            "display_name": "Database connection",
             "short_desc": "Connection to a database server",
             "desc": "Connection to a database server using a datasource connection string",
             "cls": Class::forName("DbDataProvider::DatasourceConnection"),
@@ -59,13 +59,13 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         #! Connection options
         const ConnectionOptions = {
             "min": <ConnectionOptionInfo>{
-                "display_name": "Min Pool Size",
+                "display_name": "Min pool size",
                 "short_desc": "Minimum pool connections",
                 "type": "int",
                 "desc": "Minimum number of connections in the pool",
             },
             "max": <ConnectionOptionInfo>{
-                "display_name": "Max Pool Size",
+                "display_name": "Max pool size",
                 "short_desc": "Maximum pool connections",
                 "type": "int",
                 "desc": "Maximum number of connections in the pool",
@@ -310,6 +310,13 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             throw "PERMISSION-DENIED", "code that is restricted from the DATABASE domain cannot create a database "
                 "connection from a URL, a configuration or serialized data; use a connection that the host provides";
+        }
+        # code that a sandbox governs chooses a connection target only if its sandbox allows raw datasources: an early,
+        # clear error; the check when the datasource connects is the boundary (qore#8320)
+        if (!SandboxManager::isRawDatasourceCreationAllowed()) {
+            throw "DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+                "datasource (its sandbox does not allow raw datasources), so it cannot create a database connection "
+                "from a URL, a configuration or serialized data; use a connection that the host provides";
         }
     }
 

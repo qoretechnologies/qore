@@ -8,7 +8,7 @@
           "message": "SMTPサーバーへの接続"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.display_name": {
-          "source": "SMTP Connection",
+          "source": "SMTP connection",
           "message": "SMTP 接続"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.allowed_values.c3RyaW5nOk9BVVRIQkVBUkVS.desc": {
@@ -48,7 +48,7 @@
           "message": "サーバーが `EHLO` 応答で広告するメカニズムから自動選択するのではなく、特定の SASL 認証メカニズムを強制します。\n\nサーバーが実際に完了できないメカニズムを広告している場合を除き、`auto` のままにしてください。自動選択は `STARTTLS` の後に読み取った機能リストを使用し、これは安全な接続が実際にサポートする内容を反映しています"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "認証メカニズム"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "オブジェクトのセキュリティオプションを設定します。`default` 以外の値に設定すると、URLスキームによるセキュリティの暗黙的指定が上書きされます"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "セキュリティの種類"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "認証に使用するOAuth2ベアラートークン。\n\n設定された場合、接続はベアラートークンSASLメカニズム (`XOAUTH2` または `OAUTHBEARER`) を使って認証し、パスワードではなくなります。これはパスワードログインを廃止したプロバイダーが必要とするものです。\n\n**`username` オプションが必要**であり、`password` オプションとURLに渡された資格情報と競合します。アクセストークンは有効期限が切れます。一度取得したトークンに頼るのではなく、接続内でトークンを更新してください"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "認証トークン"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

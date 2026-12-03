@@ -5594,29 +5594,6 @@ ws.setEventQueue();
         }
     }
 
-    #! Applies incoming extension transforms in reverse order
-    private data applyIncomingExtensions(data msg, hash<WsMsgInfo> h) {
-        if (!active_extensions) {
-            return msg;
-        }
-
-        hash<auto> ctx = {
-            "op": h.op,
-            "max_message_size": max_message_size,
-            "fin": h.fin,
-            "rsv1": h.rsv1,
-            "rsv2": h.rsv2,
-            "rsv3": h.rsv3,
-        };
-
-        # Apply transforms in reverse order
-        for (int i = active_extensions.size() - 1; i >= 0; --i) {
-            msg = active_extensions[i].transformIncoming(msg, ctx);
-        }
-
-        return msg;
-    }
-
     private handlePing(hash<auto> h) {
         # In async I/O mode, the poll operation already sent the pong reply
     }
@@ -5910,10 +5887,22 @@ ws.setEventQueue();
         *int deadline = timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : NOTHING;
         # the connection error of the last attempt that was retried, which a timeout of the connect then reports
         *hash<ExceptionInfo> retried_error;
+        *HttpClientIo::HttpClientStreamHandle retried_stream;
         while (True) {
             # not after the destructor began, also not as a retry; the destructor shuts the manager down, which ends
             # the acquisition
             checkHandshakeCanceled(hcio_mgr);
+            # if a prior attempt was retried and the deadline has now passed before the next acquisition starts,
+            # report the same timeout as when the deadline expired right after that attempt failed (qore#8309)
+            if (retried_error && connectDeadlinePassed(deadline)) {
+                if (retried_stream && !retried_stream.isSubmitted()) {
+                    hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
+                    HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg, retried_error);
+                }
+                HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(sprintf("no connection to %s "
+                    "was acquired within the request's time: the time ran out when an attempt failed",
+                    getHcioTargetKey()), NOTHING, retried_error);
+            }
             # the manager stays registered for the destructor through the whole attempt: the TLS handshake of an
             # HTTP/2 or HTTP/3 connection can be waited for in startStreaming() (the stream waits for its connection to
             # be ready), after acquireStream() returned
@@ -5922,15 +5911,29 @@ ws.setEventQueue();
             # ALPN (H1/H2) and Alt-Svc (H3). We use the same stream for the
             # WS handshake — no probe-and-discard.
             HttpClientIo::HttpClientStreamHandle stream;
+            bool expired_before_wait = False;
             try {
-                stream = hcio_mgr.acquireStream(http_opts.url, NOTHING, getConnectTimeLeft(deadline));
+                stream = hcio_mgr.acquireStream(http_opts.url, NOTHING, getConnectTimeLeft(deadline),
+                    \expired_before_wait);
             } catch (hash<ExceptionInfo> ex) {
                 if (handshake_canceled) {
                     rethrow;
                 }
-                # the deadline ended the acquisition: final, with the error of an attempt retried before it
+                # the deadline ended the acquisition: final, with the error of an attempt retried before it;
+                # if the deadline expired before this acquisition started waiting, report the same timeout as
+                # when the deadline passed right after the previous attempt failed (qore#8309)
                 if (ex.err == "HTTPCLIENT-TIMEOUT") {
                     if (retried_error) {
+                        if (expired_before_wait) {
+                            if (retried_stream && !retried_stream.isSubmitted()) {
+                                hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
+                                HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg,
+                                    retried_error);
+                            }
+                            HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(sprintf("no connection to "
+                                "%s was acquired within the request's time: the time ran out when an attempt failed",
+                                getHcioTargetKey()), NOTHING, retried_error);
+                        }
                         throwRetriedConnectTimeout(ex, retried_error);
                     }
                     rethrow;
@@ -5950,6 +5953,7 @@ ws.setEventQueue();
                     logInfo("WebSocket connection error (%s: %s); retrying on a fresh connection (%d/%d)",
                         ex.err, ex.desc, retries, getHcioMaxConnectRetries());
                     retried_error = ex;
+                    remove retried_stream;
                     continue;
                 }
                 rethrow;
@@ -6017,6 +6021,7 @@ ws.setEventQueue();
                     remove hcio_stream;
                     remove hcio_frame_queue;
                     retried_error = ex;
+                    retried_stream = stream;
                     continue;
                 }
                 # The HTTP connection itself negotiated fine, but the RFC 8441/9220
@@ -6915,7 +6920,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("WebSocketClient",
             "WebSocketConnectionObject", "en", <ConnectionSchemeInfo>{
-            "display_name": "WebSocket Connection",
+            "display_name": "WebSocket connection",
             "short_desc": "A connection to a WebSocket server service",
             "desc": "A connection to a WebSocket server service",
             "cls": Class::forName("WebSocketConnectionObject"),
@@ -6925,7 +6930,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
             },
             "options": HttpConnection::ConnectionScheme.options + {
                 "data": <ConnectionOptionInfo>{
-                    "display_name": "Data Serialization",
+                    "display_name": "Data serialization",
                     "short_desc": "Sets the data serialization option",
                     "type": "string",
                     "desc": "Sets the data serialization option",
@@ -6953,7 +6958,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                     "default_value": False,
                 },
                 "raise_ping_events": <ConnectionOptionInfo>{
-                    "display_name": "Raise Ping Events?",
+                    "display_name": "Raise ping events?",
                     "short_desc": "Raise events for WebSocket pings?",
                     "type": "bool",
                     "desc": "Raise events for WebSocket pings?",
@@ -6967,14 +6972,14 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                         "`Cookie` header with the initial HTTP WebSocket upgrade request",
                 },
                 "token": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token",
+                    "display_name": "Authorization token",
                     "short_desc": "Set an authorization token",
                     "type": "string",
                     "desc": "Any token to use for the initial HTTP request to authenticate with the server",
                     "sensitive": True,
                 },
                 "token_type": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token Type",
+                    "display_name": "Authorization token type",
                     "short_desc": "The type of authorization token",
                     "type": "string",
                     "desc": "The type of `token` to use for the `Authorization` header; ignored if no `token` "
@@ -6982,7 +6987,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                     "default_value": "Bearer",
                 },
                 "version": <ConnectionOptionInfo>{
-                    "display_name": "WebSocket Version",
+                    "display_name": "WebSocket version",
                     "short_desc": "Sets the WebSocket protocol version",
                     "type": "int",
                     "desc": "The WebSocket protocol version to use in the client",
@@ -7270,13 +7275,13 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
                 ),
             },
             "headers": <DataProviderOptionInfo>{
-                "display_name": "Request Headers",
+                "display_name": "Request headers",
                 "short_desc": "HTTP headers to send in the request",
                 "type": AbstractDataProviderTypeMap."hash",
                 "desc": "HTTP headers to add in the initial connection request",
             },
             "http_version": <DataProviderOptionInfo>{
-                "display_name": "HTTP Version",
+                "display_name": "HTTP version",
                 "short_desc": "HTTP version to use",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The HTTP version to use: `auto` (HTTP/3-first happy eyeballs for HTTPS, default), "
@@ -8764,11 +8769,11 @@ public class WebSocketClientHcioPollOp {
             conn.registerStreamNotifyAndListener(stream_id, self);
         }
 
-        # Swap the stream's default ChannelAction for a FrameStateAction so
-        # DATA chunks are decoded in pure C++ and the resulting typed frame
-        # hashes land in msg_queue.  installFrameState() drains any residual
-        # body bytes from the old Channel and hands them to the new frame
-        # state so the decoder sees a contiguous byte stream across the swap.
+        # Attach a frame state to the stream's ChannelAction so DATA chunks
+        # are decoded in pure C++ and the resulting typed frame hashes land in
+        # msg_queue.  installFrameState() feeds the body bytes still in the
+        # action's Channel to the frame state first, so the decoder sees a
+        # contiguous byte stream.
         if (!frame_queue) {
             if (max_message_size) {
                 stream.installFrameState(msg_queue, NOTHING, max_message_size);
@@ -8927,8 +8932,8 @@ public class WebSocketClientHcioPollOp {
 
     #! Drains the typed frame hashes from msg_queue and dispatches them, at most DrainRoundEntries per call
     /** Non-blocking: returns as soon as the queue is empty, a NOTHING
-        sentinel is observed, or the round's bound is reached.  NOTHING is the stream-ended signal emitted by
-        FrameStateAction::complete / executeError.
+        sentinel is observed, or the round's bound is reached.  NOTHING is the stream-ended signal that the stream's
+        ChannelAction pushes with its frame state when the stream ends or fails.
 
         @param more set to @ref True if the round's bound was reached and the queue still has entries, which the
         caller has drained by another round (issue #6156)
@@ -8951,8 +8956,8 @@ public class WebSocketClientHcioPollOp {
             }
             auto entry = wrap.value;
             if (!exists entry) {
-                # NOTHING sentinel from FrameStateAction::complete/executeError: the stream ended without a close
-                # frame
+                # NOTHING sentinel from the stream's ChannelAction (its frame state): the stream ended without a
+                # close frame
                 closeOnStreamEnd();
                 processed = True;
                 break;
@@ -9589,10 +9594,15 @@ public class WebSocketClientHcioPollOp {
         try {
             stream.sendData(frame_data);
         } catch (hash<ExceptionInfo> ex) {
+            # The transport session can disappear after the stream's state check. HTTP2-ERROR and QUIC-ERROR
+            # also report other send failures, so only translate their missing-session errors.
             if (ex.err == "HTTPCLIENT-STREAM-CLOSED"
                     || ex.err == "HTTPCLIENT-STATE-ERROR"
                     || ex.err == "HTTP2-STATE-ERROR"
-                    || ex.err == "HTTP3-STATE-ERROR") {
+                    || ex.err == "HTTP3-STATE-ERROR"
+                    || ex.err == "HTTP3-CONNECTION-CLOSED"
+                    || (ex.err == "HTTP2-ERROR" && ex.desc == "no HTTP/2 session active")
+                    || (ex.err == "QUIC-ERROR" && ex.desc == "no active QUIC session on this socket")) {
                 markClosedAndEnqueue(WSCC_AbnormalClosure, "connection lost: " + ex.desc);
                 logError("send failed: %s: %s", ex.err, ex.desc);
                 throw "WEBSOCKET-ERROR",

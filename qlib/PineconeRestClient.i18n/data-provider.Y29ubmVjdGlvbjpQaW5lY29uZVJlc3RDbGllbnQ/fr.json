@@ -8,7 +8,7 @@
           "message": "Connectez-vous à [Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) pour provisionner des projets et gérer l'accès.\n\n- Utilise l'**ID client** et le **secret client** du compte de service\n- Acquiert et renouvelle automatiquement les jetons porteurs OAuth2\n- Vérifie les identifiants en listant les projets accessibles\n\nCréez le compte de service dans votre organisation Pinecone et attribuez-lui les rôles nécessaires à ses workflows."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Connexion à Pinecone Admin"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -24,7 +24,7 @@
           "message": "Le secret émis lors de la création ou du renouvellement du compte de service."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "Secret client"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -40,7 +40,7 @@
           "message": "Une connexion à [Pinecone](https://www.pinecone.io) — une base de données vectorielle gérée pour la recherche sémantique, la recherche hybride et la génération augmentée par récupération.\n\nExige une clé API, envoyée dans l’en-tête `Api-Key` (ET NON `Authorization: Bearer`). Créez-en une dans la [console Pinecone](https://app.pinecone.io/); une clé est limitée à un seul projet, donc la connexion n’accède qu’aux index de ce projet.\n\nPinecone utilise une **architecture à deux plans**, et cette connexion atteint les deux. Le plan de contrôle à `https://api.pinecone.io` crée et décrit les index, les sauvegardes et les collections. Le plan de données — la recherche, l’insertion et la récupération, autrement dit les opérations qui *sont* Pinecone — réside sur un **hôte distinct par index**, que seul le plan de contrôle connaît. Les actions qui y accèdent prennent l’index comme option et l’hôte est résolu et mis en cache automatiquement, donc rien ici n’a besoin d’être configuré par index.\n\nLa version d’API obsolète est verrouillée par ce module et envoyée à chaque appel, donc un changement de la valeur par défaut côté serveur ne peut pas modifier le comportement d’un flux déjà en cours."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Connexion à la base de données vectorielle Pinecone"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -48,7 +48,7 @@
           "message": "La clé API Pinecone, envoyée dans l’en-tête `Api-Key` (ET NON `Authorization: Bearer`).\n\nCréez-en une dans la [console Pinecone](https://app.pinecone.io/) sous **Clés API**. Une clé appartient à un seul projet et possède ses propres autorisations, donc une clé pouvant lire peut ne pas pouvoir créer ou supprimer un index."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

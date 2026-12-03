@@ -687,6 +687,8 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
         assertEq(DPC_AGGREGATE, proc.getProcessorCapabilities());
         hash<DataProviderInfo> info = proc.getInfo();
         assertEq("QoreIsolationForestProcessor", info{"type"});
+        assertEq("Field names", info.pipeline_processor_options.fields.display_name);
+        assertEq("Window size", info.pipeline_processor_options.window_size.display_name);
         assertTrue(info.supports_pipeline_processor);
     }
 

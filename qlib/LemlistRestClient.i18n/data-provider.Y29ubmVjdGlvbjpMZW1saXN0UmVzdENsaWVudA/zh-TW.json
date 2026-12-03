@@ -8,7 +8,7 @@
           "message": "連接到 Lemlist REST API 的連接，用於銷售外展與電子郵件活動管理。\n\nLemlist 是一個銷售參與平台，支援個人化外展活動、潛在客戶管理與電子郵件自動化。\n\n**速率限制：**\n- 每個 API 金鑰每 2 秒最多 20 個請求\n- 所有回應中皆包含速率限制標頭"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Lemlist REST 連接"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "用於驗證的 Lemlist API 金鑰。\n\n要找到您的 API 金鑰，請登入 Lemlist，前往 **設定** → **整合** → **API 與 Webhooks**，然後點選 **產生金鑰**。"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

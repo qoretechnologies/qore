@@ -8,7 +8,7 @@
           "message": "Une connexion à [Bitbucket Cloud](https://bitbucket.org) pour les dépôts, les validations, les demandes de tirage, les déploiements et la recherche de code.\n\n**L’authentification** repose sur l’un des trois éléments suivants :\n- un **jeton d’accès** dans `token` – un jeton d’accès pour un dépôt, un projet ou un espace de travail, créé dans **Paramètres > Jeteaux d’accès**. Cette option la plus ciblée est la préférable ;\n- un **mot de passe d’application** dans `username` et `password`, envoyé en authentification basique. Le nom d’utilisateur est le nom du compte Atlassian, **pas** l’adresse e-mail ;\n- le flux d’autorisation OAuth2, avec `oauth2_client_id` et `oauth2_client_secret` provenant d’un consommateur OAuth créé dans les paramètres de l’espace de travail.\n\nCette connexion cible Bitbucket **Cloud**. Bitbucket Data Center est un produit différent avec une API distincte et n’est pas pris en charge.\n\nBitbucket est une marque déposée d’Atlassian Pty Ltd."
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Bitbucket REST Connection",
+          "source": "Bitbucket REST connection",
           "message": "Connexion REST Bitbucket"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.cGFzc3dvcmQ.desc": {
@@ -20,7 +20,7 @@
           "message": "Un jeton d’accès Bitbucket, envoyé en tant que jeton porteur.\n\n**Pour en obtenir un :** ouvrez le dépôt, le projet ou l’espace de travail **Paramètres > Jeteaux d’accès**, créez un jeton et accordez-lui uniquement les étendues nécessaires à l’intégration.\n\nLaissez ce champ vide pour vous authentifier avec un mot de passe d’application ou le flux OAuth2."
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Jeton d'accès"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

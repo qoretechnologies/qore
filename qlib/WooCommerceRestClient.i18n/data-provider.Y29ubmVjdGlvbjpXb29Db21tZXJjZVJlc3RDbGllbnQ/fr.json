@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST WooCommerce v3 pour la gestion e-commerce.\n\nWooCommerce est la plateforme open-source de commerce électronique la plus populaire construite sur WordPress. Cette intégration permet de gérer les commandes, produits, clients, coupons, webhooks, rapports, livraison, taxes et paramètres du magasin.\n\n**Authentification :**\n- Utilise l’authentification HTTP Basic avec la clé consommateur et le secret consommateur\n- Générez les identifiants API dans l’administration WordPress : WooCommerce > Paramètres > Avancé > API REST\n\n**Pagination :**\n- Pagination par page avec les paramètres `page` et `per_page` (maximum `100` par page)\n- Les totaux sont disponibles dans les en-têtes de réponse `X-WP-Total` et `X-WP-TotalPages`"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "WooCommerce REST Connection",
+          "source": "WooCommerce REST connection",
           "message": "Connexion API REST WooCommerce"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La clé consommateur de l’API REST WooCommerce utilisée comme nom d’utilisateur pour l’authentification HTTP Basic.\n\n**Pour obtenir vos identifiants API :**\n1. Connectez-vous à votre panneau d’administration WordPress\n2. Allez dans **WooCommerce > Paramètres > Avancé > API REST**\n3. Cliquez sur **Ajouter une clé**\n4. Saisissez une description, sélectionnez un utilisateur et choisissez les permissions **Lecture/écriture**\n5. Cliquez sur **Générer la clé API**\n6. Copiez la **clé consommateur** (commence par `ck_`)"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.display_name": {
-          "source": "Consumer Key",
+          "source": "Consumer key",
           "message": "Clé du consommateur"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Le secret consommateur de l’API REST WooCommerce utilisé comme mot de passe pour l’authentification HTTP Basic.\n\n**Pour obtenir vos identifiants API :**\n1. Suivez les mêmes étapes que pour la clé consommateur ci-dessus\n2. Copiez le **secret consommateur** (commence par `cs_`)\n\n**Remarque :** Le secret consommateur n’est affiché qu’une seule fois lors de sa génération. Si vous le perdez, vous devrez générer de nouveaux identifiants."
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.display_name": {
-          "source": "Consumer Secret",
+          "source": "Consumer secret",
           "message": "Secret du consommateur"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.short_desc": {

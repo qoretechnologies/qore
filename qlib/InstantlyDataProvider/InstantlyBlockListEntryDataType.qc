@@ -55,16 +55,17 @@ public class InstantlyBlockListEntryDataType inherits HashDataType {
                 "desc": "The organization ID this entry belongs to",
             },
             "timestamp_created": {
-                "display_name": "Created At",
-                "short_desc": "Creation timestamp",
+                "display_name": "Created at",
+                "short_desc": "Entry creation time",
                 "type": DateOrNothingType,
-                "desc": "The date and time the entry was created",
+                "desc": "The read-only creation time returned by Instantly in timestamp_created",
             },
             "created_at": {
-                "display_name": "Created At",
-                "short_desc": "Creation timestamp",
+                "display_name": "Created at (alternate field)",
+                "short_desc": "Optional created_at response field",
                 "type": DateOrNothingType,
-                "desc": "The date and time the entry was created",
+                "desc": "The value of created_at when a response supplies that field. "
+                    "Use timestamp_created for the documented block-list entry creation time",
             },
         };
     }

@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST Mailgun pour l'envoi et la gestion des e-mails.\n\n**Pour obtenir votre clé API :**\n1. Connectez-vous à votre compte Mailgun sur https://app.mailgun.com\n2. Allez dans Sécurité API dans les paramètres\n3. Créez une nouvelle clé API ou copiez votre clé privée existante\n\n**Sélection de la région :**\n- **US** : Pour les comptes hébergés aux États-Unis (api.mailgun.net)\n- **UE** : Pour les comptes hébergés en Europe avec résidence des données en Europe (api.eu.mailgun.net)"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Connexion REST Mailgun"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -40,7 +40,7 @@
           "message": "Le domaine d'envoi Mailgun à utiliser pour les opérations d'e-mail.\n\nIl s'agit généralement d'un sous-domaine comme mg.example.com que vous avez vérifié dans votre compte Mailgun."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "Sending Domain",
+          "source": "Sending domain",
           "message": "Domaine d'envoi"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Sélectionnez la région de l’API Mailgun en fonction de l’emplacement de votre compte :\n\n- **US** : pour les comptes hébergés aux États-Unis (par défaut)\n- **UE** : pour les comptes hébergés en Europe avec résidence des données en Europe"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.display_name": {
-          "source": "API Region",
+          "source": "API region",
           "message": "Région de l’API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "La clé d’API Mailgun utilisée pour l’authentification.\n\n**Pour obtenir votre clé d’API :**\n1. Connectez-vous à votre compte Mailgun sur https://app.mailgun.com\n2. Allez dans Paramètres > Sécurité API\n3. Créez une nouvelle clé d’API ou copiez votre clé privée existante\n\n**Remarque :** Gardez votre clé d’API sécurisée et ne la partagez jamais publiquement."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

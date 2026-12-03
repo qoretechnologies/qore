@@ -8,7 +8,7 @@
           "message": "與 [AWS Bedrock](https://aws.amazon.com/bedrock/) 的連接，透過 SigV4 簽署的 REST 請求執行對話、嵌入與模型管理操作。\n\n執行時端點由 `aws_region` 決定。驗證使用提供的明確存取金鑰，否則使用標準 AWS 環境、ECS 任務角色或 IMDSv2 憑證鏈。可選的角色 ARN 在解析基本憑證後應用 STS AssumeRole。連接 ping 會發出已驗證、無推論的 `ListFoundationModels` 請求。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AWS Bedrock Connection",
+          "source": "AWS Bedrock connection",
           "message": "AWS Bedrock 連接"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.desc": {
@@ -16,7 +16,7 @@
           "message": "當目標角色需要時，傳送至 AWS STS 的外部 ID。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.display_name": {
-          "source": "STS External ID",
+          "source": "STS external ID",
           "message": "STS 外部 ID"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2V4dGVybmFsX2lk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "用於明確憑證的 AWS 存取金鑰 ID。將此項與 `aws_secret` 留空，以使用 AWS 環境、ECS 任務角色或 IMDSv2 憑證鏈。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Access Key ID",
+          "source": "AWS access key ID",
           "message": "AWS 存取金鑰 ID"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX2tleWlk.short_desc": {
@@ -280,7 +280,7 @@
           "message": "解析基本憑證後要假設的 AWS 角色 ARN。產生的暫時憑證將用於簽署 Bedrock 請求。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.display_name": {
-          "source": "STS Role ARN",
+          "source": "STS role ARN",
           "message": "STS 角色 ARN"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfYXJu.short_desc": {
@@ -292,7 +292,7 @@
           "message": "當 `aws_role_arn` 設定時，傳送至 AWS STS 的會話名稱。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.display_name": {
-          "source": "STS Role Session Name",
+          "source": "STS role session name",
           "message": "STS 角色會話名稱"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.short_desc": {
@@ -304,7 +304,7 @@
           "message": "與 `aws_keyid` 配對的 AWS 憑證密鑰。兩欄皆留空以使用標準 AWS 憑證鏈。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret Access Key",
+          "source": "AWS secret access key",
           "message": "AWS 種子存取金鑰"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3NlY3JldA.short_desc": {
@@ -316,7 +316,7 @@
           "message": "搭配暫時存取金鑰憑證提供的 AWS 會話代碼。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Session Token",
+          "source": "AWS session token",
           "message": "AWS 會話代碼"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.option.YXdzX3Rva2Vu.short_desc": {

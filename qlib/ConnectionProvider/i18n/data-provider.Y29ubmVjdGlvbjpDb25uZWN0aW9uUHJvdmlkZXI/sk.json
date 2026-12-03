@@ -8,7 +8,7 @@
           "message": "Spojenie s lokálnym súborovým systémom"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.display_name": {
-          "source": "Filesystem Connection",
+          "source": "Filesystem connection",
           "message": "Spojenie s súborovým systémom"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.desc": {
@@ -16,7 +16,7 @@
           "message": "Neoznačí pripojenie ako nedostupné, ak je umiestnenie v súborovom systéme iba na čítanie, a nastaví poskytovateľov dát, ktorých pripojenie vracia, iba na čítanie: nemôžu v umiestnení vytvárať, mazať, presúvať, kopírovať doň ani vytvárať adresáre; použite napríklad vtedy, keď má pripojenie ukazovať na základný adresár iba na čítanie; adresáre rozhrania by zvyčajne mali byť zapisovateľné"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.display_name": {
-          "source": "Read-Only",
+          "source": "Read-only",
           "message": "Iba na čítanie"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Spojenie s FTP serverom pomocou protokolu `ftp` alebo `ftps` (zabezpečený, nesmie byť zmiešaný s sftp)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.display_name": {
-          "source": "FTP Connection",
+          "source": "FTP connection",
           "message": "Spojenie FTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.cGFzc3dvcmQ.desc": {
@@ -68,7 +68,7 @@
           "message": "Spojenie s HTTP serverom"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.display_name": {
-          "source": "HTTP Connection",
+          "source": "HTTP connection",
           "message": "Spojenie HTTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -76,7 +76,7 @@
           "message": "Časový limit pripojenia v milisekundách (predvolené: 45 sekúnd)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Časový limit pripojenia"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Predpokladá dané kódovanie, ak server neodošle hodnotu `charset`"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.YXNzdW1lX2VuY29kaW5n.display_name": {
-          "source": "Assume Character Encoding",
+          "source": "Assume character encoding",
           "message": "Predpokladať kódovanie znakov"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.YXNzdW1lX2VuY29kaW5n.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Zakáže automatické pingy; užitočné pre pripojenia s obmedzeným limitom požiadaviek alebo meraným objemom dát"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.display_name": {
-          "source": "Disable Automatic Pings?",
+          "source": "Disable automatic pings?",
           "message": "Zakázať automatické pingy?"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Množina ďalších znakov, ktoré sa podrobia percentuálnej kódovaniu v URL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZW5jb2RlX2NoYXJz.display_name": {
-          "source": "Encode URL Characters",
+          "source": "Encode URL characters",
           "message": "Kódovať znaky URL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZW5jb2RlX2NoYXJz.short_desc": {
@@ -124,7 +124,7 @@
           "message": "Ak je `True`, stavové kódy HTTP indikujúce chyby nespôsobia vyvolanie výnimky `HTTP-CLIENT-RECEIVE-ERROR`, ale takéto odpovede budú odovzdané volajúcemu ako akákoľvek iná odpoveď"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Error Passthrough",
+          "source": "Error passthrough",
           "message": "Priame odovzdanie chýb"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Nastaví HTTP hlavičky, ktoré sa majú zahrnúť do každého odoslaného požiadavku"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "Hlavičky HTTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aGVhZGVycw.short_desc": {
@@ -168,7 +168,7 @@
           "message": "Verzia HTTP, ktorá sa má použiť: `auto` (HTTP/3-first happy eyeballs pre HTTPS, predvolené), `1.0`, `1.1`, `2.0` alebo `3.0`. HTTP/2 vyžaduje TLS a vyjednáva sa cez ALPN. HTTP/3 vyžaduje TLS a ako transportný protokol používa QUIC"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
+          "source": "HTTP version",
           "message": "Verzia HTTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aHR0cF92ZXJzaW9u.short_desc": {
@@ -180,7 +180,7 @@
           "message": "Nastavuje maximálny počet HTTP presmerovaní podporovaných v rámci jednej požiadavky"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max Redirects",
+          "source": "Max redirects",
           "message": "Max. počet presmerovaní"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -192,7 +192,7 @@
           "message": "Maximálna veľkosť tela odpovede v bajtoch, ktoré sa prijíma do pamäte, tak ako bolo prijaté aj po dekódovaní jeho kódovania obsahu (napríklad `gzip`); `0` (predvolená hodnota) znamená bez obmedzenia.\n\nVäčšia odpoveď spôsobí zlyhanie požiadavky, takže obrovská odpoveď ani malá komprimovaná odpoveď, ktorá sa rozbalí na obrovskú veľkosť, nemôže vyčerpať pamäť."
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.display_name": {
-          "source": "Max Response Body Size",
+          "source": "Max response body size",
           "message": "Maximálna veľkosť tela odpovede"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.short_desc": {
@@ -204,7 +204,7 @@
           "message": "Povolí overovanie Kerberos/SPNEGO HTTP Negotiate pre REST klientov, ktorí ho podporujú; priame cesty HTTPClient túto možnosť odmietnu s chybou HTTP-NEGOTIATE-AUTH-ERROR"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2F1dGg.display_name": {
-          "source": "Kerberos Negotiate Auth?",
+          "source": "Kerberos Negotiate auth?",
           "message": "Overenie Kerberos Negotiate?"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2F1dGg.short_desc": {
@@ -216,7 +216,7 @@
           "message": "Vyrovnávacia pamäť poverení na použitie pri overovaní Kerberos/SPNEGO HTTP Negotiate"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.display_name": {
-          "source": "Kerberos Credential Cache",
+          "source": "Kerberos credential cache",
           "message": "Vyrovnávacia pamäť poverení Kerberos"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.short_desc": {
@@ -240,7 +240,7 @@
           "message": "Režim delegácie pre overovanie Kerberos/SPNEGO HTTP Negotiate"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.display_name": {
-          "source": "Kerberos Delegation Mode",
+          "source": "Kerberos delegation mode",
           "message": "Režim delegácie Kerberos"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.short_desc": {
@@ -252,7 +252,7 @@
           "message": "Klientsky keytab na použitie pri overovaní Kerberos/SPNEGO HTTP Negotiate"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2tleXRhYg.display_name": {
-          "source": "Kerberos Client Keytab",
+          "source": "Kerberos client keytab",
           "message": "Klientsky keytab Kerberos"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2tleXRhYg.short_desc": {
@@ -276,8 +276,8 @@
           "message": "Hlavný názov služby Kerberos (service principal) na použitie pri overovaní HTTP Negotiate; ak sa vynechá, REST klienti odvodia hostiteľský názov služby HTTP z URL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.display_name": {
-          "source": "Kerberos Service Principal",
-          "message": "Kerberos Service Principal"
+          "source": "Kerberos service principal",
+          "message": "Kerberos service principal"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.short_desc": {
           "source": "The Kerberos HTTP service principal",
@@ -288,7 +288,7 @@
           "message": "Dáta X.509 certifikátu v PEM formáte (reťazec) alebo v DER formáte (binárne); ak je táto voľba nastavená, potom `ssl_cert_path` sa ignoruje"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.display_name": {
-          "source": "SSL Certificate Data",
+          "source": "SSL certificate data",
           "message": "Dáta certifikátu SSL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.short_desc": {
@@ -300,7 +300,7 @@
           "message": "Umiestnenie súboru X.509 klientového certifikátu v PEM formáte; spracováva sa s `FileLocationHandler`, takže môže byť čistá cesta alebo akýkoľvek registrovaný schéma (`file://`, `http(s)://`, `sftp://`, ...)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfcGF0aA.display_name": {
-          "source": "SSL Certificate Location",
+          "source": "SSL certificate location",
           "message": "Umiestnenie certifikátu SSL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfcGF0aA.short_desc": {
@@ -312,7 +312,7 @@
           "message": "Súkromný kľúč X.509 vo formáte PEM (reťazec) alebo vo formáte DER (binárne); ak je táto voľba nastavená, potom `ssl_key_path` sa ignoruje"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9kYXRh.display_name": {
-          "source": "SSL Key Data",
+          "source": "SSL key data",
           "message": "Dátová časť SSL kľúča"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9kYXRh.short_desc": {
@@ -324,7 +324,7 @@
           "message": "Heslo k súkromnému kľúču uvedené v `ssl_key_path`"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXNzd29yZA.display_name": {
-          "source": "SSL Key Password",
+          "source": "SSL key password",
           "message": "Heslo súkromného kľúča SSL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXNzd29yZA.short_desc": {
@@ -336,7 +336,7 @@
           "message": "Poloha súboru súkromného kľúča vo formáte PEM pre X.509 klientový certifikát; spracováva sa s `FileLocationHandler`, takže môže byť základná cesta alebo akýkoľvek zaregistrovaný schéma (`file://`, `http(s)://`, `sftp://`, ...)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXRo.display_name": {
-          "source": "SSL Key Location",
+          "source": "SSL key location",
           "message": "Umiestnenie SSL kľúča"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXRo.short_desc": {
@@ -348,7 +348,7 @@
           "message": "ak `True` potom bude serverový certifikát prijatý iba v prípade jeho overenia"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
-          "source": "SSL Verify Certificate",
+          "source": "SSL verify certificate",
           "message": "Overiť SSL certifikát"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.short_desc": {
@@ -372,7 +372,7 @@
           "message": "Ľubovoľné telo správy na odoslanie pri vykonávaní pokročilej operácie ping; ignoruje sa, ak niektorá z možností `ping_method` a `ping_path` nie je nastavená alebo ak je `ping_method` `GET`"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19ib2R5.display_name": {
-          "source": "Ping Body",
+          "source": "Ping body",
           "message": "Telo pingu"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19ib2R5.short_desc": {
@@ -384,7 +384,7 @@
           "message": "Akékoľvek hlavičky HTTP, ktoré sa majú odoslať pri vykonávaní pokročilej operácie ping; ignoruje sa, ak aspoň jedna z možností `ping_method` a `ping_path` nie je nastavená"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.display_name": {
-          "source": "Ping Headers",
+          "source": "Ping headers",
           "message": "Hlavičky pre ping"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.short_desc": {
@@ -396,7 +396,7 @@
           "message": "Metóda HTTP, ktorá sa má použiť pre pokročilý ping; táto možnosť a `ping_path` musia byť nastavené na vykonanie požiadavky HTTP v rámci operácie ping dotazovaním socketu; musí ísť o platný názov metódy HTTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.display_name": {
-          "source": "Ping Method",
+          "source": "Ping method",
           "message": "Metóda pre ping"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.short_desc": {
@@ -408,7 +408,7 @@
           "message": "URI cesta na použitie pre pokročilé pingovanie; toto a `ping_method` musí byť nastavené, aby sa vykonal HTTP požiadavka ako súčasť operácie pingovania cez socket. Ak hodnota tejto možnosti začína znakom `/`, nahradí akúkoľvek cestu pre HTTP klienta, inak sa hodnota pridá k ceste pre HTTP klienta."
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19wYXRo.display_name": {
-          "source": "Ping Path",
+          "source": "Ping path",
           "message": "Cesta pre ping"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19wYXRo.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Ak je nastavené `true`, predpokladá sa, že všetky cesty URI v URL adresách sú už [percentuálne kódované](https://en.wikipedia.org/wiki/Percent-encoding); ak je tento príznak nastavený a v URL adrese s novou požiadavkou sa odošlú akékoľvek nekódované znaky, vyvolá sa výnimka"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJlX2VuY29kZWRfdXJscw.display_name": {
-          "source": "Pre-Encoded URLs",
+          "source": "Pre-encoded URLs",
           "message": "Vopred zakódované URL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJlX2VuY29kZWRfdXJscw.short_desc": {
@@ -432,7 +432,7 @@
           "message": "URL adresa HTTP proxy, ktorá sa má použiť"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "HTTP proxy"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Ak je nastavené `True`, odpovede presmerovania sa namiesto spracovania odovzdajú volajúcemu"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
-          "source": "Redirect Passthrough",
+          "source": "Redirect passthrough",
           "message": "Prepúšťanie presmerovania"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cmVkaXJlY3RfcGFzc3RocnU.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Časový limit prenosu v milisekundách (predvolené: 45 sekúnd)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Časový limit I/O"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {

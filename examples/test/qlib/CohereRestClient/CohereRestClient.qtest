@@ -167,28 +167,28 @@ public class CohereRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("cohere");
-        assertEq("Cohere REST Connection", info.display_name);
+        assertEq("Cohere REST connection", info.display_name);
         assertTrue(info.schemes.cohere);
         assertEq("apikey", info.required_options);
 
         # the connection serves /chat, /embed and /rerank; the three model
         # families are distinct and are configured independently
         hash<ConnectionOptionInfo> chat = info.options."chat-model";
-        assertEq("Chat Model", chat.display_name);
+        assertEq("Chat model", chat.display_name);
         assertEq("string", chat.type);
         assertEq("command-a-03-2025", chat.default_value);
         assertEq(CohereRestClient::CohereRestClientBase::DefaultChatModel,
             chat.default_value);
 
         hash<ConnectionOptionInfo> emb = info.options."embedding-model";
-        assertEq("Embedding Model", emb.display_name);
+        assertEq("Embedding model", emb.display_name);
         assertEq("string", emb.type);
         assertEq("embed-multilingual-v3.0", emb.default_value);
         assertEq(CohereRestClient::CohereRestClientBase::DefaultEmbeddingModel,
             emb.default_value);
 
         hash<ConnectionOptionInfo> rr = info.options."rerank-model";
-        assertEq("Reranking Model", rr.display_name);
+        assertEq("Reranking model", rr.display_name);
         assertEq("string", rr.type);
         assertEq("rerank-v3.5", rr.default_value);
         assertEq(CohereRestClient::CohereRestClientBase::DefaultRerankModel,

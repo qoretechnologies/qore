@@ -8,7 +8,7 @@
           "message": "Pripojenie k serveru [MongoDB](https://www.mongodb.com) alebo k klastru [MongoDB Atlas](https://www.mongodb.com/atlas) pre ukladanie, načítanie, agregáciu a vyhľadávanie vektora v Atlas.\n\nPoužite `mongodb://` URL pre server alebo replikovú množinu s známymi hostiteľmi a `mongodb+srv://` URL pre Atlas, kde sa hostitelia objavujú cez DNS a TLS je implicitný. Pripojací reťazec Atlas má tvar `mongodb+srv://cluster0.abcde.mongodb.net`.\n\nPoužite možnosti `username` a `password` na poskytnutie prihlasovacích údajov namiesto URL: budú uložené ako možnosti pripojenia – heslo ako heslo – a budú URL-encodingované pri vytváraní klienta, takže heslo obsahujúce `@`, `:` alebo `/` bude fungovať bez nutnosti, aby volajúci ho kódovanie vykonal."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "Pripojenie k MongoDB"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "Čas, po ktorý čakať na vytvorenie pripojenia, posielaný ako možnosť URI `connectTimeoutMS`."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Časový limit pripojenia"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Názov, ktorý tento klient hlási serveru, posielaný ako možnosť URI `appName`.\n\nAtlas zobrazuje ho pri každej operácii v monitorovaní klastra, čo umožňuje rozlíšiť záťaž jednej aplikácie od inej. Predvolená hodnota je `qore-mongodb`, ak táto možnosť ani URL nezadajú inú."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.display_name": {
-          "source": "Application Name",
+          "source": "Application name",
           "message": "Názov aplikácie"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Databáza obsahujúca prihlasovacie údaje používateľa, posielaná ako možnosť URI `authSource`.\n\nAtlas uchováva užívateľov databázy v `admin`, čo je tiež to, čo server predpokladá, ak táto možnosť nie je nastavená; nastavte ju len v prípade, že sú údaje uložené inde."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.display_name": {
-          "source": "Authentication Database",
+          "source": "Authentication database",
           "message": "Autentifikačná databáza"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Databáza používaná, keď akcia nemá názov, a predvolená databáza pre overenie, keď nie je nastavené `authsource`."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.display_name": {
-          "source": "Default Database",
+          "source": "Default database",
           "message": "Predvolená databáza"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Čas, po ktorý čakať na odpoveď na uzatvorené pripojenie, odoslaný ako možnosť URI `socketTimeoutMS`.\n\nToto je jediný časový limit, ktorý obmedzuje server, ktorý dokončil TCP handshake a potom prestane odpovedať – zastavený `mongod`, firewall, ktorý zničí pripojenie, starý NAT záznam, pozastavený kontajner – pretože `connect_timeout` a `server_selection_timeout` už skončili, keď sa čaká na odpoveď.\n\n**Platí pre každú operáciu klienta**, preto musí byť dlhší ako najpomalší dotaz, ktorý sa očakáva, že bude spustený; ak má byť ohraničený monitorovací ping, nastavte `ping_timeout` namiesto zníženia tohto času."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.display_name": {
-          "source": "Socket Timeout",
+          "source": "Socket timeout",
           "message": "Časový limit pripojenia"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Čas, po ktorý čakať na nájdenie vhodného servera, odoslaný ako možnosť URI `serverSelectionTimeoutMS`.\n\nToto je časový limit, ktorý pripojenie k nedostupnému klastru skutočne čaká, pretože ovládač vyberie server predtým, ako sa pripojí k nemu."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.display_name": {
-          "source": "Server Selection Timeout",
+          "source": "Server selection timeout",
           "message": "Časový limit výberu servera"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Horná hranica jedného pingu spojenia.\n\nPing beží bez dohľadu, na časovači, v thread-e, ktorý niečo iné čaká, takže je obmedzený nezávisle od časových limitov pre operácie s dátami: klient, ktorý používa ping, obmedzuje `connectTimeoutMS`, `serverSelectionTimeoutMS` a `socketTimeoutMS` na túto hodnotu, bez ohľadu na URL alebo iné možnosti, a klient vrátený pre operácie s dátami zostáva nezmenený."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.display_name": {
-          "source": "Ping Timeout",
+          "source": "Ping timeout",
           "message": "Časový limit pre ping"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.short_desc": {

@@ -76,7 +76,7 @@
           "message": "指定輪詢檔案前的最小檔案存在時間（以秒為單位）的整數；這是為了避開非原子檔案傳輸作業。\n\n如果需要此選項，請將其設定為大於傳輸檔案所需最長時間的值"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -196,7 +196,7 @@
           "message": "遞減排序；若未提供，且已給定 `sort_type`，則預設為遞增排序"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.display_name": {
-          "source": "Sort Type",
+          "source": "Sort type",
           "message": "排序類型"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.c29ydF90eXBl.short_desc": {

@@ -125,7 +125,7 @@ public class WeaviateRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("WeaviateRestClient",
             "WeaviateRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Weaviate Vector DB Connection",
+            "display_name": "Weaviate vector DB connection",
             "short_desc": "A connection to a Weaviate vector database",
             "desc": "A connection to [Weaviate](https://weaviate.io) — an open-source "
                 "vector database supporting hybrid search (vector + keyword), "
@@ -143,7 +143,7 @@ public class WeaviateRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"http": "weaviate", "https": "weaviates"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Optional Bearer token (WCD / proxied)",
                     "type": "string",
                     "desc": "Optional Bearer token.  Local Weaviate servers don't require "

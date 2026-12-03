@@ -12,8 +12,8 @@
           "message": "Partizionamento di documenti e flussi di ingestione Unstructured.io"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.desc": {
-          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
-          "message": "Fornisce accesso a [Unstructured.io](https://unstructured.io), che trasforma i documenti in dati utilizzabili da un'applicazione di IA.\n\n- **Partizionare i documenti**: suddividere PDF, file Office, HTML, immagini ed e-mail in un albero di elementi tipizzati (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), con OCR, inferenza della struttura delle tabelle e suddivisione in blocchi adatta al recupero come opzioni\n- **Costruire pipeline di ingestione**: collegare un sistema di origine a un archivio vettoriale tramite un flusso di lavoro, eseguirlo in base a una pianificazione o su richiesta e seguire ogni esecuzione\n- **Reagire alle esecuzioni completate**: generare un evento al termine di un'esecuzione del flusso di lavoro, in modo che i documenti elaborati vengano ripresi non appena arrivano\n\nUtilizzare il backend `UnstructuredChunker` per il percorso di ingestione RAG tramite `RagPipeline`."
+          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Extract structured data** — read the fields that a JSON Schema describes out of invoices, contracts and forms, with citations of where each value was found\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
+          "message": "Fornisce accesso a [Unstructured.io](https://unstructured.io), che trasforma i documenti in dati utilizzabili da un'applicazione di IA.\n\n- **Partizionare i documenti**: suddividere PDF, file Office, HTML, immagini ed e-mail in un albero di elementi tipizzati (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), con OCR, inferenza della struttura delle tabelle e suddivisione in blocchi adatta al recupero come opzioni\n- **Estrarre dati strutturati**: leggere i campi descritti da un JSON Schema da fatture, contratti e moduli, con citazioni del punto in cui è stato trovato ogni valore\n- **Costruire pipeline di ingestione**: collegare un sistema di origine a un archivio vettoriale tramite un flusso di lavoro, eseguirlo in base a una pianificazione o su richiesta e seguire ogni esecuzione\n- **Reagire alle esecuzioni completate**: generare un evento al termine di un'esecuzione del flusso di lavoro, in modo che i documenti elaborati vengano ripresi non appena arrivano\n\nUtilizzare il backend `UnstructuredChunker` per il percorso di ingestione RAG tramite `RagPipeline`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.display_name": {
           "source": "Make an API call",
@@ -28,7 +28,7 @@
           "message": "Esegui una chiamata API HTTP / REST personalizzata a **Unstructured.io** utilizzando l'autenticazione della connessione configurata.\n\nSpecifica il metodo HTTP, il percorso URI (relativo all'URL di base dell'API della connessione), i parametri di query opzionali, le intestazioni e il corpo della richiesta. La risposta viene restituita come hash contenente il codice di stato, le intestazioni di risposta e il corpo della risposta.\n\nUtilizza questa azione per gli endpoint che non sono ancora esposti come azioni native in questa app."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "Metodo HTTP"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.bWV0aG9k.short_desc": {
@@ -136,7 +136,7 @@
           "message": "HTTP `TRACE`"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.display_name": {
-          "source": "URI Path",
+          "source": "URI path",
           "message": "Percorso URI"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.cGF0aA.short_desc": {
@@ -148,7 +148,7 @@
           "message": "Il percorso URI relativo all'URL di base dell'API della connessione. Può contenere segnaposto `{name}` che vengono sostituiti da `path_vars`. Esempio: `/users/{id}/comments`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.display_name": {
-          "source": "Body Type",
+          "source": "Body type",
           "message": "Tipo di corpo"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.short_desc": {
@@ -156,7 +156,7 @@
           "message": "Come viene serializzato il corpo e quale Content-Type viene inviato"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.desc": {
-          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart Form exposes a file picker, and so on.",
+          "source": "Selects the body serialization mode and the corresponding `Content-Type` header. Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, selecting Multipart form exposes a file picker, and so on.",
           "message": "Seleziona la modalità di serializzazione del corpo e la corrispondente intestazione `Content-Type`. La modifica di questo campo riorganizza l'editor `body`: selezionando JSON viene mostrato un editor JSON, selezionando Modulo Multipart viene mostrato un selettore di file e così via."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmF1dG8.display_name": {
@@ -196,7 +196,7 @@
           "message": "Serializza un hash di campi modulo come `application/x-www-form-urlencoded`. Il corpo deve essere un hash i cui valori sono scalari (stringhe/numeri/booleani)."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.display_name": {
-          "source": "Multipart Form",
+          "source": "Multipart form",
           "message": "Modulo Multipart"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Invia il corpo come YAML. Se il corpo è un hash viene serializzato in YAML; se è una stringa viene inviato testualmente. Imposta `Content-Type: application/x-yaml`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.display_name": {
-          "source": "Plain Text",
+          "source": "Plain text",
           "message": "Testo normale"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnRleHQ.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Invia il corpo come testo semplice. Il corpo deve essere una stringa. Imposta `Content-Type: text/plain`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.display_name": {
-          "source": "Raw Binary",
+          "source": "Raw binary",
           "message": "Binario grezzo"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOmJpbmFyeQ.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Il corpo della richiesta. Il tipo effettivo dipende da `body_type`: JSON/form/YAML richiedono un hash, XML/testo richiedono una stringa, multipart richiede una struttura di file, binario richiede byte grezzi."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.display_name": {
-          "source": "Path Variables",
+          "source": "Path variables",
           "message": "Variabili del percorso"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.cGF0aF92YXJz.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Hash dei valori sostituiti nei segnaposto `{name}` nel percorso URI. Esempio: con `path = /users/{id}` e `path_vars = {id: 123}` il framework invia `/users/123`. I valori sono codificati in URL."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.display_name": {
-          "source": "Query Arguments",
+          "source": "Query arguments",
           "message": "Argomenti della query"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.cXVlcnlfYXJncw.short_desc": {
@@ -292,7 +292,7 @@
           "message": "Hash dei parametri della stringa di query da aggiungere al percorso URI. I valori sono codificati in URL; i valori dell'elenco sono uniti con `,`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.aGRy.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "Intestazioni personalizzate"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.aGRy.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Hash di intestazioni personalizzate aggiunte alla richiesta. Queste sovrascrivono qualsiasi intestazione predefinita impostata da `body_type` (ad es. fornire `Content-Type` qui ha la precedenza sul valore predefinito del tipo di corpo)."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.display_name": {
-          "source": "Expected Status Codes",
+          "source": "Expected status codes",
           "message": "Codici di stato previsti"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.ZXhwZWN0ZWRfc3RhdHVz.short_desc": {
@@ -316,7 +316,7 @@
           "message": "Elenco opzionale di codici di stato HTTP trattati come successo. Se impostato e lo stato della risposta non è in questo elenco, l'azione genera `REST-STATUS-ERROR`. Quando non è impostato, si applica il comportamento predefinito del client REST (in genere: 2xx è successo, non-2xx genera un'eccezione)."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Return Errors as Data",
+          "source": "Return errors as data",
           "message": "Restituisci errori come dati"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -328,7 +328,7 @@
           "message": "Se `True`, le risposte HTTP diverse da 2xx ritornano come normale hash di risposta (con il codice di stato effettivo) invece di sollevare `REST-RESPONSE-ERROR`. Utile per gestire 4xx/5xx come dati, ad es. per verificare se una risorsa esiste. Sovrascrive l'impostazione `error_passthru` della connessione solo per questa chiamata."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.display_name": {
-          "source": "Include Debug Info",
+          "source": "Include debug info",
           "message": "Includi informazioni di debug"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.option.aW5jbHVkZV9kZWJ1Zw.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Contenuto grezzo del documento da partizionare: un PDF, DOCX, PPTX, XLSX, un'immagine, un'e-mail o qualsiasi altro formato supportato da Unstructured.\n\nMutuamente esclusivo con `file_path`; è richiesto esattamente uno dei due."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9wYXRo.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Percorso del file"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9wYXRo.short_desc": {
@@ -376,7 +376,7 @@
           "message": "Percorso locale del documento da leggere e partizionare.\n\nMutuamente esclusivo con `file_data`; è richiesto esattamente uno dei due."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZW5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Nome del file"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZW5hbWU.short_desc": {
@@ -386,6 +386,18 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZW5hbWU.desc": {
           "source": "Name reported to Unstructured for the document and returned in `metadata.filename`.  Defaults to the base name of `file_path`, or to `document` when `file_data` is used.",
           "message": "Nome comunicato a Unstructured per il documento e restituito in `metadata.filename`.  Per impostazione predefinita il nome base di `file_path`, oppure `document` quando si usa `file_data`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand text ligatures",
+          "message": "Scomponi le legature nel testo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Scomponi le legature alfabetiche nel testo degli elementi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "Scompone le legature tipografiche come `ﬁ` nelle singole lettere (`fi`) nel campo `text` di ogni elemento. Attiva questa opzione per facilitare la ricerca nel testo. Per impostazione predefinita viene conservato il testo originale. Gli identificativi degli elementi, i metadati e i documenti di origine vengono sempre conservati."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",
@@ -424,7 +436,7 @@
           "message": "Modello visione-linguaggio"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Tipo di contenuto"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.Y29udGVudF90eXBl.short_desc": {
@@ -791,6 +803,18 @@
           "source": "Raw text content of the document to partition.\n\nSet `content_type` when the text carries structure — Markdown, HTML or CSV — otherwise it is submitted as plain text and its markup is not parsed.",
           "message": "Contenuto testuale grezzo del documento da partizionare.\n\nImpostare `content_type` quando il testo è dotato di struttura — Markdown, HTML o CSV — altrimenti viene inviato come testo semplice e il suo markup non viene analizzato."
         },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand text ligatures",
+          "message": "Scomponi le legature nel testo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Scomponi le legature alfabetiche nel testo degli elementi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "Scompone le legature tipografiche come `ﬁ` nelle singole lettere (`fi`) nel campo `text` di ogni elemento. Attiva questa opzione per facilitare la ricerca nel testo. Per impostazione predefinita viene conservato il testo originale. Gli identificativi degli elementi, i metadati e i documenti di origine vengono sempre conservati."
+        },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",
           "message": "Strategia"
@@ -828,7 +852,7 @@
           "message": "Modello visione-linguaggio"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Tipo di contenuto"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.Y29udGVudF90eXBl.short_desc": {
@@ -1171,6 +1195,142 @@
           "source": "When `True`, `Table` elements are returned whole instead of being chunked.",
           "message": "Se `True`, gli elementi `Table` vengono restituiti interi anziché essere suddivisi."
         },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.display_name": {
+          "source": "Extract structured data",
+          "message": "Estrai dati strutturati"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.short_desc": {
+          "source": "Extract data that matches a JSON Schema from a document",
+          "message": "Estrarre da un documento i dati conformi a un JSON Schema"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.desc": {
+          "source": "Reads a document with [Unstructured.io](https://unstructured.io) and returns the data that a JSON Schema describes — the fields of an invoice, a contract or a form — as a single record, with citations that say where in the document each value was found.\n\n**Typical uses**:\n- Turning invoices, receipts and purchase orders into records an integration can post\n- Pulling the parties, dates and amounts out of contracts\n- Reading forms and scans, including images, into typed fields\n\nGive the document as `file_data` or by `file_path`, or extract from a completed parse with `parse_id`.  A long extraction continues on Unstructured's side; the action waits for it for up to `max_wait` seconds.",
+          "message": "Legge un documento con [Unstructured.io](https://unstructured.io) e restituisce i dati descritti da un JSON Schema (i campi di una fattura, di un contratto o di un modulo) come un unico record, con citazioni che indicano dove è stato trovato ogni valore nel documento.\n\n**Usi tipici**:\n- Trasformare fatture, ricevute e ordini di acquisto in record che un'integrazione può registrare\n- Ricavare le parti, le date e gli importi dai contratti\n- Leggere moduli e scansioni, incluse le immagini, in campi tipizzati\n\nIndicare il documento come `file_data` o tramite `file_path`, oppure estrarre da un'analisi completata con `parse_id`.  Un'estrazione lunga prosegue presso Unstructured; l'azione la attende fino a `max_wait` secondi."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.display_name": {
+          "source": "Schema",
+          "message": "Schema"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.short_desc": {
+          "source": "JSON Schema of the data to extract",
+          "message": "JSON Schema dei dati da estrarre"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.desc": {
+          "source": "The JSON Schema that describes the data to extract, given as an object or as a JSON string.\n\nIts root is an object whose `properties` name the fields to extract, for example:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured requires every property of every object and allows no others, so a value that the document does not hold should be allowed to be `null`.",
+          "message": "Il JSON Schema che descrive i dati da estrarre, indicato come oggetto o come stringa JSON.\n\nLa sua radice è un oggetto le cui `properties` indicano i campi da estrarre, ad esempio:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured richiede ogni proprietà di ogni oggetto e non ne ammette altre, quindi un valore che il documento non contiene dovrebbe poter essere `null`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.display_name": {
+          "source": "File data",
+          "message": "Dati del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.short_desc": {
+          "source": "Content of the document to extract data from",
+          "message": "Contenuto del documento da cui estrarre i dati"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.desc": {
+          "source": "Content of the document to extract data from: a PDF, DOCX or PPTX document, or a BMP, HEIC, JPEG, PNG or TIFF image of up to 100 MB.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "Contenuto del documento da cui estrarre i dati: un documento PDF, DOCX o PPTX, oppure un'immagine BMP, HEIC, JPEG, PNG o TIFF fino a 100 MB.\n\nIndicare esattamente uno tra `file_data`, `file_path` e `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.display_name": {
+          "source": "File path",
+          "message": "Percorso del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.short_desc": {
+          "source": "Local path of the document to extract data from",
+          "message": "Percorso locale del documento da cui estrarre i dati"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.desc": {
+          "source": "Local path of the document to read and extract data from.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.  Code that may not use the file system cannot give a path.",
+          "message": "Percorso locale del documento da leggere e da cui estrarre i dati.\n\nIndicare esattamente uno tra `file_data`, `file_path` e `parse_id`.  Il codice che non può usare il file system non può indicare un percorso."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.display_name": {
+          "source": "File name",
+          "message": "Nome del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.short_desc": {
+          "source": "Name of the document, whose extension gives its type",
+          "message": "Nome del documento, la cui estensione ne indica il tipo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.desc": {
+          "source": "Name of the document; Unstructured tells the document's type from its extension.  Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP and TIFF content is recognized.",
+          "message": "Nome del documento; Unstructured ricava il tipo del documento dalla sua estensione.  Il valore predefinito è il nome di base di `file_path`; per `file_data` senza nome, vengono riconosciuti i contenuti PDF, PNG, JPEG, BMP e TIFF."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.display_name": {
+          "source": "Prompt",
+          "message": "Prompt"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.short_desc": {
+          "source": "Instructions for the extraction",
+          "message": "Istruzioni per l'estrazione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.desc": {
+          "source": "Instructions that guide the extraction, for example how to treat values that the document gives in more than one place.",
+          "message": "Istruzioni che guidano l'estrazione, ad esempio come trattare i valori che il documento riporta in più punti."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.display_name": {
+          "source": "Parse ID",
+          "message": "ID analisi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.short_desc": {
+          "source": "ID of a completed parse to extract data from",
+          "message": "ID di un'analisi completata da cui estrarre i dati"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.desc": {
+          "source": "ID of a completed Unstructured parse to extract data from, instead of a document.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "ID di un'analisi Unstructured completata da cui estrarre i dati, invece di un documento.\n\nIndicare esattamente uno tra `file_data`, `file_path` e `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.display_name": {
+          "source": "Profile",
+          "message": "Profilo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.short_desc": {
+          "source": "Extraction profile",
+          "message": "Profilo di estrazione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.desc": {
+          "source": "The extraction profile; `balanced` is the default.  Not used with `parse_id`.",
+          "message": "Il profilo di estrazione; `balanced` è il valore predefinito.  Non usato con `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.display_name": {
+          "source": "Balanced",
+          "message": "Bilanciato"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.short_desc": {
+          "source": "Balance speed, cost and accuracy",
+          "message": "Bilanciare velocità, costo e precisione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.display_name": {
+          "source": "Best",
+          "message": "Migliore"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.short_desc": {
+          "source": "Favor accuracy",
+          "message": "Privilegiare la precisione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.display_name": {
+          "source": "Maximum wait",
+          "message": "Attesa massima"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.short_desc": {
+          "source": "Maximum time to wait for the result, in seconds",
+          "message": "Tempo massimo di attesa del risultato, in secondi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.desc": {
+          "source": "The maximum time to wait for the result, in seconds.\n\nAn extraction that takes longer continues on Unstructured's side, and the action fails with an error that gives the job's ID and location.",
+          "message": "Il tempo massimo di attesa del risultato, in secondi.\n\nUn'estrazione che richiede più tempo prosegue presso Unstructured e l'azione non riesce con un errore che indica l'ID e la posizione del job."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Time between checks of a running extraction, in seconds",
+          "message": "Tempo tra i controlli di un'estrazione in corso, in secondi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The time between checks of an extraction that Unstructured continues in the background, in seconds.",
+          "message": "Il tempo tra i controlli di un'estrazione che Unstructured prosegue in background, in secondi."
+        },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.display_name": {
           "source": "List workflows",
           "message": "Elenca i workflow"
@@ -1236,7 +1396,7 @@
           "message": "Restituisci solo i workflow creati a partire da questa data"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9iZWZvcmU.display_name": {
-          "source": "Created Before",
+          "source": "Created before",
           "message": "Creato prima del"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.Y3JlYXRlZF9iZWZvcmU.short_desc": {
@@ -1244,7 +1404,7 @@
           "message": "Restituisci solo i workflow creati prima di questa data"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c29ydF9ieQ.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Ordina per"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c29ydF9ieQ.short_desc": {
@@ -1268,7 +1428,7 @@
           "message": "ID"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c29ydF9kaXJlY3Rpb24.display_name": {
-          "source": "Sort Direction",
+          "source": "Sort direction",
           "message": "Direzione di ordinamento"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.c29ydF9kaXJlY3Rpb24.short_desc": {
@@ -1288,7 +1448,7 @@
           "message": "Pagina"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.option.cGFnZV9zaXpl.short_desc": {
@@ -6104,7 +6264,7 @@
           "message": "Osserva solo le esecuzioni di questo workflow.  Lasciare vuoto per attivarsi su ogni workflow dell'account."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.am9iLWZpbmlzaGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di interrogazione"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.am9iLWZpbmlzaGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -6116,7 +6276,7 @@
           "message": "Con quale frequenza controllare i job terminati, in secondi; il minimo è `15`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.am9iLWZpbmlzaGVk.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Data di inizio"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.am9iLWZpbmlzaGVk.option.c3RhcnRfZGF0ZQ.short_desc": {

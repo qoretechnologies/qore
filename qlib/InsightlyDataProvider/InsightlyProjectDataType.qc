@@ -16,7 +16,7 @@ public class InsightlyProjectDataType inherits HashDataType {
             },
             "PROJECT_NAME": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Project Name",
+                "display_name": "Project name",
                 "short_desc": "The project name",
                 "desc": "The name of the project",
             },
@@ -52,13 +52,13 @@ public class InsightlyProjectDataType inherits HashDataType {
             },
             "STARTED_DATE": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Started Date",
+                "display_name": "Started date",
                 "short_desc": "Project start date",
                 "desc": "The date the project was started",
             },
             "COMPLETED_DATE": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Completed Date",
+                "display_name": "Completed date",
                 "short_desc": "Project completion date",
                 "desc": "The date the project was completed",
             },
@@ -94,13 +94,13 @@ public class InsightlyProjectDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this project",
             },
             "VISIBLE_TO": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Visible To",
+                "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this project",
                 "allowed_values": VisibleToAllowedValues,
@@ -128,7 +128,7 @@ public class InsightlyProjectDataType inherits HashDataType {
             },
             "DATE_CREATED_UTC": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "Creation timestamp (UTC)",
                 "desc": "The UTC timestamp when the project was created",
             },
@@ -149,7 +149,7 @@ public class InsightlyCreateProjectRequestDataType inherits HashDataType {
         const Fields = {
             "PROJECT_NAME": {
                 "type": SoftStringType,
-                "display_name": "Project Name",
+                "display_name": "Project name",
                 "required": True,
                 "short_desc": "The project name",
                 "desc": "The name of the project (required)",
@@ -190,7 +190,7 @@ public class InsightlyCreateProjectRequestDataType inherits HashDataType {
             },
             "STARTED_DATE": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Started Date",
+                "display_name": "Started date",
                 "short_desc": "Project start date",
                 "desc": "The date the project was started",
             },
@@ -224,14 +224,14 @@ public class InsightlyCreateProjectRequestDataType inherits HashDataType {
             },
             "OWNER_USER_ID": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Owner User ID",
+                "display_name": "Owner user ID",
                 "short_desc": "The owner user identifier",
                 "desc": "The ID of the user who owns this project",
                 "ref_data": "users",
             },
             "VISIBLE_TO": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Visible To",
+                "display_name": "Visible to",
                 "short_desc": "Visibility setting",
                 "desc": "Who can see this project",
                 "allowed_values": VisibleToAllowedValues,

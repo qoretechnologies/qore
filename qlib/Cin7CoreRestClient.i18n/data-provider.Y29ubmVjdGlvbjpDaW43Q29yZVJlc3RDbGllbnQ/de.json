@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Cin7Core REST-API für Bestandsverwaltung, Verkauf und Auftragsabwicklung.\n\nCin7Core (ehemals DEAR Inventory) ist eine umfassende Plattform für Bestandsverwaltung und ERP, mit der Sie Produkte, Verkäufe, Einkäufe, Kunden, Lieferanten und Lagerbestände verwalten können.\n\n**Funktionen:**\n- Kunden und Lieferanten verwalten\n- Verkaufsaufträge erstellen und verfolgen\n- Zahlungen und Rechnungen verarbeiten\n- Bestände und Lagerbestände überwachen\n- Lagerbestandsanpassungen durchführen\n- Versand und Fulfillment verfolgen\n\n**Authentifizierung:**\nCin7Core verwendet die Authentifizierung mit Account-ID und API-Schlüssel. Beide Anmeldeinformationen sind erforderlich."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Cin7Core REST Connection",
+          "source": "Cin7Core REST connection",
           "message": "Cin7Core REST-Verbindung"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -36,7 +36,7 @@
           "message": "Ihr Cin7Core Anwendungs-/API-Schlüssel für die Authentifizierung.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Gehen Sie zu https://inventory.dearsystems.com/ExternalApi\n2. Erstellen Sie eine neue Anwendung oder wählen Sie eine bestehende aus\n3. Suchen Sie Ihren **Anwendungsschlüssel** auf der **Einstellungen**-Registerkarte\n\n**Hinweis:** Für die Authentifizierung sind sowohl die Account-ID als auch der API-Schlüssel erforderlich."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

@@ -70,7 +70,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         #! Connection entry info
         const hash<ConnectionSchemeInfo> ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ConnectionProvider",
             "FilesystemConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Filesystem Connection",
+            "display_name": "Filesystem connection",
             "short_desc": "A connection to the local filesystem",
             "desc": "A connection to the local filesystem",
             "cls": Class::forName("FilesystemConnection"),
@@ -80,7 +80,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             },
             "options": {
                 "readonly": <ConnectionOptionInfo>{
-                    "display_name": "Read-Only",
+                    "display_name": "Read-only",
                     "short_desc": "Makes the connection and its data providers read-only",
                     "type": "bool",
                     "desc": "Does not mark the connection as down if the filesystem location is read only, and makes "

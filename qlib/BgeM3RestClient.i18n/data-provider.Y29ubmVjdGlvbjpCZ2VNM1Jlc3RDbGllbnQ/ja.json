@@ -8,7 +8,7 @@
           "message": "[BGE-M3](https://huggingface.co/BAAI/bge-m3) FastAPI埋め込みサイドカーへの接続。\n\nBGE-M3は、密度型、スパース型、マルチベクトル表現をサポートする多言語テキスト埋め込みモデルです。サイドカーは以下のエンドポイントを公開します：\n- `POST /embed` — 密度型および/またはスパース型埋め込みの生成\n- `GET /health` — ホストメモリ圧力情報付きのライブネス確認\n- `GET /metrics` — Prometheusテキスト形式メトリクス\n\nサイドカーは1つのモデルのみを提供します；`model` オプションは`bge-m3`にデフォルト設定され、`getModel()`を介してコレクションメタデータの記録のために報告されます。\n\nデプロイメントに認証が必要な場合、`apikey`を設定してください。これは`Authorization: Bearer`ヘッダーとして送信されます。\n\n接続には`bge-m3://` URLスキームが使用されます；`bge-m3-fastapi://`はエイリアスとして受け入れられます。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "BGE-M3 FastAPI接続"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "認証を有効にしたサイドカーのデプロイメント用のオプションAPIキー；`Authorization: Bearer`ヘッダーとして送信されます。ローカルデプロイメントでは通常、キーは不要です。\n\n**この接続のピンは、このオプションの有効性を検証できません。** BGE-M3サイドカーは`/health`、`/metrics`、`/embed`を認証なしで提供し、`/health`（ピンのターゲット）はKubernetesのライブネスおよびリーダビリティプローブパスでもあるため、サイドカーの前にゲートウェイが認証を強制している場合でも、認証なしで残る必要があります。したがって、認証エラー（401）を返すエンドポイントは存在しません。成功したピンはサイドカーが到達可能でモデルがロードされていることを意味しますが、このキーが正しいことを意味するものではありません。ゲートウェイが認証を強制する場合、誤ったまたは欠落したキーは最初の`/embed`呼び出しで検出されます。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "`getModel()`を介して戻されるモデル名。BGE-M3 FastAPIサイドカーは常に`bge-m3`モデルを提供します。このオプションは、下流のコレクションメタデータにモデル名を記録するために、追加のサーバー情報のラウンドトリップを回避するためのものです。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "モデル名"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

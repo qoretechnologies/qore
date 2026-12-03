@@ -58,13 +58,13 @@ public class SmartSheetGroupDataType inherits DataProvider::HashDataType {
                 "desc": "The unique identifier of the group owner",
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "type": SoftDateOrNothingType,
                 "short_desc": "Creation date",
                 "desc": "The date and time the group was created",
             },
             "modifiedAt": {
-                "display_name": "Modified At",
+                "display_name": "Modified at",
                 "type": SoftDateOrNothingType,
                 "short_desc": "Last modified date",
                 "desc": "The date and time the group was last modified",
@@ -106,7 +106,7 @@ public class SmartSheetCreateGroupRequestDataType inherits DataProvider::HashDat
     public {
         const Fields = {
             "name": {
-                "display_name": "Group Name",
+                "display_name": "Group name",
                 "type": SoftStringType,
                 "short_desc": "Name for the new group",
                 "desc": "The name for the new group",

@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API перетворення розмови на текст [AssemblyAI](https://www.assemblyai.com).\n\nAssemblyAI пропонує транскрипцію записаних і живих відео, короткі аудіо-нотатки, мовні моделі, голосові агенти та аналіз мовлення (сумаризація, настрій, виявлення сутностей, безпека контенту, виявлення тем).\n\nПотрібен ключ API для автентифікації через заголовок `Authorization` (зауваження: AssemblyAI надсилає ключ без префіксу `Bearer` / `Token`). Отримайте свій ключ API на [панелі керування AssemblyAI](https://www.assemblyai.com/app)."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "З’єднання REST для AssemblyAI"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {
@@ -32,7 +32,7 @@
           "message": "Ключ API AssemblyAI — надсилається як значення заголовка `Authorization` без префіксу `Bearer` / `Token`."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

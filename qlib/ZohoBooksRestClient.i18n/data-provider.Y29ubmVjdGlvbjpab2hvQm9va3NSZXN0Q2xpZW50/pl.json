@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API Zoho Books do księgowości i faktur"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Zoho Books REST Connection",
+          "source": "Zoho Books REST connection",
           "message": "Połączenie REST Zoho Books"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -144,7 +144,7 @@
           "message": "Wybierz poddomenę Zoho dla swojego konta."
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
+          "source": "Sub domain",
           "message": "Poddomena"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.option.c3ViZG9tYWlu.short_desc": {

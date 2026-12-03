@@ -213,6 +213,8 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
 
     #! Metadata tests - verify provider info structure
     metadataTests() {
+        assertEq("First name", DataProviderActionCatalog::getAppActionEx("ConstantContact", "create-contact")
+            .options{"first_name"}.display_name);
         checkJson();
         try {
             ConstantContactDataProvider::ConstantContactDataProvider prov({
@@ -380,6 +382,9 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Job title",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("ConstantContact", "create-contact")
+                .options{"job_title"}.display_name);
         checkJson();
         # Test contact data type
         ConstantContactDataProvider::ConstantContactContactDataType contactType();
@@ -603,6 +608,7 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify the scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("constantcontactres");
+        assertEq("Constant Contact REST connection", scheme.display_name);
         assertTrue(scheme.schemes.constantcontactres);
         assertTrue(scheme.auto_url);
 

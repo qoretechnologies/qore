@@ -8,7 +8,7 @@
           "message": "連接到 SMTP 伺服器的連接"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.display_name": {
-          "source": "SMTP Connection",
+          "source": "SMTP connection",
           "message": "SMTP 連接"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.allowed_values.c3RyaW5nOk9BVVRIQkVBUkVS.desc": {
@@ -48,7 +48,7 @@
           "message": "強制使用特定的 SASL 認證機制，而非從伺服器在 `EHLO` 回應中宣告的機制中選擇。\n\n除非伺服器宣告了無法完成的機制，否則請保持為 `auto`。自動選擇始終使用 `STARTTLS` 後讀取的能力清單，此清單反映安全連線實際支援的功能"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "認證機制"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "設定物件的安全選項；請注意，若此選項設定為非 `default` 的任何值，將覆蓋 URL 方案所暗示的任何安全性"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "安全類型"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "用於驗證的 OAuth2 携帶者權杖。\n\n設定後，連線會使用攜帶者權杖 SASL 機制 (`XOAUTH2` 或 `OAUTHBEARER`) 進行驗證，而非密碼，這正是已停用密碼登入的提供者所要求的。\n\n**需要 `username` 選項**，並與 `password` 選項衝突，也與 URL 中提供的憑證衝突。存取權杖會過期；請在連線中更新權杖，而非依賴一次性捕獲的權杖"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "授權權杖"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

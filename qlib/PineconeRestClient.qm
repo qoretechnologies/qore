@@ -214,7 +214,7 @@ public class PineconeRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("PineconeRestClient",
             "PineconeRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Pinecone Vector Database Connection",
+            "display_name": "Pinecone vector database connection",
             "short_desc": "A connection to the Pinecone managed vector database",
             "desc": "A connection to [Pinecone](https://www.pinecone.io) — a managed vector database "
                 "for semantic search, hybrid search and retrieval-augmented generation.\n\n"
@@ -236,7 +236,7 @@ public class PineconeRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "pinecone"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The Pinecone API key",
                     "type": "string",
                     "desc": "The Pinecone API key, sent as the `Api-Key` header (NOT "
@@ -417,7 +417,7 @@ public class PineconeAdminRestConnection inherits RestClient::RestConnection {
         #! Connection options and discovery metadata
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("PineconeRestClient",
             "PineconeAdminRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Pinecone Admin Connection",
+            "display_name": "Pinecone Admin connection",
             "short_desc": "Manage Pinecone organizations with a service account",
             "desc": "Connect to [Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) "
                 "to provision projects and manage access.\n\n"
@@ -451,7 +451,7 @@ public class PineconeAdminRestConnection inherits RestClient::RestConnection {
                     }),
                 "oauth2_client_secret": connection_option_override(
                     RestConnection::ConnectionScheme.options.oauth2_client_secret, {
-                        "display_name": "Client Secret",
+                        "display_name": "Client secret",
                         "preselected": True,
                         "sensitive": True,
                         "desc": "The secret issued when the service account is created or rotated.",

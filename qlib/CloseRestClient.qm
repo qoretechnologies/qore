@@ -241,7 +241,7 @@ public class CloseRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("CloseRestClient",
             "CloseRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Close CRM REST Connection",
+            "display_name": "Close CRM REST connection",
             "short_desc": "A connection to the Close CRM REST API",
             "desc": "A connection to the Close CRM REST API for managing leads, contacts, "
                 "opportunities, tasks, and activities",
@@ -255,7 +255,7 @@ public class CloseRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Close API key for authentication",
                     "type": "string",
                     "desc": "The Close API key for HTTP Basic authentication "

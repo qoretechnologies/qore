@@ -32,11 +32,11 @@ public class KatanaPurchaseOrdersDataProvider inherits KatanaDataProviderBase {
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by location ID", "ref_data": "locations"},
             "order_no": <DataProviderOptionInfo>{
-                "display_name": "Order Number", "short_desc": "Filter by order number",
+                "display_name": "Order number", "short_desc": "Filter by order number",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by order number"},
             "entity_type": <DataProviderOptionInfo>{
-                "display_name": "Entity Type",
+                "display_name": "Entity type",
                 "short_desc": "Entity type",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by purchase order entity type (`regular` or `outsourced`)",

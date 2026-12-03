@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Deel REST-API für globale Arbeitskräfteverwaltung.\n\nDeel ist eine globale HR-Plattform zum Einstellen, Verwalten und Bezahlen von Freelancern und Vollzeitmitarbeitern weltweit. Diese Integration unterstützt Verträge, Zeiterfassungen, Rechnungsanpassungen, Mitarbeiter, Urlaub, rechtliche Einheiten, Rechnungen und Ereignistrigger.\n\n**Authentifizierung** erfolgt über OAuth2 (Autorisierungscode mit Aktualisierungstokens) mit einer im Deel Developer Center registrierten App oder ersatzweise über ein **API-Token**."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
+          "source": "Deel REST connection",
           "message": "Deel REST-Verbindung"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Der Deel-API-Zugangstoken zur Authentifizierung.\n\nGenerieren Sie einen Token im **Entwickler-Center** unter https://app.deel.com/developer-center\n\nSowohl **persönliche Tokens** (mit Benutzerkonto verknüpft) als auch **Organisations-Tokens** (Service-Level-Zugriff) werden unterstützt."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API-Token"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Wenn `True`, richten API-Aufrufe die Sandbox-Umgebung von Deel (`https://api-sandbox.demo.deel.com/rest/v2`) für sichere Tests.\n\nWenn `False` (Standard), richten API-Aufrufe die Produktionsumgebung (`https://api.letsdeel.com/rest/v2`).\n\n**Hinweis:** Sandbox und Produktion verwenden getrennte API-Tokens. Generieren Sie ein Sandbox-Token im Entwickler-Center, wenn diese Option verwendet wird."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.display_name": {
-          "source": "Use Sandbox",
+          "source": "Use sandbox",
           "message": "Sandbox verwenden"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.short_desc": {

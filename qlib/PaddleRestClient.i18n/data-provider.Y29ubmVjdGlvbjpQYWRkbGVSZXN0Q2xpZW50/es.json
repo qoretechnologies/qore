@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de [Paddle](https://www.paddle.com) para facturación, suscripciones y pagos.\n\nPaddle es un **proveedor de pago**: vende tu software en tu nombre, gestionando el procesamiento de pagos, el impuesto sobre ventas y la emisión de facturas, y luego paga el saldo. Una integración funciona con productos del catálogo, precios, clientes, transacciones, suscripciones y informes.\n\n**Autenticación** es una clave de API enviada como token portador; no hay flujo OAuth2. Una clave se crea en el panel de Paddle bajo **Paddle > Herramientas para desarrolladores > Autenticación** y se le otorga un conjunto explícito de permisos, por lo que puede limitarse exactamente a lo que necesita la integración.\n\n**El entorno de pruebas y el de producción son entornos separados** con datos y claves separadas. Establece `instance_type` para que coincida con la clave.\n\nPaddle es una marca registrada de Paddle.com Market Ltd."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
+          "source": "Paddle REST connection",
           "message": "Conexión REST de Paddle"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.allowed_values.c3RyaW5nOmFwaQ.desc": {
@@ -32,7 +32,7 @@
           "message": "El entorno de Paddle contra el que funciona esta conexión, que también determina la URL de destino.\n\n- `api`: **Producción** - `https://api.paddle.com`\n- `sandbox-api`: **Pruebas** - `https://sandbox-api.paddle.com`\n\nLos dos entornos son completamente independientes: almacenan datos diferentes y aceptan claves de API diferentes, por lo que esto debe coincidir con la clave en `token`.\n\nPor defecto es **pruebas**, por lo que una conexión creada sin establecer esto se conecta a datos de prueba en lugar de facturar a clientes reales."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Tipo de Instancia"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Una clave de API de Paddle (`pdl_live_apikey_…` o `pdl_sdbx_apikey_…`), enviada como token portador.\n\n**Para obtener una:**\n1. Inicie sesión en el panel de control de Paddle para el entorno al que apunta esta conexión\n2. Vaya a Paddle > Herramientas para desarrolladores > Autenticación\n3. Cree una clave de API y otorgue los permisos que necesita esta integración\n\n**Nota:** una clave pertenece a un entorno solo; una clave de prueba se rechaza en producción y viceversa. Establezca `instance_type` para que coincida."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

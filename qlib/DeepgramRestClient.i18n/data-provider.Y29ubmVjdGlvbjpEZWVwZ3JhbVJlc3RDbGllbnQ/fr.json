@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API vocale [Deepgram](https://deepgram.com).\n\nDeepgram propose la reconnaissance automatique de parole (ASR) via `/v1/listen` et la synthèse vocale (TTS) via `/v1/speak`, ainsi que des flux en temps réel via WebSocket dans les deux sens.\n\nNécessite une clé API pour l'authentification `Authorization: Token` (notez : Deepgram utilise `Token`, PAS `Bearer`). Obtenez votre clé API sur la [console Deepgram](https://console.deepgram.com)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Deepgram REST Connection",
+          "source": "Deepgram REST connection",
           "message": "Connexion REST Deepgram"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "La clé API Deepgram — envoyée dans l'en-tête `Authorization: Token <key>` (PAS `Authorization: Bearer`)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

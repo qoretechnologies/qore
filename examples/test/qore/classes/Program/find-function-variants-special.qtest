@@ -1,0 +1,58 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class FindFunctionVariantsSpecialTest
+
+#! issue #8102: Program::findFunctionVariants() of a special method gives that method or no method
+/** A method that the method lookup does not find (the class has none, or the one it inherits is not accessible) is
+    looked up among the special methods of the class: \c Class::methodGate gave the class's copy() method instead of
+    its methodGate(), so a class with a copy() and no methodGate() gave copy().
+*/
+class FindFunctionVariantsSpecialTest inherits QUnit::Test {
+    public {
+        const Code = "class R { private:internal auto methodGate(string m) { return m; } }
+class T inherits R { copy() {} }
+class U { copy() {} }
+class G { copy() {} auto methodGate(string m) { return m; } memberGate(string m) {} }
+class H inherits G {}";
+    }
+
+    constructor() : QUnit::Test("findFunctionVariants() of special methods", "1.0") {
+        addTestCase("a class with copy() and no methodGate()", \noMethodGate());
+        addTestCase("the special methods of a class that has them", \specialMethods());
+        set_return_value(main());
+    }
+
+    private Program getProgram() {
+        Program p(PO_NEW_STYLE);
+        p.parse(Code, "find-function-variants-special");
+        return p;
+    }
+
+    noMethodGate() {
+        Program p = getProgram();
+        # no methodGate() that the lookup can give: no method is found, as for memberGate
+        assertThrows("PROGRAM-ERROR", \p.findFunctionVariants(), "U::methodGate");
+        assertThrows("PROGRAM-ERROR", \p.findFunctionVariants(), "T::methodGate");
+        assertThrows("PROGRAM-ERROR", \p.findFunctionVariants(), "U::memberGate");
+        # copy() is found by its own name
+        assertEq(("U::copy()",), (map $1.desc, p.findFunctionVariants("U::copy")));
+        assertEq(("T::copy()",), (map $1.desc, p.findFunctionVariants("T::copy")));
+    }
+
+    specialMethods() {
+        Program p = getProgram();
+        assertEq(("G::methodGate(string m)",), (map $1.desc, p.findFunctionVariants("G::methodGate")));
+        assertEq(("G::memberGate(string m)",), (map $1.desc, p.findFunctionVariants("G::memberGate")));
+        assertEq(("G::copy()",), (map $1.desc, p.findFunctionVariants("G::copy")));
+        # inherited
+        assertEq(("G::methodGate(string m)",), (map $1.desc, p.findFunctionVariants("H::methodGate")));
+        assertEq(("G::copy()",), (map $1.desc, p.findFunctionVariants("H::copy")));
+    }
+}

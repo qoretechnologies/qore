@@ -136,6 +136,7 @@ static QoreValue member_read_probe(const QoreMethod&, const void*, QoreObject*, 
 
 static void cppapiuser_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     init_cppapiuser_functions(CppApiTestNs);
+    init_cppapiuser_callctx_functions(CppApiTestNs);
     CppApiTestNs.addSystemClass(initProgramContextProbeClass(CppApiTestNs));
     CppApiTestNs.addSystemClass(initSerializationIndexProbeClass(CppApiTestNs));
     CppApiTestNs.addSystemClass(initExceptionResultProbeClass(CppApiTestNs));
@@ -171,6 +172,7 @@ static void cppapiuser_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, Ex
 }
 
 static void cppapiuser_module_delete() {
+    cppapiuser_callctx_module_delete();
 }
 
 // the class of the objects that the commands "pending-error" and "pending-const" create in the Program that the

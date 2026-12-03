@@ -379,7 +379,7 @@ public class ZohoInventoryRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ZohoInventoryRestClient",
             "ZohoInventoryRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Zoho Inventory REST Connection",
+            "display_name": "Zoho Inventory REST connection",
             "short_desc": "A connection to the Zoho Inventory REST API",
             "desc": "A connection to the Zoho Inventory REST API for inventory and order management",
             "cls": Class::forName("ZohoInventoryRestConnection"),
@@ -395,7 +395,7 @@ public class ZohoInventoryRestConnection inherits RestClient::RestConnection {
                     "default_value": ZohoInventoryRestClientBase::DefaultData,
                 }),
                 "subdomain": <ConnectionOptionInfo>{
-                    "display_name": "Sub Domain",
+                    "display_name": "Sub domain",
                     "short_desc": "Zoho subdomain",
                     "type": "string",
                     "desc": "Select the Zoho subdomain for your account.",

@@ -8,7 +8,7 @@
           "message": "Spojenie s [ElevenLabs](https://elevenlabs.io) REST API pre syntézu hlasu AI, text-to-speech a spracovanie zvuku.\n\nPre overenie identity je potrebný kľúč API. Ak ho chcete získať, prihláste sa do svojho účtu ElevenLabs a prejdite do **Profil + Kľúč API** v ponuke v dolnom ľavom rohu na [elevenlabs.io](https://elevenlabs.io)"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
+          "source": "ElevenLabs REST connection",
           "message": "Spojenie ElevenLabs REST"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "API kľúč ElevenLabs používaný na overenie; odosielaný ako hlavička `xi-api-key`. K získaniu kľúča sa prihláste na [elevenlabs.io](https://elevenlabs.io) a prejdite do **Profil + API kľúč** v ponuke v ľavom dolnom rohu"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

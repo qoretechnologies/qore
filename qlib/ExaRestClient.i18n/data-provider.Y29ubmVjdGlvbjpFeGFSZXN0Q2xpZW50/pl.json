@@ -8,7 +8,7 @@
           "message": "Połączenie z [Exa](https://exa.ai) (wcześniej Metaphor) — interfejsem API wyszukiwania internetowego opartym na sieciach neuronowych, zapewniającym wyszukiwanie semantyczne oparte na embeddings, wyszukiwanie słów kluczowych, odpowiedzi z cytowaniami, autonomicznego agenta badawczego oraz websetów: strukturalnych, zweryfikowanych list rzeczy znalezionych w sieci.\n\nWymaga klucza API wysyłanego jako nagłówek `x-api-key` (NIE `Authorization: Bearer`). Pobierz swój klucz API z [panelu sterowania Exa](https://dashboard.exa.ai/)."
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Exa Connection",
+          "source": "Exa connection",
           "message": "Połączenie Exa"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Klucz API Exa — wysyłany jako nagłówek `x-api-key`."
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

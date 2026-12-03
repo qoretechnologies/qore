@@ -8,7 +8,7 @@
           "message": "Spojenie s GraphQL API Wave pre účtovníctvo a fakturáciu"
         },
         "connection.V2F2ZVJlc3RDbGllbnQ.scheme.V2F2ZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Wave REST Connection",
+          "source": "Wave REST connection",
           "message": "Spojenie REST API Wave"
         },
         "connection.V2F2ZVJlc3RDbGllbnQ.scheme.V2F2ZVJlc3RDb25uZWN0aW9u.short_desc": {

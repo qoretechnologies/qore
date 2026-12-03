@@ -8,7 +8,7 @@
           "message": "Una conexión a la API pública de Segment de Twilio para gestionar su entorno de plataforma de datos del cliente.\n\nSegment le ayuda a recopilar, limpiar y controlar sus datos de clientes.\n\n**Operaciones admitidas:**\n- Orígenes: Gestionar puntos de recopilación de datos\n- Destinos: Configurar destinos de integración\n- Almacenes: Gestionar conexiones con almacenes de datos\n- Planes de seguimiento: Definir y aplicar esquemas de eventos\n- Etiquetas: Organizar y etiquetar recursos"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Segment REST Connection",
+          "source": "Segment REST connection",
           "message": "Conexión REST de Segment"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "El token de API público de Segment utilizado para la autenticación con Bearer.\n\n**Para obtener tu token de API:**\n1. Inicia sesión en [Segment](https://app.segment.com)\n2. Ve a **Configuración > Configuración del espacio de trabajo > Gestión de acceso > Tokens**\n3. Crea un nuevo token de API público\n\n**Nota:** Solo los propietarios del espacio de trabajo pueden crear tokens de API."
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

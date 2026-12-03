@@ -8,7 +8,7 @@
           "message": "Połączenie z [Xero](https://www.xero.com) dla kontaktów, faktur, płatności, transakcji bankowych, ofert, projektów i pracowników płacowych.\n\n**Uwierzytelnianie** odbywa się za pomocą przepływu kodu autoryzacyjnego OAuth2 z `oauth2_client_id` i `oauth2_client_secret` z aplikacji zarejestrowanej w portalu deweloperskim Xero. Domyślnie żąda się zakresu `offline_access`, bez którego po wygaśnięciu tokenu dostępu połączenie przestaje działać.\n\n**`tenant_id` określa nazwę organizacji.** Konto Xero może uzyskiwać dostęp do wielu organizacji, a każde wywołanie musi wskazywać, do której chodzi, więc ten identyfikator należy umieścić tutaj, a nie w każdej operacji — połączenie to połączenie z książkami jednej organizacji. Wypełniane jest automatycznie po autoryzacji połączenia, z `GET /connections` — który zawiera listę organizacji, do których konto ma dostęp, oraz pełni funkcję pinga.\n\n**`payroll_region`** wybiera interfejs API płac: Australia jest obsługiwana przez `payroll.xro/1.0`, a Nowa Zelandia i Wielka Brytania przez `payroll.xro/2.0`, co są różnymi wersjami interfejsu API, a nie tym samym interfejsem na różnych adresach.\n\nXero to znak towarowy firmy Xero Limited."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Xero REST Connection",
+          "source": "Xero REST connection",
           "message": "Połączenie REST Xero"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.allowed_values.c3RyaW5nOm56.desc": {
@@ -28,7 +28,7 @@
           "message": "Która regionalna API płacowa jest używana przez działania pracowników.\n\nXero nie ma jednego wspólnego API płacowego: Australię obsługiwane jest przez `payroll.xro/1.0` a Nową Zelandię i Wielką Brytanię przez `payroll.xro/2.0`, a te dwie wersje różnią się tym, co akceptują. Pozostaw to puste dla organizacji, która nie używa płac Xero; wtedy działania pracowników będą informować, że region nie jest ustawiony, zamiast zgadywać."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.display_name": {
-          "source": "Payroll Region",
+          "source": "Payroll region",
           "message": "Region płacowy"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.short_desc": {

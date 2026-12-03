@@ -38,7 +38,7 @@ public class TogetherChatResponseMessageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "tool_calls": {
-                "display_name": "Tool Calls",
+                "display_name": "Tool calls",
                 "desc": "List of tool invocations emitted by the assistant, if any.",
                 "type": new ListDataType("TogetherChatToolCallList",
                     new TogetherChatToolCallDataType(), True),
@@ -66,12 +66,12 @@ public class TogetherChatChoiceDataType inherits HashDataType {
                 "type": new TogetherChatResponseMessageDataType(),
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "desc": "Why generation stopped — `stop`, `length`, `tool_calls`, etc.",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "logprobs": {
-                "display_name": "Log Probabilities",
+                "display_name": "Log probabilities",
                 "desc": "Per-token log-probability info (when requested).",
                 "type": AbstractDataProviderTypeMap."*hash",
             },
@@ -88,17 +88,17 @@ public class TogetherUsageDataType inherits HashDataType {
     private {
         const Fields = {
             "prompt_tokens": {
-                "display_name": "Prompt Tokens",
+                "display_name": "Prompt tokens",
                 "desc": "Number of tokens consumed by the prompt.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "completion_tokens": {
-                "display_name": "Completion Tokens",
+                "display_name": "Completion tokens",
                 "desc": "Number of tokens emitted in the completion.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "desc": "Total number of tokens processed.",
                 "type": AbstractDataProviderTypeMap."*int",
             },
@@ -120,7 +120,7 @@ public class TogetherChatCompletionResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'chat.completion').",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -164,12 +164,12 @@ public class TogetherEmbeddingItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*int",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'embedding').",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "embedding": {
-                "display_name": "Embedding Vector",
+                "display_name": "Embedding vector",
                 "desc": "The embedding vector — a list of floats.",
                 "type": AbstractDataProviderTypeMap."*list",
             },
@@ -186,7 +186,7 @@ public class TogetherEmbeddingResponseDataType inherits HashDataType {
     private {
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'list').",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -224,7 +224,7 @@ public class TogetherImageItemDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "b64_json": {
-                "display_name": "Image Bytes (Base64)",
+                "display_name": "Image bytes (base64)",
                 "desc": "Base64-encoded image bytes (when `response_format` is `b64_json`).",
                 "type": AbstractDataProviderTypeMap."*string",
             },
@@ -256,7 +256,7 @@ public class TogetherImageGenerationResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "desc": "Object type discriminator (typically 'list').",
                 "type": AbstractDataProviderTypeMap."*string",
             },

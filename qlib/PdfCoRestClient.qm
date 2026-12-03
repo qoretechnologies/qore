@@ -197,7 +197,7 @@ public class PdfCoRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("PdfCoRestClient",
             "PdfCoRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "PDF.co REST Connection",
+            "display_name": "PDF.co REST connection",
             "short_desc": "A connection to the PDF.co REST API",
             "desc": "A connection to the PDF.co REST API for document processing.\n\n"
                 "PDF.co provides APIs for PDF conversion, manipulation, data extraction, "
@@ -215,7 +215,7 @@ public class PdfCoRestConnection inherits RestClient::RestConnection {
                     "default_value": PdfCoRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "PDF.co API key",
                     "type": "string",
                     "desc": "The PDF.co API key used for authentication.\n\n"

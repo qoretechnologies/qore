@@ -53,6 +53,8 @@ module UnstructuredDataProvider {
                 "into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / "
                 "...), with optional OCR, table-structure inference and retrieval-sized "
                 "chunking\n"
+                "- **Extract structured data** — read the fields that a JSON Schema describes out of "
+                "invoices, contracts and forms, with citations of where each value was found\n"
                 "- **Build ingestion pipelines** — connect a source system to a vector store "
                 "through a workflow, run it on a schedule or on demand, and follow each run\n"
                 "- **React to finished runs** — fire an event when a workflow run completes, so "
@@ -143,6 +145,41 @@ module UnstructuredDataProvider {
             "output_type": UnstructuredPartitionTextDataProvider::ResponseType,
         });
 
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": UnstructuredDataProvider::AppName,
+            "path": "/extract",
+            "action": "extract",
+            "display_name": "Extract structured data",
+            "short_desc": "Extract data that matches a JSON Schema from a document",
+            "desc": "Reads a document with [Unstructured.io](https://unstructured.io) and returns the data that "
+                "a JSON Schema describes — the fields of an invoice, a contract or a form — as a single record, "
+                "with citations that say where in the document each value was found.\n\n"
+                "**Typical uses**:\n"
+                "- Turning invoices, receipts and purchase orders into records an integration can post\n"
+                "- Pulling the parties, dates and amounts out of contracts\n"
+                "- Reading forms and scans, including images, into typed fields\n\n"
+                "Give the document as `file_data` or by `file_path`, or extract from a completed parse with "
+                "`parse_id`.  A long extraction continues on Unstructured's side; the action waits for it for up "
+                "to `max_wait` seconds.",
+            "action_code": DPAT_API,
+            # the document is read and the data returned; nothing is stored (qore#7454)
+            "mutates_state": False,
+            "billing": <DataProviderBillingInfo>{"unit": "page"},
+            "groups": ("Document Extraction",),
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                UnstructuredExtractRequestDataType::Fields{
+                    "schema", "file_data", "file_path", "filename", "prompt",
+                }, {
+                    "preselected": True,
+                }
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                UnstructuredExtractRequestDataType::Fields - (
+                    "schema", "file_data", "file_path", "filename", "prompt",
+                )
+            ),
+            "output_type": UnstructuredExtractDataProvider::ResponseType,
+        });
+
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(UnstructuredDataProvider::AppName, sub () {
@@ -215,7 +252,7 @@ module UnstructuredDataProvider {
                         "preselected": True,
                     },
                     "poll_interval": <ActionOptionInfo>{
-                        "display_name": "Poll Interval",
+                        "display_name": "Poll interval",
                         "short_desc": "How often to check for finished jobs, in seconds",
                         "desc": "How often to check for finished jobs, in seconds; the minimum is `"
                             + UnstructuredJobWatchDataProvider::MinPollInterval + "`.",
@@ -223,7 +260,7 @@ module UnstructuredDataProvider {
                         "default_value": UnstructuredJobWatchDataProvider::DefaultPollInterval,
                     },
                     "start_date": <ActionOptionInfo>{
-                        "display_name": "Start Date",
+                        "display_name": "Start date",
                         "short_desc": "Only fire for jobs created after this date",
                         "desc": "Only fire for jobs created on or after this date.  Without it, the "
                             "first cycle fires for every finished job in the account.",
@@ -246,15 +283,16 @@ module UnstructuredDataProvider {
     documents into typed element trees and runs the ingestion pipelines that deliver them to a
     vector store.
 
-    Unstructured publishes two APIs, and this module covers both from the same connection:
+    Unstructured publishes three APIs, and this module covers them all from the same connection:
 
     |!API|!Host|!What it is
     |Partition API|@c api.transform.unstructured.io|one document in, a typed element tree out
+    |Transform API|@c transform.unstructured.io|one document in, the data that a JSON Schema describes out
     |Platform API|@c platform-api.transform.unstructured.io|connectors, workflows and their runs
 
     The action catalog identifies the hosted recipient as @c unstructured.io and links to the vendor's
-    <a href="https://unstructured.io/pricing">pricing</a>. The two partition actions are metered by page.
-    Workflow runs can process both documents and time-based media, so their unit depends on the input.
+    <a href="https://unstructured.io/pricing">pricing</a>. The two partition actions and the extract action are
+    metered by page.  Workflow runs can process both documents and time-based media, so their unit depends on the input.
     Managing connectors, workflows and jobs is included. Looking up connector fields uses the local schema.
 
     @section unstructureddataproviderpartition Partitioning Documents
@@ -272,9 +310,74 @@ module UnstructuredDataProvider {
     table-structure inference, image-block extraction, and server-side chunking with its size,
     overlap and similarity controls.
 
+    For searchable prose, set @c expand_text_ligatures to @c True. The provider expands Latin, Armenian
+    and Hebrew compatibility ligatures from Unicode's Alphabetic Presentation Forms block in each returned
+    element's @c text. For example, @c ﬁrst becomes @c first. This also applies to letters inside a code
+    printed in the text. Leave the option unset when text must match the extraction byte for byte.
+    Digits, fractions, currency symbols, element IDs and metadata (including table HTML) retain their values.
+
     For RAG-pipeline integration, prefer the
     @ref QoreRagUtils::UnstructuredChunker "UnstructuredChunker" backend (lazy-loaded via the
     @c "unstructured" chunker strategy).
+
+    @section unstructureddataproviderextract Extracting Structured Data
+
+    The @c extract action (<b>Extract structured data</b>) returns the data that a JSON Schema describes - the
+    fields of an invoice, a contract or a form - from a document, with the extract API of Unstructured's
+    <b>Transform API</b> (<tt>POST https://transform.unstructured.io/api/v2/extract</tt>).  The connection's
+    API key is used, and the Transform host is derived from the connection's URL; see
+    @ref UnstructuredRestClient::UnstructuredRestClientIo::extractData() "UnstructuredRestClientIo::extractData()".
+
+    |!Option|!Description
+    |@c schema|(required) the JSON Schema of the data, as a hash or as a JSON string of an object
+    |@c file_data|the document's content: PDF, DOCX, PPTX, BMP, HEIC, JPEG, PNG or TIFF, up to 100 MB
+    |@c file_path|a local path to read the document from; refused for code that may not use the file system \
+        (see @ref Util::check_caller_file_access() "check_caller_file_access()")
+    |@c filename|the document's name, whose extension gives its type
+    |@c parse_id|the ID of a completed parse to extract from, instead of a document
+    |@c prompt|instructions for the extraction
+    |@c profile|@c balanced (the default) or @c best
+    |@c max_wait|the bound on the whole action in seconds, including the polling of a job that Unstructured \
+        continues in the background (default: 900)
+    |@c poll_interval|the interval between polls of such a job in seconds (default: 5)
+
+    Exactly one of @c file_data, @c file_path and @c parse_id is given.  The response has the data of the
+    first (normally the only) document in @c data and its citations, keyed by JSON Pointer, in
+    @c field_metadata; @c documents lists every document's; @c status is @c completed or
+    @c completed_with_warnings, and @c warnings and @c failed_pages say what was not processed.
+
+    @code{.py}
+AbstractDataProvider dp = conn.getDataProvider().getChildProviderEx("extract");
+hash<auto> invoice = dp.doRequest({
+    "file_path": "/data/invoices/INV-2026-001.pdf",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "invoice_number": {"type": "string"},
+            "total": {"type": "number"},
+        },
+    },
+}).data;
+    @endcode
+
+    Unstructured answers an extraction that outlasts the wait the request asks for with the location of its
+    job, which is then polled at that complete URL; when @c max_wait expires first, the action fails with
+    @c UNSTRUCTURED-EXTRACT-TIMEOUT, whose argument gives the job's @c job_id and @c poll_url.  The other errors:
+
+    |!Error|!Meaning
+    |@c UNSTRUCTURED-INVALID-SCHEMA|Unstructured rejected the schema (HTTP 400 @c invalid_schema)
+    |@c UNSTRUCTURED-INVALID-REQUEST|Unstructured rejected the request (any other HTTP 400)
+    |@c UNSTRUCTURED-INSUFFICIENT-BALANCE|the account's balance does not cover the extraction (HTTP 402)
+    |@c UNSTRUCTURED-QUOTA-EXCEEDED|the account's quota is exhausted (HTTP 403 @c quota_exceeded)
+    |@c UNSTRUCTURED-EXTRACT-FAILED|the extraction job failed or was cancelled
+    |@c UNSTRUCTURED-EXTRACT-RESULT-EXPIRED|the job's result expired before it was fetched (HTTP 410)
+    |@c UNSTRUCTURED-EXTRACT-POLL-ERROR|a poll of the job failed; HTTP 500, 502, 503 and 504 are polled again \
+        until @c max_wait expires instead
+    |@c UNSTRUCTURED-EXTRACT-ERROR|the request is invalid, for example with no or several document sources, or a \
+        @c file_path that is not a regular file
+
+    Once Unstructured has accepted the job, every error's argument has its @c job_id and @c poll_url, so that the
+    job can be followed instead of being submitted, and billed, again.
 
     @section unstructureddataproviderplatform The Platform API
 
@@ -349,7 +452,7 @@ list<hash<auto>> active = map $1, workflows.searchRecords({"status": "active"});
 
     Unstructured serves different customers from different hosts, and an API key is only valid on
     the deployment it was issued for.  The connection defaults to
-    @c api.transform.unstructured.io and derives the Platform host from it; if the key is
+    @c api.transform.unstructured.io and derives the Platform and Transform hosts from it; if the key is
     rejected there, the ping tries the other known hosts and adopts the one that accepts it, so a
     connection created with the default URL keeps working on either deployment.
 

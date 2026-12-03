@@ -33,6 +33,8 @@
 
 #define _QORE_QORESTANDARDEXCEPTION_H
 
+#include <qore/AbstractException.h>
+
 /** @file QoreStandardException.h
     Defines the base class for concrete c++ exceptions in the %Qore library
 */

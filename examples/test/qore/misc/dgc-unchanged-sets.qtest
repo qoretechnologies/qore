@@ -82,7 +82,15 @@ class DgcUnchangedSetsTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     scanKeepsAnUnchangedSet() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("recursive set counts require a debug build");
         }
@@ -114,6 +122,7 @@ class DgcUnchangedSetsTest inherits QUnit::Test {
     }
 
     newCycleGetsASet() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("recursive set counts require a debug build");
         }
@@ -126,6 +135,7 @@ class DgcUnchangedSetsTest inherits QUnit::Test {
     }
 
     unchangedSetIsCollected() {
+        requireGc();
         OpenNode::destroyed = 0;
         hash<string, auto> c = makeOpenCycle(CycleSize);
         c.holder = new ValueHolder();
@@ -138,6 +148,7 @@ class DgcUnchangedSetsTest inherits QUnit::Test {
     }
 
     unchangedSetKeepsItsNodeWatch() {
+        requireGc();
         ListNode::destroyed = 0;
         hash<string, auto> c = {};
         c.tag = new Tag();
@@ -160,6 +171,7 @@ class DgcUnchangedSetsTest inherits QUnit::Test {
     }
 
     assigningACycleMemberKeepsTheSet() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("recursive set counts require a debug build");
         }
@@ -194,6 +206,7 @@ class DgcUnchangedSetsTest inherits QUnit::Test {
         reach the holder.  The next scan from the holder only enters the holder and what it adds.
     */
     scanSkipsACurrentRegion() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("scan counts require a debug build");
         }

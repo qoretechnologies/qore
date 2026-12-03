@@ -4313,6 +4313,26 @@ public:
     std::vector<QoreIRValue> release_values;
 };
 
+//! Returns true if the value defined by \a def is the element of a functional loop whose IteratorNext releases the
+//! Phi \a phi_id with it (QoreIRIteratorNextInstruction::release_values)
+/** Such a Phi (<tt>($2 ?? $1).n</tt>) does not take the element's reference over from the slot of the IteratorNext:
+    the slot keeps the element until the loop takes the next one, and the Phi holds a reference of its own, which the
+    temp scope of the loop's code can release when it ends; the element is then released when the AST interpreter
+    releases it, after the accumulator of a fold that the expression's value replaced (qore#8258)
+*/
+DLLLOCAL inline bool qore_ir_phi_released_with_element(const QoreIRInstruction* def, uint32_t phi_id) {
+    if (!def || def->opcode != QoreIROpcode::IteratorNext) {
+        return false;
+    }
+    const auto* next = static_cast<const QoreIRIteratorNextInstruction*>(def);
+    for (const QoreIRValue& v : next->release_values) {
+        if (v.id == phi_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
 class QoreIROnBlockExitInstruction : public QoreIRInstruction {
 public:
     QORE_IR_INST_CLASS(OnBlockExit)
@@ -5235,6 +5255,14 @@ private:
     }
 };
 
+#ifdef DEBUG
+//! Debug builds: asserts that no AOT function outliner holds the IR function \a func that is being freed
+/** An outliner's undo reads the function (AOTFunctionOutliner in QoreAOT.cpp), so its function must outlive the
+    outliner's hold on it (qore#8318, qore#8332); called by ~QoreIRFunction()
+*/
+DLLLOCAL void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func);
+#endif
+
 class QoreIRFunction {
 public:
     explicit QoreIRFunction(std::string n_name, std::string n_display_name = {})
@@ -5924,6 +5952,29 @@ public:
     // (enabling reloadAllLocalsFromRuntime to be skipped entirely).
     size_t total_local_count = 0;
 
+    //! the parameters of the function (LocalVar*, as void*) that nothing in it can reach (qore#8015)
+    /** No IR instruction, AST expression, handler (on_exit, on_error, on_success) or closure reads, writes or takes a
+        reference to the parameter, and the function delegates no statement to the AST interpreter, has no AST node
+        that the walks do not know and creates no reference (\var): the parameter's value is never observed in the
+        body, so a caller can pass a value of a narrower container type than the parameter's, which a body that
+        reads it could observe (a store into a no-narrow local compiled without the strip of the value's type).
+        Filled by computeIROnlyLocals(); meaningful only once unreferenced_params_computed is true
+    */
+    std::unordered_set<const void*> unreferenced_param_locals;
+
+    //! true once computeIROnlyLocals() has filled unreferenced_param_locals
+    bool unreferenced_params_computed = false;
+
+    //! the parameters of the type hash<auto> or list<auto> (LocalVar*, as void*) whose every use is a read that cannot
+    //! tell a container with a complex type from a plain one (qore#8015, step 2b)
+    /** Binding a hash<auto> or list<auto> parameter converts nothing, so a call can pass a narrower container
+        (hash<string, int>) as it is when the body only reads it: every use of every value loaded from the parameter is
+        one of a short list (qore_ir_collect_insensitive_read_params()), the parameter is not stored, written through
+        an lvalue path, captured, referenced, seen by a handler or the AST, or weakly assigned, and no Phi, call,
+        return, copy or other use takes the value.  Filled by computeIROnlyLocals() with unreferenced_param_locals
+    */
+    std::unordered_set<const void*> insensitive_read_param_locals;
+
     // Map from call instruction pointer → set of LocalVar* live immediately after
     // Used by liveness analysis to determine which locals need reloading after each call
     std::unordered_map<const QoreIRInstruction*, std::unordered_set<const LocalVar*>>
@@ -6174,6 +6225,10 @@ public:
     //! The parameters with IR storage that take their arguments over (qore_ir_collect_take_over_params()): a frame
     //! bound from the runtime stack moves the value of each one's variable into its slot (issue #5958)
     mutable std::vector<IRTakeOverParam> interpreter_take_over_param_moves;
+    //! The parameters that a load reads from their slots (not closure-bound, not in
+    //! interpreter_take_over_param_moves): a frame bound from the runtime stack fills each one's slot from its variable
+    //! when it starts, as the first load of the parameter would, so that no load misses (qore#8274)
+    mutable std::vector<IRTakeOverParam> interpreter_seed_param_slots;
     //! Non-zero for the local slots of reference_slot_locals, whose slot can hold a reference that a store writes
     //! through
     mutable std::vector<uint8_t> interpreter_reference_slots;
@@ -6445,5 +6500,10 @@ inline bool qore_ir_is_list_join_function_form(const QoreIRInstruction* inst) {
     qore_type_t t = expr->getInternalNode()->getType();
     return t == NT_FUNCTION_CALL || t == NT_PROGRAM_FUNC_CALL;
 }
+
+//! Returns true if \a value is proven to be a scalar-only value in \a ir_func (using \a defs when value facts alone
+//! do not establish it)
+DLLLOCAL bool qore_aot_value_is_scalar_only(const QoreIRFunction& ir_func, QoreIRValue value,
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& defs);
 
 #endif

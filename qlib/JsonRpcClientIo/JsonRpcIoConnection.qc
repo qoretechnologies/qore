@@ -47,14 +47,14 @@ public class JsonRpcIoConnection inherits ConnectionProvider::HttpBasedConnectio
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("JsonRpcClientIo",
             "JsonRpcIoConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "JSON-RPC (Async I/O) Connection",
+            "display_name": "JSON-RPC (async I/O) connection",
             "short_desc": "A connection to a JSON-RPC server using async I/O",
             "desc": "A connection to a JSON-RPC server using async I/O via HttpClientIo with automatic "
                 "protocol negotiation (HTTP/3, HTTP/2, HTTP/1.1)",
             "cls": Class::forName("JsonRpcClientIo::JsonRpcIoConnection"),
             "options": HttpConnection::ConnectionScheme.options + {
                 "version": <ConnectionOptionInfo>{
-                    "display_name": "JSON-RPC Version",
+                    "display_name": "JSON-RPC version",
                     "short_desc": "The JSON-RPC protocol version",
                     "type": "string",
                     "desc": "The JSON-RPC protocol version to use (\"1.0\", \"1.1\", or \"2.0\")",

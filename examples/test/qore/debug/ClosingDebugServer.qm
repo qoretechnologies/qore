@@ -1,0 +1,144 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file ClosingDebugServer.qm a debug server for tests that closes the connection of its client without an answer
+
+/*  ClosingDebugServer.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires DebugUtil
+%requires WebSocketUtil
+%requires yaml
+
+module ClosingDebugServer {
+    version = "1.0";
+    desc    = "a debug server for tests that closes the connection of its client without an answer";
+    author  = "Qore Technologies, s.r.o.";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+#! A debug server that accepts one WebSocket connection of a debugger client and closes it without an answer
+/** It completes the WebSocket handshake as a debug server and closes the connection at once, or after its welcome
+    when the first frame of the client arrives, so that the client waits for the welcome or for the answer to its
+    first command when the connection ends.  It listens on a free port of \c 127.0.0.1 and serves in a background
+    thread; finish() ends it, and must be called before the server is released, as with @ref on_exit
+*/
+public class ClosingDebugServer {
+    private {
+        #! the listening socket
+        Socket listener();
+        #! the port of the listener
+        int port;
+        #! gets whether the client was a WebSocket client when the background thread ends
+        Queue done();
+        #! True once finish() has been called
+        bool finished = False;
+        #! whether a WebSocket client connected, once finish() has been called
+        bool client = False;
+    }
+
+    #! Starts the server
+    /** @param welcome @ref True to send the welcome and close the connection when the first frame of the client
+        arrives, @ref False to close it at once after the handshake
+    */
+    public constructor(bool welcome) {
+        if (listener.bind("127.0.0.1:0", True)) {
+            throw "TEST-ERROR", sprintf("cannot bind: %s", strerror());
+        }
+        on_error listener.close();
+        if (listener.listen()) {
+            throw "TEST-ERROR", sprintf("cannot listen: %s", strerror());
+        }
+        port = listener.getSocketInfo(False).port;
+        background ClosingDebugServer::serve(listener, welcome, done);
+    }
+
+    #! Returns the port of the server
+    public int getPort() {
+        return port;
+    }
+
+    #! Ends the server and returns whether a WebSocket client connected; can be called more than once
+    public bool finish() {
+        if (finished) {
+            return client;
+        }
+        finished = True;
+        on_exit listener.close();
+        # a client that ended before it connected left the server in accept(): this connection ends it; otherwise it
+        # waits in the backlog of the listener until the listener is closed
+        {
+            Socket wake();
+            wake.connect(sprintf("127.0.0.1:%d", port));
+            wake.close();
+        }
+        client = done.get();
+        return client;
+    }
+
+    #! Accepts one connection; when it is a WebSocket handshake, completes it as a debug server and closes the
+    #! connection: at once, or after the welcome when the first frame of the client arrives; puts whether the client
+    #! was a WebSocket client on the queue
+    private static serve(Socket listener, bool welcome, Queue done) {
+        bool client = False;
+        on_exit done.push(client);
+        Socket s = listener.accept();
+        on_exit s.close();
+        hash<auto> hdr;
+        try {
+            hdr = s.readHTTPHeader();
+        } catch (hash<ExceptionInfo> ex) {
+            # the connection of finish(), after a client that ended without connecting
+            return;
+        }
+        *string key = hdr."sec-websocket-key";
+        if (!key) {
+            return;
+        }
+        client = True;
+        string accept = ws_get_response_key(key);
+        s.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Accept: %s\r\n%s: %s\r\n\r\n", accept, QoreDebugWsProtocolHeader,
+            QoreDebugProtocolVersion));
+        if (!welcome) {
+            return;
+        }
+        binary payload = binary(make_yaml({
+            "type": DebugResponseType::Event,
+            "stamp": now_us(),
+            "cmd": DebugEventCmd::Welcome,
+            "result": "closing-server",
+        }));
+        # an unmasked text frame from the server with a payload of less than 126 bytes (RFC 6455 section 5.2)
+        if (payload.size() >= 126) {
+            throw "TEST-ERROR", sprintf("the welcome has %d bytes; a frame of less than 126 is sent", payload.size());
+        }
+        s.send(<81> + binary(chr(payload.size())) + payload);
+        # the first byte of the first frame of the client: its first command; then the connection is closed without
+        # an answer
+        try {
+            s.recvBinary(1);
+        } catch (hash<ExceptionInfo> ex) {
+            # a client that closed the connection first
+        }
+    }
+}

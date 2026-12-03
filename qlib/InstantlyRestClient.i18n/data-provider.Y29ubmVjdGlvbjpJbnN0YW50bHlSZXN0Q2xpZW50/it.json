@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Instantly per l'invio di email e l'automazione delle vendite.\n\nInstantly è una piattaforma per l'invio di email freddo che consente di gestire campagne, lead, account email e monitorare i metriche di coinvolgimento.\n\n**Versione API:** v2\n**Autenticazione:** Token Bearer (chiave API)"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Connessione REST di Instantly"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La chiave API di Instantly utilizzata per l'autenticazione con token Bearer.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account Instantly all'indirizzo https://app.instantly.ai\n2. Vai su Impostazioni > Integrazioni > API\n3. Crea una nuova chiave API con gli ambiti richiesti\n\n**Nota:** l'accesso API richiede un piano Growth o superiore."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

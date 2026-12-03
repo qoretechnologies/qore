@@ -8,7 +8,7 @@
           "message": "SMTP 서버에 대한 연결"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.display_name": {
-          "source": "SMTP Connection",
+          "source": "SMTP connection",
           "message": "SMTP 연결"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.allowed_values.c3RyaW5nOk9BVVRIQkVBUkVS.desc": {
@@ -48,7 +48,7 @@
           "message": "서버가 광고하는 메커니즘 중에서 자동으로 선택하는 대신, 특정 SASL 인증 메커니즘을 강제로 사용합니다. `EHLO` 응답에서 서버가 광고하는 메커니즘 목록을 사용합니다.\n\n서버가 실제로 완료할 수 없는 메커니즘을 광고하는 경우를 제외하고는 `auto`로 유지하세요. 자동 선택은 `STARTTLS` 이후에 읽은 기능 목록을 사용하며, 이 목록은 보안 연결이 실제로 지원하는 내용을 반영합니다."
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "인증 메커니즘"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "객체에 대한 보안 옵션을 설정합니다; URL 스킴에 의해 암시되는 보안을 재정의하기 위해 `default` 이외의 값으로 설정된 경우가 있습니다"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "보안 유형"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "OAuth2 베어러 토큰을 인증에 사용합니다.\n\n설정된 경우, 연결은 비밀번호가 아닌 베어러 토큰 SASL 메커니즘(`XOAUTH2` 또는 `OAUTHBEARER`)을 통해 인증하며, 이는 비밀번호 로그인을 중단한 제공자가 요구하는 방식입니다.\n\n**`username` 옵션이 필요하며, `password` 옵션과 충돌하며 URL에 제공된 자격 증명과도 충돌합니다. 액세스 토큰은 만료되므로, 한 번 캡처한 토큰에 의존하기보다 연결 시 새로 고쳐야 합니다"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "인증 토큰"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

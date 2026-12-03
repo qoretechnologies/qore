@@ -37,6 +37,8 @@
 #include <cmath>
 #include <limits>
 
+#include "qore/intern/QoreTimeZoneManager.h"
+
 // note: this implementation does not yet take into account leap seconds,
 //       even if this information is available in the zoneinfo data
 
@@ -173,6 +175,19 @@ enum qore_date_overflow : int {
     QDO_NOT_FINITE,
     //! a duration in the unit requested does not fit a signed 64-bit integer
     QDO_DURATION,
+};
+
+//! The unit to which a date/time value is truncated or rounded: the members of the Qore::DateUnit enum (qore#2947)
+enum qore_date_unit_e : int {
+    QDU_MICROSECOND = 0,
+    QDU_MILLISECOND,
+    QDU_SECOND,
+    QDU_MINUTE,
+    QDU_HOUR,
+    QDU_DAY,
+    QDU_WEEK,
+    QDU_MONTH,
+    QDU_YEAR,
 };
 
 //! the range of the years of an absolute date: one year inside the range of an int on each side, so that the year
@@ -577,9 +592,9 @@ protected:
     const AbstractQoreZoneInfo* zone;  // time zone region
 
     //! returns e - off, saturated
-    DLLLOCAL static int64 sat_sub(int64 e, int off) {
+    DLLLOCAL static int64 sat_sub(int64 e, int64 off) {
         int64 rv;
-        if (__builtin_expect(__builtin_sub_overflow(e, static_cast<int64>(off), &rv), 0)) {
+        if (__builtin_expect(__builtin_sub_overflow(e, off, &rv), 0)) {
             return off > 0 ? std::numeric_limits<int64>::min() : std::numeric_limits<int64>::max();
         }
         return rv;
@@ -615,7 +630,25 @@ protected:
         return saturateSeconds(rv);
     }
 
+    //! returns an instant whose local time is \a local, given the instant \a e converted with the UTC offset \a off
+    //! (qore#8178)
+    /** \a e is returned if its UTC offset is \a off (its local time is \a local); otherwise each candidate is the
+        local time with the UTC offset in effect at the previous candidate, and the number of candidates is bounded,
+        as a local time that a transition skipped has none; \a e is returned if no candidate has the local time (an
+        exhaustive comparison of the zoneinfo database found no local time that exists and is not found)
+
+        Not inline, so that the common conversion in setLocalIntern(), which does not need it, stays small
+    */
+    DLLLOCAL __attribute__((noinline)) static int64 checkLocal(const AbstractQoreZoneInfo* zone, int64 local, int off,
+            int64 e);
+
     // epoch is set to local time; needs to be converted to UTC
+    /** The local time is read with the standard UTC offset of the zone and then with the UTC offset in effect at that
+        instant; a local time in a gap or an overlap of a transition is therefore resolved with the UTC offset on the
+        side of the transition that the standard UTC offset leads to.  If the local time of the result is not the one
+        given (the standard UTC offset was so far from the UTC offset at the time that it led to the other side of a
+        transition near it), the UTC offset in effect at the result is tried (qore#8178)
+    */
     DLLLOCAL void setLocalIntern(int n_us) {
         // normalize units in case us > 1000000 or < 0
         normalize_units2<int64, int>(epoch, n_us, 1000000);
@@ -625,12 +658,24 @@ protected:
         int off = AbstractQoreZoneInfo::getUTCOffset(zone);
 
         // saturated: a local time at the limit of the seconds (ex: from a number out of range) overflowed (qore#6212)
-        epoch = sat_sub(epoch, off);
+        int64 local = epoch;
+        epoch = sat_sub(local, off);
 
         // now get actual UTC offset
-        int aoff = AbstractQoreZoneInfo::getUTCOffset(zone, epoch);
+        QoreUTCOffsetSpan span;
+        int aoff = AbstractQoreZoneInfo::getUTCOffset(zone, epoch, span);
         if (aoff != off) {
-            epoch = sat_sub(epoch, aoff - off);
+            // the UTC offsets of a zoneinfo file can be any 32-bit integer but -2^31, so the difference is 64-bit
+            int64 diff = static_cast<int64>(aoff) - off;
+            epoch = sat_sub(epoch, diff);
+            // the local time of the result is the local time given only if the UTC offset there is the one used,
+            // which it is if the UTC offset does not change between the two instants
+            bool same = diff > 0
+                ? static_cast<uint64_t>(diff) <= span.since
+                : static_cast<uint64_t>(-diff) < span.until;
+            if (!same) {
+                epoch = checkLocal(zone, local, aoff, epoch);
+            }
         }
 
         printd(5, "qore_absolute_time::setLocalIntern() epoch: %lld zone: %s\n", epoch,
@@ -743,6 +788,35 @@ public:
         zone = n_zone;
     }
 
+    //! truncates the value to the start of the unit that holds it in local time (qore#2947)
+    /** The result is an instant at or before the value whose local time is the start of the unit: for QDU_HOUR and
+        smaller units the latest such instant (so that an hour repeated when the clock is set back is a unit of its
+        own), for larger units the earliest; if the start of the unit does not exist in local time (it is skipped by a
+        transition), the first instant after it
+
+        @return QDO_NONE, or QDO_ABSOLUTE if the result is out of the range of an absolute date, in which case the
+        value is not changed
+    */
+    DLLLOCAL int truncate(qore_date_unit_e unit);
+
+    //! rounds the value to the start of the unit that holds it (see truncate()) or to the first start of a unit after
+    //! it, whichever is closer in elapsed time; a value at the midpoint is rounded up (qore#2947)
+    /** @return QDO_NONE, or QDO_ABSOLUTE if the result is out of the range of an absolute date, in which case the
+        value is not changed
+    */
+    DLLLOCAL int round(qore_date_unit_e unit);
+
+    //! sets the value to the first instant of its local day, with the implementation of truncate(QDU_DAY)
+    //! (qore#8165)
+    /** A day whose midnight occurs twice (when the clock is set back to midnight) starts with the first midnight; a
+        day whose midnight is skipped (when the clock is set forward over midnight) starts with the first instant after
+        the gap.  When the local day starts before the range of an absolute date, where truncate() fails, the value is
+        set to local midnight by setTime(), so that no exception is needed (there is no transition at those dates).
+    */
+    DLLLOCAL void setMidnight();
+
+    //! sets the local time of the value on its local day; a local time in a gap or an overlap of a transition is
+    //! resolved by setLocalIntern()
     DLLLOCAL void setTime(int h, int m, int s, int usecs) {
         qore_simple_tm2 tm(epoch + AbstractQoreZoneInfo::getUTCOffset(zone, epoch), us);
         //printd(5, "qore_absolute_time::setTime(h: %d, m: %d, s: %d, usecs: %d) %04d-%02d-%02d\n", h, m, s, usecs,
@@ -1093,22 +1167,39 @@ protected:
     //! Sets the duration from an ISO 8601 duration string: \c "P" followed by components (\c nY, \c nM, \c nW,
     //! \c nD, and after the time designator \c "T": \c nH, \c nM, \c nS and the %Qore extension \c nu)
     /** @param str the string, which starts with \c "P" or \c "p"
-        @param xsink for an \c INVALID-DATE exception if the string cannot be read; can be nullptr, in which case the
-        duration keeps the components read before the error
+        @param xsink for an \c INVALID-DATE exception if the string cannot be read, or the \c THREAD-CANCELLED or
+        \c PROGRAM-INTERRUPTED exception of a cancellation check (the parser checks for cancellation at a fixed
+        interval of the characters it reads, as a string can be of any length); can be nullptr, in which case the
+        string is read with no cancellation check, and the duration keeps the components read before an error
 
-        @return 0 if the string was read, -1 if not
+        @return 0 if the string was read, -1 if not or if the thread was cancelled
     */
     DLLLOCAL int setIso8601(const char* str, ExceptionSink* xsink);
 
+    //! Sets the duration from an ISO 8601 duration string, with cancellation checks if \a Checked is true
+    /** @tparam Checked true for the cancellation checks, which need an exception sink; false for none: setIso8601()
+        reads a string that is too short to reach a check without them
+
+        @param str the string, which starts with \c "P" or \c "p"
+        @param xsink as for setIso8601(); must not be nullptr if \a Checked is true
+
+        @return 0 if the string was read, -1 if not or if the thread was cancelled
+    */
+    template <bool Checked>
+    DLLLOCAL int setIso8601Impl(const char* str, ExceptionSink* xsink);
+
     //! Sets the duration from the alternative format of ISO 8601: \c "PYYYY-MM-DDThh:mm:ss" or
     //! \c "PYYYYMMDDThhmmss"
-    /** @param str the whole string, for error messages
-        @param p the position after the \c "P"
-        @param xsink for an \c INVALID-DATE exception if the string cannot be read; can be nullptr, in which case the
-        duration stays zero
+    /** @tparam Checked true for the cancellation checks of setIso8601Impl()
 
-        @return 0 if the string was read, -1 if not
+        @param str the whole string, for error messages
+        @param p the position after the \c "P"
+        @param xsink for an \c INVALID-DATE exception if the string cannot be read, or the exception of a
+        cancellation check; can be nullptr, in which case the duration stays zero
+
+        @return 0 if the string was read, -1 if not or if the thread was cancelled
     */
+    template <bool Checked>
     DLLLOCAL int setIso8601Alternative(const char* str, const char* p, ExceptionSink* xsink);
 
 public:
@@ -1250,6 +1341,24 @@ public:
     //! and a month 31 days) in 64 bits, so that no carry can overflow (qore#6103), and compared component by
     //! component
     DLLLOCAL int compare(const qore_relative_time& rt) const;
+
+    //! truncates the value to the given unit: the components smaller than the unit are removed (qore#2947)
+    /** For QDU_HOUR and smaller units, the hours, minutes, seconds and microseconds are taken as one duration, which
+        is truncated toward zero; the value must not be QDU_WEEK, as a relative date has no week component
+
+        @return QDO_NONE, or the qore_date_overflow code of the first component that does not fit, in which case the
+        value is saturated
+    */
+    DLLLOCAL int truncate(qore_date_unit_e unit);
+
+    //! rounds the value to the given unit, which must be QDU_HOUR or smaller (qore#2947)
+    /** The hours, minutes, seconds and microseconds are taken as one duration, which is rounded to the nearest
+        multiple of the unit, a duration at the midpoint away from zero
+
+        @return QDO_NONE, or the qore_date_overflow code of the first component that does not fit, in which case the
+        value is saturated
+    */
+    DLLLOCAL int round(qore_date_unit_e unit);
 
     //! negates the value
     /** @return QDO_NONE, or the qore_date_overflow code of the first component whose negative does not fit (it is
@@ -1679,6 +1788,26 @@ public:
     */
     DLLLOCAL static int raiseOverflow(int code, const char* op, ExceptionSink* xsink);
 
+    //! returns the unit of a Qore::DateUnit value (qore#2947)
+    /** @param v the value, which is a string with the value of a member of Qore::DateUnit
+        @param unit the unit returned
+        @param xsink for a \c DATE-UNIT-ERROR exception if the value is not the value of a member
+
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL static int getUnit(const QoreValue v, qore_date_unit_e& unit, ExceptionSink* xsink);
+
+    //! truncates (if \a round is false) or rounds the value to the given unit in place (qore#2947)
+    /** @param unit the unit
+        @param round true to round, false to truncate
+        @param xsink for a \c DATE-UNIT-ERROR exception if the unit cannot be applied to a relative date, or an
+        \c INVALID-DATE exception if an absolute result is out of range or a component of a relative result does not
+        fit
+
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int roundTo(qore_date_unit_e unit, bool round, ExceptionSink* xsink);
+
     //! adds a date/time value
     /** It's not legal to call with this=relative and dt=absolute.
 
@@ -1769,6 +1898,21 @@ public:
             d.rel.setTime(h, m, s, us);
         else
             d.abs.setTime(h, m, s, us);
+    }
+
+    //! sets the value to the start of its day, as truncation to QDU_DAY does: <date>::midnight() and get_midnight()
+    //! (qore#8165)
+    /** A relative date keeps its years, months and days, and its time is removed; an absolute date is set to the
+        first instant of its local day (see qore_absolute_time::setMidnight())
+    */
+    DLLLOCAL void setMidnight() {
+        if (relative) {
+            int code = d.rel.truncate(QDU_DAY);
+            assert(code == QDO_NONE);
+            (void)code;
+        } else {
+            d.abs.setMidnight();
+        }
     }
 
     DLLLOCAL void setDate(const AbstractQoreZoneInfo* n_zone, int year, int month, int day, int hour, int minute,

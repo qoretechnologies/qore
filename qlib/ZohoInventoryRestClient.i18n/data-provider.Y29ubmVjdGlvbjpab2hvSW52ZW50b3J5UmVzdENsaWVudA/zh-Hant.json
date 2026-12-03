@@ -8,7 +8,7 @@
           "message": "用於庫存與訂單管理的 Zoho Inventory REST API 連線"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Zoho Inventory REST Connection",
+          "source": "Zoho Inventory REST connection",
           "message": "Zoho Inventory REST 連線"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -144,7 +144,7 @@
           "message": "選擇帳戶的 Zoho 子網域。"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
+          "source": "Sub domain",
           "message": "子網域"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.short_desc": {

@@ -16,7 +16,7 @@
           "message": "AWS 키 ID"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Key ID",
+          "source": "AWS key ID",
           "message": "AWS 키 ID"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "사용할 AWS 리전 (예: `us-east-1`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.display_name": {
-          "source": "AWS Region",
+          "source": "AWS region",
           "message": "AWS 리전"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.short_desc": {
@@ -52,7 +52,7 @@
           "message": "AWS 비밀 액세스 키 값"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret",
+          "source": "AWS secret",
           "message": "AWS 비밀"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.short_desc": {
@@ -64,7 +64,7 @@
           "message": "사용할 AWS 서비스 (예: `iam`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.display_name": {
-          "source": "AWS Service",
+          "source": "AWS service",
           "message": "AWS 서비스"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.short_desc": {
@@ -76,7 +76,7 @@
           "message": "이 HTTP 세션용 AWS 보안 토큰 서비스에서 발급된 일시적 세션 토큰"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Token",
+          "source": "AWS token",
           "message": "AWS 토큰"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.short_desc": {
@@ -92,7 +92,7 @@
           "message": "이 객체에서는 `json`만 사용할 수 있는 데이터 직렬화 옵션"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "데이터 직렬화"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Amazon S3 프로토콜을 지원하지만 Amazon S3가 아닌 객체 스토리지 연결, 예: [MinIO](https://min.io) 또는 [Ceph](https://ceph.io).\n\n서비스에 접근할 URL, 액세스 키 ID 및 비밀 액세스 키가 필요합니다. 리전은 서비스가 구성된 값이며, 대부분의 S3 호환 서비스는 `us-east-1`으로 기본 설정됩니다.\n\nAmazon S3 자체를 사용하려면 **Amazon S3** 연결을 사용하세요. 이 연결은 리전에서 URL을 자동으로 생성하며 URL을 별도로 입력할 필요가 없습니다"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "S3-Compatible Storage",
+          "source": "S3-compatible storage",
           "message": "S3 호환 스토리지"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.desc": {
@@ -120,7 +120,7 @@
           "message": "버킷을 호스트명(`https://<bucket>.<host>/<key>`)이 아닌 URI 경로(`https://<host>/<bucket>/<key>`)에 포함합니다.\n\n이것이 기본값이며 현재 유일하게 지원되는 모드입니다. 가상 호스팅 주소는 버킷당 별도의 엔드포인트가 필요하므로 데이터 제공 모듈은 아직 이를 생성하지 않습니다. 대부분의 S3 호환 서비스는 경로 스타일 주소를 요구합니다"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.display_name": {
-          "source": "Path-Style Addressing",
+          "source": "Path-style addressing",
           "message": "경로 스타일 주소 지정"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.short_desc": {

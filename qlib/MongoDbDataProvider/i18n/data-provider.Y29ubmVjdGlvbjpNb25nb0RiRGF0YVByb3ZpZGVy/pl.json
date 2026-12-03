@@ -8,7 +8,7 @@
           "message": "Połączenie z serwerem [MongoDB](https://www.mongodb.com) lub klastrem [MongoDB Atlas](https://www.mongodb.com/atlas), do przechowywania, pobierania, agregowania dokumentów oraz wyszukiwania wektorowego w Atlas.\n\nUżyj adresu URL `mongodb://` dla serwera lub zestawu replik, których hosty są znane, oraz adresu URL `mongodb+srv://` dla Atlas, gdzie hosty są odkrywane przez DNS, a TLS jest domyślne. Adres połączenia Atlas ma postać `mongodb+srv://cluster0.abcde.mongodb.net`.\n\nDane uwierzytelniające podaj jako opcje `username` i `password`, a nie w adresie URL: są one przechowywane jako opcje połączenia — hasło jako hasło — i kodowane w formacie URL podczas tworzenia klienta, więc hasło zawierające `@`, `:` lub `/` działa bez konieczności kodowania przez wywołującego."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.display_name": {
-          "source": "MongoDB Connection",
+          "source": "MongoDB connection",
           "message": "Połączenie z MongoDB"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "Czas oczekiwania na ustanowienie połączenia, przekazywany jako opcja URI `connectTimeoutMS`."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Limit czasu połączenia"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Nazwa, którą ten klient zgłasza serwerowi, przekazywana jako opcja URI `appName`.\n\nAtlas wyświetla ją obok każdej operacji w monitorowaniu klastra, co pozwala odróżnić obciążenie jednej aplikacji od innej. Domyślnie ustawiona na `qore-mongodb`, jeśli ta opcja ani URL nie ustawia wartości."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.display_name": {
-          "source": "Application Name",
+          "source": "Application name",
           "message": "Nazwa aplikacji"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Baza danych przechowująca dane uwierzytelniające użytkownika, przekazywana jako opcja URI `authSource`.\n\nAtlas przechowuje użytkowników baz danych w `admin`, co również jest domyślną wartością, gdy ta opcja nie jest ustawiona; ustaw ją tylko wtedy, gdy dane uwierzytelniające znajdują się gdzie indziej."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.display_name": {
-          "source": "Authentication Database",
+          "source": "Authentication database",
           "message": "Baza uwierzytelniania"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Baza danych używana, gdy działanie nie określa jednej, oraz domyślna baza uwierzytelniania, gdy `authsource` nie jest ustawione."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.display_name": {
-          "source": "Default Database",
+          "source": "Default database",
           "message": "Domyślna baza danych"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Czas oczekiwania na odpowiedź po nawiązaniu połączenia, przekazywany jako opcja URI `socketTimeoutMS`.\n\nJest to jedyny limit czasu, który ogranicza serwer, który ukończył handshake TCP i przestał odpowiadać – zawieszony `mongod`, zapora blokująca aktywne połączenie, przestarzała mapa NAT, zawieszony kontener – ponieważ `connect_timeout` i `server_selection_timeout` zostały już ukończone w momencie oczekiwania na odpowiedź.\n\n**Dotyczy każdej operacji na kliencie**, więc musi być dłuższy niż najdłuższe zapytanie oczekiwane na połączeniu; aby ograniczyć ping monitora bez nadzoru, ustaw `ping_timeout` zamiast zmniejszania tego parametru."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.display_name": {
-          "source": "Socket Timeout",
+          "source": "Socket timeout",
           "message": "Limit czasu połączenia"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Czas oczekiwania na znalezienie odpowiedniego serwera, przekazywany jako opcja URI `serverSelectionTimeoutMS`.\n\nJest to limit czasu, na który połączenie z niedostępnym klastrem naprawdę czeka, ponieważ sterownik wybiera serwer przed nawiązaniem połączenia z nim."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.display_name": {
-          "source": "Server Selection Timeout",
+          "source": "Server selection timeout",
           "message": "Limit czasu wyboru serwera"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Górny limit czasu jednego pinga połączenia.\n\nPing działa bez nadzoru, na zegarze, w wątku, na którym coś innego czeka, więc jest ograniczony niezależnie od limitów czasu stosowanych do operacji danych: klient używany do pinga ogranicza `connectTimeoutMS`, `serverSelectionTimeoutMS` i `socketTimeoutMS` do tej wartości, niezależnie od URL lub innych opcji, a klient zwracany do operacji danych pozostaje niezmieniony."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.display_name": {
-          "source": "Ping Timeout",
+          "source": "Ping timeout",
           "message": "Limit czasu pinga"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.short_desc": {

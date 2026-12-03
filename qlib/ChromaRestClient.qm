@@ -119,7 +119,7 @@ public class ChromaRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ChromaRestClient",
             "ChromaRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Chroma Vector Store Connection",
+            "display_name": "Chroma vector store connection",
             "short_desc": "A connection to a Chroma vector database",
             "desc": "A connection to a [Chroma](https://www.trychroma.com) vector database.\n\n"
                 "Chroma is a lightweight, local-first vector database that pairs naturally "
@@ -137,7 +137,7 @@ public class ChromaRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"http": "chroma", "https": "chromas"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Optional Bearer token (Chroma Cloud / proxied)",
                     "type": "string",
                     "desc": "Optional Bearer token.  Local Chroma servers do not require "

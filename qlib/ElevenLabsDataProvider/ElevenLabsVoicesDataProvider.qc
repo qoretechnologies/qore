@@ -94,7 +94,7 @@ public class ElevenLabsVoicesRequestType inherits HashDataType {
     public {
         const Fields = {
             "page_size": {
-                "display_name": "Page Size",
+                "display_name": "Page size",
                 "short_desc": "Number of voices to return per page",
                 "desc": "The number of voices to return per page",
                 "type": AbstractDataProviderTypeMap."*int",
@@ -180,7 +180,7 @@ public class ElevenLabsVoicesRequestType inherits HashDataType {
                 ),
             },
             "sort_direction": {
-                "display_name": "Sort Direction",
+                "display_name": "Sort direction",
                 "short_desc": "Sort direction for results",
                 "desc": "The direction to sort results",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -222,7 +222,7 @@ public class ElevenLabsVoicesResponseType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "next_page_token": {
-                "display_name": "Next Page Token",
+                "display_name": "Next page token",
                 "short_desc": "Token for the next page of results",
                 "desc": "The token to use to retrieve the next page of results",
                 "type": AbstractDataProviderTypeMap."*string",

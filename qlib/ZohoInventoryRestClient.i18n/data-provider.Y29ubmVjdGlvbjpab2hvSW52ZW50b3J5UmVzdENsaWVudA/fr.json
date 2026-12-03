@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST de Zoho Inventory pour la gestion des stocks et des commandes"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Zoho Inventory REST Connection",
+          "source": "Zoho Inventory REST connection",
           "message": "Connexion API REST Zoho Inventory"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -144,7 +144,7 @@
           "message": "Sélectionnez le sous-domaine Zoho pour votre compte."
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
+          "source": "Sub domain",
           "message": "Sous-domaine"
         },
         "connection.Wm9ob0ludmVudG9yeVJlc3RDbGllbnQ.scheme.Wm9ob0ludmVudG9yeVJlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.short_desc": {

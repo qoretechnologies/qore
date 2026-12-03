@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de [ElevenLabs](https://elevenlabs.io) para síntesis de voz de IA, conversión de texto a voz y procesamiento de audio.\n\nSe requiere una clave de API para la autenticación. Para obtener una, inicie sesión en su cuenta de ElevenLabs y vaya a **Perfil + Clave API** en el menú de la esquina inferior izquierda en [elevenlabs.io](https://elevenlabs.io)"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
+          "source": "ElevenLabs REST connection",
           "message": "Conexión REST de ElevenLabs"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La clave de API de ElevenLabs utilizada para la autenticación; se envía como el encabezado `xi-api-key`. Para obtener una clave, inicie sesión en [elevenlabs.io](https://elevenlabs.io) y vaya a **Perfil + Clave API** en el menú de la esquina inferior izquierda"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Twilio Segment Public API によるカスタマーデータプラットフォームワークスペースの管理接続。\n\nSegment は、カスタマーデータの収集、整備、制御を支援します。\n\n**対応操作：**\n- ソース：データ収集ポイントの管理\n- デスティネーション：統合先の設定\n- ワーケンス：データウェアハウス接続の管理\n- トレキングプラン：イベントスキーマの定義と強制\n- ラベル：リソースの整理とタグ付け"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Segment REST Connection",
+          "source": "Segment REST connection",
           "message": "Segment REST 接続"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Bearer 認証に使用する Segment Public API トークン。\n\n**API トークンの取得方法：**\n1. [Segment](https://app.segment.com) にログイン\n2. **設定 > ワークスペース設定 > アクセス管理 > トークン** へ移動\n3. 新しい Public API トークンを作成\n\n**注意：** トークンの作成は、ワークスペース所有者のみが可能です。"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

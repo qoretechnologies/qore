@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Mailgun-REST-API für E-Mail-Versand und -Verwaltung.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrem Mailgun-Konto unter https://app.mailgun.com an\n2. Gehen Sie zu API-Sicherheit in den Einstellungen\n3. Erstellen Sie einen neuen API-Schlüssel oder kopieren Sie Ihren vorhandenen privaten Schlüssel\n\n**Regionenauswahl:**\n- **US**: Für US-gehostete Konten (api.mailgun.net)\n- **EU**: Für EU-gehostete Konten mit EU-Datenlokalisierung (api.eu.mailgun.net)"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Mailgun REST-Verbindung"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -40,7 +40,7 @@
           "message": "Die Mailgun-Sendedomäne, die für E-Mail-Operationen verwendet wird.\n\nDies ist typischerweise ein Subdomain wie mg.example.com, das Sie in Ihrem Mailgun-Konto verifiziert haben."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "Sending Domain",
+          "source": "Sending domain",
           "message": "Sendedomäne"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Wählen Sie die Mailgun-API-Region basierend auf dem Standort Ihres Kontos:\n\n- **US**: Für US-gehostete Konten (Standard)\n- **EU**: Für EU-gehostete Konten mit EU-Datenlokalisierung"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.display_name": {
-          "source": "API Region",
+          "source": "API region",
           "message": "API-Region"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Der Mailgun-API-Schlüssel zur Authentifizierung.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrem Mailgun-Konto unter https://app.mailgun.com an\n2. Gehen Sie zu Einstellungen > API-Sicherheit\n3. Erstellen Sie einen neuen API-Schlüssel oder kopieren Sie Ihren bestehenden privaten Schlüssel\n\n**Hinweis:** Bewahren Sie Ihren API-Schlüssel sicher auf und teilen Sie ihn niemals öffentlich."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

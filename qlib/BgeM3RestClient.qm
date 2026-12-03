@@ -274,7 +274,7 @@ public class BgeM3RestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BgeM3RestClient",
             "BgeM3RestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "BGE-M3 FastAPI Connection",
+            "display_name": "BGE-M3 FastAPI connection",
             "short_desc": "A connection to a BGE-M3 FastAPI embedding sidecar",
             "desc": "A connection to a [BGE-M3](https://huggingface.co/BAAI/bge-m3) "
                 "FastAPI embedding sidecar.\n\n"
@@ -303,7 +303,7 @@ public class BgeM3RestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "model": <ConnectionOptionInfo>{
-                    "display_name": "Model Name",
+                    "display_name": "Model name",
                     "short_desc": "The model reported back via getModel()",
                     "type": "string",
                     "desc": "The model name reported back via `getModel()`.  The BGE-M3 "
@@ -314,7 +314,7 @@ public class BgeM3RestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "API key for sidecar deployments with authentication enabled",
                     "type": "string",
                     "desc": "Optional API key for sidecar deployments that enable "

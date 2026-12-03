@@ -8,7 +8,7 @@
           "message": "[Chroma](https://www.trychroma.com) 벡터 데이터베이스에 대한 연결입니다.\n\nChroma는 가벼운, 로컬 우선 벡터 데이터베이스로, 로컬 Ollama 임베딩과 함께 자가 호스팅 RAG에 자연스럽게 어울립니다.\n\n로컬 배포는 인증이 필요하지 않습니다; Chroma 클라우드 또는 역방향 프록시 배포에 대해 `apikey`을 제공하세요.\n\n이 연결은 평문 HTTP용 `chroma://` URL 스키마와 TLS 뒤의 서버용 `chromas://`를 사용합니다."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "크로마 벡터 스토어 연결"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "선택적 베어러 토큰. 로컬 크로마 서버는 인증이 필요하지 않습니다. 크로마 클라우드 또는 역프록시 배포용으로만 제공하세요."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

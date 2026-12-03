@@ -8,7 +8,7 @@
           "message": "Spojenie s rozhraním REST služby OpenAi"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "OpenAi REST Connection",
+          "source": "OpenAi REST connection",
           "message": "Spojenie REST OpenAi"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Chatový model OpenAI používaný klientami LLM, keď je táto spojenie vybraná pre chat.\n\nChatové modely sú samostatnou skupinou od modelov pre vektorizáciu a nemôžu byť navzájom nahrádzané.\n\nPríklad hodnôt: `gpt-4o-mini` (predvolené), `gpt-4o`, `o3-mini`"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatovací model"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Verzia API na použitie"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verzia API"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Vektorový model OpenAI používaný klientmi pre vektorizáciu, keď je táto spojenie vybraná pre vektorizáciu"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model pre vektorizáciu"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Použiť OpenAPI schému na overenie rozhrania; OpenAI môže zmeniť schému kedykoľvek, preto môže byť schéma zastaraná a môže spôsobiť zlyhanie platných volaní rozhrania"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.dXNlX3NjaGVtYQ.display_name": {
-          "source": "Use OpenAPI Schema",
+          "source": "Use OpenAPI schema",
           "message": "Použiť OpenAPI schému"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.dXNlX3NjaGVtYQ.short_desc": {

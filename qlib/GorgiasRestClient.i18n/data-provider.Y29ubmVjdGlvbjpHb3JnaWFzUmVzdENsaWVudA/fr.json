@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST Gorgias pour la gestion des tickets clients, les données clients et les opérations de helpdesk"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Gorgias REST Connection",
+          "source": "Gorgias REST connection",
           "message": "Connexion REST Gorgias"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Le sous-domaine de votre compte Gorgias.\n\nPar exemple, si votre URL Gorgias est `https://mycompany.gorgias.com`, saisissez `mycompany` comme sous-domaine.\n\nIl est utilisé pour construire l'URL de base de l'API et les points de terminaison OAuth2."
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.display_name": {
-          "source": "Gorgias Subdomain",
+          "source": "Gorgias subdomain",
           "message": "Sous-domaine Gorgias"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.short_desc": {

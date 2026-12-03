@@ -17,10 +17,15 @@
     and == and != no int specialization for an operand that can be a float and no bool specialization for one that
     can be a float or an int.
 
-    - union-comparison-cases.q (parts 1 and 2): values of plain, or-nothing number and union types compared with ==,
-      !=, <, <=, >, >=, <=> and ===
-    - or-nothing-comparison-cases.q (parts 3 and 4): values of or-nothing int, float and bool types and of soft types
-      compared with the types of union-comparison-cases.q and with each other with ==, != and <
+    - union-comparison-cases.q (parts 1, 2 and 5): values of plain, or-nothing number and union types compared with
+      ==, !=, <, <=, >, >=, <=> and ===
+    - or-nothing-comparison-cases.q (parts 3, 4 and 6): values of or-nothing int, float and bool types and of soft
+      types compared with the types of union-comparison-cases.q and with each other with ==, != and <
+
+    Nearly all the time of a run in an execution mode is the compilation of the thousands of cases of a script, to IR
+    and to native code (10-13 s of CPU for each JIT and tiered run in a debug build), and the runs of all the execution
+    modes of a script in one part exceeded the 300 s limit of run_tests.sh under load (qore#8137): the IR and JIT
+    modes of a script run in one part (1 and 3), and tiered execution and the IR tier in another (5 and 6).
 */
 class UnionComparisonsBase inherits QUnit::Test {
     public {
@@ -83,11 +88,13 @@ class UnionComparisonsBase inherits QUnit::Test {
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_MAX_LLVM_INSTRUCTIONS=0", libqore_dir, libqore_dir);
 
         addPartCase(1, "union cases: AST semantics", \astTest(), (UnionScript, UnionCount, UnionExpected));
-        addPartCase(1, "union cases: execution modes", \modesTest(), UnionScript);
+        addPartCase(1, "union cases: IR and JIT", \modesTest(), (UnionScript, ("ir", "jit"), False));
+        addPartCase(5, "union cases: tiered and IR tier", \modesTest(), (UnionScript, ("tiered",), True));
         addPartCase(2, "union cases: AOT executables", \aotTest(), UnionScript);
         addPartCase(3, "or-nothing cases: AST semantics", \astTest(),
             (OrNothingScript, OrNothingCount, OrNothingExpected));
-        addPartCase(3, "or-nothing cases: execution modes", \modesTest(), OrNothingScript);
+        addPartCase(3, "or-nothing cases: IR and JIT", \modesTest(), (OrNothingScript, ("ir", "jit"), False));
+        addPartCase(6, "or-nothing cases: tiered and IR tier", \modesTest(), (OrNothingScript, ("tiered",), True));
         addPartCase(4, "or-nothing cases: AOT executables", \aotTest(), OrNothingScript);
         set_return_value(main());
     }
@@ -109,18 +116,17 @@ class UnionComparisonsBase inherits QUnit::Test {
         assertEq((), (select lines, $1 =~ / => [A-Z][A-Z-]+$/), "no case raised an exception");
     }
 
-    #! runs the script in every execution mode and on the IR tier
-    private modesTest(string script) {
+    #! runs the script in the given execution modes and, with \a ir_tier, on the IR tier
+    private modesTest(string script, list<string> modes, bool ir_tier) {
         string exp = astOutput(script);
-        foreach string mode in (ExecModeHarness::ExecModes) {
-            if (mode == "ast") {
-                continue;
-            }
+        foreach string mode in (modes) {
             assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode,
                 scriptPath(script))), mode);
         }
-        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
-            scriptPath(script))), ExecModeHarness::IRTierName);
+        if (ir_tier) {
+            assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
+                scriptPath(script))), ExecModeHarness::IRTierName);
+        }
     }
 
     #! compiles the script with qcc -O0 and -O3 and checks that the executables give the output of the AST

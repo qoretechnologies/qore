@@ -245,7 +245,7 @@ public class Sap4HanaRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("Sap4HanaRestClient",
             "Sap4HanaRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "SAP S/4 Hana REST Connection",
+            "display_name": "SAP S/4 Hana REST connection",
             "short_desc": "A connection to SAP S/4 Hana REST API services",
             "desc": "A connection to SAP S/4 Hana REST API services",
             "cls": Class::forName("Sap4HanaRestConnection"),
@@ -257,7 +257,7 @@ public class Sap4HanaRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The SAP S/4 Hana API key",
                     "type": "string",
                     "desc": "The SAP S/4 Hana API key",

@@ -8,7 +8,7 @@
           "message": "用於會計與發票的 Zoho Books REST API 連接"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Zoho Books REST Connection",
+          "source": "Zoho Books REST connection",
           "message": "Zoho Books REST 連接"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -144,7 +144,7 @@
           "message": "選擇帳戶的 Zoho 子網域。"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
+          "source": "Sub domain",
           "message": "子網域"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.option.c3ViZG9tYWlu.short_desc": {

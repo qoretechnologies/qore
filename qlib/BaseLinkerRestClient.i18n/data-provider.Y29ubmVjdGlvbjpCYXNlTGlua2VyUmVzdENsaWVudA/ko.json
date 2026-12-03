@@ -8,7 +8,7 @@
           "message": "주문, 제품, 재고, 운송사 및 외부 스토리지 통합을 관리하기 위한 BaseLinker REST API에 대한 연결.\n\nBaseLinker는 RPC-over-HTTP API를 제공합니다: 모든 작업은 `https://api.baselinker.com/connector.php`로 POST 요청을 보내며, form-encoded 본문 형식은 `method=<name>&parameters=<URL-encoded JSON>`입니다.\n\n인증은 `X-BLToken` HTTP 헤더에 원시 API 토큰을 전송하여 수행됩니다 (`Bearer` 접두사 없음).\n\n**API 토큰을 얻는 방법:**\n1. BaseLinker 패널에 로그인합니다\n2. **계정 및 기타** → **내 계정**을 엽니다\n3. **API** 탭을 엽니다\n4. 새 토큰을 생성하고 값을 복사합니다\n\n**참고:** 토큰은 모든 요청에서 `X-BLToken` 헤더로 전송됩니다."
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "BaseLinker REST Connection",
+          "source": "BaseLinker REST connection",
           "message": "BaseLinker REST 연결"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "BaseLinker API 토큰은 인증에 사용됩니다. 요청마다 `X-BLToken` HTTP 헤더로 전송되며(원시 토큰, `Bearer` 접두사 없음).\n\n**API 토큰을 얻으려면:**\n1. BaseLinker 패널에 로그인합니다\n2. **계정 및 기타** → **내 계정**을 엽니다\n3. **API** 탭을 엽니다\n4. 새 토큰을 생성하고 값을 복사합니다"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API 토큰"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

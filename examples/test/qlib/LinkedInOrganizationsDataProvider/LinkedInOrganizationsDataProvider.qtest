@@ -286,6 +286,8 @@ public class LinkedInOrganizationsDataProviderTest inherits QUnit::Test {
     }
 
     appRegistrationTest() {
+        assertEq("REST client",
+            LinkedInOrganizationsDataProvider::LinkedInOrganizationsDataProviderBase::ConstructorOptions{"restclient"}.display_name);
         hash<auto> app = DataProviderActionCatalog::getAppEx(
             LinkedInOrganizationsDataProvider::AppName);
         assertEq("LinkedInOrganizations", app.name);

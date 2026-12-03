@@ -8,7 +8,7 @@
           "message": "用於原始碼、問題、合併請求、CI/CD 變數與 Wiki 的 [GitLab](https://gitlab.com) 連接。\n\n**實例即為連接。** `hostname` 指定此連接所對應的 GitLab 安裝 - `https://gitlab.com` 或自管理實例 - 且目標 URL 與兩個 OAuth2 端點皆由此推導而出。GitLab.com 與自管理實例雖運行相同的 API，但資料完全不同，因此指向錯誤實例的整合不會失敗；它只是成功地作用於錯誤的儲存庫。\n\n**驗證** 可以是存取權杖或 OAuth2 授權碼流程：\n- 在 **使用者設定 > 存取權杖** 下建立的個人、專案或群組存取權杖，具有 `api` 範圍，以承載權杖形式傳送；或\n- 來自實例本身註冊的 OAuth 應用程式的 `oauth2_client_id` 和 `oauth2_client_secret`。並無共用應用程式，因此自管理實例需自行註冊。\n\nGitLab 是 GitLab B.V. 的商標。"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "GitLab REST 連接"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
@@ -16,7 +16,7 @@
           "message": "此連接所對應的 GitLab 安裝之基本 URL，例如 `https://gitlab.com` 或 `https://gitlab.example.com`。\n\n這是此連接的定義性選項：目標 URL 及兩個 OAuth2 端點皆由此推導而來，若儲存的 URL 與之不符，將被忽略而非決定請求的目標位置。\n\n僅提供主機名稱時，會使用 `https`。"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
-          "source": "GitLab Hostname",
+          "source": "GitLab hostname",
           "message": "GitLab 主機名稱"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.short_desc": {
@@ -36,7 +36,7 @@
           "message": "GitLab 存取權杖，以承載權杖方式傳送。\n\n**取得方式：**\n1. 登入此連接所指向的 GitLab 實例\n2. 前往 **使用者設定 > 存取權杖**（或專案或群組的 **設定 > 存取權杖**）\n3. 建立具有 `api` 權限的權杖，或使用 `read_api` 進行唯讀存取\n\n若要使用 OAuth2 流程，請保持此項未設定。"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "存取權杖"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

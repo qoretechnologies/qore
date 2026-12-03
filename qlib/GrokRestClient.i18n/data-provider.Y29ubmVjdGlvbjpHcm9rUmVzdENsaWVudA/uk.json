@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API xAI Grok.\n\nВимагає ключ API для автентифікації Bearer. Отримайте свій ключ у [консолі xAI](https://console.x.ai/"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "xAI Grok REST Connection",
+          "source": "xAI Grok REST connection",
           "message": "З’єднання xAI Grok REST"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Модель чату xAI Grok, яка використовується клієнтами LLM, коли це з’єднання вибрано для чату.\n\nМоделі чату — це окрема родина від моделей вбудовування і не можуть використовуватися взаємозамінно.\n\nПриклади значень: `grok-3` (за замовчуванням)"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Модель чату"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Версія API, яку слід використовувати"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Ключ API xAI Grok, що використовується для автентифікації Bearer.\n\nОтримайте свій ключ API у [консолі xAI](https://console.x.ai/)"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.R3Jva1Jlc3RDbGllbnQ.scheme.R3Jva1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

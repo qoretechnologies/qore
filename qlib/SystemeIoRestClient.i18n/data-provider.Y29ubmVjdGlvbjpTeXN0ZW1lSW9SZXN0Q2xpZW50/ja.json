@@ -8,7 +8,7 @@
           "message": "連絡先、タグ、コース、コミュニティ、およびサブスクリプションを管理するための Systeme.io REST API への接続。\n\nSysteme.io は、販売フローの構築、メールキャンペーンの実行、コースおよびコミュニティの管理、アフィリエイトプログラムの運用を行う、オールインワンのオンラインマーケティングプラットフォームです。\n\n**API キーを取得するには：**\n1. Systeme.io アカウントにログイン\n2. **プロフィール設定** へ移動\n3. **パブリック API キー** セクションに移動\n4. **作成** をクリックして新しいキーを生成\n5. キーをすぐにコピー（後で再取得できません）\n\n**注意：** アカウントあたり最大 3 つの API キーまで。キーはすべての API インテグレーションで共有されます。"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Systeme.io REST 接続"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "`X-API-Key` ヘッダーを介して認証に使用される Systeme.io API キー。\n\n**API キーを取得するには：**\n1. Systeme.io アカウントにログイン\n2. **プロフィール設定** へ移動\n3. **パブリック API キー** セクションに移動\n4. **作成** をクリックして新しいキーを生成\n5. キーをすぐにコピー（後で再取得できません）\n\n**重要：** API キーは作成直後にのみ表示されます。キーを紛失した場合、削除して新しいキーを作成する必要があります。"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -82,7 +82,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                     "will be assumed to be mapped 1:1",
             },
             "date_format": <DataProviderOptionInfo>{
-                "display_name": "Date Format",
+                "display_name": "Date format",
                 "short_desc": "The default mask for date value output formatting",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The default mask for date value output formatting; see "
@@ -217,7 +217,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "default_value": ",",
             },
             "timezone": <DataProviderOptionInfo>{
-                "display_name": "Time Zone",
+                "display_name": "Time zone",
                 "short_desc": "The time zone whose wall-clock time dates are written in",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The time zone region (such as `Europe/Prague` or `America/New_York`) whose wall-clock "

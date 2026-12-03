@@ -8,7 +8,7 @@
           "message": "Una conexión a un servidor REST FHIR usando recursos JSON"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "FHIR REST Connection",
+          "source": "FHIR REST connection",
           "message": "Conexión REST FHIR"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.desc": {
@@ -16,7 +16,7 @@
           "message": "Si `True`, no se añade el parámetro charset a los encabezados Content-Type de la solicitud"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.display_name": {
-          "source": "No Charset in Content-Type?",
+          "source": "No charset in Content-Type?",
           "message": "¿Sin codificación de caracteres en el encabezado Content-Type?"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.short_desc": {

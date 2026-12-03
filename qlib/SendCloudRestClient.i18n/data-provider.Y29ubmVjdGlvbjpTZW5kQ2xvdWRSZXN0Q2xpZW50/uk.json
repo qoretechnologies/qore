@@ -8,7 +8,7 @@
           "message": "Підключення до REST API SendCloud для автоматизації доставки.\n\nSendCloud — платформа для доставки, яку використовують європейські електронні магазини для управління посилками, перевізниками, марками доставки, поверненнями та відстеженням. Публічний API SendCloud аутентифікується за допомогою **HTTP Basic Auth**, де ім’я користувача — це **public_key** вашого інтеграційного ключа, а пароль — відповідний **secret_key**.\n\n**Важливо:** SendCloud **не надає** тестове середовище. При написанні тестів інтеграції використовуйте ідентифікатор методу доставки `8` (*Лист без штампу*) — це не викличе реального посилки або оплати.\n\nЗамість HTTP Basic Auth підключення може автентифікуватися через **OAuth2** (client credentials): задайте ідентифікатор клієнта та секрет OAuth2 як публічний і секретний ключі інтеграції; токен доступу запитується з областю `api` і оновлюється після завершення строку дії."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "Підключення до REST API SendCloud"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "**Секретний API-ключ** SendCloud, який використовується як пароль для HTTP Basic Auth.\n\n**Щоб отримати ваші API-ключі:**\n1. Увійдіть у [панель Sendcloud](https://panel.sendcloud.sc)\n2. Перейдіть до **Налаштування > Інтеграції**\n3. Натисніть **+ Додати інтеграцію** та виберіть **API Sendcloud**\n4. Після створення інтеграції скопіюйте **Публічний ключ** та **Секретний ключ**, які відображаються на сторінці деталей інтеграції\n\nЗберігайте це значення безпечно; воно доступне лише на сторінці деталей інтеграції."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.display_name": {
-          "source": "Secret Key",
+          "source": "Secret key",
           "message": "Секретний ключ"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "**Публічний API-ключ** SendCloud, який використовується як ім’я користувача для HTTP Basic Auth.\n\n**Щоб отримати ваші API-ключі:**\n1. Увійдіть у [панель Sendcloud](https://panel.sendcloud.sc)\n2. Перейдіть до **Налаштування > Інтеграції**\n3. Натисніть **+ Додати інтеграцію** та виберіть **API Sendcloud**\n4. Після створення інтеграції скопіюйте **Публічний ключ** та **Секретний ключ**, які відображаються на сторінці деталей інтеграції\n\nДля автентифікації кожного запиту потрібні як публічний, так і секретний ключі."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "Відкритий ключ"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Версія API SendCloud, що використовується в базовому URL.\n\n- `v2` — **стабільна**; це єдиний варіант, який зараз підключено в цьому інтеграційному модулі.\n- `v3` — зарезервована для майбутнього оновлення і **ще не реалізована**; вибір цього варіанту призведе до помилки `SENDCLOUD-UNSUPPORTED-VERSION` при виконанні запитів."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.short_desc": {

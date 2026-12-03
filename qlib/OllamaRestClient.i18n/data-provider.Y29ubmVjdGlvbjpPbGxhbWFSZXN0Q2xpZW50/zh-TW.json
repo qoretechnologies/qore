@@ -8,7 +8,7 @@
           "message": "連接到本地 [Ollama](https://ollama.com) 執行環境，從本機機器提供開放權重的 LLM。\n\nOllama 預設在本機運行於 `http://localhost:11434`。本機部署無需驗證；僅在使用 Ollama Cloud 或反向代理部署時才需提供 `apikey`。\n\n此連接使用 `ollama://` 協定進行純 HTTP，以及 `ollamas://` 用於 TLS 後端伺服器。"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Ollama Local LLM Connection",
+          "source": "Ollama local LLM connection",
           "message": "Ollama 本地 LLM 連接"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "當此連接被選取用於對話時，LLM 客戶端所使用的 Ollama 對話模型。\n\n對話模型與嵌入模型屬於不同系列，無法互相替代。\n\nOllama 會提供目標主機上已拉取的模型，因此此選項無預設值；請設定為主機提供的模型"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "對話模型"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "選擇性 Bearer 權杖。本機 Ollama 部署不需要驗證；僅在使用 Ollama Cloud 或反向代理部署時提供。"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.T2xsYW1hUmVzdENsaWVudA.scheme.T2xsYW1hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

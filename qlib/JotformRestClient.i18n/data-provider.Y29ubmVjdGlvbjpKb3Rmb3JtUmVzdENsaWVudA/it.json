@@ -68,7 +68,7 @@
           "message": "Seleziona il dominio dell'API di JotForm in base alla tua posizione o ai requisiti di conformità:\n\n- **Standard**: Per utenti globali (predefinito)\n- **UE**: Per il rispetto della normativa UE (conformità al GDPR)\n- **HIPAA**: Per dati sanitari conformi a HIPAA"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "API Domain",
+          "source": "API domain",
           "message": "Dominio dell'API"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -80,7 +80,7 @@
           "message": "La chiave API di JotForm per l'autenticazione.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account JotForm all'indirizzo https://www.jotform.com\n2. Vai su Impostazioni (icona a forma di ingranaggio) > API\n3. Clicca su 'Crea una nuova chiave' o copia la tua chiave esistente\n\n**Nota:** Tieni la tua chiave API al sicuro e non condividerla mai pubblicamente."
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

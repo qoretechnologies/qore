@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem API REST Chargebee do zarządzania fakturacją subskrypcyjną i przychodami.\n\nChargebee to platforma do zarządzania fakturacją subskrypcyjną i przychodami, pomagająca firmom w zarządzaniu przychodami powtarzalnymi. Integracja ta umożliwia zarządzanie subskrypcjami, klientami, fakturami, kuponami oraz odbieranie powiadomień o zdarzeniach.\n\n**Limitowanie szybkości:**\n- Około 150 żądań na minutę dla środowisk testowych\n- Limity zależne od planu dla środowisk produkcyjnych\n- Kod HTTP 429 z nagłówkiem Retry-After, gdy zostaną przekroczone"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Połączenie REST Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Klucz API Chargebee używany jako nazwa użytkownika w uwierzytelnianiu HTTP Basic Auth.\n\n**Aby uzyskać klucz API:**\n1. Zaloguj się do swojego konta Chargebee\n2. Przejdź do Ustawienia > Konfiguruj Chargebee > Klucze API (w sekcji API i Webhooks)\n3. Skopiuj istniejący klucz API lub utwórz nowy\n\n**Uwaga:** Używaj kluczy testowych podczas rozwoju i kluczy live w środowisku produkcyjnym."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Nazwa Twojego konta Chargebee. Jest to poddomena Twojego adresu URL Chargebee.\n\nNa przykład, jeśli Twój adres URL Chargebee to https://acme-test.chargebee.com, nazwa Twojego konta to 'acme-test'."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Nazwa konta"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

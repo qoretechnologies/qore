@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST de Circle pour la gestion de la communauté, y compris les publications, commentaires, membres, espaces, événements et messages"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
+          "source": "Circle REST connection",
           "message": "Connexion REST de Circle"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Le jeton API Circle utilisé pour l’authentification par jeton Bearer.\n\n**Pour obtenir votre jeton API :**\n1. Connectez-vous à votre communauté Circle en tant qu’administrateur\n2. Cliquez sur votre communauté en haut à gauche\n3. Sélectionnez **Développeur** > **Jeton**\n4. Cliquez sur **Créer un jeton** et sélectionnez **Admin V2**\n\n**Remarque :** L’accès API nécessite un abonnement Business ou supérieur.\n\nTaux de limitation : 2 000 requêtes toutes les 5 minutes par IP"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Jeton API"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

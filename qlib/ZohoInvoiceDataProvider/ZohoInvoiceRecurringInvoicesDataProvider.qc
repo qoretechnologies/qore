@@ -52,7 +52,7 @@ public class ZohoInvoiceRecurringInvoicesDataProvider inherits ZohoInvoiceDataPr
                 "desc": "The Zoho Invoice organization ID (handled automatically by REST client)",
             },
             "recurring_invoice_id": <DataProviderOptionInfo>{
-                "display_name": "Recurring Invoice ID",
+                "display_name": "Recurring invoice ID",
                 "short_desc": "Get specific recurring invoice",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Get a specific recurring invoice by ID (for DPAT_FIND_SINGLE)",
@@ -75,7 +75,7 @@ public class ZohoInvoiceRecurringInvoicesDataProvider inherits ZohoInvoiceDataPr
                 "desc": "Filter recurring invoices by customer ID",
             },
             "recurrence_name": <DataProviderOptionInfo>{
-                "display_name": "Recurrence Name",
+                "display_name": "Recurrence name",
                 "short_desc": "Search by name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Search recurring invoices by recurrence name",
@@ -87,7 +87,7 @@ public class ZohoInvoiceRecurringInvoicesDataProvider inherits ZohoInvoiceDataPr
                 "desc": "Page number for pagination",
             },
             "per_page": <DataProviderOptionInfo>{
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Number of results per page (max 200)",

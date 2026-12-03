@@ -4,7 +4,7 @@
     "es": {
       "messages": {
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ConvertAPI REST Connection",
+          "source": "ConvertAPI REST connection",
           "message": "Conexión REST de ConvertAPI"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.short_desc": {
@@ -24,7 +24,7 @@
           "message": "1. Regístrese o inicie sesión en https://www.convertapi.com/a\n2. Abra la página **Authentication** de su cuenta\n3. Copie un token de API (o cree uno nuevo) y péguelo en el campo **Token API**\n\n**Nota:** cada conversión consume créditos de conversión; consulte su saldo restante en su cuenta de ConvertAPI."
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

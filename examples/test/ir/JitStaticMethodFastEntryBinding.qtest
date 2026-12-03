@@ -1,0 +1,439 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# JitStaticMethodFastEntryBinding.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+# the fast entry that JIT code calls for a static method of the same Program (qore#5697) must keep everything that the
+# call through the runtime does.  A call whose arguments need binding (a narrowed container given to a hash<auto>
+# parameter, a subclass object given to a class parameter, an object given to a parameter of its class, a conversion,
+# a reference, default arguments, a generic class) stays a call through the runtime, which binds them; a static method
+# that observes the context of its class (a private static member, a private static method) runs in it; the call stack
+# and the exceptions, the return value, a recursion, other threads, a sandboxed Program and the thread entry handler of
+# a Program are the same as without the fast entry.
+#
+# The test checks, in a child process of each execution mode (ast, ir, tiered, jit):
+# - that the results are the same in every mode
+# - with library debugging, that in the jit mode the calls that need binding make a call of the runtime helper each
+#   (dbg_get_static_method_runtime_call_count()), and the calls that need none make none (-2: not counted; nothing is
+#   counted without library debugging: -1)
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+TmpDir tmp("qore-jit-static-method-fast-entry-binding-");
+
+sub test_exit(int rc) {
+    remove_tree(tmp.path);
+    exit(rc);
+}
+
+string qore_bin = TestInterpreter::qore_interpreter();
+string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
+if (!is_file(qcc_bin)) {
+    qcc_bin = "qcc";
+}
+
+string code = "%modern
+%no-child-restrictions
+
+class Base {
+    string name() {
+        return \"base\";
+    }
+}
+
+class Sub inherits Base {
+    string name() {
+        return \"sub\";
+    }
+}
+
+class Item {
+    public {
+        string name = \"item\";
+    }
+}
+
+class Calc {
+    private {
+        static int cnt = 0;
+    }
+
+    static int hsz(hash<auto> h) {
+        return h.size();
+    }
+
+    # copies its hash<auto> parameter to a hash<auto!> and writes a value of another type to the copy: the narrowed
+    # container that is given to the parameter must not leak its value type into the copy (qore#8015)
+    static int hcopy(hash<auto> h) {
+        hash<auto!> local = h;
+        local.x = \"s\";
+        return local.size();
+    }
+
+    static string cn(Base b) {
+        return b.name();
+    }
+
+    static int si(softint x) {
+        return x;
+    }
+
+    static int refp(reference<int> r) {
+        r = r + 1;
+        return r;
+    }
+
+    static int dflt(int a, int b = 5) {
+        return a + b;
+    }
+
+    static int ident(Item i) {
+        return i.name.size();
+    }
+
+    static int bump() {
+        return ++Calc::cnt;
+    }
+
+    private static int helper(int x) {
+        return x * 2;
+    }
+
+    static int pub(int x) {
+        return Calc::helper(x) + 1;
+    }
+
+    static int fact(int n) {
+        return n <= 1 ? 1 : n * Calc::fact(n - 1);
+    }
+
+    static int boom(int x) {
+        throw \"BOOM\", \"desc\";
+    }
+}
+
+class G<T> {
+    static int gs(int x) {
+        return x + 1;
+    }
+}
+
+const N = 50;
+
+int sub count() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return -1;
+    }
+    # an executable made by qcc has no debug hooks
+    try {
+        return call_function(\"dbg_get_static_method_runtime_call_count\");
+    } catch (hash<ExceptionInfo> ex) {
+        return -3;
+    }
+}
+
+# the calls of the runtime helper that a case made; -2 for a case that is not counted
+sub report(string name, auto result, int before, bool counted = True) {
+    int calls = !Option::HAVE_LIBRARY_DEBUGGING ? -1 : (counted ? count() - before : -2);
+    printf(\"%s:%y:%d\\n\", name, result, calls);
+}
+
+int sub case_hsz() {
+    hash<string, int> h = {\"a\": 1};
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::hsz(h);
+    }
+    return sum;
+}
+
+int sub case_hcopy() {
+    hash<string, int> h = {\"a\": 1};
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::hcopy(h);
+    }
+    # the argument is unchanged
+    return sum + h.size();
+}
+
+string sub case_subclass() {
+    Sub s();
+    string str;
+    for (int i = 0; i < N; ++i) {
+        str = Calc::cn(s);
+    }
+    return str;
+}
+
+int sub case_softint() {
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::si(\"5\");
+    }
+    return sum;
+}
+
+int sub case_reference() {
+    int v = 0;
+    for (int i = 0; i < N; ++i) {
+        Calc::refp(\\v);
+    }
+    return v;
+}
+
+int sub case_default() {
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::dflt(i);
+    }
+    return sum;
+}
+
+int sub case_generic() {
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += G<int>::gs(i);
+    }
+    return sum;
+}
+
+int sub case_ident() {
+    Item it();
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::ident(it);
+    }
+    return sum;
+}
+
+int sub case_private_static() {
+    int last = 0;
+    for (int i = 0; i < N; ++i) {
+        last = Calc::bump();
+    }
+    return last;
+}
+
+int sub case_private_method() {
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::pub(i);
+    }
+    return sum;
+}
+
+int sub case_recursion() {
+    return Calc::fact(10);
+}
+
+string sub case_exception() {
+    try {
+        Calc::boom(1);
+    } catch (hash<ExceptionInfo> ex) {
+        # the error and the functions of the call stack, without their lines
+        return ex.err + \":\" + (map $1.function, ex.callstack).join(\",\");
+    }
+    return \"no exception\";
+}
+
+int sub case_thread() {
+    Queue q();
+    background sub () {
+        int sum = 0;
+        for (int i = 0; i < N; ++i) {
+            sum += Calc::pub(i);
+        }
+        q.push(sum);
+    }();
+    return q.get();
+}
+
+# the class and the function of a Program of their own: the thread that first calls it runs its thread entry handler
+const ProgramCode = \"class PC { static int add(int x) { return x + 1; } }
+int sub run(int n) { int sum = 0; for (int i = 0; i < n; ++i) { sum += PC::add(i); } return sum; }\";
+
+string sub case_thread_entry_handler() {
+    Program p(PO_NEW_STYLE);
+    p.parse(ProgramCode, \"p\");
+    Queue handled();
+    p.setThreadEntryHandler(sub () { handled.push(1); });
+    Queue res();
+    background sub () {
+        res.push(p.callFunction(\"run\", 100));
+    }();
+    int r = res.get();
+    return sprintf(\"%d:%d\", r, handled.size());
+}
+
+string sub case_sandboxed() {
+    SandboxManager sm();
+    Program p(PO_NEW_STYLE);
+    p.setSandboxManager(sm);
+    p.parse(ProgramCode, \"p\");
+    return p.callFunction(\"run\", 100).toString();
+}
+
+int b = count();
+report(\"hsz\", case_hsz(), b);
+b = count();
+report(\"hcopy\", case_hcopy(), b);
+b = count();
+report(\"subclass\", case_subclass(), b);
+b = count();
+report(\"softint\", case_softint(), b);
+b = count();
+report(\"reference\", case_reference(), b);
+b = count();
+report(\"default\", case_default(), b);
+b = count();
+report(\"generic\", case_generic(), b);
+b = count();
+report(\"ident\", case_ident(), b);
+b = count();
+report(\"private_static\", case_private_static(), b);
+b = count();
+report(\"private_method\", case_private_method(), b);
+report(\"recursion\", case_recursion(), 0, False);
+report(\"exception\", case_exception(), 0, False);
+report(\"thread\", case_thread(), 0, False);
+report(\"thread_entry_handler\", case_thread_entry_handler(), 0, False);
+report(\"sandboxed\", case_sandboxed(), 0, False);
+";
+
+string script_path = tmp.path + "/script.qr";
+File f();
+f.open2(script_path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+f.write(code);
+f.close();
+
+# name:result:calls of the runtime helper in the jit mode (N = 50): the calls that need binding make a call each, the
+# others none; -2: not counted
+hash<string, list<auto>> expected = {
+    # a callee that only reads its hash<auto> parameter takes the fast entry for a narrower container (qore#8015, step 2b)
+    "hsz": (50, 0),
+    "hcopy": (101, 50),
+    "subclass": ("sub", 50),
+    "softint": (250, 50),
+    "reference": (50, 50),
+    "default": (1475, 50),
+    "generic": (1275, 50),
+    "ident": (200, 50),
+    "private_static": (50, 0),
+    "private_method": (2500, 0),
+    "recursion": (3628800, -2),
+    "exception": ("BOOM:", -2),
+    "thread": (2500, -2),
+    "thread_entry_handler": ("5050:1", -2),
+    "sandboxed": (5050, -2),
+};
+
+int failures = 0;
+
+# the lines of the output of a mode, by case name
+hash<string, list<auto>> sub parse_output(string out) {
+    hash<string, list<auto>> rv;
+    foreach string line in (out.split("\n")) {
+        if (!line.val()) {
+            continue;
+        }
+        # name:result:calls (a result can hold colons: the first and the last colon split it)
+        int first = line.find(":");
+        int last = line.rfind(":");
+        if (first < 0 || last <= first) {
+            rv{"?" + line} = ();
+            continue;
+        }
+        rv{line.substr(0, first)} = (line.substr(first + 1, last - first - 1), line.substr(last + 1).toInt());
+    }
+    return rv;
+}
+
+foreach string mode in ("ast", "ir", "tiered", "jit") {
+    string actual = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+        libqore_dir, qore_bin, mode, script_path));
+    hash<string, list<auto>> r = parse_output(actual);
+    foreach string name in (keys expected) {
+        if (!exists r{name}) {
+            printf("%s: no line for case '%s'; output:\n%s", mode, name, actual);
+            ++failures;
+            continue;
+        }
+        # the result: the same in every mode (the expected result is the one of the AST interpreter)
+        string want = expected{name}[0].toString();
+        if (name == "exception") {
+            # the error and the call stack: the functions are those of the AST run, which every mode must give
+            if (mode == "ast") {
+                expected{name}[0] = r{name}[0].substr(1, r{name}[0].length() - 2);
+            }
+            want = expected{name}[0].toString();
+            string got = r{name}[0].substr(1, r{name}[0].length() - 2);
+            if (got != want) {
+                printf("%s: case '%s': expected %y, got %y\n", mode, name, want, got);
+                ++failures;
+            }
+            continue;
+        }
+        string got = r{name}[0];
+        # a string result is printed with %y: in quotes
+        if (got.substr(0, 1) == "\"") {
+            got = got.substr(1, got.length() - 2);
+        }
+        if (got != want) {
+            printf("%s: case '%s': expected %y, got %y\n", mode, name, want, got);
+            ++failures;
+        }
+        if (mode == "jit") {
+            int want_calls = Option::HAVE_LIBRARY_DEBUGGING ? expected{name}[1] : -1;
+            if (r{name}[1] != want_calls) {
+                printf("jit: case '%s': %d call(s) of the runtime helper, expected %d\n", name, r{name}[1],
+                    want_calls);
+                ++failures;
+            }
+        }
+    }
+}
+
+# the same program compiled by qcc gives the same results (its calls of the runtime helper are not compared)
+string exe_path = tmp.path + "/script-exe";
+string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1", libqore_dir, qcc_bin, exe_path,
+    script_path));
+if (!is_file(exe_path)) {
+    printf("AOT compile failed:\n%s", compile_out);
+    ++failures;
+} else {
+    string aot = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe_path), NOTHING,
+        "QORE_JIT_TIMING=1").out;
+    hash<string, list<auto>> r = parse_output(aot);
+    foreach string name in (keys expected) {
+        if (!exists r{name}) {
+            printf("aot: no line for case '%s'; output:\n%s", name, aot);
+            ++failures;
+            continue;
+        }
+        string got = r{name}[0];
+        if (got.substr(0, 1) == "\"") {
+            got = got.substr(1, got.length() - 2);
+        }
+        string want = expected{name}[0].toString();
+        if (got != want) {
+            printf("aot: case '%s': expected %y, got %y\n", name, want, got);
+            ++failures;
+        }
+    }
+}
+
+if (failures) {
+    printf("%d check(s) failed\n", failures);
+    test_exit(1);
+}
+printf("OK\n");
+test_exit(0);

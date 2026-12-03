@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de Systeme.io para gestionar contactos, etiquetas, cursos, comunidades y suscripciones.\n\nSysteme.io es una plataforma todo en uno para marketing online que permite crear embudos de ventas, gestionar campañas de correo electrónico, administrar cursos y comunidades, y manejar programas de afiliados.\n\n**Para obtener tu clave de API:**\n1. Inicia sesión en tu cuenta de Systeme.io\n2. Ve a **Configuración del perfil**\n3. Navega hasta la sección **Claves de API públicas**\n4. Haz clic en **Crear** para generar una nueva clave\n5. Copia la clave inmediatamente (no se puede recuperar después)\n\n**Nota:** Máximo 3 claves de API por cuenta. Las claves se comparten entre todas las integraciones de API."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Conexión REST de Systeme.io"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La clave de API de Systeme.io utilizada para autenticación mediante el encabezado `X-API-Key`.\n\n**Para obtener tu clave de API:**\n1. Inicia sesión en tu cuenta de Systeme.io\n2. Ve a **Configuración del perfil**\n3. Navega hasta la sección **Claves de API públicas**\n4. Haz clic en **Crear** para generar una nueva clave\n5. Copia la clave inmediatamente (no se puede recuperar después)\n\n**Importante:** Las claves de API solo son visibles inmediatamente tras su creación. Si pierdes una clave, debes eliminarla y crear una nueva."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

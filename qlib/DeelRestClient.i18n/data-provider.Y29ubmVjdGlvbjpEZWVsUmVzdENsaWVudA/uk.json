@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Deel для управління глобальною робочою силою.\n\nDeel — це глобальна HR-платформа для найму, управління та виплати заробітної плати фрілансерам та повночасним співробітникам у світі. Це інтеграція підтримує контракти, табелі обліку робочого часу, корекції рахунків, працівників, відпустки, юридичні особи, рахунки та події-тригери.\n\n**Автентифікація** виконується через OAuth2 (код авторизації з токенами оновлення) із застосунком, зареєстрованим у Developer Center Deel, або, як запасний варіант, через **API-токен**."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
+          "source": "Deel REST connection",
           "message": "Підключення до REST API Deel"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Токен доступу до API Deel, що використовується для автентифікації.\n\nЗгенеруйте токен у **Центрі розробників** за адресою https://app.deel.com/developer-center\n\nПідтримуються як **особисті токени** (пов’язані з обліковим записом користувача), так і **організаційні токени** (доступ на рівні служби)."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API-токен"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Якщо `True`, виклики API спрямовані до середовища тестування Deel (`https://api-sandbox.demo.deel.com/rest/v2`) для безпечного тестування.\n\nЯкщо `False` (за замовчуванням), виклики API спрямовані до продукційного середовища (`https://api.letsdeel.com/rest/v2`).\n\n**Зауваження:** середовища тестування та продукції використовують окремі токени доступу. Згенеруйте токен для тестування у Центрі розробників, коли використовуєте цю опцію."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.display_name": {
-          "source": "Use Sandbox",
+          "source": "Use sandbox",
           "message": "Використовувати середовище тестування"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.short_desc": {

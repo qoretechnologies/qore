@@ -8,7 +8,7 @@
           "message": "Eine TCP- oder TLS-Verbindung zu einem MLLP-Endpunkt für den HL7-v2-Nachrichtenaustausch"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.display_name": {
-          "source": "MLLP Connection",
+          "source": "MLLP connection",
           "message": "MLLP-Verbindung"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "Der Verbindungszeitlimit in Millisekunden (Standard: 30 Sekunden)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Verbindungs-Timeout"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Die Zeichenkodierung, die zum Dekodieren und Kodieren von HL7-Nachrichten verwendet wird"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Payload Encoding",
+          "source": "Payload encoding",
           "message": "Nachrichtenkodierung"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Lehnt eingehende MLLP-Frames ab, die größer als diese Byteanzahl sind"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.display_name": {
-          "source": "Maximum Frame Size",
+          "source": "Maximum frame size",
           "message": "Maximale Frame-Größe"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Der Socket-Lese-/Schreib-Timeout in Millisekunden (Standard: 30 Sekunden)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "E/A-Timeout"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {

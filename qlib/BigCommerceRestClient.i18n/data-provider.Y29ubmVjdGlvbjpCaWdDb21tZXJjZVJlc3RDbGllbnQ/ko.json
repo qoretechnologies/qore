@@ -8,7 +8,7 @@
           "message": "전자상거래 관리(고객, 제품, 주문, 장바구니, 배송, 블로그 게시물 포함)를 위한 BigCommerce REST API 연결"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BigCommerce REST Connection",
+          "source": "BigCommerce REST connection",
           "message": "BigCommerce REST 연결"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "BigCommerce 스토어를 식별하는 스토어 해시입니다. 설정 > API 계정 > API 경로에서 확인할 수 있습니다 (예: https://api.bigcommerce.com/stores/<store_hash>/v3)"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.display_name": {
-          "source": "Store Hash",
+          "source": "Store hash",
           "message": "스토어 해시"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.short_desc": {

@@ -1907,7 +1907,9 @@ if (errors) {
     #! Tries to load a data provider from the environment from the connection name
     /** Each module of the \c QORE_DATA_PROVIDERS environment variable is loaded, and the name is looked up as a
         connection (with \c get_connection()) and then, if that raises \c CONNECTION-ERROR, as a datasource connection
-        (with \c get_ds_string()), on every call in which a module is loaded or one was loaded before: after each
+        (with \c get_ds_string_ex(), whose snapshot creates the datasource of a provider module that the host
+        configured, as the host's choice: see the DatasourceProvider module), on every call in which a module is
+        loaded or one was loaded before: after each
         module, and after each provider module of its \c get_data_provider_map() that is loaded; a module whose
         registration has completed (all of the provider modules of its map are loaded, or it has no map) is not loaded
         again
@@ -2518,7 +2520,12 @@ if (action.data_provider_info) {
 
                 # try to get a provider from a DB connection
                 try {
-                    Datasource ds(call_function("get_ds_string", info.name));
+                    # a datasource that a provider module that the host configured resolved is the host's choice,
+                    # also for a caller whose sandbox does not allow raw datasources (qore#8361)
+                    hash<auto> dsinfo = call_function("get_ds_string_ex", info.name);
+                    Datasource ds = dsinfo.snapshot
+                        ? dsinfo.snapshot.newDatasource()
+                        : new Datasource(dsinfo.ds);
                     load_module("DbDataProvider");
                     return create_object("DbDataProvider", ds);
                 } catch (hash<ExceptionInfo> ex) {
@@ -2910,8 +2917,8 @@ class DataProviderEnvironmentProgramLoader {
         }
     }
 
-    #! the callback of the capability: only a module that the process configured when the module was
-    #! initialized
+    #! the callback of the capability: only a module named in the environment that the process started
+    #! with (the module Program's copy, which later setenv() calls do not change), and only library code
     private:internal static Program buildIntern(string mod) {
         if (!inlist(mod, modules)) {
             throw "DATA-PROVIDER-ERROR", sprintf("%y is not a data provider registration module that the process "

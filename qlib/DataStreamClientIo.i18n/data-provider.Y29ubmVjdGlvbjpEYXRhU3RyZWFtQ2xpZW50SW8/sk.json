@@ -8,7 +8,7 @@
           "message": "Pripojenie k rozhraniu DataStream API pomocou RestClientIo pre multiplexované spojenia HTTP/1.1, HTTP/2 a HTTP/3"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.display_name": {
-          "source": "DataStream REST Connection (Multiplexed I/O)",
+          "source": "DataStream REST connection (multiplexed I/O)",
           "message": "Pripojenie DataStream REST (Multiplexované I/O)"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.option.bWF4X21lc3NhZ2Vfc2l6ZQ.desc": {
@@ -16,7 +16,7 @@
           "message": "Maximálna veľkosť správy v bajtoch pre režim Connect (0 = žiadna limitácia)"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.option.bWF4X21lc3NhZ2Vfc2l6ZQ.display_name": {
-          "source": "Max Message Size",
+          "source": "Max message size",
           "message": "Maximálna veľkosť správy"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.option.bWF4X21lc3NhZ2Vfc2l6ZQ.short_desc": {

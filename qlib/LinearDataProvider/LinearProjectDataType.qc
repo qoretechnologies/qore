@@ -75,7 +75,7 @@ public class LinearProjectDataType inherits HashDataType {
             },
             "startDate": {
                 "type": DateOrNothingType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "The project start date",
                 "desc": "The planned start date of the project",
             },
@@ -93,13 +93,13 @@ public class LinearProjectDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the project was created",
                 "desc": "The date and time when the project was created",
             },
             "updatedAt": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the project was last updated",
                 "desc": "The date and time when the project was last updated",
             },
@@ -153,7 +153,7 @@ public class LinearProjectCreateDataType inherits HashDataType {
             },
             "startDate": {
                 "type": StringOrNothingType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "The project start date",
                 "desc": "The planned start date of the project (YYYY-MM-DD format)",
                 "example_value": "2025-01-15",

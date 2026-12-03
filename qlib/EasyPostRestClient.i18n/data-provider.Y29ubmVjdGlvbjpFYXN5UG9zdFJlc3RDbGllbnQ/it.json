@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di EasyPost per la generazione di etichette di spedizione, il tracciamento, la verifica degli indirizzi, la ricerca dei prezzi e la gestione multi-carrier.\n\nEasyPost offre un'API unificata su oltre 100 vettori (USPS, UPS, FedEx, DHL e altri).\n\n**Autenticazione:** viene utilizzato un singolo token API come nome utente per l'autenticazione HTTP Basic (con password vuota).\n\n**Chiavi di test vs. produzione:**\n- Le chiavi di test (prefisse `EZTK...`) restituiscono solo dati simulati per etichette/tracciamenti e sono gratuite\n- Le chiavi di produzione (prefisse `EZAK...`) addebitano il portafoglio EasyPost per spedizioni reali"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "EasyPost REST Connection",
+          "source": "EasyPost REST connection",
           "message": "Connessione REST di EasyPost"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La tua chiave API di EasyPost. Le chiavi di test sono prefissate con `EZTK...` e restituiscono solo dati mockati per etichette/tracciamento; le chiavi di produzione sono prefissate con `EZAK...` e addebitano il portafoglio per spedizioni reali. Ottieni una chiave su https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

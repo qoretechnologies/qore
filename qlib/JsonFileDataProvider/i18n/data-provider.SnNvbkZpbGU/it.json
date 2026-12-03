@@ -28,7 +28,7 @@
           "message": "Legge i dati di un file JSON standard da una posizione di file specifica.\n\nIl file JSON può contenere:\n- Un **array di oggetti**: ogni elemento viene iterato come un record separato\n- Un **singolo oggetto**: restituito come un solo record\n- Un **array di valori non oggetto**: ogni elemento viene avvolto in `{\"value\": <element>}`\n\n### Opzioni chiave\n- `path`: la posizione del file da cui leggere (obbligatorio)\n- `encoding`: codifica dei caratteri (predefinita: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Percorso file"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.short_desc": {

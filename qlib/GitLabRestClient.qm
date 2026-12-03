@@ -342,7 +342,7 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GitLabRestClient",
             "GitLabRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "GitLab REST Connection",
+            "display_name": "GitLab REST connection",
             "short_desc": "A connection to a GitLab instance",
             "desc": "A connection to [GitLab](https://gitlab.com) for source code, issues, merge "
                 "requests, CI/CD variables and wikis.\n\n"
@@ -372,7 +372,7 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
                     "default_value": GitLabRestClientBase::DefaultData,
                 }),
                 "hostname": <ConnectionOptionInfo>{
-                    "display_name": "GitLab Hostname",
+                    "display_name": "GitLab hostname",
                     "short_desc": "The GitLab instance to work against",
                     "type": "string",
                     "default_value": GitLabRestClientBase::DefaultHostname,
@@ -416,7 +416,7 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
                     "default_value": GitLabRestClientBase::DefaultPingPath,
                 }),
                 "token": connection_option_override(RestConnection::ConnectionScheme.options."token", {
-                    "display_name": "Access Token",
+                    "display_name": "Access token",
                     "short_desc": "A GitLab personal, project or group access token",
                     "desc": "A GitLab access token, sent as a bearer token.\n\n"
                         "**To obtain one:**\n"

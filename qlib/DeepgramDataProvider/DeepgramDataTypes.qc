@@ -264,7 +264,7 @@ public class DeepgramSynthesizeSpeechRequestDataType inherits HashDataType {
                 ),
             },
             "sample_rate": {
-                "display_name": "Sample Rate",
+                "display_name": "Sample rate",
                 "short_desc": "Output sample rate in Hz (encoding-specific)",
                 "type": AbstractDataProviderTypeMap."*softint",
                 "desc": "Output sample rate in Hz.  Valid values depend on the "
@@ -273,7 +273,7 @@ public class DeepgramSynthesizeSpeechRequestDataType inherits HashDataType {
                 "example_value": 24000,
             },
             "bit_rate": {
-                "display_name": "Bit Rate",
+                "display_name": "Bit rate",
                 "short_desc": "Output bit rate (for compressed encodings)",
                 "type": AbstractDataProviderTypeMap."*softint",
                 "desc": "Output bit rate in bits/second.  Applies to compressed "
@@ -307,7 +307,7 @@ public class DeepgramSynthesizeSpeechResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."binary",
             },
             "content_type": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "desc": "MIME type of the returned audio (e.g., `audio/mpeg`, "
                     "`audio/wav`, `audio/flac`).",
                 "type": AbstractDataProviderTypeMap."*string",

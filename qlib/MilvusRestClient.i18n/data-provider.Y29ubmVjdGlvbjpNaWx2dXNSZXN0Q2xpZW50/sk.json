@@ -8,7 +8,7 @@
           "message": "Spojenie s [Milvus](https://milvus.io) alebo [Zilliz Cloud](https://zilliz.com) (spravovaný Milvus) databázou vektorov cez REST v2 API.\n\nOverenie identity: Bearer token (token Milvus / Zilliz).\n\nSpojenie používa schému `milvus://` pre bežný HTTP a `milvuss://` pre servery za TLS."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Milvus Vector DB Connection",
+          "source": "Milvus vector DB connection",
           "message": "Spojenie s databázou vektorových údajov Milvus"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Nosný token. Pre lokálny Milvus je to kombinácia `<user>:<password>` autentifikácie; pre Zilliz Cloud je to kľúč API pre cluster."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

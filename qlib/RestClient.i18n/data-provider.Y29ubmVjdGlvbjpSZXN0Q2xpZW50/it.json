@@ -92,7 +92,7 @@
           "message": "Imposta il metodo HTTP per le azioni personalizzate di aggiornamento del token"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.display_name": {
-          "source": "Custom Token Refresh Method",
+          "source": "Custom token refresh method",
           "message": "Metodo aggiornamento token personalizzato"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Imposta il metodo di autenticazione per il refresh del token"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX2F1dGg.display_name": {
-          "source": "Custom Token Refresh Auth Method",
+          "source": "Custom token refresh auth method",
           "message": "Metodo autenticazione aggiornamento token personalizzato"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX2F1dGg.short_desc": {
@@ -128,7 +128,7 @@
           "message": "Fornisce la posizione del nuovo token nella risposta"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX2xvY2F0aW9u.display_name": {
-          "source": "Custom Token Refresh Location",
+          "source": "Custom token refresh location",
           "message": "Posizione aggiornamento token personalizzato"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX2xvY2F0aW9u.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Imposta il percorso URI per il refresh del token"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX3BhdGg.display_name": {
-          "source": "Custom Token Refresh URI Path",
+          "source": "Custom token refresh URI path",
           "message": "Percorso URI aggiornamento token personalizzato"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.Y3VzdG9tX3Rva2VuX3BhdGg.short_desc": {
@@ -152,7 +152,7 @@
           "message": "Se impostato, le risposte non deserializzabili verranno restituite così come sono; questo è utile quando si effettuano richieste di tipo REST che restituiscono HTML o dati di file"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.YWxsb3dfYW55X3Jlc3BvbnNl.display_name": {
-          "source": "Allow Any Response?",
+          "source": "Allow any response?",
           "message": "Consenti qualsiasi risposta?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.YWxsb3dfYW55X3Jlc3BvbnNl.short_desc": {
@@ -196,7 +196,7 @@
           "message": "Imposta la modalità di serializzazione dei dati nelle richieste"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializzazione dati"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.ZGF0YQ.short_desc": {
@@ -208,7 +208,7 @@
           "message": "Imposta un hash opzionale di intestazioni da inviare con ogni richiesta, che possono anche essere sovrascritte nelle chiamate ai metodi di richiesta"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "Intestazioni HTTP"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.short_desc": {
@@ -220,7 +220,7 @@
           "message": "Indica se i token OAuth2 devono essere rinnovati automaticamente"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dG9fcmVmcmVzaA.display_name": {
-          "source": "OAuth2 Auto Refresh",
+          "source": "OAuth2 auto refresh",
           "message": "Rinnovo automatico OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dG9fcmVmcmVzaA.short_desc": {
@@ -232,7 +232,7 @@
           "message": "Argomenti opzionali per le richieste di autenticazione per il grant type `authorization_code`; ignorato se l'opzione `token` è impostata. Nota che il grant type `authorization_code` richiede l'autorizzazione dell'utente esterno per acquisire un token di accesso. Fornire chiavi e valori non codificati; durante la generazione dell’URL di consenso, le chiavi e i valori vengono codificati per l’URL una sola volta, inclusi gli elenchi di autorizzazioni"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dGhfYXJncw.display_name": {
-          "source": "OAuth2 Authorization Args",
+          "source": "OAuth2 authorization args",
           "message": "Argomenti autorizzazione OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dGhfYXJncw.short_desc": {
@@ -244,7 +244,7 @@
           "message": "L'URL di autorizzazione OAuth2 per il grant type `authorization_code`; ignorato se l'opzione `token` è impostata. Nota che il grant type `authorization_code` richiede l'autorizzazione dell'utente esterno per acquisire un token di accesso"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dGhfdXJs.display_name": {
-          "source": "OAuth2 Auth URL",
+          "source": "OAuth2 auth URL",
           "message": "URL autorizzazione OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2F1dGhfdXJs.short_desc": {
@@ -256,7 +256,7 @@
           "message": "Un URL alternativo per il token che verrà utilizzato per incapsulare la chiamata per ottenere il token; se impostato, ha la precedenza su `oauth2_token_url`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FsdF90b2tlbl91cmw.display_name": {
-          "source": "OAuth2 Alternate Token URL",
+          "source": "OAuth2 alternate token URL",
           "message": "URL token alternativo OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FsdF90b2tlbl91cmw.short_desc": {
@@ -268,7 +268,7 @@
           "message": "Sostituzione URL opzionale per richieste token al server alternativo"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FsdF91cmxfc3Vic3Q.display_name": {
-          "source": "OAuth2 Alternate URL Substitution Info",
+          "source": "OAuth2 alternate URL substitution info",
           "message": "Info sostituzione URL alternativo OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FsdF91cmxfc3Vic3Q.short_desc": {
@@ -280,7 +280,7 @@
           "message": "Questo è un suggerimento per i programmi esterni che elaborano richieste OAuth2 verso la configurazione esterna per la configurazione OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FwcA.display_name": {
-          "source": "OAuth2 Application",
+          "source": "OAuth2 application",
           "message": "Applicazione OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2FwcA.short_desc": {
@@ -292,7 +292,7 @@
           "message": "L'ID client OAuth2; ignorato per gli accessi se l'opzione `token` è impostata (ma eventualmente utilizzato durante il rinnovo dei token)"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2NsaWVudF9pZA.display_name": {
-          "source": "OAuth2 Client ID",
+          "source": "OAuth2 client ID",
           "message": "ID client OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2NsaWVudF9pZA.short_desc": {
@@ -304,7 +304,7 @@
           "message": "Imposta il segreto client OAuth2; ignorato per gli accessi se l'opzione `token` è impostata (ma eventualmente utilizzato durante il rinnovo dei token)"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "OAuth2 Client Secret",
+          "source": "OAuth2 client secret",
           "message": "Segreto client OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.short_desc": {
@@ -336,7 +336,7 @@
           "message": "Il grant type OAuth2; ignorato per gli accessi se l'opzione `token` è impostata"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2dyYW50X3R5cGU.display_name": {
-          "source": "OAuth2 Grant Type",
+          "source": "OAuth2 grant type",
           "message": "Grant type OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX2dyYW50X3R5cGU.short_desc": {
@@ -372,7 +372,7 @@
           "message": "In base alle specifiche OAuth2 (RFC 6749), il parametro state deve essere restituito dal server di autorizzazione. Alcuni provider (come Trello) non inoltrano il parametro state. Impostare su False per incorporare lo state in redirect_uri come soluzione alternativa per i provider non conformi. Valore predefinito: True (comportamento conforme alle specifiche)."
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZGlyZWN0X3Bhc3N0aHJvdWdoX3N0YXRl.display_name": {
-          "source": "OAuth2 Redirect Passthrough State?",
+          "source": "OAuth2 redirect passthrough state?",
           "message": "Inoltro state di reindirizzamento OAuth2?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZGlyZWN0X3Bhc3N0aHJvdWdoX3N0YXRl.short_desc": {
@@ -384,7 +384,7 @@
           "message": "L'URL di reindirizzamento OAuth2 per il grant type `authorization_code`; ignorato se l'opzione `token` è impostata. Nota che il grant type `authorization_code` richiede l'autorizzazione dell'utente esterno per acquisire un token di accesso; il valore speciale `auto` (predefinito) è destinato a essere interpretato dai server che implementano la gestione del client authorization code OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZGlyZWN0X3VybA.display_name": {
-          "source": "OAuth2 Redirect URL",
+          "source": "OAuth2 redirect URL",
           "message": "URL di reindirizzamento OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZGlyZWN0X3VybA.short_desc": {
@@ -396,7 +396,7 @@
           "message": "Imposta il refresh token OAuth2, se presente (integra l'opzione `token`)"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZnJlc2hfdG9rZW4.display_name": {
-          "source": "OAuth2 Refresh Token",
+          "source": "OAuth2 refresh token",
           "message": "Refresh token OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3JlZnJlc2hfdG9rZW4.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Un carattere separatore per gli scope OAuth2 negli argomenti dell'URI"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Njb3BlX3NlcGFyYXRvcl9jaGFy.display_name": {
-          "source": "OAuth2 Scope Separator",
+          "source": "OAuth2 scope separator",
           "message": "Separatore degli ambiti OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Njb3BlX3NlcGFyYXRvcl9jaGFy.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Elenco di stringhe di ambito OAuth2 da richiedere; ignorato se l'opzione `token` è impostata"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Njb3Blcw.display_name": {
-          "source": "OAuth2 Scopes",
+          "source": "OAuth2 scopes",
           "message": "Ambiti OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Njb3Blcw.short_desc": {
@@ -432,7 +432,7 @@
           "message": "Autenticazione base con segreto client solo per richieste token"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2F1dGhfc2VjcmV0X29ubHk.display_name": {
-          "source": "OAuth2 Token Auth Client Secret Only?",
+          "source": "OAuth2 token auth client secret only?",
           "message": "Autenticazione token OAuth2 solo con segreto client?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2F1dGhfc2VjcmV0X29ubHk.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Argomenti aggiuntivi opzionali per le richieste di rinnovo del token; se questa opzione è impostata insieme a `oauth2_alt_token_url`, il valore `oauth2_token_url` verrà aggiunto anche a questa quando la richiesta viene effettuata all'`oauth2_alt_token_url`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2FyZ3M.display_name": {
-          "source": "OAuth2 Token Refresh Args",
+          "source": "OAuth2 token refresh args",
           "message": "Argomenti di rinnovo token OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2FyZ3M.short_desc": {
@@ -456,7 +456,7 @@
           "message": "La data di scadenza del token"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2V4cGlyeQ.display_name": {
-          "source": "OAuth2 Token Expiry Date",
+          "source": "OAuth2 token expiry date",
           "message": "Data di scadenza token OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2V4cGlyeQ.short_desc": {
@@ -468,7 +468,7 @@
           "message": "Il numero previsto di minuti per cui un token rimarrà valido prima di dover essere rinnovato. Questa opzione viene utilizzata solo quando la connessione dispone di un token di rinnovo e il server non indica la durata del token nelle risposte del token"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2V4cGlyeV9oaW50.display_name": {
-          "source": "OAuth2 Token Lifetime Hint in Minutes",
+          "source": "OAuth2 token lifetime hint in minutes",
           "message": "Suggerimento durata token OAuth2 in minuti"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX2V4cGlyeV9oaW50.short_desc": {
@@ -480,7 +480,7 @@
           "message": "L'URL del token per i flussi OAuth2; ignorato per i login se l'opzione `token` è impostata"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VybA.display_name": {
-          "source": "OAuth2 Token URL",
+          "source": "OAuth2 token URL",
           "message": "URL token OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VybA.short_desc": {
@@ -492,7 +492,7 @@
           "message": "Usa l'autorizzazione di base con ID client e segreto client quando si effettuano richieste di token"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.display_name": {
-          "source": "OAuth2 Token Use Basic Auth?",
+          "source": "OAuth2 token use Basic auth?",
           "message": "Usa autorizzazione di base per token OAuth2?"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b2F1dGgyX3Rva2VuX3VzZV9iYXNpY19hdXRo.short_desc": {
@@ -504,7 +504,7 @@
           "message": "Imposta la posizione di uno schema OpenApi 3 da utilizzare per la validazione dei messaggi; elaborato con `FileLocationHandler::getTextFileFromLocation()` (es: `file:///path/to/swagger-schema.json`); in conflitto con `swagger` e `validator`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b3BlbmFwaTM.display_name": {
-          "source": "OpenApi 3 Schema",
+          "source": "OpenAPI 3 schema",
           "message": "Schema OpenAPI 3"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.b3BlbmFwaTM.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Imposta l'algoritmo di compressione da utilizzare durante l'invio dei messaggi"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c2VuZF9lbmNvZGluZw.display_name": {
-          "source": "Send Compression",
+          "source": "Send compression",
           "message": "Compressione invio"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c2VuZF9lbmNvZGluZw.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Imposta la posizione di uno schema Swagger da utilizzare per la validazione dei messaggi; elaborato con `FileLocationHandler::getTextFileFromLocation()` (es: `file:///path/to/swagger-schema.json`); in conflitto con `openapi3` e `validator`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcg.display_name": {
-          "source": "Swagger Schema",
+          "source": "Swagger schema",
           "message": "Schema Swagger"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcg.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Se viene utilizzato un validatore REST, è possibile eseguire l'override del percorso di base nello schema con questa opzione (applica a qualsiasi validatore REST; non solo a quelli Swagger)"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcl9iYXNlX3BhdGg.display_name": {
-          "source": "Override Schema Base Path",
+          "source": "Override schema base path",
           "message": "Sovrascrivi il percorso di base dello schema"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcl9iYXNlX3BhdGg.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Prova a analizzare schemi Swagger non validi; questa opzione non è raccomandata; non analizzerà tutti gli schemi Swagger non validi; gli schemi dovrebbero essere corretti invece di impostare questa opzione"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcl9sYXhfcGFyc2luZw.display_name": {
-          "source": "Swagger Lax Parsing",
+          "source": "Swagger lax parsing",
           "message": "Analisi Lax di Swagger"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.c3dhZ2dlcl9sYXhfcGFyc2luZw.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Qualsiasi corpo del messaggio da inviare durante l'esecuzione di un'operazione di ping avanzata; ignorato se `ping_method` o `ping_path` non sono impostati o se `ping_method` è `GET`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19ib2R5.display_name": {
-          "source": "Ping Body",
+          "source": "Ping body",
           "message": "Corpo ping"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19ib2R5.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Eventuali intestazioni HTTP da inviare durante l'esecuzione di un'operazione di ping avanzata; ignorato se uno tra `ping_method` e `ping_path` non è impostato"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.display_name": {
-          "source": "Ping Headers",
+          "source": "Ping headers",
           "message": "Intestazioni ping"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Il metodo HTTP da utilizzare per un ping avanzato; questo e `ping_path` devono essere impostati per effettuare una richiesta HTTP come parte dell'operazione di ping con polling dei socket; deve essere un nome di metodo HTTP valido"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.display_name": {
-          "source": "Ping Method",
+          "source": "Ping method",
           "message": "Metodo ping"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.short_desc": {
@@ -628,7 +628,7 @@
           "message": "Il percorso URI da utilizzare per un ping avanzato; questo e `ping_method` devono essere impostati per effettuare una richiesta HTTP come parte dell'operazione di ping con polling dei socket. Se il valore per questa opzione inizia con un carattere `/`, sostituisce qualsiasi percorso di connessione per il client REST, altrimenti il valore viene aggiunto al percorso di connessione per il client REST."
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19wYXRo.display_name": {
-          "source": "Ping Path",
+          "source": "Ping path",
           "message": "Percorso ping"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cGluZ19wYXRo.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Un hash per verificare tutti i corpi deserializzati dal server per il controllo di errori di autenticazione"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cmVzdF9ib2R5X2F1dGhfZXJyb3JfY2hlY2s.display_name": {
-          "source": "REST Body Auth Error Check",
+          "source": "REST body auth error check",
           "message": "Controllo errori autenticazione corpo REST"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.cmVzdF9ib2R5X2F1dGhfZXJyb3JfY2hlY2s.short_desc": {
@@ -652,7 +652,7 @@
           "message": "Eventuale token di autorizzazione da utilizzare per la connessione; verrà passato come `Authorization: Bearer ...` (supponendo che `token_type` sia `Bearer`) nelle intestazioni di richiesta; questa opzione non può essere utilizzata con le opzioni di nome utente e password o informazioni di autenticazione nell'URL; se questa opzione è impostata, la maggior parte delle opzioni OAuth2 viene ignorata per i login"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Token di autorizzazione"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {
@@ -664,7 +664,7 @@
           "message": "Il nome dell'intestazione HTTP in cui `token` verrà inviato come chiave API; questa opzione non è compatibile con le opzioni OAuth2"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW5fYXBpX2tleV9oZWFkZXI.display_name": {
-          "source": "API Key Header",
+          "source": "API key header",
           "message": "Intestazione chiave API"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW5fYXBpX2tleV9oZWFkZXI.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Il tipo di `token` da utilizzare per l'intestazione `Authorization`; ignorato se non è impostata alcuna opzione `token`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Tipo di token di autorizzazione"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Imposta un oggetto `AbstractRestSchemaValidator` per la validazione dei messaggi REST; in conflitto con `openapi3` e `swagger`"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dmFsaWRhdG9y.display_name": {
-          "source": "Schema Validator",
+          "source": "Schema validator",
           "message": "Validatore di Schema"
         },
         "connection.UmVzdENsaWVudA.scheme.UmVzdENvbm5lY3Rpb24.option.dmFsaWRhdG9y.short_desc": {

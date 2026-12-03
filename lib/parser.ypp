@@ -2365,7 +2365,7 @@ static void check_classmod(const QoreProgramLocation* loc, int mod, QoreClass& q
    if (mod & OFM_PUBLIC)
       qore_class_private::setPublic(qc);
    if (mod & OFM_DEPRECATED)
-      parse_error(*loc, "illegal 'deprecated' modifier in class declaration");
+      qore_class_private::setDeprecated(qc);
    if (mod & OFM_FINAL)
       qore_class_private::setFinal(qc);
    if (mod & OFM_ABSTRACT)
@@ -6522,11 +6522,12 @@ exp_c:
         check_funcmod(loc, $1);
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1 & OFM_DEPRECATED) {
             flags |= QCF_DEPRECATED;
+        }
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, $1 | OFM_SYNCED, flags)));
+        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, $1 & OFM_SYNCED, flags)));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | method_modifiers uncqtypedef TOK_SUB '(' myexp ')' block {
@@ -6538,11 +6539,12 @@ exp_c:
 
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1 & OFM_DEPRECATED) {
             flags |= QCF_DEPRECATED;
+        }
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, $1 | OFM_SYNCED, flags)));
+        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, $1 & OFM_SYNCED, flags)));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | IMPLICIT_ARG_REF {

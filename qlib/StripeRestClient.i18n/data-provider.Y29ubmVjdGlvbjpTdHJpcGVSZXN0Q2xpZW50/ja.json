@@ -8,7 +8,7 @@
           "message": "[Stripe](https://stripe.com) REST APIへの接続。支払い、請求、接続アカウントの管理に使用。\n\nStripeは、顧客、課金、請求書、サブスクリプション、返金、出金などのオブジェクトを処理するため、カードデータを直接扱わずに顧客に課金したり、請求書を発行したり、出金を調整したり、接続アカウントをオンボーディングしたりできます。\n\n**認証**はベアラートークンで、以下のいずれかです：\n- ステージングモードでは、Stripeダッシュボードから取得したシークレットキーまたは制限付きキー（`api_key`）\n- プラットフォームが承認されたアカウントの代理として動作する場合のStripe ConnectのOAuth2フローからのアクセストークン\n\n**制限付きキー**は、統合が実際に必要とするリソースに限定でき、本番環境での推奨選択です。シークレットキーはアカウントの完全なアクセス権を提供します。\n\n**レート制限**は、ライブモードで1秒あたり読み取り100回、書き込み100回、テストモードでそれぞれ25回。制限を超えるとHTTP 429が返されます。\n\nStripeはStripe, Inc.の商標です。"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
+          "source": "Stripe REST connection",
           "message": "Stripe REST 接続"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {
@@ -16,7 +16,7 @@
           "message": "Stripeシークレットキー（`sk_live_…` または `sk_test_…`）または制限付きキー（`rk_live_…` または `rk_test_…`）をベアラートークンとして送信。\n\n**取得方法：**\n1. Stripeダッシュボードにログイン\n2. Developers > API keys に移動\n3. シークレットキーを表示するか、この統合が必要とするリソースに限定された制限付きキーを作成\n\n**注意：** テストモードキーは常にテストデータのみを表示するため、統合の構築中に適しています。Stripe ConnectのOAuth2フローで認証する場合はこのフィールドを未設定のままにしてください。"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "この接続を通じてすべてのリクエストが代理で処理するStripe ConnectアカウントのID（`acct_…`）を、`Stripe-Account` ヘッダーとして送信。\n\n自身のアカウントで統合を動作させる場合はこのフィールドを未設定のままにしてください。1つの接続アカウントを管理するプラットフォームでは設定してください。複数のアカウントを管理するプラットフォームは、このフィールドを未設定のままにして、リクエストごとにアカウントを指定してください。"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "連結アカウント"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "すべてのリクエストで `Stripe-Version` ヘッダーとして送信される Stripe API バージョン。\n\nStripe はバージョン間で応答の形状を変更するため、リクエストはアカウントのデフォルトではなく、明示的にバージョンにピン止めされます。ここでのデフォルトは、**Stripe** アプリケーションの操作が説明するバージョンです。\n\n**変更はサポートされていません**：異なるバージョンに接続すると、宣言された応答型と Stripe が実際に返す内容が一致しなくなります。"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.short_desc": {

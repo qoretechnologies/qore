@@ -416,6 +416,15 @@ public:
     */
     DLLLOCAL int checkSendProgress(ExceptionSink* xsink);
 
+    //! Returns the bytes that the peer has taken, as the send-rate checks measure them
+    /** In a debug build, the progress of a peer simulated with dbg_http_ws_simulate_send_progress() replaces the
+        real one in every measurement, so that the real peer's progress (such as a message taken into the socket
+        buffers) never mixes with the simulated one in the minimum rate window
+
+        @param delivered the bytes that the real peer has acknowledged
+    */
+    DLLLOCAL int64 measureDelivered(int64 delivered) const;
+
     //! Returns the send timeout in milliseconds
     DLLLOCAL int64 getSendTimeout() const {
         return send_timeout_ms;

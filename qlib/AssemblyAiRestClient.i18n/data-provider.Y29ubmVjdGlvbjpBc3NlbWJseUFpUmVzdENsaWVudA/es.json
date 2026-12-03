@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de speech-to-text de [AssemblyAI](https://www.assemblyai.com).\n\nAssemblyAI ofrece transcripción de audio grabado y en tiempo real, dictado de audio corto, modelos de lenguaje, agentes de voz y análisis de voz (resumen, sentimiento, detección de entidades, seguridad de contenido, detección de temas).\n\nRequiere una clave de API para la autenticación mediante el encabezado `Authorization` (nota: AssemblyAI envía la clave sin prefijo `Bearer` / `Token`). Obtén tu clave de API desde el [tablero de AssemblyAI](https://www.assemblyai.com/app)."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "Conexión REST de AssemblyAI"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {
@@ -32,7 +32,7 @@
           "message": "La clave de API de AssemblyAI — enviada como el valor sin formato del encabezado `Authorization` sin prefijo `Bearer` / `Token`."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

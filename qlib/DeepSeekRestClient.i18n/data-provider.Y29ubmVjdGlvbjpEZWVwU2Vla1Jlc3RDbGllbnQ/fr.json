@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST [DeepSeek](https://platform.deepseek.com)\n\nNécessite une clé API pour l'authentification par jeton Bearer. Obtenez votre clé API sur la plateforme [DeepSeek](https://platform.deepseek.com/api_keys)."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "DeepSeek REST Connection",
+          "source": "DeepSeek REST connection",
           "message": "Connexion REST DeepSeek"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.allowed_values.c3RyaW5nOmRlZXBzZWVrLWZsYXNo.display_name": {
@@ -24,7 +24,7 @@
           "message": "ID du modèle pour les échanges de discussion via cette connexion. Utilisez l’action `List Models` de l’application pour consulter les modèles disponibles. Les ID de modèle personnalisés sont acceptés."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Modèle de conversation"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Sélectionnez l’API stable ou l’API bêta pour la complétion de préfixe et les outils stricts."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.YXBp.short_desc": {
@@ -56,7 +56,7 @@
           "message": "La clé API DeepSeek utilisée pour l'authentification Bearer.\n\nObtenez votre clé API sur la [plateforme DeepSeek](https://platform.deepseek.com/api_keys)."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

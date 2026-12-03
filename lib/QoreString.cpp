@@ -1820,10 +1820,14 @@ void qore_string_private::splice_simple(size_t offset, size_t num, const char* s
         }
     } else if (num > str_len) { // make list smaller
         // move the trailing entries down: only the len - end bytes after the removed range exist
-        memmove(ownedBuffer() + offset + str_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        if (end != len) {
+            memmove(ownedBuffer() + offset + str_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        }
     }
 
-    memcpy(ownedBuffer() + offset, str, str_len);
+    if (str_len) {
+        memcpy(ownedBuffer() + offset, str, str_len);
+    }
 
     // calculate new length
     len = len - num + str_len;
@@ -2107,10 +2111,14 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
             memmove(ownedBuffer() + (end - num + src_len), ownedBuffer() + end, ol - end);
     } else if ((size_t)num > src_len) { // make string smaller
         // move the trailing bytes down: only the len - end bytes after the removed range exist
-        memmove(ownedBuffer() + offset + src_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        if (end != len) {
+            memmove(ownedBuffer() + offset + src_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        }
     }
 
-    memmove(ownedBuffer() + offset, src, src_len);
+    if (src_len) {
+        memmove(ownedBuffer() + offset, src, src_len);
+    }
 
     // calculate new length
     len = len - num + src_len;
@@ -2251,7 +2259,9 @@ QoreString::QoreString(const char* str, size_t size, const QoreEncoding* new_qor
     priv->allocated = size + STR_CLASS_EXTRA;
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, sizeof(char) * priv->allocated);
     priv->sb.sync(priv->allocated);
-    memcpy(priv->ownedBuffer(), str, size);
+    if (size) {
+        memcpy(priv->ownedBuffer(), str, size);
+    }
     priv->ownedBuffer()[size] = '\0';
     priv->encoding = new_qore_encoding;
 }
@@ -2310,6 +2320,10 @@ QoreString::QoreString(double f) : priv(new qore_string_private) {
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, sizeof(char) * priv->allocated);
     priv->sb.sync(priv->allocated);
     priv->len = ::snprintf(priv->ownedBuffer(), MAX_FLOAT_STRING_LEN, "%.9g", f);
+    if (std::isnan(f)) [[unlikely]] {
+        // the C library of macOS writes a negative NaN without its sign; glibc writes it (see q_concat_float())
+        priv->len = ::snprintf(priv->ownedBuffer(), MAX_FLOAT_STRING_LEN, "%s", std::signbit(f) ? "-nan" : "nan");
+    }
     // snprintf() always terminates the string
     priv->encoding = QCS_DEFAULT;
     // issue 1556: external modules that call setlocale() can change
@@ -3679,7 +3693,9 @@ void QoreString::concat(const char* str, size_t size) {
     if (priv->view_parent || priv->len + size >= priv->allocated) {
         str = priv->growKeepingSource(priv->len + size, str);
     }
-    memcpy(priv->ownedBuffer() + priv->len, str, size);
+    if (size) {
+        memcpy(priv->ownedBuffer() + priv->len, str, size);
+    }
     priv->len += size;
     priv->ownedBuffer()[priv->len] = '\0';
 }
@@ -3905,6 +3921,173 @@ void QoreString::concatEscape(const QoreString* str, char c, char esc_char, Exce
         // terminate string
         priv->ownedBuffer()[priv->len] = '\0';
     }
+}
+
+namespace {
+//! the size of the buffer for the longest escape written by q_yaml_escape() with its terminating NUL character
+constexpr size_t q_yaml_escape_max = 8;
+
+//! returns the number of bytes of the text at \a p that are written as an escape in the YAML formats (qore#301)
+/** the escapes are those of a %Qore string literal and also those of a YAML double-quoted scalar, so that the text
+    reads the same in both
+
+    @param p the text
+    @param rem the number of bytes left in the text from \a p, at least 1
+    @param quote the quote character that surrounds the text in the output
+    @param utf8 true if the text is in UTF-8, in which case the C1 control characters and the line and paragraph
+    separators are escaped as well
+    @param esc the escape is written here, terminated with a NUL character, if the return value is not 0
+
+    @return the number of bytes of the text written as the escape, 0 if the byte at \a p is written as it is
+*/
+static size_t q_yaml_escape(const char* p, size_t rem, char quote, bool utf8, char (&esc)[q_yaml_escape_max]) {
+    assert(rem);
+    static const char hex[] = "0123456789ABCDEF";
+    unsigned char c = static_cast<unsigned char>(*p);
+    if (c == static_cast<unsigned char>(quote) || c == '\\') {
+        esc[0] = '\\';
+        esc[1] = static_cast<char>(c);
+        esc[2] = '\0';
+        return 1;
+    }
+    if (c < 0x20 || c == 0x7f) {
+        esc[0] = '\\';
+        char name = '\0';
+        switch (c) {
+            case '\a': name = 'a'; break;
+            case '\b': name = 'b'; break;
+            case '\t': name = 't'; break;
+            case '\n': name = 'n'; break;
+            case '\v': name = 'v'; break;
+            case '\f': name = 'f'; break;
+            case '\r': name = 'r'; break;
+            case 0x1b: name = 'e'; break;
+            default: break;
+        }
+        if (name) {
+            esc[1] = name;
+            esc[2] = '\0';
+        } else {
+            // always two digits, so that a hexadecimal digit after the escape is not read as part of it
+            esc[1] = 'x';
+            esc[2] = hex[c >> 4];
+            esc[3] = hex[c & 0xf];
+            esc[4] = '\0';
+        }
+        return 1;
+    }
+    if (utf8) {
+        // the C1 control characters U+0080 - U+009F: C2 80 - C2 9F
+        if (c == 0xc2 && rem >= 2) {
+            unsigned char c1 = static_cast<unsigned char>(p[1]);
+            if (c1 >= 0x80 && c1 <= 0x9f) {
+                memcpy(esc, "\\u00", 4);
+                esc[4] = hex[c1 >> 4];
+                esc[5] = hex[c1 & 0xf];
+                esc[6] = '\0';
+                return 2;
+            }
+        }
+        // the line separator U+2028 and the paragraph separator U+2029: E2 80 A8 and E2 80 A9
+        if (c == 0xe2 && rem >= 3 && static_cast<unsigned char>(p[1]) == 0x80
+            && (static_cast<unsigned char>(p[2]) == 0xa8 || static_cast<unsigned char>(p[2]) == 0xa9)) {
+            memcpy(esc, static_cast<unsigned char>(p[2]) == 0xa8 ? "\\u2028" : "\\u2029", 7);
+            return 3;
+        }
+    }
+    return 0;
+}
+
+//! writes the escaped form of the given text to the given string (qore#301)
+/** @param str the string to write to; must not hold the text
+    @param p the text
+    @param len the length of the text in bytes
+    @param quote the quote character that surrounds the text in the output
+    @param utf8 true if the text is in UTF-8
+*/
+static void q_concat_yaml_escaped(QoreString& str, const char* p, size_t len, char quote, bool utf8) {
+    char esc[q_yaml_escape_max];
+    // the runs of bytes without escapes are written as they are
+    size_t start = 0;
+    size_t i = 0;
+    while (i < len) {
+        size_t n = q_yaml_escape(p + i, len - i, quote, utf8, esc);
+        if (!n) {
+            ++i;
+            continue;
+        }
+        if (i > start) {
+            str.concat(p + start, i - start);
+        }
+        str.concat(esc);
+        i += n;
+        start = i;
+    }
+    if (len > start) {
+        str.concat(p + start, len - start);
+    }
+}
+
+//! returns true if the given hash key has to be quoted in the YAML formats (qore#301)
+/** a key is quoted if it has a character that is written as an escape other than the quote character and \c "\\",
+    or if it starts with the quote character, so that it cannot be read as a quoted key
+*/
+static bool q_yaml_key_needs_quotes(const char* key, size_t len, bool utf8) {
+    if (*key == '"') {
+        return true;
+    }
+    char esc[q_yaml_escape_max];
+    for (size_t i = 0; i < len; ++i) {
+        if (key[i] != '"' && key[i] != '\\' && q_yaml_escape(key + i, len - i, '"', utf8, esc)) {
+            return true;
+        }
+    }
+    return false;
+}
+}
+
+int q_concat_yaml_quoted(QoreString& str, const QoreString& val, char quote, ExceptionSink* xsink) {
+    if (!str.getEncoding()->isAsciiCompat()) {
+        // the output is made in UTF-8 and converted to the encoding of the string: the characters written here are
+        // not ASCII bytes in an encoding that is not ASCII-compatible (UTF-16*, EBCDIC, stateful encodings)
+        QoreString utf8(QCS_UTF8);
+        if (q_concat_yaml_quoted(utf8, val, quote, xsink)) {
+            return -1;
+        }
+        str.concat(&utf8, xsink);
+        return xsink && *xsink ? -1 : 0;
+    }
+
+    TempEncodingHelper cstr(val, str.getEncoding(), xsink);
+    if (!cstr) {
+        return -1;
+    }
+    bool utf8 = str.getEncoding() == QCS_UTF8;
+    // the whole string is escaped, including any NUL character
+    const char* p = cstr->c_str();
+    size_t len = cstr->size();
+    std::string own_copy;
+    if (*cstr == &str) {
+        // the string is written to itself: its text is copied first, as the text moves when the string grows
+        own_copy.assign(p, len);
+        p = own_copy.data();
+    }
+    str.concat(quote);
+    q_concat_yaml_escaped(str, p, len, quote, utf8);
+    str.concat(quote);
+    return 0;
+}
+
+void q_concat_yaml_key(QoreString& str, const char* key) {
+    size_t len = strlen(key);
+    bool utf8 = str.getEncoding() == QCS_UTF8;
+    if (!q_yaml_key_needs_quotes(key, len, utf8)) {
+        str.concat(key, len);
+        return;
+    }
+    str.concat('"');
+    q_concat_yaml_escaped(str, key, len, '"', utf8);
+    str.concat('"');
 }
 
 QoreString* QoreString::substr(qore_offset_t offset, ExceptionSink* xsink) const {

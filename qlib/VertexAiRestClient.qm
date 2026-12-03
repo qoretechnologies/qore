@@ -337,7 +337,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
     public {
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("VertexAiRestClient",
             "VertexAiRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Google Vertex AI Connection",
+            "display_name": "Google Vertex AI connection",
             "short_desc": "A connection to Google Vertex AI",
             "desc": "A connection to Google Vertex AI for generative model "
                 "access via regional REST endpoints. Authentication is "
@@ -347,13 +347,13 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
             "schemes": {"vertex-ai": True},
             "options": RestConnection::ConnectionScheme.options + {
                 "gcp_project_id": <ConnectionOptionInfo>{
-                    "display_name": "GCP Project ID",
+                    "display_name": "GCP project ID",
                     "short_desc": "GCP project that owns the Vertex AI workload",
                     "type": "string",
                     "desc": "GCP project ID (required)",
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Vertex AI chat model name",
                     "desc": "The Vertex AI chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"
@@ -364,7 +364,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                     "default_value": "gemini-2.0-flash",
                 },
                 "gcp_region": <ConnectionOptionInfo>{
-                    "display_name": "GCP Region",
+                    "display_name": "GCP region",
                     "short_desc": "Vertex AI region",
                     "type": "string",
                     "desc": "Vertex AI region (e.g. us-central1, europe-west4), "
@@ -372,7 +372,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                     "default_value": DefaultRegion,
                 },
                 "gcp_sa_json_path": <ConnectionOptionInfo>{
-                    "display_name": "Service-Account JSON Location",
+                    "display_name": "Service-account JSON location",
                     "short_desc": "Location of a service-account JSON key file",
                     "type": "file-as-string",
                     "desc": "Location of a GCP service-account JSON file for "
@@ -384,7 +384,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                     "freeform": True,
                 },
                 "gcp_quota_project_id": <ConnectionOptionInfo>{
-                    "display_name": "GCP Quota Project ID",
+                    "display_name": "GCP quota project ID",
                     "short_desc": "Billing/quota project for the x-goog-user-project header",
                     "type": "string",
                     "desc": "Optional GCP billing/quota project; when set it is "
@@ -394,7 +394,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "project in the URL path is authoritative",
                 },
                 "gcp_endpoint_location": <ConnectionOptionInfo>{
-                    "display_name": "Endpoint Location",
+                    "display_name": "Endpoint location",
                     "short_desc": "The location a custom connection URL serves",
                     "type": "string",
                     "desc": "The Vertex AI location that a custom connection URL, such as a private endpoint or a "
@@ -403,7 +403,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "public endpoint.\n\nExample value: `europe-west4`",
                 },
                 "gcp_model_locations": <ConnectionOptionInfo>{
-                    "display_name": "Model Locations",
+                    "display_name": "Model locations",
                     "short_desc": "The location each listed model must be processed in",
                     "type": "hash",
                     "desc": "Model names mapped to the Vertex AI location their requests must be processed in, "

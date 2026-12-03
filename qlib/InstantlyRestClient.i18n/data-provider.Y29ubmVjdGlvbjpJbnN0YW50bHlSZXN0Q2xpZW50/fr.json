@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST Instantly pour le marketing par e-mail et l’automatisation des ventes.\n\nInstantly est une plateforme pour l’envoi d’e-mails froids qui permet de gérer les campagnes, les prospects, les comptes e-mail et le suivi des métriques d’engagement.\n\n**Version de l’API :** v2\n**Authentification :** Jeton Bearer (clé API)"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Connexion REST Instantly"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La clé API Instantly utilisée pour l’authentification par jeton Bearer.\n\n**Pour obtenir votre clé API :**\n1. Connectez-vous à votre compte Instantly sur https://app.instantly.ai\n2. Allez dans Paramètres > Intégrations > API\n3. Créez une nouvelle clé API avec les autorisations requises\n\n**Remarque :** L’accès à l’API nécessite un abonnement Growth ou supérieur."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

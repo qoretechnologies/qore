@@ -8,7 +8,7 @@
           "message": "Une connexion à [GitLab](https://gitlab.com) pour le code source, les problèmes, les demandes de fusion, les variables CI/CD et les wikis.\n\n**L'instance est la connexion.** `hostname` désigne l'installation GitLab contre laquelle cette connexion fonctionne – `https://gitlab.com` ou une instance auto-hébergée – et l'URL cible ainsi que les deux points de terminaison OAuth2 en sont dérivés. GitLab.com et une instance auto-hébergée exécutent la même API sur des données entièrement différentes, donc une intégration pointant vers la mauvaise instance ne provoque pas d'échec ; elle réussit contre les mauvais dépôts.\n\n**Authentification** est soit un jeton d'accès, soit le flux d'autorisation OAuth2 :\n- un jeton d'accès personnel, projet ou groupe avec la portée `api`, créé sous **Paramètres utilisateur > Jetons d'accès**, envoyé en tant que jeton porteur ; ou\n- `oauth2_client_id` et `oauth2_client_secret` provenant d'une application OAuth enregistrée dans l'instance elle-même. Il n'existe pas d'application partagée, donc une instance auto-hébergée en nécessite une propre.\n\nGitLab est une marque déposée de GitLab B.V."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "Connexion REST GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
@@ -16,7 +16,7 @@
           "message": "L'URL de base de l'installation GitLab contre laquelle cette connexion fonctionne, par exemple `https://gitlab.com` ou `https://gitlab.example.com`.\n\nC'est l'option définissant la connexion : l'URL cible et les deux points de terminaison OAuth2 en sont dérivés, et une URL stockée qui diffère de celle-ci est ignorée plutôt que d'être autorisée à déterminer l'endroit où les requêtes sont envoyées.\n\nUn hôte simple reçoit `https`."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
-          "source": "GitLab Hostname",
+          "source": "GitLab hostname",
           "message": "Nom d'hôte GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Un jeton d'accès GitLab, envoyé en tant que jeton porteur.\n\n**Pour en obtenir un :**\n1. Connectez-vous à l'instance GitLab ciblée par cette connexion\n2. Allez dans **Paramètres utilisateur > Jetons d'accès** (ou dans **Paramètres > Jetons d'accès** d'un projet ou d'un groupe)\n3. Créez un jeton avec la portée `api`, ou `read_api` pour un accès en lecture seule\n\nLaissez ce champ vide pour utiliser le flux OAuth2 à la place."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Jeton d'accès"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

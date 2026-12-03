@@ -8,7 +8,7 @@
           "message": "Spojenie s [GitHub](https://github.com) pre úložiská, problémy, výzvy, vydania a tajné kľúče Actions.\n\n**Overenie** je buď:\n- **osobný prístupový token** v `token`, jemne zrnitý alebo klasický, odoslaný ako nosič tokenu. Jemne zrnitý token môže byť ohraničený jedným úložiskom, čo je najúzčejší možný výber; alebo\n- **tok OAuth2 authorization code** s `oauth2_client_id` a `oauth2_client_secret` z aplikácie zaregistrovanej na GitHub.\n\nKaždá požiadavka odosí `X-GitHub-Api-Version: 2022-11-28`, pretože GitHub veruje svoj REST API dátumom a odoslanie žiadnej verzie znamená prijatie aktuálneho predvoleného stavu.\n\nGitHub je ochranná známka spoločnosti GitHub, Inc."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "REST spojenie s GitHub"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {
@@ -20,7 +20,7 @@
           "message": "Osobný prístupový token na GitHub, odoslaný ako nosič tokenu.\n\n**Ako ho získať:** **Nastavenia > Vývojárske nastavenia > Osobné prístupové tokeny**. Jemne zrnitý token je ohraničený vybranými úložiskami a oprávneniami a je úzčejším výberom; klasický token používa oprávnenia ako `repo`.\n\nNechajte prázdne, ak chcete použiť tok OAuth2 namiesto toho."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Prístupový token"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

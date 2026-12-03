@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Circle REST-API für die Community-Verwaltung, einschließlich Beiträge, Kommentare, Mitglieder, Räume, Veranstaltungen und Nachrichten"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
+          "source": "Circle REST connection",
           "message": "Circle REST-Verbindung"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Der Circle-API-Token für die Bearer-Token-Authentifizierung.\n\n**So erhalten Sie Ihren API-Token:**\n1. Melden Sie sich als Administrator in Ihrer Circle-Community an\n2. Klicken Sie oben links auf Ihre Community\n3. Wählen Sie **Entwickler** > **Tokens**\n4. Klicken Sie auf **Token erstellen** und wählen Sie **Admin V2** aus\n\n**Hinweis:** API-Zugriff erfordert einen Business-Plan oder höher.\n\nRate-Limit: 2.000 Anfragen pro 5 Minuten pro IP"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API-Token"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

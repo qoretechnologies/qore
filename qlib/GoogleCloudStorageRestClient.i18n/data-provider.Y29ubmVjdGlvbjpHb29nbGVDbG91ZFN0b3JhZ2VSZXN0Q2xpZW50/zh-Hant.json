@@ -8,7 +8,7 @@
           "message": "連線至 [Google Cloud Storage](https://cloud.google.com/storage) — Google 的物件儲存服務。透過 `GcpAuth` 使用明確的服務帳戶 JSON 金鑰或應用程式預設憑證進行驗證。"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Cloud Storage Connection",
+          "source": "Google Cloud Storage connection",
           "message": "Google Cloud Storage 連接"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.desc": {
@@ -16,7 +16,7 @@
           "message": "用於直接使用而非從憑證取得的 GCP 擁護存取權杖，適用於自行產生權杖的呼叫者（工作負載身分識別聯邦、服務帳戶偽裝，或已持有權杖的平台）。此權杖**不會**自動更新，因此到期後將失效；若不設定，則由 GcpAuth 自行取得並更新權杖。權杖必須包含所有使用情境所需的範圍，若產生簽署 URL，還需包含 `cloud-platform`。"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.display_name": {
-          "source": "Bearer Access Token",
+          "source": "Bearer access token",
           "message": "擁護存取權杖"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.short_desc": {
@@ -28,7 +28,7 @@
           "message": "用來驗證連接的桶位元資料。未設定時，會請求專案的桶位清單，這需要專案層級的 `storage.buckets.list` 權限；若僅授予單一桶位存取權，請設定為該桶位。"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3BpbmdfYnVja2V0.display_name": {
-          "source": "Ping Bucket",
+          "source": "Ping bucket",
           "message": "連接測試桶位"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3BpbmdfYnVja2V0.short_desc": {
@@ -40,7 +40,7 @@
           "message": "GCP 專案 ID；用於列出或建立桶位，並作為請求者付費桶位的預設計費專案。"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "GCP 專案 ID"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "選擇性 GCP 計費/配額專案；設定時會以 `x-goog-user-project` 標頭傳送，使配額與計費歸屬於該專案。讀取由其他專案擁有的請求者付費儲存桶時為必要。"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Quota Project ID",
+          "source": "GCP quota project ID",
           "message": "GCP 配額專案 ID"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -88,7 +88,7 @@
           "message": "所請求的存取層級；僅請求此層級所命名的範圍，因此即使服務帳戶在其他方面被允許寫入，唯讀連接亦無法寫入。"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3N0b3JhZ2VfYWNjZXNz.display_name": {
-          "source": "Storage Access Level",
+          "source": "Storage access level",
           "message": "儲存空間存取層級"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3N0b3JhZ2VfYWNjZXNz.short_desc": {
@@ -100,7 +100,7 @@
           "message": "GCP 服務帳戶 JSON 檔案的位置，用於 JWT 持有者驗證；會以 `FileLocationHandler::getTextFileFromLocation()` 處理，因此可以是純路徑或任何註冊的通訊協定（例如：`file:///etc/gcp/sa.json`、`http(s)://`、`sftp://`）。若省略，則使用應用程式預設憑證。"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Service-Account JSON Location",
+          "source": "Service-account JSON location",
           "message": "服務帳戶 JSON 位置"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

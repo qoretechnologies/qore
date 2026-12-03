@@ -209,6 +209,11 @@ join("/", split("/", str, False, True)) == str;   # True for any str
     |\c \\u{H...}|Unicode codepoint (1-6 hex digits), encoded as UTF-8
     |\c \\uHHHH|Unicode codepoint (exactly 4 hex digits), encoded as UTF-8
     |\c \\UHHHHHHHH|Unicode codepoint (exactly 8 hex digits), encoded as UTF-8
+    |\c \\ at the end of a line|Line continuation: the backslash and the line break (LF or CR LF) are removed
+
+    A backslash at the end of a line continues the string on the next line without the line break, so that text can
+    be broken into lines in the source; the white space at the start of the next line is part of the string.  An
+    escaped backslash (\c \\\\) at the end of a line is a backslash followed by the line break.
 
     Single-quoted strings do not interpret any escape sequences.
 
@@ -219,6 +224,9 @@ string box2 = "\u{2500}\u{2500}\u{2500}";
 string smiley = "\U0001F600";          # "😀"
 string tab = "\t";
 string hex_A = "\x41";                 # "A"
+string text = "very \
+long \
+line";                                 # "very long line"
     @endcode
 
     @see
@@ -454,7 +462,7 @@ YYYY-MM-DD[THH:mm[:SS[.n*]]][Z|[+-]HH[:mm[:SS]]]@endverbatim
 
     After the time designator \c T, the seconds are optional (<tt>2015-11-01T10:30</tt> is 10:30:00).
 
-    Note that if no time zone information is given, the local time zone will be assumed. If a time zone UTC offset is given, it is given in units of time east of UTC (i.e. \c +05:00 means five hours east of UTC).
+    Note that if no time zone information is given, the local time zone will be assumed (see @ref date_local_time_conversion for local times in a gap or an overlap of a transition). If a time zone UTC offset is given, it is given in units of time east of UTC (i.e. \c +05:00 means five hours east of UTC).
 
     @anchor date_string_conversion
     When a string is converted to a date (@ref Qore::date(string) "date(string)",
@@ -629,7 +637,10 @@ auto val = q.pop(20000);
     (<tt>"P1D1Y"</tt>, <tt>"P1D1D"</tt>), a fraction on a component that is not the last one, a decimal sign
     without digits, a value that does not fit in a 32-bit signed integer, or any other text.  Conversions that do not
     raise exceptions, such as assigning a string to a \c softdate, keep the components read before the text they
-    cannot read.
+    cannot read.  A duration string can be of any length (a number can have any number of leading zeroes or fraction
+    digits, and white space can follow it), so @ref Qore::date(string) "date(string)" checks for
+    @ref thread_cancellation "cancellation" while it reads a long string, and raises \c THREAD-CANCELLED (not
+    \c INVALID-DATE) in a cancelled thread.
 
     Here are some examples (using qore's -X command-line option to evaluate and expression and print out the result):
     @code{.py}

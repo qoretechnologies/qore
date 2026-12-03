@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API Hugging Face.\n\nVyžaduje kľúč API (nastavený ako `apikey`) z [Nastavenia Hugging Face](https://huggingface.co/settings/tokens). Spojeenie používa schému URL `huggingface://` a poskytuje prístup k Hub API pre modely, súbory dát a priestory"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Hugging Face REST Connection",
+          "source": "Hugging Face REST connection",
           "message": "Spojenie Hugging Face REST"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {
@@ -16,7 +16,7 @@
           "message": "Základná cesta k rozhraniu API"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.display_name": {
-          "source": "API Path",
+          "source": "API path",
           "message": "Cesta k rozhraniu API"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Hugging Face token rozhrania API používaný na overenie; odosielaný ako hlavička `Authorization: Bearer`.\n\nZískajte svoj token z [Nastavení Hugging Face](https://huggingface.co/settings/tokens)"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

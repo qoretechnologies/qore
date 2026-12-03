@@ -8,7 +8,7 @@
           "message": "在庫管理、販売、注文処理用のCin7Core REST APIへの接続。\n\nCin7Core（旧DEAR Inventory）は、製品、販売、購入、顧客、仕入先、在庫レベルを管理できる包括的な在庫管理およびERPプラットフォームです。\n\n**機能：**\n- 顧客および仕入先の管理\n- 売上注文の作成と追跡\n- 支払いおよび請求書の処理\n- 在庫および在庫レベルの監視\n- 在庫調整の処理\n- 出荷および受領の追跡\n\n**認証：**\nCin7CoreはアカウントIDとAPIキーによる認証を使用します。両方の資格情報が必要です。"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Cin7Core REST Connection",
+          "source": "Cin7Core REST connection",
           "message": "Cin7Core REST接続"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -36,7 +36,7 @@
           "message": "API認証に使用するCin7Coreアプリケーション/APIキー。\n\n**APIキーの取得方法：**\n1. https://inventory.dearsystems.com/ExternalApi へ移動\n2. 新規アプリケーションを作成するか、既存のものを選択\n3. **設定** タブで **アプリケーションキー** を探す\n\n**注意：** 認証にはアカウントIDとAPIキーの両方が必要です。"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

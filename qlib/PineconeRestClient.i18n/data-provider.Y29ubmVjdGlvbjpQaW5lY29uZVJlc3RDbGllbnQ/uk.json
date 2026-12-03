@@ -8,7 +8,7 @@
           "message": "Підключіться до [Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) для надання проектів та керування доступом.\n\n- Використовує **ID клієнта** та **секрет клієнта** облікового запису служби\n- Автоматично отримує та оновлює токени Bearer OAuth2\n- Перевіряє облікові дані шляхом переліку доступних проектів\n\nСтворіть обліковий запис служби в організації Pinecone та надайте ролі, необхідні для її робочих процесів."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Підключення до адміністративного інтерфейсу Pinecone"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -24,7 +24,7 @@
           "message": "Секрет, видається під час створення або оновлення облікового запису служби."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "Секретний ключ клієнта"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -40,7 +40,7 @@
           "message": "Підключення до [Pinecone](https://www.pinecone.io) — управління базою даних векторів для семантичного пошуку, гібридного пошуку та генерації на основі витягування.\n\nВимагає API-ключ, який надсилається як заголовок `Api-Key` (НЕ `Authorization: Bearer`). Створіть його у [консолі Pinecone](https://app.pinecone.io/); ключ прив’язаний до одного проекту, тому підключення має доступ лише до індексів цього проекту.\n\nPinecone має **двопланову архітектуру**, і це підключення охоплює обидва плані. Контрольний план на `https://api.pinecone.io` створює та описує індекси, резервні копії та колекції. План даних — пошук, вставки та отримання даних, тобто ті операції, що й є Pinecone — розташований на **окремому хості для кожного індексу**, про який знає лише контрольний план. Дії, що досягають його, приймають індекс як параметр, а хост розпізнається та кешується автоматично, тому нічого не потрібно налаштовувати для кожного індексу окремо.\n\nВерсія API, що використовується, зафіксована цим модулем і надсилається на кожному виклику, тому зміна серверної за замовчуванням не вплине на поведінку потоку, що вже працює."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Підключення до бази даних Pinecone для векторів"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -48,7 +48,7 @@
           "message": "API-ключ Pinecone, який надсилається як заголовок `Api-Key` (НЕ `Authorization: Bearer`).\n\nСтворіть його у [консолі Pinecone](https://app.pinecone.io/) у розділі **API-ключі**. Ключ належить одному проекту та має власні дозволи, тому ключ, що має право читати, може не мати права створювати або видаляти індекс."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

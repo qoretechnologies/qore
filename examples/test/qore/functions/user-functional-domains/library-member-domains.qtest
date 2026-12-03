@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires QUnit
+%requires reflection
+%requires QLS
+%requires QoreRepl
+%requires DebugCmdLine
+%requires DebugLinenoiseCmdLine
+%requires DebugMcpServer
+%requires DebugProgramControl
+%requires DebugUtil
+%requires VscDebugAdapter
+%requires UrlDownloader
+
+%exec-class LibraryMemberDomainsTest
+
+class LibraryMemberDomainsTest inherits QUnit::Test {
+    constructor() : Test("LibraryMemberDomains", "1.0") {
+        addTestCase("QLS transports and file searches", \languageServerTest());
+        addTestCase("REPL", \replTest());
+        addTestCase("debugger command files and command line", \commandLineTest());
+        addTestCase("debugger output capture", \outputTest());
+        addTestCase("local and remote debugger sessions", \debugSessionTest());
+        addTestCase("URL downloader", \downloaderTest());
+        set_return_value(main());
+    }
+
+    private checkMethods(string className, list<string> names, int required) {
+        Reflection::Class cls = Reflection::Class::forName(className);
+        foreach string name in (names) {
+            foreach Reflection::AbstractMethodVariant v in (cls.getMethod(name).getVariants()) {
+                assertEq(required, v.getDomain() & required, className + "::" + name);
+            }
+        }
+    }
+
+    languageServerTest() {
+        Reflection::Class conn = Reflection::Class::forName("QLS::LspConnection");
+        foreach Reflection::AbstractMethodVariant v in (conn.getConstructorMethod().getVariants()) {
+            assertEq(v.getParamNames().size() ? 0 : DOM_TERMINAL_IO, v.getDomain() & DOM_TERMINAL_IO,
+                "only the default transport selects the process's standard streams");
+        }
+        Reflection::Class messenger = Reflection::Class::forName("QLS::Messenger");
+        foreach string name in (("send", "receive")) {
+            assertEq(DOM_TERMINAL_IO, messenger.getStaticMethod(name).getDomain() & DOM_TERMINAL_IO, name);
+        }
+        foreach string name in (("find_std_modules", "find_qore_files", "is_valid_qore_file")) {
+            assertEq(DOM_FILESYSTEM, Reflection::Function::forName("QLS::Files::" + name).getDomain()
+                & DOM_FILESYSTEM, name);
+        }
+    }
+
+    replTest() {
+        checkMethods("QoreRepl::QoreRepl", ("cancelThreads",), DOM_THREAD_CONTROL | DOM_EMBEDDED_LOGIC);
+        checkMethods("QoreRepl::QoreRepl", ("run",), DOM_TERMINAL_IO);
+    }
+
+    commandLineTest() {
+        checkMethods("DebugCmdLine::DebugCommandLine", ("runCommandFile", "saveSession"), DOM_FILESYSTEM);
+        checkMethods("DebugLinenoiseCmdLine::DebugLinenoiseCommandLine", ("runCmdLine",), DOM_TERMINAL_IO);
+    }
+
+    outputTest() {
+        int capture = DOM_PROCESS_CONTROL | DOM_TERMINAL_IO;
+        checkMethods("DebugUtil::DebugOutputCapture", ("start", "stop"), capture);
+        checkMethods("DebugUtil::DebugOutputCapture", ("flush", "flushAndWait", "getStdout", "getStderr"),
+            DOM_TERMINAL_IO);
+        checkMethods("DebugProgramControl::DebugProgramControl", ("captureOutput", "stopOutputCapture"), capture);
+        checkMethods("VscDebugAdapter::VscDebugAdapter", ("captureProgramOutput", "stopProgramOutputCapture"), capture);
+        checkMethods("VscDebugAdapter::VscDebugAdapter", ("run",), DOM_TERMINAL_IO);
+    }
+
+    debugSessionTest() {
+        checkMethods("DebugProgramControl::DebugProgramControl", ("createProgram",), DOM_EMBEDDED_LOGIC);
+        checkMethods("DebugProgramControl::DebugProgramControl", ("terminateProgram",), DOM_THREAD_CONTROL);
+        checkMethods("DebugMcpServer::DebugMcpLocalSession", ("launch",), DOM_DEBUGGER | DOM_EMBEDDED_LOGIC);
+        checkMethods("DebugMcpServer::DebugMcpLocalSession", ("terminate",), DOM_DEBUGGER | DOM_THREAD_CONTROL);
+        checkMethods("DebugMcpServer::DebugMcpRemoteSession", ("connect",), DOM_NETWORK);
+    }
+
+    downloaderTest() {
+        # cancel() requests only the cancellation scope of the object's own download, so code that may not control
+        # threads can call it (UrlDownloader.qtest checks the call from such code)
+        Reflection::Class cls = Reflection::Class::forName("UrlDownloader::UrlDownloader");
+        foreach Reflection::AbstractMethodVariant v in (cls.getMethod("cancel").getVariants()) {
+            assertEq(0, v.getDomain() & DOM_THREAD_CONTROL, "UrlDownloader::cancel");
+        }
+    }
+}

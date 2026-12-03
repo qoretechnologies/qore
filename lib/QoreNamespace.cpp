@@ -69,6 +69,7 @@
 #include "qore/intern/QC_File.h"
 #include "qore/intern/QC_Dir.h"
 #include "qore/intern/QC_GetOpt.h"
+#include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QC_FtpClient.h"
 #include "qore/intern/QC_HTTPClient.h"
 #include "qore/intern/QC_TermIOS.h"
@@ -110,6 +111,7 @@ DLLLOCAL void init_alloc_tracking_functions(QoreNamespace& ns);
 #include "qore/intern/ql_thread.h"
 #include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/ql_crypto.h"
+#include "qore/intern/QorePasswordHash.h"
 #include "qore/intern/ql_object.h"
 #include "qore/intern/ql_file.h"
 #include "qore/intern/ql_compression.h"
@@ -272,6 +274,10 @@ const TypedHashDecl* hashdeclImmediateCallerInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
 //! the cancellation request of a thread (THREAD-CANCELLED); see qore_make_thread_cancel_info()
 const TypedHashDecl* hashdeclThreadCancelInfo = nullptr;
+// password hashing; see QorePasswordHash.h
+const TypedHashDecl* hashdeclPasswordHashOptions = nullptr;
+const TypedHashDecl* hashdeclPasswordHashInfo = nullptr;
+const QoreEnumDecl* enumPasswordHashAlgorithm = nullptr;
 
 const TypedHashDecl* hashdeclStatInfo,
     * hashdeclDirStatInfo,
@@ -330,12 +336,14 @@ const TypedHashDecl* hashdeclStatInfo,
 const QoreEnumDecl* enumHTTP2Mode;
 const QoreEnumDecl* enumHTTP3Mode;
 const QoreEnumDecl* enumExecMode;
+const QoreEnumDecl* enumDateUnit;
 
 DLLLOCAL void init_context_functions(QoreNamespace& ns);
 DLLLOCAL void init_RangeIterator_functions(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP2Mode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP3Mode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_ExecMode(QoreNamespace& ns);
+DLLLOCAL QoreEnumDecl* init_enum_DateUnit(QoreNamespace& ns);
 
 GVEntryBase::GVEntryBase(const QoreProgramLocation* loc, char* n, const QoreTypeInfo* typeInfo,
         QoreParseTypeInfo* parseTypeInfo, qore_var_t type) :
@@ -2036,6 +2044,12 @@ void QoreNamespaceList::getGlobalVars(QoreHashNode& h) const {
         i->second->priv->getGlobalVars(h);
 }
 
+void QoreNamespaceList::getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
+    for (nsmap_t::const_iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i) {
+        i->second->priv->getThreadVars(vars);
+    }
+}
+
 /*
 static void showNSL(QoreNamespaceList* nsl) {
     printd(5, "showNSL() dumping %p\n", nsl);
@@ -2239,6 +2253,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
 
     // now add hashdecls
     hashdeclStatInfo = init_hashdecl_StatInfo(qns);
+    init_hashdecl_GetOptOptionInfo(qns);
     hashdeclDirStatInfo = init_hashdecl_DirStatInfo(qns);
     hashdeclFilesystemInfo = init_hashdecl_FilesystemInfo(qns);
     preinitTimeZoneClass();
@@ -2294,6 +2309,11 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
     enumHTTP3Mode = init_enum_HTTP3Mode(qns);
     enumExecMode = init_enum_ExecMode(qns);
+    enumDateUnit = init_enum_DateUnit(qns);
+
+    hashdeclPasswordHashOptions = init_hashdecl_PasswordHashOptions(qns);
+    hashdeclPasswordHashInfo = init_hashdecl_PasswordHashInfo(qns);
+    enumPasswordHashAlgorithm = init_enum_PasswordHashAlgorithm(qns);
 
     // pre-init serializable class before Thread namespace so that classes
     // with vparent=Serializable (e.g. AbstractPoolableResource) can resolve it
@@ -2399,11 +2419,8 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     // Http{1,2,3}ClientPollOperationBase must be after SocketPollOperationBase and AbstractHttpPollConnection
     qns.addSystemClass(initHttp1ClientPollOperationBaseClass(qns));
     qns.addSystemClass(initHttp3ClientPollOperationBaseClass(qns));
+    // the class constant DefaultDrainTimeout is declared in its qpp file (qore#1789)
     qns.addSystemClass(initHttp3ServerPollOperationClass(qns));
-    // Add class-level constant DefaultDrainTimeout (5 seconds as relative date)
-    // QPP does not support class constants; add manually
-    QC_HTTP3SERVERPOLLOPERATION->addBuiltinConstant("DefaultDrainTimeout",
-        DateTimeNode::makeRelative(0, 0, 0, 0, 0, 5));
     qns.addSystemClass(initHttp2ClientPollOperationBaseClass(qns));
     // HttpClientPingPollOperationBase must be after SocketPollOperationBase
     qns.addSystemClass(initHttpClientPingPollOperationBaseClass(qns));
@@ -2441,6 +2458,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     qns.addSystemClass(initFileClass(qns));
     qns.addSystemClass(initDirClass(qns));
     qns.addSystemClass(initGetOptClass(qns));
+    qns.addSystemClass(initCallContextClass(qns));
     qns.addSystemClass(initFtpClientClass(qns));
 
     // add HTTPClient namespace
@@ -2514,6 +2532,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
+    sqlns->addSystemClass(initDatasourceCreatorProofClass(*sqlns));
     sqlns->addSystemClass(initSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initSqlMutationDeclarationClass(*sqlns));
 
@@ -6358,6 +6377,8 @@ QoreValue qore_ns_private::parseResolveReferencedClassConstant(const QoreProgram
     QoreValue rv = qore_class_private::parseFindConstantValue(qc, name, typeInfo, found, parse_get_class_priv(),
         loc);
     if (found) {
+        // a reference that names a deprecated class (qore#95)
+        qore_class_private::get(*qc)->parseCheckDeprecated(loc);
         return rv.refSelf();
     }
     const QoreClass* aqc;
@@ -6366,6 +6387,7 @@ QoreValue qore_ns_private::parseResolveReferencedClassConstant(const QoreProgram
     //printd(5, "qore_ns_private::parseResolveReferencedClassConstant() '%s' %p '%s' static var: %p\n", qc->getName(),
     //  qc, name, vi);
     if (vi) {
+        qore_class_private::get(*qc)->parseCheckDeprecated(loc);
         typeInfo = vi->getTypeInfo();
         found = true;
         return new StaticClassVarRefNode(loc, name, *qc, *vi);

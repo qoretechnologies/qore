@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "OpenAi REST Connection",
-          "message": "OpenAi REST Connection"
+          "source": "OpenAi REST connection",
+          "message": "OpenAi REST connection"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the OpenAi REST API",
@@ -16,8 +16,8 @@
           "message": "A connection to the OpenAi REST API"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
           "source": "The API version to use",
@@ -28,8 +28,8 @@
           "message": "The API version to use"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
-          "message": "Chat Model"
+          "source": "Chat model",
+          "message": "Chat model"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
           "source": "OpenAI chat model name",
@@ -40,8 +40,8 @@
           "message": "The OpenAI chat model used by LLM clients when this connection is selected for chat.\n\nChat models are a separate family from embedding models and cannot be used interchangeably.\n\nExample values: `gpt-4o-mini` (the default), `gpt-4o`, `o3-mini`"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
-          "message": "Embedding Model"
+          "source": "Embedding model",
+          "message": "Embedding model"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
           "source": "OpenAI embedding model name",
@@ -52,8 +52,8 @@
           "message": "The OpenAI embedding model used by embedding clients when this connection is selected for embeddings"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.dXNlX3NjaGVtYQ.display_name": {
-          "source": "Use OpenAPI Schema",
-          "message": "Use OpenAPI Schema"
+          "source": "Use OpenAPI schema",
+          "message": "Use OpenAPI schema"
         },
         "connection.T3BlbkFpUmVzdENsaWVudA.scheme.T3BlbkFpUmVzdENvbm5lY3Rpb24.option.dXNlX3NjaGVtYQ.short_desc": {
           "source": "Use the OpenAPI schema for API validation",

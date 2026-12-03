@@ -8,7 +8,7 @@
           "message": "Spojenie s MCP serverom pre prístup k nástrojom, zdrojom a návrhom pre AI"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.display_name": {
-          "source": "MCP Connection",
+          "source": "MCP connection",
           "message": "Spojenie MCP"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.desc": {
@@ -16,7 +16,7 @@
           "message": "Meno tohto klienta, ktoré sa odošle na MCP server počas inicializácie"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.display_name": {
-          "source": "Client Name",
+          "source": "Client name",
           "message": "Názov klienta"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Verzia tohto klienta, ktorá sa odošle na MCP server počas inicializácie"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.display_name": {
-          "source": "Client Version",
+          "source": "Client version",
           "message": "Verzia klienta"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.short_desc": {

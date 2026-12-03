@@ -16,7 +16,7 @@ class BflRestClientTest inherits QUnit::Test {
     }
     private registryTest() {
         auto info = ConnectionSchemeCache::getScheme("bfl");
-        assertEq("Black Forest Labs Connection", info.display_name);
+        assertEq("Black Forest Labs connection", info.display_name);
         assertEq("apikey", info.required_options);
         assertTrue(info.options.apikey.sensitive);
         assertEq("BflRestClient", QoreMediaUtils::MediaProviderRegistry::getImageGeneratorFactoryEx("bfl").getInfo().module_name);

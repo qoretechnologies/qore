@@ -8,7 +8,7 @@
           "message": "カスタマーサポートチケット管理、カスタマーデータ、ヘルプデスク操作用の Gorgias REST API への接続"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Gorgias REST Connection",
+          "source": "Gorgias REST connection",
           "message": "Gorgias REST 接続"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Gorgias アカウントのサブドメイン。\n\nたとえば、Gorgias の URL が `https://mycompany.gorgias.com` の場合、サブドメインとして `mycompany` を入力します。\n\nこれは API のベース URL および OAuth2 エンドポイントの構築に使用されます。"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.display_name": {
-          "source": "Gorgias Subdomain",
+          "source": "Gorgias subdomain",
           "message": "Gorgias サブドメイン"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.short_desc": {

@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# The kept-decision trust check of GraphQLHandler::executeSingle() and GraphQLHandler::getExecutionContext()
+# (qore#7856, qore#8233), as a loop: two loads of members of self, two reads of members of a hashdecl and one read of
+# the restriction epoch per iteration.  Compile it with qcc and measure the instructions per iteration with callgrind
+# as the difference of two iteration counts, against the "none" mode, which runs the same loop without the check.
+#
+# usage: aot-self-member-trust-check [none|check|call] [iterations]
+#   none:  the loop without the check
+#   check: the check inline in the loop, as in executeSingle()
+#   call:  the check in a private:internal method called with a hash argument, as getExecutionContext()
+
+%modern
+
+hashdecl BenchTrustInfo {
+    BenchExecutor executor;
+    int epoch;
+}
+
+class BenchExecutor {
+}
+
+class BenchHandler {
+    private {
+        BenchExecutor executor();
+    }
+
+    private:internal {
+        *hash<BenchTrustInfo> executor_trust;
+    }
+
+    constructor() {
+        executor_trust = <BenchTrustInfo>{"executor": executor, "epoch": SandboxManager::getRestrictionEpoch()};
+    }
+
+    int runNone(int n, hash<auto> cx) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += cx.size();
+        }
+        return t;
+    }
+
+    int runCheck(int n, hash<auto> cx) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            *hash<BenchTrustInfo> trust = executor_trust;
+            if (!exists trust || trust.executor !== executor || trust.epoch != SandboxManager::getRestrictionEpoch()) {
+                t += 1000;
+            }
+            t += cx.size();
+        }
+        return t;
+    }
+
+    int runCall(int n, hash<auto> cx) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += getExecutionContext(cx).size();
+        }
+        return t;
+    }
+
+    private:internal hash<auto> getExecutionContext(hash<auto> cx) {
+        *hash<BenchTrustInfo> trust = executor_trust;
+        if (exists trust && trust.executor === executor && trust.epoch == SandboxManager::getRestrictionEpoch()) {
+            return cx;
+        }
+        return {};
+    }
+}
+
+string mode = ARGV[0] ?? "check";
+int n = ARGV[1] ? ARGV[1].toInt() : 1000000;
+BenchHandler h();
+hash<auto> cx = {"a": 1, "b": 2};
+int t;
+switch (mode) {
+    case "none": t = h.runNone(n, cx); break;
+    case "check": t = h.runCheck(n, cx); break;
+    case "call": t = h.runCall(n, cx); break;
+    default:
+        stderr.printf("unknown mode: %s\n", mode);
+        exit(2);
+}
+printf("%d\n", t);

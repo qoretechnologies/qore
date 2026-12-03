@@ -134,10 +134,7 @@ class UtilDomainsBase inherits QUnit::Test {
     }
 
     #! returns the output that the child gives for a restriction
-    private string expected(string src, string restriction, string order) {
-        # a Program restricted from uncontrolled APIs that loads the helper module first: the module's
-        # initialization cannot create its capability (by name, so the module loads), and the operation fails closed
-        bool no_capability = order == "restricted-first" && inlist(restriction, ("LOCKDOWN", "QORUS"));
+    private string expected(string src, string restriction) {
         list<string> l = ();
         if (restriction == "MODULES") {
             # a Program that may not load modules cannot load Util either: %requires is refused when it is parsed
@@ -174,16 +171,14 @@ class UtilDomainsBase inherits QUnit::Test {
                     "f.tmp_location=PERMISSION-DENIED",
                     "f.helper.tmp=PERMISSION-DENIED",
                     # the capability that library code created in its initialization gets the host's temporary
-                    # directory; so does a lent object, which lends the file system, but in its method the borrower
-                    # still decides whether the environment is read (SandboxManager::callerMayReadExternalInfo())
-                    "f.helper.tmp_capability=" + (no_capability ? "Q6954-ERROR" : tmp_dir),
+                    # directory, whatever Program loaded the module first (qore#6874); so does a lent object, which
+                    # lends the file system, but in its method the borrower still decides whether the environment is
+                    # read (SandboxManager::callerMayReadExternalInfo())
+                    "f.helper.tmp_capability=" + tmp_dir,
                     "f.lent.tmp=" + (dom.EXTERNAL_INFO ? "/tmp" : tmp_dir),
-                    # a lockdown Program that loaded Util first: Util loads FileLocationHandler into its own
-                    # Program, which still has the restrictions that Util does not declare, and FileLocationHandler
-                    # does not declare its domains yet (qore#6954 step 2), so it cannot be loaded there
-                    "f.placeholder=" + ((order == "restricted-first"
-                        ? {"LOCKDOWN": "ILLEGAL-CLASS-INSTANTIATION", "QORUS": "PARSE-EXCEPTION"}{restriction}
-                        : NOTHING) ?? "PERMISSION-DENIED"),
+                    # Util loads FileLocationHandler into its own Program, which has Util's own options whatever
+                    # Program loaded Util first (qore#6874)
+                    "f.placeholder=PERMISSION-DENIED",
                     "x.normalize_dir=./x",
                 );
                 normalized = True;
@@ -232,13 +227,16 @@ class UtilDomainsBase inherits QUnit::Test {
     }
 
     testUtil(string src) {
+        if (src == "qmod" && !is_file(qlib_dir + "/Util.qmod")) {
+            testSkip("Util.qmod was not built; this case requires the AOT image of Util");
+        }
         foreach string mode in (Modes) {
             foreach string restriction in (keys Restrictions + ("MODULES",)) {
                 foreach string order in (Orders) {
                     string err;
                     string out = run(src, mode, restriction, order, \err);
                     string label = sprintf("%s %s %s %s", src, mode, restriction, order);
-                    string exp = expected(src, restriction, order);
+                    string exp = expected(src, restriction);
                     if (out != exp) {
                         label += "; stderr: " + err.substr(0, 4000);
                     }

@@ -8,7 +8,7 @@
           "message": "Una connessione a [Exa](https://exa.ai) (ex Metaphor) — un'API di ricerca web neurale che offre recupero semantico basato su embedding insieme alla ricerca per parole chiave, risposte con citazioni, un agente di ricerca autonomo e websets: elenchi strutturati e verificati di cose trovate sul web.\n\nRichiede una chiave API inviata come intestazione `x-api-key` (NON `Authorization: Bearer`). Ottieni la tua chiave API dal [dashboard di Exa](https://dashboard.exa.ai/)."
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Exa Connection",
+          "source": "Exa connection",
           "message": "Connessione Exa"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "La chiave API di Exa — inviata come intestazione `x-api-key`."
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

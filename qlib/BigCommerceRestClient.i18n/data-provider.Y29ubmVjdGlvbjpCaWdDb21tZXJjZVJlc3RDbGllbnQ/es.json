@@ -8,7 +8,7 @@
           "message": "Una conexión a la API REST de BigCommerce para la gestión de comercio electrónico, incluidos clientes, productos, pedidos, carritos, envíos y entradas de blog"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BigCommerce REST Connection",
+          "source": "BigCommerce REST connection",
           "message": "Conexión REST de BigCommerce"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "El hash de tienda que identifica su tienda de BigCommerce. Puede encontrarlo en el panel de administración de BigCommerce en Configuración > Cuentas de API > Ruta de la API (por ejemplo, https://api.bigcommerce.com/stores/<store_hash>/v3)"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.display_name": {
-          "source": "Store Hash",
+          "source": "Store hash",
           "message": "Hash de tienda"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.short_desc": {

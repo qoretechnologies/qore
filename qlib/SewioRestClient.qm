@@ -223,7 +223,7 @@ public class SewioRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SewioRestClient",
             "SewioRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Sewio REST Connection",
+            "display_name": "Sewio REST connection",
             "short_desc": "A connection to the Sewio REST API",
             "desc": "A connection to the Sewio REST API",
             "cls": Class::forName("SewioRestConnection"),
@@ -237,7 +237,7 @@ public class SewioRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "data": <ConnectionOptionInfo>{
-                    "display_name": "Data Serialization",
+                    "display_name": "Data serialization",
                     "short_desc": "Data serialization can only be 'json'",
                     "type": "string",
                     "desc": "Data serialization options are limited to `json` with this object",
@@ -250,7 +250,7 @@ public class SewioRestConnection inherits RestClient::RestConnection {
                     "default_value": "json",
                 },
                 "send_encoding": <ConnectionOptionInfo>{
-                    "display_name": "Send Compression",
+                    "display_name": "Send compression",
                     "short_desc": "The compression algorithm to use when sending messages",
                     "type": "string",
                     "desc": "Sets the compression algorithm to use when sending messages",
@@ -272,7 +272,7 @@ public class SewioRestConnection inherits RestClient::RestConnection {
                     "default_value": SewioRestClientBase::DefaultSendEncoding,
                 },
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The Sewio RTLS Studio API key",
                     "type": "string",
                     "desc": "The Sewio RTLS Studio API key",

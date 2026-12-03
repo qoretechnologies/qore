@@ -68,7 +68,7 @@
           "message": "계정 위치 또는 준수 요구사항에 따라 JotForm API 도메인을 선택하세요:\n\n- **표준**: 글로벌 사용자용 (기본값)\n- **유럽**: 유럽 연합 데이터 보관 (GDPR 준수)\n- **HIPAA**: HIPAA 준수 의료 데이터용"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "API Domain",
+          "source": "API domain",
           "message": "API 도메인"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -80,7 +80,7 @@
           "message": "인증을 위한 JotForm API 키입니다.\n\n**API 키를 얻으려면:**\n1. https://www.jotform.com 에서 JotForm 계정에 로그인하세요\n2. 설정 (기어 아이콘) > API 로 이동하세요\n3. '새 키 만들기'를 클릭하거나 기존 키를 복사하세요\n\n**참고:** API 키를 안전하게 보관하고 공개하지 마세요."
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

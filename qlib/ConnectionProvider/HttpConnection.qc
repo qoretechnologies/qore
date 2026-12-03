@@ -107,7 +107,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         #! HTTP Negotiate option metadata
         const hash<string, hash<ConnectionOptionInfo>> NegotiateOptions = {
             "negotiate_auth": <ConnectionOptionInfo>{
-                "display_name": "Kerberos Negotiate Auth?",
+                "display_name": "Kerberos Negotiate auth?",
                 "short_desc": "Enables Kerberos/SPNEGO HTTP Negotiate authentication",
                 "type": "bool",
                 "desc": "Enables Kerberos/SPNEGO HTTP Negotiate authentication for REST clients that support it; "
@@ -115,21 +115,21 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                 "default_value": False,
             },
             "negotiate_service_principal": <ConnectionOptionInfo>{
-                "display_name": "Kerberos Service Principal",
+                "display_name": "Kerberos service principal",
                 "short_desc": "The Kerberos HTTP service principal",
                 "type": "string",
                 "desc": "The Kerberos service principal to use for HTTP Negotiate authentication; if omitted, "
                     "REST clients derive a host-based HTTP service name from the URL",
             },
             "negotiate_keytab": <ConnectionOptionInfo>{
-                "display_name": "Kerberos Client Keytab",
+                "display_name": "Kerberos client keytab",
                 "short_desc": "Client keytab for Kerberos HTTP Negotiate authentication",
                 "type": "string",
                 "desc": "Client keytab to use for Kerberos/SPNEGO HTTP Negotiate authentication",
                 "subst_env_vars": True,
             },
             "negotiate_credential_cache": <ConnectionOptionInfo>{
-                "display_name": "Kerberos Credential Cache",
+                "display_name": "Kerberos credential cache",
                 "short_desc": "Credential cache for Kerberos HTTP Negotiate authentication",
                 "type": "string",
                 "desc": "Credential cache to use for Kerberos/SPNEGO HTTP Negotiate authentication",
@@ -143,7 +143,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                 "default_value": False,
             },
             "negotiate_delegation_mode": <ConnectionOptionInfo>{
-                "display_name": "Kerberos Delegation Mode",
+                "display_name": "Kerberos delegation mode",
                 "short_desc": "Delegation mode for Kerberos HTTP Negotiate authentication",
                 "type": "string",
                 "desc": "Delegation mode for Kerberos/SPNEGO HTTP Negotiate authentication",
@@ -173,7 +173,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         #! Connection entry info
         const hash<ConnectionSchemeInfo> ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ConnectionProvider",
             "HttpConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "HTTP Connection",
+            "display_name": "HTTP connection",
             "short_desc": "A connection to a HTTP server",
             "desc": "A connectioas to a HTTP server",
             "cls": Class::forName("HttpConnection"),
@@ -183,32 +183,32 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             },
             "options": NegotiateOptions + {
                 "assume_encoding": <ConnectionOptionInfo>{
-                    "display_name": "Assume Character Encoding",
+                    "display_name": "Assume character encoding",
                     "short_desc": "Sets the character encoding to assume if 'charset' is missing",
                     "type": "string",
                     "desc": "Assumes the given encoding if the server does not send a `charset` value",
                 },
                 "connect_timeout": <ConnectionOptionInfo>{
-                    "display_name": "Connect Timeout",
+                    "display_name": "Connect timeout",
                     "short_desc": "The connect timeout in milliseconds",
                     "type": "timeout",
                     "desc": "The connection timeout to use in milliseconds (default: 45 seconds)",
                     "default_value": 45000,
                 },
                 "disable_automatic_pings": <ConnectionOptionInfo>{
-                    "display_name": "Disable Automatic Pings?",
+                    "display_name": "Disable automatic pings?",
                     "short_desc": "Disables automatic pings",
                     "type": "bool",
                     "desc": "Disables automatic pings; useful for rate-limited or metered connections",
                 },
                 "encode_chars": <ConnectionOptionInfo>{
-                    "display_name": "Encode URL Characters",
+                    "display_name": "Encode URL characters",
                     "short_desc": "A set of additional characters to subject to percent encoding in URLs",
                     "type": "string",
                     "desc": "A set of additional characters to subject to percent encoding in URLs",
                 },
                 "error_passthru": <ConnectionOptionInfo>{
-                    "display_name": "Error Passthrough",
+                    "display_name": "Error passthrough",
                     "short_desc": "If errors should be returned like normal successful responses",
                     "type": "bool",
                     "desc": "If `True` then HTTP status codes indicating errors will not cause an "
@@ -217,13 +217,13 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "default_value": False,
                 },
                 "headers": <ConnectionOptionInfo>{
-                    "display_name": "HTTP Headers",
+                    "display_name": "HTTP headers",
                     "short_desc": "Sets HTTP headers to include in each request",
                     "type": "hash",
                     "desc": "Sets HTTP headers to include in each outgoing request",
                 },
                 "ping_method": <ConnectionOptionInfo>{
-                    "display_name": "Ping Method",
+                    "display_name": "Ping method",
                     "short_desc": "The HTTP method to use for pings",
                     "type": "string",
                     "desc": "The HTTP method to use for an advanced ping; this and `ping_path` must be set to make "
@@ -231,7 +231,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "name",
                 },
                 "ping_path": <ConnectionOptionInfo>{
-                    "display_name": "Ping Path",
+                    "display_name": "Ping path",
                     "short_desc": "The URI path to use for pings",
                     "type": "string",
                     "desc": "The URI path to use for an advanced ping; this and `ping_method` must be set to make "
@@ -240,21 +240,21 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "client, otherwise the value is appended to the connection path for the HTTP client.",
                 },
                 "ping_headers": <ConnectionOptionInfo>{
-                    "display_name": "Ping Headers",
+                    "display_name": "Ping headers",
                     "short_desc": "Any HTTP headers to send with pings",
                     "type": "hash",
                     "desc": "Any HTTP headers to send when performing an advanced ping operation; ignored if either "
                         "one of `ping_method` and `ping_path` are not set",
                 },
                 "ping_body": <ConnectionOptionInfo>{
-                    "display_name": "Ping Body",
+                    "display_name": "Ping body",
                     "short_desc": "The message body to send with pings",
                     "type": "auto",
                     "desc": "Any message body to send when performing an advanced ping operation; ignored if either "
                         "one of `ping_method` and `ping_path` are not set or if `ping_method` is `GET`",
                 },
                 "http_version": <ConnectionOptionInfo>{
-                    "display_name": "HTTP Version",
+                    "display_name": "HTTP version",
                     "short_desc": "The HTTP version to use",
                     "type": "string",
                     "desc": "The HTTP version to use: `auto` (HTTP/3-first happy eyeballs for HTTPS, default), "
@@ -285,13 +285,13 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     ),
                 },
                 "max_redirects": <ConnectionOptionInfo>{
-                    "display_name": "Max Redirects",
+                    "display_name": "Max redirects",
                     "short_desc": "Sets the maximum HTTP redirects to support",
                     "type": "int",
                     "desc": "Sets the maximum HTTP redirects to support in a single request",
                 },
                 "max_response_body_size": <ConnectionOptionInfo>{
-                    "display_name": "Max Response Body Size",
+                    "display_name": "Max response body size",
                     "short_desc": "The maximum size of a response body received into memory",
                     "type": "int",
                     "desc": "The maximum size in bytes of a response body that is received into memory, as "
@@ -309,7 +309,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "sensitive": True,
                 },
                 "pre_encoded_urls": <ConnectionOptionInfo>{
-                    "display_name": "Pre-Encoded URLs",
+                    "display_name": "Pre-encoded URLs",
                     "short_desc": "If true then URLs are assumed to be preencoded",
                     "type": "bool",
                     "desc": "If `true` then all URI paths in URLs are assumed to be already "
@@ -317,27 +317,27 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "any unencoded characters are sent in a URL with a new request, an exception is raised",
                 },
                 "proxy": <ConnectionOptionInfo>{
-                    "display_name": "HTTP Proxy",
+                    "display_name": "HTTP proxy",
                     "short_desc": "The HTTP proxy to use",
                     "type": "string",
                     "desc": "The HTTP proxy URL to use",
                 },
                 "redirect_passthru": <ConnectionOptionInfo>{
-                    "display_name": "Redirect Passthrough",
+                    "display_name": "Redirect passthrough",
                     "short_desc": "If true then redirect responses are returned to the caller",
                     "type": "bool",
                     "desc": "If `True` then redirect responses will be passed to the caller instead of processed",
                     "default_value": False,
                 },
                 "ssl_cert_data": <ConnectionOptionInfo>{
-                    "display_name": "SSL Certificate Data",
+                    "display_name": "SSL certificate data",
                     "short_desc": "X.509 certificate data",
                     "type": "data",
                     "desc": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this "
                         "option is set, then `ssl_cert_path` is ignored",
                 },
                 "ssl_cert_path": <ConnectionOptionInfo>{
-                    "display_name": "SSL Certificate Location",
+                    "display_name": "SSL certificate location",
                     "short_desc": "The location of the X.509 client certificate to use",
                     "type": "file-as-string",
                     "desc": "The location of a X.509 client certificate file in PEM format; "
@@ -347,14 +347,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "freeform": True,
                 },
                 "ssl_key_password": <ConnectionOptionInfo>{
-                    "display_name": "SSL Key Password",
+                    "display_name": "SSL key password",
                     "short_desc": "The password to the private key",
                     "type": "string",
                     "desc": "The password to the private key given with `ssl_key_path`",
                     "sensitive": True,
                 },
                 "ssl_key_data": <ConnectionOptionInfo>{
-                    "display_name": "SSL Key Data",
+                    "display_name": "SSL key data",
                     "short_desc": "X.509 private key data",
                     "type": "data",
                     "desc": "The X.509 private key data in PEM format (string) or in DER format (binary); if this "
@@ -362,7 +362,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "sensitive": True,
                 },
                 "ssl_key_path": <ConnectionOptionInfo>{
-                    "display_name": "SSL Key Location",
+                    "display_name": "SSL key location",
                     "short_desc": "The location of the private key file",
                     "type": "file-as-string",
                     "desc": "The location of a private key file in PEM format for the X.509 "
@@ -373,14 +373,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "freeform": True,
                 },
                 "ssl_verify_cert": <ConnectionOptionInfo>{
-                    "display_name": "SSL Verify Certificate",
+                    "display_name": "SSL verify certificate",
                     "short_desc": "If true then server certificates will be verified",
                     "type": "bool",
                     "desc": "if `True` then the server's certificate will only be accepted if it's verified",
                     "default_value": False,
                 },
                 "timeout": <ConnectionOptionInfo>{
-                    "display_name": "I/O Timeout",
+                    "display_name": "I/O timeout",
                     "short_desc": "The maximum time an individual I/O operation can take in milliseconds",
                     "type": "timeout",
                     "desc": "The transfer timeout to use in milliseconds (default: 45 seconds)",

@@ -79,7 +79,7 @@ public class GitLabWatchDataProviderBase inherits DataProvider::AbstractTimestam
                 "on_change": ("refetch",),
             },
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to poll, in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "How often to poll GitLab, in seconds (minimum " + GitLabMinPollInterval + ")",

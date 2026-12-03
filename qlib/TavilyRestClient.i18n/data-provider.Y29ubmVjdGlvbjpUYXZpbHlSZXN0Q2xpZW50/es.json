@@ -8,7 +8,7 @@
           "message": "Una conexión con [Tavily](https://www.tavily.com) — una API de búsqueda diseñada para programas: búsqueda semántica de web, extracción de páginas, rastreo y mapeo de sitios, y agentes de investigación que buscan, leen y razonan hasta poder responder.\n\nRequiere una clave de API, enviada como token Bearer. Obtén una desde el [panel de control de Tavily](https://app.tavily.com/)."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Conexión Tavily"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "La clave de API de Tavily, enviada como token Bearer. Las claves comienzan con `tvly-`; obtén una desde el [panel de control de Tavily](https://app.tavily.com/).\n\nLa prueba de conexión lee el uso de créditos de la cuenta con esta clave, por lo que una clave que Tavily no acepte hará que la conexión falle en lugar de parecer saludable."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "連接到本機檔案系統"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.display_name": {
-          "source": "Filesystem Connection",
+          "source": "Filesystem connection",
           "message": "檔案系統連接"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.desc": {
@@ -16,7 +16,7 @@
           "message": "若檔案系統位置為唯讀，不將連線標記為中斷，並使連線傳回的資料提供者成為唯讀：它們無法在該位置建立、刪除、移動、複製到該位置或建立目錄；例如連線應指向唯讀基礎目錄時使用；介面目錄通常應可寫入"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.display_name": {
-          "source": "Read-Only",
+          "source": "Read-only",
           "message": "唯讀"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.short_desc": {
@@ -32,7 +32,7 @@
           "message": "使用 `ftp` 或 `ftps`（安全，與 sftp 不同）協定連接到 FTP 伺服器"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.display_name": {
-          "source": "FTP Connection",
+          "source": "FTP connection",
           "message": "FTP 連接"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.cGFzc3dvcmQ.desc": {
@@ -68,7 +68,7 @@
           "message": "連線至 HTTP 伺服器"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.display_name": {
-          "source": "HTTP Connection",
+          "source": "HTTP connection",
           "message": "HTTP 連線"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -76,7 +76,7 @@
           "message": "要使用的連線逾時（毫秒，預設：45 秒）"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "連線逾時"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -88,7 +88,7 @@
           "message": "若伺服器未傳送 `charset` 值，則假定為給定編碼"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.YXNzdW1lX2VuY29kaW5n.display_name": {
-          "source": "Assume Character Encoding",
+          "source": "Assume character encoding",
           "message": "假定字元編碼"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.YXNzdW1lX2VuY29kaW5n.short_desc": {
@@ -100,7 +100,7 @@
           "message": "停用自動 Ping；適用於有速率限制或計量付費的連線"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.display_name": {
-          "source": "Disable Automatic Pings?",
+          "source": "Disable automatic pings?",
           "message": "停用自動 Ping？"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.short_desc": {
@@ -112,7 +112,7 @@
           "message": "在 URL 中進行百分比編碼的一組額外字元"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZW5jb2RlX2NoYXJz.display_name": {
-          "source": "Encode URL Characters",
+          "source": "Encode URL characters",
           "message": "編碼 URL 字元"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZW5jb2RlX2NoYXJz.short_desc": {
@@ -124,7 +124,7 @@
           "message": "若為 `True`，表示錯誤的 HTTP 狀態碼將不會引發 `HTTP-CLIENT-RECEIVE-ERROR` 例外狀況，而是像任何其他回應一樣直接傳遞給呼叫者"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Error Passthrough",
+          "source": "Error passthrough",
           "message": "錯誤直通"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -136,7 +136,7 @@
           "message": "設定每個出站請求中包含的 HTTP 標頭"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "HTTP 標頭"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aGVhZGVycw.short_desc": {
@@ -168,7 +168,7 @@
           "message": "要使用的 HTTP 版本：`auto`（HTTPS 優先使用 HTTP/3 Happy Eyeballs，預設）、`1.0`、`1.1`、`2.0` 或 `3.0`。HTTP/2 需要 TLS 並透過 ALPN 協商。HTTP/3 需要 TLS 並使用 QUIC 作為傳輸通訊協定"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
+          "source": "HTTP version",
           "message": "HTTP 版本"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aHR0cF92ZXJzaW9u.short_desc": {
@@ -180,7 +180,7 @@
           "message": "設定單一請求中支援的 HTTP 重新導向次數上限"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max Redirects",
+          "source": "Max redirects",
           "message": "最大重新導向次數"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -192,7 +192,7 @@
           "message": "接收至記憶體的回應本文大小上限（位元組），適用於接收時的大小以及解碼其內容編碼（例如 `gzip`）後的大小；`0`（預設值）表示沒有限制。\n\n較大的回應會使要求失敗，因此巨大的回應，或解壓縮後會膨脹成巨大大小的小型壓縮回應，都無法耗盡記憶體。"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.display_name": {
-          "source": "Max Response Body Size",
+          "source": "Max response body size",
           "message": "回應本文大小上限"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.short_desc": {
@@ -204,7 +204,7 @@
           "message": "為支援的 REST 用戶端啟用 Kerberos/SPNEGO HTTP Negotiate 驗證；原始 HTTPClient 路徑會以 HTTP-NEGOTIATE-AUTH-ERROR 拒絕此選項"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2F1dGg.display_name": {
-          "source": "Kerberos Negotiate Auth?",
+          "source": "Kerberos Negotiate auth?",
           "message": "Kerberos Negotiate 驗證？"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2F1dGg.short_desc": {
@@ -216,7 +216,7 @@
           "message": "用於 Kerberos/SPNEGO HTTP Negotiate 驗證的憑證快取"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.display_name": {
-          "source": "Kerberos Credential Cache",
+          "source": "Kerberos credential cache",
           "message": "Kerberos 憑證快取"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.short_desc": {
@@ -240,7 +240,7 @@
           "message": "Kerberos/SPNEGO HTTP Negotiate 驗證的委派模式"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.display_name": {
-          "source": "Kerberos Delegation Mode",
+          "source": "Kerberos delegation mode",
           "message": "Kerberos 委派模式"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.short_desc": {
@@ -252,7 +252,7 @@
           "message": "用於 Kerberos/SPNEGO HTTP Negotiate 驗證的用戶端 Keytab"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2tleXRhYg.display_name": {
-          "source": "Kerberos Client Keytab",
+          "source": "Kerberos client keytab",
           "message": "Kerberos 用戶端 Keytab"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2tleXRhYg.short_desc": {
@@ -276,7 +276,7 @@
           "message": "用於 HTTP Negotiate 驗證的 Kerberos 服務主體；若省略，REST 用戶端會從 URL 衍生基於主機的 HTTP 服務名稱"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.display_name": {
-          "source": "Kerberos Service Principal",
+          "source": "Kerberos service principal",
           "message": "Kerberos 服務主體"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.short_desc": {
@@ -288,7 +288,7 @@
           "message": "X.509 憑證資料，格式為 PEM（字串）或 DER（二進位）；若設定此選項，則 `ssl_cert_path` 將被忽略"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.display_name": {
-          "source": "SSL Certificate Data",
+          "source": "SSL certificate data",
           "message": "SSL 憑證資料"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.short_desc": {
@@ -300,7 +300,7 @@
           "message": "以 PEM 格式儲存的 X.509 客戶端憑證檔案位置；會使用 `FileLocationHandler` 處理，因此可以是純路徑，或任何註冊的方案（`file://`、`http(s)://`、`sftp://`、...）"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfcGF0aA.display_name": {
-          "source": "SSL Certificate Location",
+          "source": "SSL certificate location",
           "message": "SSL 憑證位置"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfcGF0aA.short_desc": {
@@ -312,7 +312,7 @@
           "message": "以 PEM 格式（字串）或 DER 格式（二進位）儲存的 X.509 私密金鑰資料；若設定此選項，則 `ssl_key_path` 將被忽略"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9kYXRh.display_name": {
-          "source": "SSL Key Data",
+          "source": "SSL key data",
           "message": "SSL 私密金鑰資料"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9kYXRh.short_desc": {
@@ -324,7 +324,7 @@
           "message": "與 `ssl_key_path` 一同提供的私密金鑰密碼"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXNzd29yZA.display_name": {
-          "source": "SSL Key Password",
+          "source": "SSL key password",
           "message": "SSL 金鑰密碼"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXNzd29yZA.short_desc": {
@@ -336,7 +336,7 @@
           "message": "X.509 客戶端憑證使用的 PEM 格式私鑰檔案位置；由 `FileLocationHandler` 處理，因此可以是裸路徑或任何註冊的方案（`file://`、`http(s)://`、`sftp://`、...）"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXRo.display_name": {
-          "source": "SSL Key Location",
+          "source": "SSL key location",
           "message": "SSL 私鑰位置"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXRo.short_desc": {
@@ -348,7 +348,7 @@
           "message": "若 `True` 則僅當伺服器憑證經過驗證時才接受"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
-          "source": "SSL Verify Certificate",
+          "source": "SSL verify certificate",
           "message": "驗證 SSL 憑證"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.short_desc": {
@@ -372,7 +372,7 @@
           "message": "執行進階 Ping 操作時要傳送的任何訊息本文；若 `ping_method` 和 `ping_path` 其中之一未設定，或 `ping_method` 為 `GET`，則會被忽略"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19ib2R5.display_name": {
-          "source": "Ping Body",
+          "source": "Ping body",
           "message": "Ping 本文"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19ib2R5.short_desc": {
@@ -384,7 +384,7 @@
           "message": "執行進階 ping 操作時發送的任何 HTTP 標頭；如果 `ping_method` 和 `ping_path` 中有任一個未設定，則忽略此項目"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.display_name": {
-          "source": "Ping Headers",
+          "source": "Ping headers",
           "message": "Ping 標頭"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.short_desc": {
@@ -396,7 +396,7 @@
           "message": "用於進階 ping 的 HTTP 方法；必須設定此項與 `ping_path`，才能在通訊端輪詢 ping 操作中發出 HTTP 請求；必須是有效的 HTTP 方法名稱"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.display_name": {
-          "source": "Ping Method",
+          "source": "Ping method",
           "message": "Ping 方法"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.short_desc": {
@@ -408,7 +408,7 @@
           "message": "用於進階 ping 的 URI 路徑；此項與 `ping_method` 必須同時設定，才能在 socket 輪詢 ping 操作中發出 HTTP 請求。若此選項的值以 `/` 字元開頭，則會取代 HTTP 客戶端的連接路徑，否則該值會附加至 HTTP 客戶端的連接路徑。"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19wYXRo.display_name": {
-          "source": "Ping Path",
+          "source": "Ping path",
           "message": "Ping 路徑"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19wYXRo.short_desc": {
@@ -420,7 +420,7 @@
           "message": "若為 `true`，則 URL 中的所有 URI 路徑均會視為已進行[百分比編碼](https://en.wikipedia.org/wiki/Percent-encoding)；若設定此旗標且新請求的 URL 中含有任何未編碼字元，將引發例外狀況"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJlX2VuY29kZWRfdXJscw.display_name": {
-          "source": "Pre-Encoded URLs",
+          "source": "Pre-encoded URLs",
           "message": "預先編碼的 URL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJlX2VuY29kZWRfdXJscw.short_desc": {
@@ -432,7 +432,7 @@
           "message": "要使用的 HTTP 代理伺服器 URL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "HTTP 代理"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.short_desc": {
@@ -444,7 +444,7 @@
           "message": "若為 `True`，則重定向回應將直接傳遞給呼叫方而非進行處理"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
-          "source": "Redirect Passthrough",
+          "source": "Redirect passthrough",
           "message": "重定向直通"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cmVkaXJlY3RfcGFzc3RocnU.short_desc": {
@@ -456,7 +456,7 @@
           "message": "傳輸逾時時間（毫秒，預設：45 秒）"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "I/O 逾時"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {

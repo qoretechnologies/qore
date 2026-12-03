@@ -228,6 +228,9 @@ public class KeapDataProviderTest inherits QUnit::Test {
 
     #! Metadata tests
     metadataTests() {
+        assertEq("Order by",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Keap", "list-tasks")
+                .options{"order_by"}.display_name);
         # Verify action catalog app registration
         *hash<auto> app = DataProviderActionCatalog::getApp("Keap");
         assertEq(True, app.val(), "Keap app registered in action catalog");
@@ -366,7 +369,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
 
         # Verify connection scheme info
         hash<auto> scheme = ConnectionSchemeCache::getScheme("keaprest");
-        assertEq("Keap REST Connection", scheme.display_name);
+        assertEq("Keap REST connection", scheme.display_name);
     }
 
     #! Requests against a local server

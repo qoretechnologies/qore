@@ -35,7 +35,7 @@ public class FhirRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("FhirRestClient",
             "FhirRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "FHIR REST Connection",
+            "display_name": "FHIR REST connection",
             "short_desc": "A connection to a FHIR REST server",
             "desc": "A connection to a FHIR REST server using JSON resources",
             "cls": Class::forName("FhirRestClient::FhirRestConnection"),
@@ -59,7 +59,7 @@ public class FhirRestConnection inherits RestClient::RestConnection {
                     "default_value": FhirRestClientBase::DefaultHeaders,
                 }),
                 "no_charset": <ConnectionOptionInfo>{
-                    "display_name": "No Charset in Content-Type?",
+                    "display_name": "No charset in Content-Type?",
                     "short_desc": "Do not append a charset parameter to request Content-Type headers",
                     "type": "bool",
                     "desc": "If `True`, no charset parameter is appended to request Content-Type headers",

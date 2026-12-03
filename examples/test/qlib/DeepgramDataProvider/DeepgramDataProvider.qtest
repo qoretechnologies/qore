@@ -293,6 +293,9 @@ public class DeepgramDataProviderTest inherits QUnit::Test {
     #! The audio input's description says that it accepts a file or raw bytes, so that the type restored from it,
     #! as index readers restore it, accepts the same values
     private audioTypeRestoreTest() {
+        assertEq("Bit rate",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Deepgram", "synthesize-speech")
+                .options{"bit_rate"}.display_name);
         AbstractDataProviderType audio = DataProvider::DataProviderActionCatalog::getAppActionEx("Deepgram",
             "transcribe-file").options.audio.type;
         hash<DataTypeInfo> info = audio.getInfo();

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - pooled HTTP/1.1 and HTTP/2 client connections over TCP and TLS, closed and cancelled by other code
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -20,7 +19,9 @@
     the host's later requests, so the borrower's public calls on it (closing it, changing its pool state, cancelling a
     stream of it) must not reach them: a borrower that does not own the manager acts on a connection only while its
     own request is active on it.  The host's request is held by the server while the borrower acts, so the test fails
-    without any timing: the host's request must complete with its response, on the connection that it reused.
+    without any timing: the host's request must complete with its response, on the connection that it reused.  The
+    borrower's own request is held in the same way until the borrower has checked its view of the connection
+    (qore#8127).
 */
 
 #! a hang guard only, never a timing assertion
@@ -82,13 +83,17 @@ our HttpClientConnectionView conn;
 our HttpClientStreamHandle kept;
 our bool during;
 #! makes a request with the manager and keeps the view of its connection; returns the status code
-int sub request(HttpClientConnectionManager mgr, string url, string path) {
+/** the server holds the request until \\a release releases it, which is called after the view is checked, so that the
+    check is made while the request is active (qore#8127)
+*/
+int sub request(HttpClientConnectionManager mgr, string url, string path, code release) {
     HttpClientStreamHandle sh = mgr.acquireStream(url);
     kept = sh;
     conn = sh.getConnectionView();
     hash<auto> r = sh.submitAsync(\"GET\", path);
     # the view works while the borrower's request is active
     during = conn.isActive() && conn.isReady() && conn.getProtocol() != \"\";
+    release();
     int status = r.future.get(20s).status_code;
     return status;
 }
@@ -239,7 +244,14 @@ class HttpClientIoLentConnectionScopeTest inherits QUnit::Test {
             on_exit mgr.closeAll();
             Program p = getBorrower(srv.port);
 
-            assertEq(200, p.callFunction("request", mgr, srv.url, "/ok"), "the borrower's request");
+            # the server holds the borrower's request until the borrower has checked its view
+            code release = sub () {
+                if (!srv.handler.held.get(HangGuard)) {
+                    throw "TEST-ERROR", "the borrower's request did not reach the server";
+                }
+                srv.handler.release.push(True);
+            };
+            assertEq(200, p.callFunction("request", mgr, srv.url, "/hold", release), "the borrower's request");
             assertTrue(p.callFunction("viewDuringRequest"), protocol + ": the view works during the request");
             assertEq("PERMISSION-DENIED", p.callFunction("lease", mgr, srv.url, "lease"),
                 protocol + ": the borrower leases no connection");

@@ -8,7 +8,7 @@
           "message": "Připojení k REST API [Paddle](https://www.paddle.com) pro účtování, předplatná a platby.\n\nPaddle je **obchodníkem zodpovědným za prodej**: prodává vaši software za vaše jméno, takže zpracovává platby, daň z přidané hodnoty a fakturaci a vyplácí zůstatek. Integrace pracuje s katalogovými produkty a cenami, zákazníky, transakcemi, předplatnými a výkazy.\n\n**Autentizace** je klíč API odesílaný jako nosný token; neexistuje tok OAuth2. Klíč se vytvoří v rozhraní Paddle pod **Paddle > Nástroje pro vývojáře > Autentizace** a je mu přidělený přesně definovaný soubor oprávnění, takže může být přesně omezen na to, co integrace potřebuje.\n\n**Sandbox a produkční prostředí jsou samostatná** s oddělenými daty a oddělenými klíči. Nastavte `instance_type` tak, aby odpovídalo klíči.\n\nPaddle je ochranná známka společnosti Paddle.com Market Ltd."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Paddle REST Connection",
+          "source": "Paddle REST connection",
           "message": "Připojení k REST API Paddle"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.allowed_values.c3RyaW5nOmFwaQ.desc": {
@@ -32,7 +32,7 @@
           "message": "Prostředí Paddle, proti kterému se toto připojení provádí, což také určuje cílovou adresu URL.\n\n- `api`: **Produkční** - `https://api.paddle.com`\n- `sandbox-api`: **Přípravné prostředí** - `https://sandbox-api.paddle.com`\n\nObě prostředí jsou naprosto oddělená: uchovávají různá data a přijímají různé klíče API, takže to musí odpovídat klíči v `token`.\n\nVe výchozím nastavení je **sandbox**, takže připojení vytvořené bez nastavení tohoto parametru komunikuje s testovacími daty, nikoli s reálnými zákazníky."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Typ instance"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Klíč API Paddle (`pdl_live_apikey_…` nebo `pdl_sdbx_apikey_…`), odesílaný jako nosný token.\n\n**Jak získat klíč:**\n1. Přihlaste se do rozhraní Paddle pro prostředí, které toto připojení cílí\n2. Přejděte na Paddle > Nástroje pro vývojáře > Autentizace\n3. Vytvořte klíč API a udělte mu oprávnění potřebná pro tuto integraci\n\n**Poznámka:** klíč patří pouze jednomu prostředí; sandboxový klíč je zamítnut produkčním prostředím a naopak. Nastavte `instance_type` tak, aby odpovídal."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

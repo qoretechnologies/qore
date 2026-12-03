@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API Customer.io pre automatizáciu marketingu, správy správ a zákazníckej angažovanosti.\n\nCustomer.io vám pomáha odosielať cieľové e-maily, push notifikácie, SMS správy a ďalšie na základe správania a atribútov zákazníkov.\n\n**API:**\n- API aplikácie (Bearer token): Na čítanie dát, spúšťanie vysielaní a transakčných správ\n- API sledovania (Basic auth): Na vytváranie/aktualizáciu zákazníkov, sledovanie udalostí\n\n**Obmedzenia rýchlosti:**\n- API aplikácie: 10 požiadaviek/sekundu (štandardné)\n- API sledovania: 100 požiadaviek/sekundu"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "Spojenie REST API Customer.io"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Kľúč App API Customer.io používaný na overenie pomocou nosiča pre App API.\n\n**Ako získať kľúč App API:**\n1. Prihláste sa na [Customer.io](https://fly.customer.io)\n2. Prejdite na [Nastavenia > Poverenia API](https://fly.customer.io/settings/api_credentials?keyType=app)\n3. Vytvorte alebo skopírujte svoj kľúč App API\n\n**Poznámka:** Kľúče App API sa používajú na čítanie dát a spúšťanie správ."
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.display_name": {
-          "source": "App API Key",
+          "source": "App API key",
           "message": "Kľúč App API"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Kľúč Tracking API Customer.io používaný ako heslo pre základné overenie Track API.\n\n**Ako nájsť váš kľúč Tracking API:**\n1. Prihláste sa na [Customer.io](https://fly.customer.io)\n2. Prejdite na [Nastavenia > Poverenia API](https://fly.customer.io/settings/api_credentials)\n3. Váš kľúč je uvedený pod kľúčmi Tracking API"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.display_name": {
-          "source": "Tracking API Key",
+          "source": "Tracking API key",
           "message": "Kľúč Tracking API"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.short_desc": {

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 over TLS WebSocket connections and the permessage-deflate extension
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # A WebSocket text message that is not valid UTF-8 closes the connection with 1007 (RFC 6455 section 8.1) before the

@@ -8,7 +8,7 @@
           "message": "連線至 [Black Forest Labs](https://bfl.ai) — FLUX 圖像與影片生成模型的開發公司。\n\n需透過 `x-key` 標頭傳送 API 金鑰。請至 [BFL 儀表板](https://api.bfl.ai) 取得您的 API 金鑰。"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Black Forest Labs Connection",
+          "source": "Black Forest Labs connection",
           "message": "黑森林實驗室連接"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "BFL API 金鑰 — 以 `x-key` 標頭傳送。"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.QmZsUmVzdENsaWVudA.scheme.QmZsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

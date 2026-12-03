@@ -8,7 +8,7 @@
           "message": "Spojenie s REST rozhraním Voyage AI pre textové vložky a re-ranking.\n\nVyžaduje API kľúč (nastavený ako `apikey`) z [Dashboardu Voyage AI](https://dash.voyageai.com/). Spojeenie používa schému `voyage://`.\n\nModely použité pri výbere tejto spojenia pre vložky a re-ranking sú nastavené nezávisle pomocou možností `embedding-model` a `rerank-model`"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Spojenie REST Voyage AI"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {
@@ -16,7 +16,7 @@
           "message": "Verzia API na použitie"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verzia API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Kľúč API Voyage AI používaný na overenie; odosielaný ako hlavička `Authorization: Bearer`.\n\nZískajte svoj kľúč API z [Dashboardu Voyage AI](https://dash.voyageai.com/"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Voyage AI model pre vloženie používaný klientmi vloženia, keď je toto spojenie vybrané pre vloženie; odosielaný ako parameter `model` na koncový bod `/embeddings`.\n\nPríklad hodnôt: `voyage-4-large` (najvyššia kvalita), `voyage-4` (vyvážené), `voyage-4-lite` (najrýchlejšie; predvolené), `voyage-code-3` (zdrojový kód)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model pre vektorizáciu"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Maximálny počet požiadaviek na vloženie za minútu, ktoré klienti v jednom procese odosielajú pre tento kľúč API a model; požiadavky presahujúce limit čakajú namiesto chyby HTTP 429.\n\nAk nie je nastavené, použije sa 95 % publikovaného limitu úrovne 1 (2 000 požiadaviek za minútu). Nastavte ho pre vyšší limit úrovne, alebo pre rozdelenie medzi viaceré procesy používajúce rovnaký kľúč API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.display_name": {
-          "source": "Embedding Requests Per Minute",
+          "source": "Embedding requests per minute",
           "message": "Počet požiadaviek na vloženie za minútu"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Rerankingový model Voyage AI používaný klientami pri rerankingovani, keď je táto spojenie vybraná pre reranking; odoslaný ako parameter `model` na koncový bod `/rerank`.\n\nRerankingové modely tvoria samostatnú skupinu oproti embeddingovým modelom a nemôžu byť navzájom nahrádzané.\n\nPríklad hodnôt: `rerank-2.5` (najvyššia kvalita), `rerank-2.5-lite` (najrýchlejší; predvolený), `rerank-2` (predchádzajúca generácia)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Model pre preradenie"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Maximálny počet rerankingových požiadaviek za minútu, ktoré klienti v jednom procese odosielajú pre tento API kľúč a rerankingový model tejto spojenia; požiadavky presahujúce limit čakajú namiesto chyby HTTP 429.\n\nAk nie je nastavené, použije sa 95 % publikovanej hranice úrovne 1 pre Voyage (2 000 požiadaviek za minútu). Rerankingové modely sú obmedzené samostatne od embeddingových modelov"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.display_name": {
-          "source": "Reranking Requests Per Minute",
+          "source": "Reranking requests per minute",
           "message": "Rerankingové požiadavky za minútu"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Maximálny počet rerankingových tokenov za minútu, ktoré klienti v jednom procese odosielajú pre tento API kľúč a rerankingový model tejto spojenia.\n\nAk nie je nastavené, použije sa 95 % publikovanej hranice úrovne 1 pre model (4 milióny tokenov za minútu pre modely `-lite`, 2 milióny pre ostatné)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.display_name": {
-          "source": "Reranking Tokens Per Minute",
+          "source": "Reranking tokens per minute",
           "message": "Rerankingové tokeny za minútu"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Maximálne počet vložených tokenov za minútu, ktoré môže klient v jednom procese odoslať pre tento spojenie s kľúčom API a modelom; po prekročení limitu sa požiadavky čakajú namiesto chyby HTTP 429.\n\nAk nie je nastavené, použije sa 95 % publikovaného limitu pre tier-1 modelu (napr. 16M tokenov za minútu pre `voyage-4-lite`, 8M pre `voyage-4` a 3M pre `voyage-4-large`). Nastavte ho pre vyšší rýchlostný limit alebo pre rozdelenie rýchlosti medzi viaceré procesy používajúce rovnaký kľúč API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.display_name": {
-          "source": "Embedding Tokens Per Minute",
+          "source": "Embedding tokens per minute",
           "message": "Vložené tokeny za minútu"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.short_desc": {

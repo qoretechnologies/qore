@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - sandbox and parse-option refusal of the builtin code of a binary module's classes
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

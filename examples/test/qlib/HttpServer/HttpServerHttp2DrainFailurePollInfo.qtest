@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the async I/O thread's read pass of an HTTP/2 server connection over TLS that fails
 
 /*  HttpServerHttp2DrainFailurePollInfo.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -100,7 +99,8 @@ class HttpServerHttp2DrainFailurePollInfoTest inherits QUnit::Test {
         # the hook is disarmed in every case
         on_exit call_function("dbg_h2_server_fail_drain_read", False);
         # the next read pass whose step returns a poll info fails its drain's read of the tunnel's data, which the
-        # client's message makes
+        # client's message makes; a pass without the tunnel's data, such as the one that the write of the response
+        # makes and that can run after the response has reached the client, leaves the hook armed (issue #8112)
         call_function("dbg_h2_server_fail_drain_read", True);
         # client frames are masked
         stream.sendData(ws_encode_message(binary("hello"), WSOP_Binary, True));

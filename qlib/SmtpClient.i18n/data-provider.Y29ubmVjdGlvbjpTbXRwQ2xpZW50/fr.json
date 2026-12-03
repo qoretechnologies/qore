@@ -8,7 +8,7 @@
           "message": "Une connexion à un serveur SMTP"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.display_name": {
-          "source": "SMTP Connection",
+          "source": "SMTP connection",
           "message": "Connexion SMTP"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.allowed_values.c3RyaW5nOk9BVVRIQkVBUkVS.desc": {
@@ -48,7 +48,7 @@
           "message": "Force l’utilisation d’un mécanisme d’authentification SASL spécifique au lieu de choisir un mécanisme parmi ceux annoncés par le serveur dans sa réponse `EHLO`.\n\nLaissez cette option à `auto` sauf si un serveur annonce un mécanisme qu’il ne peut pas effectivement exécuter ; la sélection automatique utilise toujours la liste de capacités lue après `STARTTLS`, qui reflète réellement ce que la connexion sécurisée prend en charge"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "Mécanisme d'authentification"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Définit l'option de sécurité pour l'objet ; notez que si cette option est définie à une valeur autre que `default`, elle remplacera toute sécurité implicite provenant du schéma d'URL"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "Type de sécurité"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Un jeton porteur OAuth2 à utiliser pour l'authentification.\n\nLorsqu'il est défini, la connexion s'authentifie via un mécanisme SASL à jeton porteur (`XOAUTH2` ou `OAUTHBEARER`) au lieu d'un mot de passe, ce que les fournisseurs ayant désactivé les connexions par mot de passe exigent.\n\n**Exige l'option `username`** et est incompatible avec l'option `password` et avec les identifiants fournis dans l'URL. Les jetons d'accès expirent ; actualisez-les sur la connexion plutôt que de compter sur un jeton capturé une seule fois"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Jeton d'autorisation"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

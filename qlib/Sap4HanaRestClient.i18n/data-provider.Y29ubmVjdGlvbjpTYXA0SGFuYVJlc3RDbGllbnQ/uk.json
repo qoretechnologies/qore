@@ -8,7 +8,7 @@
           "message": "Підключення до служб REST API SAP S/4 Hana"
         },
         "connection.U2FwNEhhbmFSZXN0Q2xpZW50.scheme.U2FwNEhhbmFSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "SAP S/4 Hana REST Connection",
+          "source": "SAP S/4 Hana REST connection",
           "message": "Підключення до REST SAP S/4 Hana"
         },
         "connection.U2FwNEhhbmFSZXN0Q2xpZW50.scheme.U2FwNEhhbmFSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Ключ API SAP S/4 Hana"
         },
         "connection.U2FwNEhhbmFSZXN0Q2xpZW50.scheme.U2FwNEhhbmFSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.U2FwNEhhbmFSZXN0Q2xpZW50.scheme.U2FwNEhhbmFSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

@@ -224,7 +224,7 @@ module SharePointDataProvider {
                 })
                 + DataProviderActionCatalog::getActionOptionFromFields({
                     "orderby": {
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort field and direction",
                         "desc": "Sort order for results (e.g., `name asc`, `size desc`)",
                         "type": AbstractDataProviderTypeMap."*string",
@@ -592,7 +592,7 @@ module SharePointDataProvider {
                 })
                 + DataProviderActionCatalog::getActionOptionFromFields({
                     "orderby": {
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Sort field and direction",
                         "desc": "Sort order for results, for example `fields/Title asc`",
                         "type": AbstractDataProviderTypeMap."*string",

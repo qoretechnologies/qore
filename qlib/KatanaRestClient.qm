@@ -220,7 +220,7 @@ public class KatanaRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("KatanaRestClient",
             "KatanaRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Katana MRP REST Connection",
+            "display_name": "Katana MRP REST connection",
             "short_desc": "A connection to the Katana MRP REST API",
             "desc": "A connection to the **Katana MRP** REST API for managing products, "
                 "materials, stock, sales orders, purchase orders, manufacturing orders, "
@@ -238,7 +238,7 @@ public class KatanaRestConnection inherits RestClient::RestConnection {
             "messages": (
                 <UiMessageInfo>{
                     "presentation_id": "setup-1",
-                    "title": "How to Obtain Your API Key",
+                    "title": "How to obtain your API key",
                     "intent": "info",
                     "content": "This integration requires a **Katana MRP API key**.\n\n"
                         "**Steps to generate a key:**\n"
@@ -268,7 +268,7 @@ public class KatanaRestConnection inherits RestClient::RestConnection {
             "required_options": "apikey",
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Katana MRP API key for Bearer authentication",
                     "type": "string",
                     "desc": "The Katana MRP API key. Sent on every request in the "

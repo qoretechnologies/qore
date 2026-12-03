@@ -74,6 +74,22 @@ the layout of both classes are unchanged.
 
 `qore_class_check_deleted_owner()` adds an exported function for reflection under API 2.4 (#8073 review).
 
+`QoreCallContext` and `QoreCallContextHelper` (new opaque classes in the new header `qore/QoreCallContext.h`, feature
+macro `_QORE_HAS_CALL_CONTEXT`) are added under API 2.4 (#8158).
+
+`qore_rt_dbg_step_aot()` adds an exported function under API 2.4 (#5567): the step event of a statement of native code
+compiled with qcc -g that runs while a debugger is attached.  The native code declares it weakly, as the native method
+entries above, so that an image reaches the AOT runtime identity check on a runtime without it; the declaration is a
+runtime-identity source, so such images require the matching runtime identity.
+
+`qore_get_startup_environment()` and `qore_get_startup_environment_value()`, with their feature macro
+`_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
+existing declaration or layout changes.
+
+`QoreClass::setVariantCallableCheck()`, its callback type `q_external_variant_callable_t` and the code flag
+`QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
+class layout is unchanged, and a module built with the previous headers does not use them.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

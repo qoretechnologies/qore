@@ -8,7 +8,7 @@
           "message": "コミュニティ管理（投稿、コメント、メンバー、スペース、イベント、メッセージ）のための Circle REST API への接続"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
+          "source": "Circle REST connection",
           "message": "Circle REST 接続"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Bearer トークン認証に使用される Circle API トークン。\n\n**API トークンを取得するには：**\n1. 管理者として Circle コミュニティにログイン\n2. 左上隅のコミュニティをクリック\n3. **開発者** > **トークン** を選択\n4. **トークンの作成** をクリックし、**Admin V2** を選択\n\n**注意：** API アクセスには Business プラン以上が必要です。\n\nレート制限：IP あたり 5 分間に 2,000 リクエスト"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "APIトークン"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "SendCloud REST APIによる配送自動化の接続。\n\nSendCloudは、欧州のEC事業者が荷物、運送会社、配送ラベル、返品および追跡を管理するために使用する配送プラットフォームです。SendCloudの公開APIは**HTTP Basic認証**で認証され、ユーザー名には統合用の**public_key**、パスワードには関連する**secret_key**が使用されます。\n\n**重要：** SendCloudは**サンドボックス環境を提供していません**。統合テストを記述する際は、実際の荷物が発送されたり請求されたりしないように、配送方法ID `8`（未スタンプ付き封筒）を使用してください。\n\nHTTP Basic 認証の代わりに、**OAuth2**（クライアントクレデンシャル）で認証することもできます。OAuth2 のクライアント ID とシークレットに統合の公開キーと秘密キーを設定してください。アクセストークンは `api` スコープで要求され、有効期限が切れると更新されます。"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "SendCloud REST接続"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "SendCloud の **秘密 API キー** は、HTTP Basic 認証のパスワードとして使用されます。\n\n**API 認証情報を取得するには：**\n1. [Sendcloud パネル](https://panel.sendcloud.sc) にログインします\n2. **設定 > インテグレーション** に移動します\n3. **+ インテグレーションを追加** をクリックし、**Sendcloud API** を選択します\n4. インテグレーションを作成後、インテグレーション詳細ページに表示される **公開キー** と **秘密キー** をコピーします\n\nこの値は安全に保管してください。インテグレーション詳細ページでのみ表示されます。"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.display_name": {
-          "source": "Secret Key",
+          "source": "Secret key",
           "message": "秘密キー"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "SendCloud の **公開 API キー** は、HTTP Basic 認証のユーザー名として使用されます。\n\n**API 認証情報を取得するには：**\n1. [Sendcloud パネル](https://panel.sendcloud.sc) にログインします\n2. **設定 > インテグレーション** に移動します\n3. **+ インテグレーションを追加** をクリックし、**Sendcloud API** を選択します\n4. インテグレーションを作成後、インテグレーション詳細ページに表示される **公開キー** と **秘密キー** をコピーします\n\nリクエストの認証には、公開キーと秘密キーの両方が必要です。"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "公開鍵"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "この統合で使用される SendCloud API バージョンです。\n\n- `v2` — **安定版**；この統合で現在接続されている唯一のバージョンです。\n- `v3` — 将来の更新用に予約済みで、**まだ実装されていません**；選択すると、`SENDCLOUD-UNSUPPORTED-VERSION` エラーでリクエストが失敗します。"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.short_desc": {

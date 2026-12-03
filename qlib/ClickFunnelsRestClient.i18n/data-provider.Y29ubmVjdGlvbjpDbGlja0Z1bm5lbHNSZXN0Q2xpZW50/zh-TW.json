@@ -8,7 +8,7 @@
           "message": "用於管理聯絡人、訂單、產品、漏斗、課程、表單與履行作業的 ClickFunnels REST API 連線\n\n**驗證**使用 OAuth2 搭配 ClickFunnels 平台應用程式，API URL 會設為您授權的工作區；或以 **API 憑證** 搭配您的團隊子網域作為備用方式。"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "ClickFunnels REST Connection",
+          "source": "ClickFunnels REST connection",
           "message": "ClickFunnels REST 連線"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "用於認證的 ClickFunnels API Bearer 憑證。請在 ClickFunnels 中的 **團隊清單 > 您的團隊 > 團隊設定 > 開發者入口** 產生此憑證"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "用於建構 API URL 的 ClickFunnels 團隊子網域。例如，若您 ClickFunnels 的網址為 `https://myteam.myclickfunnels.com`，則團隊值為 `myteam`"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.display_name": {
-          "source": "Team Subdomain",
+          "source": "Team subdomain",
           "message": "團隊子網域"
         },
         "connection.Q2xpY2tGdW5uZWxzUmVzdENsaWVudA.scheme.Q2xpY2tGdW5uZWxzUmVzdENvbm5lY3Rpb24.option.dGVhbQ.short_desc": {

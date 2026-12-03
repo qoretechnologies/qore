@@ -53,6 +53,7 @@
 #include <queue>
 #include <set>
 #include <functional>
+#include <list>
 #include <string>
 #include <thread>
 #include <mutex>
@@ -471,6 +472,9 @@ public:
         AsyncIoSandboxContext release_ctx;
         //! For DT_CONTINUE_POLL: read the operation's state after continuePoll() for its state events
         bool read_state = false;
+        //! For DT_CONTINUE_POLL: call getAndClearDataReadyStreams() after a step that leaves the operation pending
+        //! (see PollInfo::hasDataReadyStreams())
+        bool data_ready_streams = false;
         //! For DT_CONTINUE_POLL: the ID of the operation in the I/O thread's cache; see OpCache
         uint64_t op_id = 0;
         //! For DT_ABORT: the task in native_task delivers the result after abort() (see
@@ -563,11 +567,15 @@ public:
         @param owner optional owner identifier for per-owner flush tracking
         @param read_state if true, the worker reads the operation's state with getState() after continuePoll() and
         sends it back with the result, for the operation's state events
+        @param app_pgm_id the application that the operation is for
+        @param data_ready_streams if true, the worker calls getAndClearDataReadyStreams() after a step that leaves the
+        operation pending and dispatches onStreamData() for the streams that it returns (see
+        AsyncIoControllerPriv::PollInfo::hasDataReadyStreams())
     */
     DLLLOCAL void dispatchContinuePollAsync(QoreObject* spop_obj,
         AsyncIoControllerPriv* controller, const std::string& key, uint64_t op_id, int thread_idx,
         const std::string& owner = std::string(), AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(),
-        bool read_state = false, qore_program_id_t app_pgm_id = 0);
+        bool read_state = false, qore_program_id_t app_pgm_id = 0, bool data_ready_streams = false);
 
     //! Dispatch onStreamData(stream_key) asynchronously (fire-and-forget)
     /** Called by the I/O thread after stream data arrives.
@@ -644,8 +652,58 @@ public:
         release of an object runs, such as that of a server's async I/O controller stopped in a callback), it does
         not wait for the callback that the worker runs, which ends only when this call has returned (qore#6508), nor
         for the callbacks of the other workers that wait here, for the same reason (qore#7509).
+
+        The calling thread does not wait for a callback that waits outside its flushes (see beginOutsideCallback(),
+        qore#8182): the callback resumes once its wait has ended, which can be after this call has returned.  The
+        flushes of other threads wait for it.
     */
     DLLLOCAL void waitForIdle();
+
+    //! A wait of a callback outside the flushes of one thread (see beginOutsideCallback(), qore#8182)
+    struct OutsideWait {
+        //! the thread whose flushes do not wait for the callback
+        int flusher_tid;
+        //! the owner of the item whose callback waits, or an empty string
+        std::string owner;
+        //! the number of waitForIdle() calls of the callback in progress, in which it counts in
+        //! @ref callback_idle_waiters
+        int flushing;
+    };
+    using OutsideWaitIterator = std::list<OutsideWait>::iterator;
+
+    //! Starts a wait of the callback that the calling worker runs outside the flushes of another thread (qore#8182)
+    /** Until the matching endOutsideCallback(), waitForIdle() called by the thread \a flusher_tid, and
+        waitForOwnerIdle() for the callback's \a owner called by that thread, do not wait for the callback; the flushes
+        of other threads wait for it.  The threads that wait there are woken, as the callback may be the last one that
+        they wait for.  Called only by a worker of this dispatcher that runs a counted callback (see
+        AsyncIoControllerPriv::waitOutsideCallback())
+
+        @param flusher_tid the thread whose flushes do not wait for the callback
+        @param owner the owner of the item that the worker processes, or an empty string
+
+        @return the entry of the wait, for endOutsideCallback()
+    */
+    DLLLOCAL OutsideWaitIterator beginOutsideCallback(int flusher_tid, const std::string& owner);
+
+    //! Ends a wait started with beginOutsideCallback(); the flushes of its thread wait for the callback again
+    DLLLOCAL void endOutsideCallback(OutsideWaitIterator i) noexcept;
+
+    //! Returns the number of callbacks that wait outside the flushes of the thread \a tid, with m held
+    /** @param tid the thread that flushes
+        @param own true if the caller is a callback of this dispatcher, which subtracts the callbacks that flush
+        already: those that flush are not counted then
+    */
+    DLLLOCAL int outsideWaitsLocked(int tid, bool own) const;
+
+    //! Returns the number of callbacks of \a owner that wait outside the flushes of the thread \a tid, with m held
+    DLLLOCAL int outsideOwnerWaitsLocked(int tid, const std::string& owner) const;
+
+    //! Counts down the in-flight count of an owner (@ref active_per_owner) for an item that ended or was dropped,
+    //! with m held
+    /** Wakes the threads in waitForOwnerIdle() when the count reaches zero, or when only callbacks of the owner that
+        wait outside the flushes of the callbacks are left (qore#8182)
+    */
+    DLLLOCAL void decOwnerActiveLocked(const std::string& owner);
 
     //! Waits on idle_cond for waitForIdle(), with the dispatcher's lock held; counted for dbgWaitIdleWaiter() in a
     //! debug build
@@ -819,6 +877,9 @@ public:
         callbacks tagged with \a owner.  This avoids deadlock when the caller
         holds a lock that callbacks from OTHER owners also need.
 
+        A callback of the owner that waits outside the flushes of the calling thread (see beginOutsideCallback()) is not
+        waited for (qore#8182).
+
         Only callbacks a worker has already popped are waited for; queued items
         are removed by markOwnerShuttingDown() and further ones are rejected by
         enqueue() while the owner is marked, so this wait never depends on the
@@ -828,6 +889,27 @@ public:
         @param owner the owner identifier to wait for
     */
     DLLLOCAL void waitForOwnerIdle(const std::string& owner);
+
+    //! Waits until no callback of an operation of the given application is queued or being processed (qore#6750)
+    /** For flushCallbacks() called by sandboxed code, which waits only for the callbacks of its own application.
+        Like waitForIdle(), it does not wait for continuePoll() calls.  Called on a worker of this dispatcher (in a
+        callback, or in a destructor that a callback runs), it returns at once, as waitForOwnerIdle() does, as the
+        worker's own callback, or that of another worker of the application that waits for it, cannot end meanwhile
+
+        @param app_id the application (see AsyncIoControllerPriv::callerAppId())
+    */
+    DLLLOCAL void waitForAppIdle(qore_program_id_t app_id);
+
+    //! Waits until no callback of an operation of the given owner and application is being processed (qore#6750)
+    /** For flushCallbacksByOwner() called by sandboxed code, which waits only for the callbacks of its own
+        application's operations of the owner (the queued ones are removed by markOwnerShuttingDown(), which the caller
+        calls first, as for waitForOwnerIdle()).  Called on a worker of this dispatcher, it returns at once, as
+        waitForOwnerIdle() does
+
+        @param owner the owner identifier
+        @param app_id the application (see AsyncIoControllerPriv::callerAppId())
+    */
+    DLLLOCAL void waitForOwnerAppIdle(const std::string& owner, qore_program_id_t app_id);
 
     //! Upper bound for automatic worker sizing; explicit setMaxCallbackWorkers() values may be higher
     static constexpr int DEFAULT_WORKER_CAP = 512;
@@ -857,6 +939,10 @@ private:
     /** Subset of @ref active_processing less @ref active_continue_poll.  waitForIdle() does not wait for them: each
         ends only when its own wait has returned (qore#7509) */
     int callback_idle_waiters = 0;
+    //! The waits of callbacks outside the flushes of other threads (see beginOutsideCallback(), qore#8182)
+    /** Each callback is a subset of @ref active_processing less @ref active_continue_poll, with at most one entry per
+        flushing thread; waitForIdle() and waitForOwnerIdle() called by that thread do not wait for it */
+    std::list<OutsideWait> outside_waits;
 #ifdef DEBUG
     //! Debug-only: the number of onComplete() calls dispatched so far (see dbgOnCompleteDispatched())
     std::atomic<int64_t> dbg_on_complete_dispatched{0};
@@ -897,6 +983,11 @@ private:
     */
     std::unordered_map<std::string, int> shutting_down_owners;
     std::unordered_map<std::string, int> active_per_owner;     //!< Per-owner in-flight callback count
+    //! Per-application count of the callbacks (not continuePoll() calls) that workers process; see waitForAppIdle()
+    std::unordered_map<qore_program_id_t, int> active_per_app;
+    //! Per-(owner, application) count of the callbacks that workers process; see waitForOwnerAppIdle()
+    typedef std::map<std::pair<std::string, qore_program_id_t>, int> owner_app_count_map_t;
+    owner_app_count_map_t active_per_owner_app;
     QoreCondition owner_idle_cond;              //!< Signaled when an owner's active count reaches zero
     QoreThreadLock qore_continue_poll_lock;     //!< Serializes Qore-level continuePoll() dispatch
 
@@ -1354,8 +1445,42 @@ public:
     //! Wait for all pending onComplete/abort callbacks to be processed
     /** Call after cancelByOwner() to ensure all cancelled operation callbacks
         have been delivered before stopping thread pools that depend on them.
+
+        Sandboxed code waits only for the callbacks of the operations of its own application (qore#6750)
     */
     DLLLOCAL void flushCallbacks();
+
+    //! Returns true if the calling thread runs a callback of this controller that flushCallbacks() waits for
+    /** A callback (the completion of an operation, its cancellation, a timer) that a flush made by another thread
+        waits for: not a continuePoll() dispatch nor a task of submitTask(), which no flush waits for (qore#8109)
+    */
+    DLLLOCAL bool inCallback() const;
+
+    //! Calls code during which the flushes of the callbacks made by one thread do not wait for the callback that the
+    //! calling thread runs (qore#8182)
+    /** In a callback of this controller (see inCallback()), flushCallbacks() and, for the callback's owner,
+        flushCallbacksByOwner(), called by the thread \a flusher_tid, do not wait for the callback while the code
+        runs; the flushes of other threads wait for it.  The callback resumes when the code has returned, also after
+        such a flush has returned.  Nested calls for the same thread count once.  Outside a callback, for the calling
+        thread itself and in a forked child, the code is just called.  The wait ends on every exit, also when the code
+        raises an exception
+
+        @param flusher_tid the thread whose flushes do not wait for the callback
+        @param code the code to call
+        @param args the arguments for the code
+        @param xsink for exceptions raised by the code
+
+        @return the return value of the code
+    */
+    DLLLOCAL QoreValue waitOutsideCallback(int flusher_tid, const ResolvedCallReferenceNode* code,
+            const QoreListNode* args, ExceptionSink* xsink);
+
+    //! Returns true if the calling code gets only the settings of the controller, and no information about its
+    //! operations or threads (qore#6750)
+    /** Code with a restricted view of the threads of the process (qore_get_thread_visibility(): restricted code,
+        code of a tenant, library code acting for code restricted from thread information)
+    */
+    DLLLOCAL static bool callerGetsSettingsOnly();
 
     //! Wait for in-flight callbacks belonging to a specific owner to drain
     /** Narrowed-scope companion to @ref flushCallbacks() that only waits for
@@ -1398,7 +1523,9 @@ public:
     DLLLOCAL bool waitReady(int timeout_ms, ExceptionSink* xsink);
 
     //! Wait until the I/O thread has processed all currently submitted operations
-    /** @param timeout_ms timeout in ms; 0 = wait forever
+    /** Sandboxed code waits only for the submissions of its own application (qore#6750)
+
+        @param timeout_ms timeout in ms; 0 = wait forever
         @param xsink for exception handling
         @return true if all submitted operations have been processed
     */
@@ -1987,6 +2114,9 @@ private:
             items, so that the operations that never push items (most of them) do not pay for the lookup.
         */
         int8_t poll_complete = -1;
+        //! Whether the class of the operation has a getAndClearDataReadyStreams() method that a callback worker can
+        //! call: -1 = not looked up yet, 0 = no, 1 = yes; see hasDataReadyStreams()
+        int8_t data_ready_streams = -1;
         //! True once a terminal completion (goal/timeout/cancel/error) has been
         //! committed for delivery to \c queue / onComplete.  Enforces the
         //! deliver-exactly-once invariant: every PollInfo that owns a result
@@ -2072,6 +2202,17 @@ private:
 
         //! Clean up all references
         DLLLOCAL void cleanup(ExceptionSink* xsink);
+
+        //! Returns true if the class of the operation has a getAndClearDataReadyStreams() method that the callback
+        //! worker that runs the operation's steps can call (qore#8132)
+        /** The worker calls the method after each step that leaves the operation pending, and dispatches
+            onStreamData() for each stream key that it returns (Http3ServerPollOperation and the Qore classes that
+            implement the method).  The method is looked up as a caller outside the class hierarchy finds it (a
+            public method; see qore_class_private::runtimeHasCallableMethod()), by the I/O thread, once per
+            operation, the first time a step of the operation is dispatched to a worker, so that a step of an
+            operation without the method does not raise and drop a missing-method exception.
+        */
+        DLLLOCAL bool hasDataReadyStreams();
     };
 
     //! Shared completion state for cross-thread async I/O commands.
@@ -2625,6 +2766,9 @@ private:
         //! every thread's processed_seq to reach the snapshot of its submit_seq
         //! captured at call time.
         std::atomic<int> processed_seq{0};
+        //! The submit_seq value of the last submission of each application to this thread, for waitForProcessing()
+        //! called by sandboxed code (qore#6750); guarded by m, cleared with the counters
+        std::unordered_map<qore_program_id_t, int> app_submit_seq;
         std::unordered_map<std::string, int> socket_refcounts;
 
         //! Socket hashes that need re-polling
@@ -2986,6 +3130,25 @@ private:
     */
     DLLLOCAL static AioAppRestriction cancelRestriction(bool& none);
 
+    //! Records the sequence number of a submission of an application to an I/O thread; call with \c m held
+    /** For waitForProcessing() called by sandboxed code (qore#6750); the entries of the submissions that the thread has
+        processed are dropped when there are many, so that the record does not grow with the applications that come
+        and go
+    */
+    DLLLOCAL static void noteAppSubmit(IoThreadContext& t, qore_program_id_t app_id, int seq) {
+        if (t.app_submit_seq.size() >= 64) {
+            int processed = t.processed_seq.load(std::memory_order_acquire);
+            for (auto i = t.app_submit_seq.begin(); i != t.app_submit_seq.end();) {
+                if (i->second <= processed) {
+                    i = t.app_submit_seq.erase(i);
+                } else {
+                    ++i;
+                }
+            }
+        }
+        t.app_submit_seq[app_id] = seq;
+    }
+
     //! Returns the timers that the calling code may cancel by ID (qore#7010)
     DLLLOCAL static AioTimerRestriction timerCancelRestriction();
 
@@ -3189,6 +3352,32 @@ public:
     //! Debug-only: waits until the pause taken by dbgTakeDeliveryPause() is ended
     DLLLOCAL static void dbgWaitAfterDelivery(DbgPausePoint point);
 
+    //! Debug-only: records the deadline that the controller armed for the timeout of the operation with the owner
+    //! @p owner (a monotonic-clock time in microseconds; see dbgGetCompletionTiming())
+    DLLLOCAL static void dbgNoteArmedDeadline(const std::string& owner, int64 deadline_us);
+
+    //! Debug-only: records that the controller is pushing the completion of the operation with the owner @p owner to
+    //! its result Queue now (see dbgGetCompletionTiming())
+    DLLLOCAL static void dbgNoteCompletionEnqueued(const std::string& owner);
+
+    //! Debug-only: returns the timing that the controller recorded for the operation with the owner @p owner, if it
+    //! has recorded any (qore#7694)
+    /** The armed deadline of the operation's timeout and the time at which its completion was pushed to its result
+        Queue, on the monotonic clock of the controller (the one of clock_get_monotonic_us()), in microseconds.  A
+        waiter that returns long after the operation's timeout can compare its own return time with the two to tell
+        a completion that the controller enqueued late from a waiter that was resumed late.  The controller keeps the
+        timing of the last 4096 operations that armed a deadline; owners that are used by more than one operation hold
+        the timing of the last.
+
+        @param owner the owner that the operation was submitted with
+        @param armed_deadline_us set to the armed deadline of the operation's timeout, 0 if none was armed
+        @param enqueued_us set to the time of the push of the completion, 0 if it has not been pushed
+
+        @return true if the controller has timing for the owner
+    */
+    DLLLOCAL static bool dbgGetCompletionTiming(const std::string& owner, int64& armed_deadline_us,
+        int64& enqueued_us);
+
     //! Debug-only: the points of the cancellation of a Program's operations at which a test can pause (qore#6703)
     enum DbgCancelPausePoint : int {
         //! a callback worker that has taken a step of an operation (continuePoll()) waits before it enters the
@@ -3236,6 +3425,34 @@ public:
 
     //! Debug-only: records that a requested point was reached, without pausing; for a thread that holds a lock
     DLLLOCAL static void dbgNoteCancelPoint(int point);
+
+    //! Debug-only: makes the next I/O thread that registers the wait of an operation whose key contains
+    //! @p key_part, after a step of the operation asked to wait again, pause before it looks up the object waited for
+    //! (qore#8092)
+    /** Called by the dbg_async_io_pause_wait_registration() test hook, so that a test can delete the object between
+        the step and the registration of its wait; with @p key_part = nullptr, the pause is ended (or cancelled if not
+        taken yet)
+
+        @return with @p key_part = nullptr: true if a thread took the pause since it was requested; false otherwise
+    */
+    DLLLOCAL static bool dbgPauseWaitRegistration(const char* key_part);
+
+    //! Debug-only: waits until a thread has taken the pause requested by dbgPauseWaitRegistration(); returns false if
+    //! none did when \a timeout_ms elapsed
+    DLLLOCAL static bool dbgWaitWaitRegistrationPaused(int timeout_ms);
+
+    //! Debug-only: pauses the calling I/O thread if a pause was requested by dbgPauseWaitRegistration() for an
+    //! operation whose key contains its key part, until the pause is ended
+    DLLLOCAL static void dbgTakeWaitRegistrationPause(const std::string& key, int thread_idx);
+
+    //! Debug-only: waits until a close of a socket waits for the I/O thread that took the pause requested by
+    //! dbgPauseWaitRegistration() (the close of a socket that is deleted, whose private data is gone then); returns
+    //! false if none did when \a timeout_ms elapsed
+    DLLLOCAL static bool dbgWaitWaitRegistrationCloseWaits(int timeout_ms);
+
+    //! Debug-only: records that a close of a socket waits for the given I/O thread (see
+    //! dbgWaitWaitRegistrationCloseWaits())
+    DLLLOCAL static void dbgNoteCloseWaitsForIoThread(int thread_idx);
 
     //! Debug-only: sets the idle period before an I/O thread stops, in microseconds; negative for the default
     DLLLOCAL static void dbgSetAutostopGrace(int64 us);
@@ -3903,8 +4120,16 @@ private:
     }
 
     //! Get socket and poll info from a SocketPollInfo hash
+    /** @return the object waited for, if any; \a sock_hash is left empty with no exception if the object was deleted,
+        is being deleted (its destructor runs, and its builtin class has freed its private data, qore#8116) or is a
+        Socket whose socket was torn down, which the caller re-polls, so that the operation is ended for it (see
+        makeSocketWaitGenerationException()); a live object that is not pollable raises an exception (qore#8092)
+
+        @param has_pending_data if not nullptr, set to AbstractPollableIoObjectBase::hasPendingData() of the object if
+        \a sock_hash is set, otherwise left unchanged; taken with the same lookup (qore#8116)
+    */
     DLLLOCAL static QoreObject* getSocketFromPollInfo(QoreHashNode* poll_info, std::string& sock_hash,
-        int& events, ExceptionSink* xsink);
+        int& events, ExceptionSink* xsink, bool* has_pending_data = nullptr);
 
     //! Refuses the connection socket of a server in the poll info that an operation's step returned (qore#7338)
     /** Called on the worker that ran the step, with the submitter's sandbox context applied: the socket and the

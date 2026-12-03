@@ -8,7 +8,7 @@
           "message": "Pripojenie k hlasovému API [Deepgram](https://deepgram.com).\n\nDeepgram poskytuje automatické rozpoznanie reči (ASR) cez `/v1/listen` a preklad reči na text (TTS) cez `/v1/speak`, spolu s reálnym časom streamovaním cez WebSocket pre obojsmerné prenosy.\n\nVyžaduje kľúč API pre overenie cez `Authorization: Token` (pozor: Deepgram používa `Token`, NIE `Bearer`). Získajte svoj kľúč API z [konzoly Deepgram](https://console.deepgram.com)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Deepgram REST Connection",
+          "source": "Deepgram REST connection",
           "message": "Pripojenie k REST API Deepgram"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Kľúč Deepgram API — odosielaný ako hlavička `Authorization: Token <key>` (NIE `Authorization: Bearer`)."
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.RGVlcGdyYW1SZXN0Q2xpZW50.scheme.RGVlcGdyYW1SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

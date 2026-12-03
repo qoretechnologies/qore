@@ -8,7 +8,7 @@
           "message": "連線至 Circle REST API，用於社群管理，包含貼文、留言、成員、空間、活動與訊息"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
+          "source": "Circle REST connection",
           "message": "Circle REST 連線"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "用於 Bearer 權杖驗證的 Circle API 憑證。\n\n**取得您的 API 憑證方法：**\n1. 以管理員身分登入您的 Circle 社群\n2. 點選左上角的社群名稱\n3. 選取 **開發者** > **憑證**\n4. 點選 **建立憑證**，並選擇 **Admin V2**\n\n**注意：** API 存取需要商業方案或以上方案。\n\n速率限制：每 IP 每 5 分鐘最多 2,000 筆請求"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API 金鑰"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

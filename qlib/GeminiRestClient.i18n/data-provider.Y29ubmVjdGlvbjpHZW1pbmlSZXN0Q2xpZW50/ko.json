@@ -8,7 +8,7 @@
           "message": "[Google Gemini](https://ai.google.dev) REST API에 대한 연결로, 텍스트 생성, 임베딩 및 멀티모달 콘텐츠를 포함한 생성형 AI 서비스를 제공합니다.\n\n인증을 위해 API 키가 필요합니다. 키를 얻으려면 [Google AI Studio](https://aistudio.google.com/apikey)에 방문하여 새 API 키를 생성하세요"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Google Gemini REST Connection",
+          "source": "Google Gemini REST connection",
           "message": "Google Gemini REST 연결"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "LLM 클라이언트가 이 연결을 채팅에 선택할 때 사용하는 Google Gemini 채팅 모델입니다.\n\n채팅 모델은 임베딩 모델과 별개의 계열이며, 상호 교환 사용이 불가능합니다.\n\n예시 값: `gemini-2.5-flash` (기본값), `gemini-2.5-pro`"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "채팅 모델"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -36,7 +36,7 @@
           "message": "인증에 사용되는 Google Gemini API 키; `x-goog-api-key` 헤더로 전송됩니다. 키를 얻으려면 [Google AI Studio](https://aistudio.google.com/apikey)를 방문하세요"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.R2VtaW5pUmVzdENsaWVudA.scheme.R2VtaW5pUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

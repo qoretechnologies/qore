@@ -8,7 +8,7 @@
           "message": "Spojenie s [GitLab](https://gitlab.com) pre zdrojový kód, problémy, závery, premenné CI/CD a wiki.\n\n**Inštancia je spojenie.** `hostname` mení inštanciu GitLab, s ktorou toto spojenie pracuje – `https://gitlab.com` alebo samostatná inštancia – a cieľová adresa a obe koncové body OAuth2 sa odvodia z nej. GitLab.com a samostatná inštancia používajú rovnaké API nad úplne odlišnými údajmi, takže integrácia zameraná na nesprávnu inštanciu sa nezlyhá; úspešne pracuje s nesprávnymi úložiskami.\n\n**Overenie** je buď prístupový token alebo tok OAuth2 authorization code:\n- osobný, projektový alebo skupinový prístupový token s oprávnením `api`, vytvorený v **Nastavenia používateľa > Prístupové tokeny**, odoslaný ako nosič tokenu; alebo\n- `oauth2_client_id` a `oauth2_client_secret` z aplikácie zaregistrovanej v inštancii. Žiadna spoločná aplikácia neexistuje, takže samostatná inštancia potrebuje svoju vlastnú.\n\nGitLab je ochranná známka spoločnosti GitLab B.V."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitLab REST Connection",
+          "source": "GitLab REST connection",
           "message": "REST spojenie s GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
@@ -16,7 +16,7 @@
           "message": "Základná URL GitLab inštancie, s ktorou sa táto pripojenie pracuje, napr. `https://gitlab.com` alebo `https://gitlab.example.com`.\n\nToto je definujúci parameter pripojenia: cieľová URL a oboje OAuth2 koncové body sú od nej odvodené, a uložená URL, ktorá sa od nej odlišuje, je ignorovaná namiesto toho, aby určovala, kam sú požiadavky odoslané.\n\nPre samostatný host je použitá `https`."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
-          "source": "GitLab Hostname",
+          "source": "GitLab hostname",
           "message": "GitLab hostiteľ"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Prístupový token GitLab, odosielaný ako nosný token.\n\n**Ako ho získať:**\n1. Prihláste sa do GitLab inštancie, ktorú tento pripojenie cieľuje\n2. Prejdite na **Nastavenia používateľa > Prístupové tokeny** (alebo do **Nastavenia projektu alebo skupiny > Prístupové tokeny**)\n3. Vytvorte token s rozsahom `api` alebo `read_api` pre len čítanie\n\nNechajte prázdne, ak chcete použiť tok OAuth2 namiesto toho."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Prístupový token"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

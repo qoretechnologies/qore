@@ -8,7 +8,7 @@
           "message": "メールの読み取りおよび管理に使用する IMAP4rev1 サーバーへの接続。\n\nIMAP ではメッセージはサーバー上に保持されるため、ダウンロードや削除せずに検索、取得、フラグ付け、移動が可能です。これは、独自の API を公開していないメールプロバイダーと統合する標準的な方法です"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "IMAP 接続"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "ミリ秒単位の接続タイムアウト"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "接続タイムアウト"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -60,7 +60,7 @@
           "message": "サーバーが`CAPABILITY`応答で宣伝するメカニズムから選択する代わりに、特定のSASL認証メカニズムを強制します。\n\nサーバーが実際に完了できないメカニズムを宣伝している場合を除き、`auto`のままにしてください。自動選択は`STARTTLS`の後、およびログイン後の機能リストを読み取ることで行われ、接続が実際にサポートする内容を反映しています"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "認証メカニズム"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "I/Oタイムアウト（ミリ秒）"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "I/Oタイムアウト"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.short_desc": {
@@ -84,7 +84,7 @@
           "message": "1つのIMAP応答で受け入れられる最大サイズ（バイト）。\n\n破損または悪意のあるサーバーとの通信時のメモリ使用量を制限します。非常に大きなメッセージや添付ファイルを取得する場合は、この値を増やしてください"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
-          "source": "Maximum Response Size",
+          "source": "Maximum response size",
           "message": "最大応答サイズ"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
@@ -108,7 +108,7 @@
           "message": "認証に使用するOAuth2ベアラートークンです。\n\n設定されている場合、パスワードではなく、ベアラートークンSASLメカニズム(`XOAUTH2`または`OAUTHBEARER`)で接続を認証します。これはパスワードログインを廃止したプロバイダーが要求するものです。\n\n**`username` オプションが必要**であり、`password` オプションと競合します。アクセストークンは有効期限が切れます。一度取得したトークンに頼るのではなく、接続内で更新してください"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "認証トークン"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

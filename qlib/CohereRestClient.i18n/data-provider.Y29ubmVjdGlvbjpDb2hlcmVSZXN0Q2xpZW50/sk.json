@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API [Cohere](https://cohere.com) pre čaty, vloženie, znovu usporiadanie a klasifikáciu.\n\nVyžaduje kľúč API pre overenie typu Bearer. Získajte si svoj kľúč API z [konzoly Cohere](https://dashboard.cohere.com/api-keys).\n\nModely používané pri výbere tohto pripojenia pre čaty, vloženie a znovu usporiadanie sú nastavené samostatne pomocou možností `chat-model`, `embedding-model` a `rerank-model`.\n\nOtestovanie pripojenia overí kľúč API bez generovania obsahu. Úspešné testovanie neznamená, že má kľúč pre pokusnú verziu zostávajúci kvóta pre inferenciu."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Spojenie REST Cohere"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Chatový model Cohere používaný klientmi LLM, keď je táto pripojenie vybrané pre chat; odoslaný ako parameter `model` na koncový bod `/chat`.\n\nChatové modely tvoria samostatnú skupinu od modelov pre vektorizáciu a pre re-ranking a nemôžu byť navzájom nahrádzané.\n\nPríklady hodnôt: `command-a-03-2025` (predvolený chatový model Cohere; predvolené tu), `command-a-plus-05-2026` (najväčší kontext), `command-r-plus-08-2024` a `command-r-08-2024` (predchádzajúca generácia), `command-r7b-12-2024` (najmenší, najnižšia cena)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatovací model"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Verzia rozhrania API pre požiadavky na inferenciu. Aplikačné akcie používajú `v2`."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verzia API"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -48,7 +48,7 @@
           "message": "Kľúč API Cohere používaný pre overenie typu Bearer."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Vstupný model Cohere používaný klientami pre vektorizáciu, keď je táto pripojenie vybrané pre vektorizáciu; odoslaný ako parameter `model` na koncový bod `/embed`.\n\nPríklady hodnôt: `embed-multilingual-v3.0` (viac ako 100 jazykov; predvolené), `embed-english-v3.0` (len angličtina), `embed-multilingual-light-v3.0` (menší, nižšia cena)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model pre vektorizáciu"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Vstupný model Cohere používaný klientami pre re-ranking, keď je táto pripojenie vybrané pre re-ranking; odoslaný ako parameter `model` na koncový bod `/rerank`.\n\nModely pre re-ranking tvoria samostatnú skupinu od modelov pre vektorizáciu a nie sú navzájom navzájom nahrádzateľné.\n\nPríklady hodnôt: `rerank-v3.5` (najnovší cross-encoder; predvolené), `rerank-multilingual-v3.0` (multilangválna verzia v3)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Model pre preradenie"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {

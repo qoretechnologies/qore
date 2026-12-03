@@ -8,7 +8,7 @@
           "message": "Tally.so REST API への接続（フォームの作成および管理用）。\n\nAPI キー（`apikey` として設定）が必要です。[Tally アカウント設定](https://tally.so/settings/api)から取得してください。接続には `tally://` URL スキームが使用されます"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Tally REST Connection",
+          "source": "Tally REST connection",
           "message": "Tally REST 接続"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "認証に使用される Tally API キー；`Authorization: Bearer` ヘッダーとして送信されます。\n\n[Tally アカウント設定](https://tally.so/settings/api)から API キーを取得してください"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Mailgun pro odesílání a správu e-mailů.\n\n**Chcete-li získat svůj klíč API:**\n1. Přihlaste se do svého účtu Mailgun na https://app.mailgun.com\n2. Přejděte do sekce API zabezpečení v nastavení\n3. Vytvořte nový klíč API nebo zkopírujte svůj stávající soukromý klíč\n\n**Výběr oblasti:**\n- **US**: Pro účty umístěné v USA (api.mailgun.net)\n- **Evropa**: Pro účty umístěné v EU s datovou rezidencí v Evropě (api.eu.mailgun.net)"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mailgun REST Connection",
+          "source": "Mailgun REST connection",
           "message": "Připojení REST Mailgun"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -40,7 +40,7 @@
           "message": "Mailgun doména pro odesílání používaná při operacích s e-maily.\n\nObvykle jde o poddoménu jako mg.example.com, kterou jste ověřili ve svém účtu Mailgun."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "Sending Domain",
+          "source": "Sending domain",
           "message": "Odesílací doména"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Vyberte oblast Mailgun API podle umístění vašeho účtu:\n\n- **US**: Pro účty hostované v USA (výchozí)\n- **Evropa**: Pro účty hostované v EU s datovou rezidencí v EU"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.display_name": {
-          "source": "API Region",
+          "source": "API region",
           "message": "Oblast API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Klíč Mailgun API pro ověření.\n\n**Chcete-li získat svůj klíč API:**\n1. Přihlaste se k vašemu účtu Mailgun na https://app.mailgun.com\n2. Přejděte na Nastavení > Bezpečnost API\n3. Vytvořte nový klíč API nebo zkopírujte svůj stávající soukromý klíč\n\n**Poznámka:** Uchovejte svůj klíč API v bezpečí a nikdy jej nezveřejňujte."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

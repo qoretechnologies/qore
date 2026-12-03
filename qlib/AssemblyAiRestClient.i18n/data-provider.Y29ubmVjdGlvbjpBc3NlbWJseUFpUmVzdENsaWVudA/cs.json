@@ -8,7 +8,7 @@
           "message": "Připojení k REST API služby [AssemblyAI](https://www.assemblyai.com) pro převod řeči na text.\n\nAssemblyAI nabízí přepis záznamů i v reálném čase, krátké záznamy pro záznam, jazykové modely, hlasové agenty a analýzu řeči (shrnutí, sentiment, detekce entit, bezpečnost obsahu, detekce témat).\n\nVyžaduje klíč API pro ověření v hlavičce `Authorization` (poznámka: AssemblyAI odesílá klíč bez předpony `Bearer` / `Token`). Získejte svůj klíč API na [panelu AssemblyAI](https://www.assemblyai.com/app)."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "Připojení k REST API AssemblyAI"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {
@@ -32,7 +32,7 @@
           "message": "Klíč rozhraní API AssemblyAI — odesílán jako hodnota hlavičky `Authorization` bez předpony `Bearer` / `Token`."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

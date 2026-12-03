@@ -8,7 +8,7 @@
           "message": "З’єднання з локальною файловою системою"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.display_name": {
-          "source": "Filesystem Connection",
+          "source": "Filesystem connection",
           "message": "З’єднання з файловою системою"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.desc": {
@@ -16,7 +16,7 @@
           "message": "Не позначає з'єднання як недоступне, якщо розташування у файловій системі доступне лише для читання, і робить постачальників даних, яких повертає з'єднання, доступними лише для читання: вони не можуть створювати, видаляти, переміщувати, копіювати до розташування чи створювати в ньому каталоги; використовуйте, наприклад, якщо з'єднання має вказувати на базовий каталог лише для читання; каталоги інтерфейсів зазвичай мають бути доступними для запису"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.display_name": {
-          "source": "Read-Only",
+          "source": "Read-only",
           "message": "Тільки для читання"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RmlsZXN5c3RlbUNvbm5lY3Rpb24.option.cmVhZG9ubHk.short_desc": {
@@ -32,7 +32,7 @@
           "message": "З’єднання з FTP-сервером за допомогою протоколів `ftp` або `ftps` (безпечних, не плутати з sftp)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.display_name": {
-          "source": "FTP Connection",
+          "source": "FTP connection",
           "message": "З’єднання FTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.RnRwQ29ubmVjdGlvbg.option.cGFzc3dvcmQ.desc": {
@@ -68,7 +68,7 @@
           "message": "З’єднання з HTTP-сервером"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.display_name": {
-          "source": "HTTP Connection",
+          "source": "HTTP connection",
           "message": "HTTP-з’єднання"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -76,7 +76,7 @@
           "message": "Тайм-аут з'єднання у мілісекундах (за замовчуванням: 45 секунд)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Тайм-аут з'єднання"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Припускає вказане кодування, якщо сервер не надсилає значення `charset`"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.YXNzdW1lX2VuY29kaW5n.display_name": {
-          "source": "Assume Character Encoding",
+          "source": "Assume character encoding",
           "message": "Припустиме кодування символів"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.YXNzdW1lX2VuY29kaW5n.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Вимикає автоматичні ping-запити; корисно для з'єднань із лімітом швидкості або обліком трафіку"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.display_name": {
-          "source": "Disable Automatic Pings?",
+          "source": "Disable automatic pings?",
           "message": "Вимкнути автоматичні ping-запити?"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZGlzYWJsZV9hdXRvbWF0aWNfcGluZ3M.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Набір додаткових символів, які підлягають відсотковому кодуванню в URL-адресах"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZW5jb2RlX2NoYXJz.display_name": {
-          "source": "Encode URL Characters",
+          "source": "Encode URL characters",
           "message": "Кодувати символи URL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZW5jb2RlX2NoYXJz.short_desc": {
@@ -124,7 +124,7 @@
           "message": "Якщо `True`, то коди стану HTTP, що вказують на помилки, не викликатимуть виняток `HTTP-CLIENT-RECEIVE-ERROR`, натомість такі відповіді передаватимуться стороні, що викликає, як будь-які інші відповіді"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZXJyb3JfcGFzc3RocnU.display_name": {
-          "source": "Error Passthrough",
+          "source": "Error passthrough",
           "message": "Наскрізна передача помилок"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.ZXJyb3JfcGFzc3RocnU.short_desc": {
@@ -136,7 +136,7 @@
           "message": "Встановлює HTTP-заголовки, які додаються до кожного вихідного запиту"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aGVhZGVycw.display_name": {
-          "source": "HTTP Headers",
+          "source": "HTTP headers",
           "message": "Заголовки HTTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aGVhZGVycw.short_desc": {
@@ -168,7 +168,7 @@
           "message": "Версія HTTP для використання: `auto` (Happy Eyeballs із пріоритетом HTTP/3 для HTTPS, за замовчуванням), `1.0`, `1.1`, `2.0` або `3.0`. HTTP/2 вимагає TLS і узгоджується через ALPN. HTTP/3 вимагає TLS і використовує QUIC як транспортний протокол"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aHR0cF92ZXJzaW9u.display_name": {
-          "source": "HTTP Version",
+          "source": "HTTP version",
           "message": "Версія HTTP"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.aHR0cF92ZXJzaW9u.short_desc": {
@@ -180,7 +180,7 @@
           "message": "Встановлює максимальну кількість HTTP-перенаправлень для підтримки в одному запиті"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3JlZGlyZWN0cw.display_name": {
-          "source": "Max Redirects",
+          "source": "Max redirects",
           "message": "Макс. перенаправлень"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3JlZGlyZWN0cw.short_desc": {
@@ -192,7 +192,7 @@
           "message": "Максимальний розмір у байтах тіла відповіді, що отримується в пам'ять, як отримано та після декодування його кодування вмісту (наприклад, `gzip`); `0` (значення за замовчуванням) означає відсутність обмеження.\n\nБільша відповідь призводить до помилки запиту, тож величезна відповідь або невелика стиснена відповідь, що розпаковується до величезного розміру, не може вичерпати пам'ять."
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.display_name": {
-          "source": "Max Response Body Size",
+          "source": "Max response body size",
           "message": "Максимальний розмір тіла відповіді"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX2JvZHlfc2l6ZQ.short_desc": {
@@ -204,7 +204,7 @@
           "message": "Вмикає автентифікацію Kerberos/SPNEGO HTTP Negotiate для клієнтів REST, які її підтримують; прямі шляхи HTTPClient відхиляють цей параметр з помилкою HTTP-NEGOTIATE-AUTH-ERROR"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2F1dGg.display_name": {
-          "source": "Kerberos Negotiate Auth?",
+          "source": "Kerberos Negotiate auth?",
           "message": "Автентифікація Kerberos Negotiate?"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2F1dGg.short_desc": {
@@ -216,7 +216,7 @@
           "message": "Кеш облікових даних для використання в автентифікації Kerberos/SPNEGO HTTP Negotiate"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.display_name": {
-          "source": "Kerberos Credential Cache",
+          "source": "Kerberos credential cache",
           "message": "Кеш облікових даних Kerberos"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2NyZWRlbnRpYWxfY2FjaGU.short_desc": {
@@ -240,7 +240,7 @@
           "message": "Режим делегування для автентифікації Kerberos/SPNEGO HTTP Negotiate"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.display_name": {
-          "source": "Kerberos Delegation Mode",
+          "source": "Kerberos delegation mode",
           "message": "Режим делегування Kerberos"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2RlbGVnYXRpb25fbW9kZQ.short_desc": {
@@ -252,7 +252,7 @@
           "message": "Клієнтський keytab для автентифікації Kerberos/SPNEGO HTTP Negotiate"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2tleXRhYg.display_name": {
-          "source": "Kerberos Client Keytab",
+          "source": "Kerberos client keytab",
           "message": "Клієнтський keytab Kerberos"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX2tleXRhYg.short_desc": {
@@ -276,7 +276,7 @@
           "message": "Сервісний принципал Kerberos для автентифікації HTTP Negotiate; якщо пропущено, REST-клієнти створюють ім'я сервісу HTTP на основі хоста з URL-адреси"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.display_name": {
-          "source": "Kerberos Service Principal",
+          "source": "Kerberos service principal",
           "message": "Сервісний принципал Kerberos"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.bmVnb3RpYXRlX3NlcnZpY2VfcHJpbmNpcGFs.short_desc": {
@@ -288,7 +288,7 @@
           "message": "Дані сертифіката X.509 у форматі PEM (рядок) або DER (бінарні дані); якщо цей параметр встановлено, то `ssl_cert_path` ігнорується"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.display_name": {
-          "source": "SSL Certificate Data",
+          "source": "SSL certificate data",
           "message": "Дані сертифіката SSL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.short_desc": {
@@ -300,7 +300,7 @@
           "message": "Розташування файлу клієнтського сертифіката X.509 у форматі PEM; обробляється з використанням `FileLocationHandler`, тому може бути просто шляхом або будь-якою зареєстрованою схемою (`file://`, `http(s)://`, `sftp://`, ...)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfcGF0aA.display_name": {
-          "source": "SSL Certificate Location",
+          "source": "SSL certificate location",
           "message": "Розташування сертифіката SSL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfcGF0aA.short_desc": {
@@ -312,7 +312,7 @@
           "message": "Дані приватного ключа X.509 у форматі PEM (рядок) або у форматі DER (бінарні дані); якщо цей параметр встановлено, то `ssl_key_path` ігнорується"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9kYXRh.display_name": {
-          "source": "SSL Key Data",
+          "source": "SSL key data",
           "message": "Дані приватного ключа SSL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9kYXRh.short_desc": {
@@ -324,7 +324,7 @@
           "message": "Пароль до приватного ключа, вказаного у `ssl_key_path`"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXNzd29yZA.display_name": {
-          "source": "SSL Key Password",
+          "source": "SSL key password",
           "message": "Пароль ключа SSL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXNzd29yZA.short_desc": {
@@ -336,7 +336,7 @@
           "message": "Шлях до файлу приватного ключа у форматі PEM для клієнтського сертифіката X.509; обробляється з використанням `FileLocationHandler`, тому може бути просто шляхом або будь-якою зареєстрованою схемою (`file://`, `http(s)://`, `sftp://`, ...)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXRo.display_name": {
-          "source": "SSL Key Location",
+          "source": "SSL key location",
           "message": "Розташування приватного ключа SSL"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2tleV9wYXRo.short_desc": {
@@ -348,7 +348,7 @@
           "message": "якщо `True`, то сертифікат сервера буде прийнятий лише у разі його перевірки"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
-          "source": "SSL Verify Certificate",
+          "source": "SSL verify certificate",
           "message": "Перевірка SSL-сертифіката"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.short_desc": {
@@ -372,7 +372,7 @@
           "message": "Тіло повідомлення для надсилання під час виконання розширеної операції ping; ігнорується, якщо один із параметрів `ping_method` або `ping_path` не встановлено, або якщо `ping_method` має значення `GET`"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19ib2R5.display_name": {
-          "source": "Ping Body",
+          "source": "Ping body",
           "message": "Тіло Ping"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19ib2R5.short_desc": {
@@ -384,7 +384,7 @@
           "message": "Будь-які HTTP-заголовки для надсилання під час виконання розширеної операції ping; ігнорується, якщо один із параметрів `ping_method` або `ping_path` не встановлено"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.display_name": {
-          "source": "Ping Headers",
+          "source": "Ping headers",
           "message": "Заголовки Ping"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19oZWFkZXJz.short_desc": {
@@ -396,7 +396,7 @@
           "message": "HTTP-метод для використання під час розширеного ping; цей параметр та `ping_path` мають бути встановлені для виконання HTTP-запиту в рамках операції ping через опитування сокета; має бути дійсним ім'ям HTTP-методу"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.display_name": {
-          "source": "Ping Method",
+          "source": "Ping method",
           "message": "Метод Ping"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19tZXRob2Q.short_desc": {
@@ -408,7 +408,7 @@
           "message": "Шлях URI для розширеної перевірки зв’язку; це та `ping_method` мають бути встановлені, щоб здійснити HTTP-запит як частина операції перевірки зв’язку через сокет. Якщо значення цієї опції починається з символу `/`, то воно замінює будь-який шлях з’єднання для HTTP-клієнта, інакше значення додається до шляху з’єднання для HTTP-клієнта."
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19wYXRo.display_name": {
-          "source": "Ping Path",
+          "source": "Ping path",
           "message": "Шлях Ping"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cGluZ19wYXRo.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Якщо `true`, тоді вважається, що всі шляхи URI в URL-адресах уже [закодовані у відсотковому форматі](https://en.wikipedia.org/wiki/Percent-encoding); якщо цей прапорець встановлено і в URL-адресі з новим запитом надсилаються будь-які незакодовані символи, генерується виняток"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJlX2VuY29kZWRfdXJscw.display_name": {
-          "source": "Pre-Encoded URLs",
+          "source": "Pre-encoded URLs",
           "message": "Попередньо закодовані URL-адреси"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJlX2VuY29kZWRfdXJscw.short_desc": {
@@ -432,7 +432,7 @@
           "message": "URL-адреса HTTP-проксі для використання"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
-          "source": "HTTP Proxy",
+          "source": "HTTP proxy",
           "message": "HTTP-проксі"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Якщо `True`, відповіді перенаправлення передаватимуться викликачу замість їхньої обробки"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
-          "source": "Redirect Passthrough",
+          "source": "Redirect passthrough",
           "message": "Наскрізна передача перенаправлень"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cmVkaXJlY3RfcGFzc3RocnU.short_desc": {
@@ -456,7 +456,7 @@
           "message": "Таймаут передачі в мілісекундах (за замовчуванням: 45 секунд)"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Таймаут вводу/виводу"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {

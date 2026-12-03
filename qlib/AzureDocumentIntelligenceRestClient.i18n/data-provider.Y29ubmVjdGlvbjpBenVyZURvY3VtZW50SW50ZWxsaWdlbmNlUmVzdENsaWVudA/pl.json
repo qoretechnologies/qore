@@ -8,7 +8,7 @@
           "message": "Połączenie z [Azure Document Intelligence](https://azure.microsoft.com/products/ai-services/ai-document-intelligence) (wcześniej Form Recognizer) — zarządzaną usługą wyodrębniania dokumentów firmy Microsoft.\n\n**Konfiguracja połączenia**:\n- Użyj adresu URL zasobu (`https://<resource-name>.cognitiveservices.azure.com`)\n- Podaj klucz subskrypcji lub token noszący Entra\n- Znajdź punkt końcowy i klucz w sekcji **Klucze i punkt końcowy** w portalu Azure\n\n**Uwierzytelnianie Entra**: tokeny wymagają odbiorcy `https://cognitiveservices.azure.com/.default` i uprawnień do zasobu. **Wywołujący odnawia wygasające tokeny.** Ping odczytuje informacje o zasobie i sprawdza uwierzytelnienie; inne operacje mogą wymagać dodatkowych uprawnień."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Azure Document Intelligence Connection",
+          "source": "Azure Document Intelligence connection",
           "message": "Połączenie z Azure Document Intelligence"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Klucz subskrypcji Azure Document Intelligence — wysyłany jako nagłówek `Ocp-Apim-Subscription-Key`."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "Subscription Key",
+          "source": "Subscription key",
           "message": "Klucz subskrypcji"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Token dostępu do `https://cognitiveservices.azure.com/.default`. Użyj zamiast klucza subskrypcyjnego i zastąp przed wygaśnięciem."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.ZW50cmFfdG9rZW4.display_name": {
-          "source": "Entra Bearer Token",
+          "source": "Entra bearer token",
           "message": "Token nośnik Entra"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.ZW50cmFfdG9rZW4.short_desc": {

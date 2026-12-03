@@ -16,7 +16,8 @@ function whose locals live on the runtime stack is as superlinear as one whose l
 The cost of a function, in units of LLVM instructions, is `I + I^2/K` with `K = a/b`. The JIT computes it exactly in
 integers as `K*I + I^2` (`qore_jit_function_cost()`).
 
-The cost of a module is the **sum** over its defined functions (`qore_jit_module_cost()`):
+The cost of a module is the **sum** over its defined functions (`qore_jit_sizes_cost()`; the decision is
+`qore_jit_budget_check_sizes()`, which the tests check through `dbg_jit_budget_check()`):
 - the coordinator and the helpers of a split function (`jit_function_split`);
 - the members of a batch;
 - the one function of an ordinary compile.
@@ -86,8 +87,17 @@ those functions.
 - **Where the level is read:** the optimization level is read in the lowering phase, before the budget module is
   chosen (`getEffectiveJITOptLevel()`), as the budget depends on it.
 - **Reported size:** a skipped compile is reported (`QORE_JIT_TIMING`) with the effective size of the module: the
-  smallest size of one function whose cost is at least the module's (`qore_jit_effective_size()`). A cap at that size
-  compiles the module, and one under it does not.
+  smallest size of one function whose cost is at least the module's (`qore_jit_effective_size()`).
+  - When it is exact, a budget at that size compiles the module and one under it does not.
+  - When the module as lowered, with reductions of its size, already decides the rejection (see below), the reported
+    size is that of the reduced code and is marked as a lower bound (`at least N`). The code of the size reference
+    mode, which a budget is compared with, is at least that large; a budget at `N` may still keep it on the IR tier.
+    The exact size is reported when the code is lowered again in the size reference mode (`size reference lowering`).
+    The instructions that the slot simplification removed are added back exactly (see below), so they do not make the
+    size a lower bound: only step events do.
+  - A cost that no budget admits is reported as `more than 9223372036854775807`.
+- **Arithmetic:** the costs are 128-bit integers (`qore_jit_cost_t`). They are exact for every budget and size up to
+  `INT64_MAX`, the largest budget accepted, and sums saturate. The inverse is a bounded binary search.
 
 ## The size the cost is measured on
 
@@ -148,6 +158,44 @@ Split modules of many large parts compiled for 13 to 24 s each before the sum ru
 
 They now stay on the IR tier by default. Those tests set `QORE_JIT_MAX_LLVM_INSTRUCTIONS` themselves so that they keep
 testing native code generation.
+
+## Measurements
+
+All measurements are on release builds, at JIT optimization level 3, on one x86-64 host.
+
+**Runtime of the perf tests** (`run_tests.sh -P`, 9 tests): three alternating rounds with
+`QORE_JIT_MAX_LLVM_INSTRUCTIONS=150000` (the previous default) and with the new default, median wall seconds. No
+function of these tests changes tier, and the times are within noise (-3.4% to +0.6%):
+
+|!test|!150000|!default
+|Http2PerfTest|1.02|1.01
+|LoggerPerf|0.41|0.41
+|PipelineMemory|0.45|0.45
+|RestClientPoolPerf|0.56|0.56
+|SsePerfTest|9.34|9.30
+|TableMapperPerformance|0.58|0.56
+|WebSocketH2PerfTest|4.84|4.87
+|WebSocketPerfTest|3.74|3.74
+|recursion-frame-budget|0.45|0.44
+
+**Compile instructions of the generated fixtures** (callgrind with `--toggle-collect` on the JIT's compile
+functions): compiled natively (before the sum rule) and with the default budget, which keeps their split top-level
+functions on the IR tier (the lowering, the size reference lowering, the check and the other compiles of the fixture
+remain):
+
+|!fixture|!compiled natively|!default budget
+|`ir/arith-parse-result-types/arith-result-cases.q`|228.0e9|37.5e9
+|`ir/union-comparisons/union-comparison-cases.q`|144.5e9|19.2e9
+|`ir/union-comparisons/or-nothing-comparison-cases.q`|135.9e9|17.9e9
+
+**A split function just under the default budget**:
+- the function: the 100-statement fixture of `ir/JITLLVMBudget.qtest`, split into 5 parts with
+  `QORE_JIT_SPLIT_TARGET_INSTS=650`;
+- its effective size: 51973 LLVM instructions, against the default of 52000;
+- its compile: about 1.6 s of CPU (three runs: 1.77, 1.72 and 1.72 s of user time for the whole run, against 0.10 to
+  0.13 s with the compile skipped).
+
+The model predicts about 2.9 s, so it is conservative for a module of several smaller functions.
 
 ## Follow-up
 

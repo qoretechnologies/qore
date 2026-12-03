@@ -8,7 +8,7 @@
           "message": "Una connessione a [AWS Textract](https://aws.amazon.com/textract/) per l'estrazione del testo e della struttura dei documenti tramite chiamate REST firmate con SigV4. Eredita tutti i modi di autenticazione AWS da AwsRestConnection (chiavi statiche, variabili d'ambiente, ruolo del task ECS, IMDSv2, STS AssumeRole). Il ping si autentica con `ListAdapters` e richiede `textract:ListAdapters`; un rifiuto dell'autorizzazione viene segnalato come errore."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "Connessione AWS Textract"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {
@@ -16,7 +16,7 @@
           "message": "ID esterno per un ruolo STS che richiede verifica tra account"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.display_name": {
-          "source": "STS External ID",
+          "source": "STS external ID",
           "message": "ID esterno STS"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Impostare su `True` quando le credenziali devono provenire da opzioni esplicite o dall'ambiente."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2ltZHNfZGlzYWJsZWQ.display_name": {
-          "source": "Disable Instance Credentials",
+          "source": "Disable instance credentials",
           "message": "Disabilita le credenziali dell'istanza"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2ltZHNfZGlzYWJsZWQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "ARN del ruolo da assumere dopo aver risolto le credenziali di base."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfYXJu.display_name": {
-          "source": "STS Role ARN",
+          "source": "STS role ARN",
           "message": "ARN del ruolo STS"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfYXJu.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Nome della sessione inviata con `aws_role_arn` a AWS STS."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.display_name": {
-          "source": "STS Role Session Name",
+          "source": "STS role session name",
           "message": "Nome della sessione del ruolo STS"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de Lemlist para el seguimiento de ventas y la gestión de campañas de correo electrónico.\n\nLemlist es una plataforma de compromiso comercial que permite campañas de contacto personalizadas, gestión de leads y automatización de correos electrónicos.\n\n**Límites de tasa:**\n- 20 solicitudes cada 2 segundos por clave de API\n- Los encabezados de límite de tasa se incluyen en todas las respuestas"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Conexión REST de Lemlist"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "La clave de API de Lemlist utilizada para la autenticación.\n\nPara encontrar tu clave de API, inicia sesión en Lemlist y ve a **Configuración** → **Integraciones** → **API y Webhooks**, luego haz clic en **Generar clave**."
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

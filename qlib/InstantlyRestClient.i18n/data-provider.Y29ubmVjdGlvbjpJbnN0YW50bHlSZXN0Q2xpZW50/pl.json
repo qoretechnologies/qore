@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem API REST Instantly do wysyłania e-maili i automatyzacji sprzedaży.\n\nInstantly to platforma do wysyłania e-maili cold outreach, umożliwiająca zarządzanie kampaniami, leadami, kontami e-mailowymi oraz śledzenie metryk zaangażowania.\n\n**Wersja API:** v2\n**Uwierzytelnianie:** token nośnik (klucz API)"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Połączenie REST Instantly"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Klucz API Instantly używany do uwierzytelniania za pomocą tokenu Bearer.\n\n**Aby uzyskać klucz API:**\n1. Zaloguj się do swojego konta Instantly pod adresem https://app.instantly.ai\n2. Przejdź do Ustawienia > Integracje > API\n3. Utwórz nowy klucz API z wymaganymi zakresami\n\n**Uwaga:** Dostęp do API wymaga planu Growth lub wyższego."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

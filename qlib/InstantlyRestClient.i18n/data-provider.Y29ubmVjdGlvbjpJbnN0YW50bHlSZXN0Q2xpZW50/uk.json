@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Instantly для електронної пошти та автоматизації продажів.\n\nInstantly — це платформа для холодної електронної пошти, яка дозволяє керувати кампаніями, лідами, поштовими обліковими записами та відстежувати метрики взаємодії.\n\n**Версія API:** v2\n**Аутентифікація:** Bearer-токен (ключ API)"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Підключення до REST API Instantly"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Ключ API Instantly для автентифікації за допомогою Bearer-токенів.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть до свого облікового запису Instantly за адресою https://app.instantly.ai\n2. Перейдіть до Налаштування > Інтеграції > API\n3. Створіть новий ключ API з необхідними дозволами\n\n**Примітка:** доступ до API вимагає тарифного плану Growth або вище."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

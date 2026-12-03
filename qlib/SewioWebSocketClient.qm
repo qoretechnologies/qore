@@ -234,7 +234,7 @@ public class SewioWebSocketConnection inherits WebSocketClient::WebSocketConnect
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SewioWebSocketClient",
             "SewioWebSocketConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Sewio WebSocket Connection",
+            "display_name": "Sewio WebSocket connection",
             "short_desc": "A connection to Sewio WebSocket services",
             "desc": "A connection to Sewio WebSocket services",
             "cls": Class::forName("SewioWebSocketConnection"),
@@ -248,7 +248,7 @@ public class SewioWebSocketConnection inherits WebSocketClient::WebSocketConnect
             },
             "options": WebSocketConnectionObject::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The Sewio RTLS Studio API key",
                     "type": "string",
                     "desc": "The Sewio RTLS Studio API key",

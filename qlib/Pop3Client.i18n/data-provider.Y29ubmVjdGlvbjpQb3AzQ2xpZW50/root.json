@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.display_name": {
-          "source": "POP3 Connection",
-          "message": "POP3 Connection"
+          "source": "POP3 connection",
+          "message": "POP3 connection"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a POP3 server",
@@ -16,8 +16,8 @@
           "message": "A connection to a POP3 server for receiving emails"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
-          "message": "Connect Timeout"
+          "source": "Connect timeout",
+          "message": "Connect timeout"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
           "source": "The connect timeout in milliseconds",
@@ -28,8 +28,8 @@
           "message": "The connect timeout in milliseconds"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.aW9fdGltZW91dA.display_name": {
-          "source": "I/O Timeout",
-          "message": "I/O Timeout"
+          "source": "I/O timeout",
+          "message": "I/O timeout"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.aW9fdGltZW91dA.short_desc": {
           "source": "The I/O timeout in milliseconds",
@@ -64,8 +64,8 @@
           "message": "Use the `STLS` command after connecting with insecure connections"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
-          "message": "Authorization Token"
+          "source": "Authorization token",
+          "message": "Authorization token"
         },
         "connection.UG9wM0NsaWVudA.scheme.UG9wM0Nvbm5lY3Rpb24.option.dG9rZW4.short_desc": {
           "source": "Set an authorization token for an SASL XOAUTH2 login",

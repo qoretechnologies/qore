@@ -235,7 +235,7 @@ public class GroqRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GroqRestClient",
             "GroqRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Groq REST Connection",
+            "display_name": "Groq REST connection",
             "short_desc": "A connection to the Groq LPU inference REST API",
             "desc": "A connection to the [Groq](https://groq.com) LPU inference REST API.\n\n"
                 "Groq serves open-weight models at exceptionally high throughput on its custom "
@@ -254,7 +254,7 @@ public class GroqRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Groq API key for authentication",
                     "type": "string",
                     "desc": "The Groq API key used for Bearer authentication.\n\n"
@@ -264,7 +264,7 @@ public class GroqRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The supported Groq API version.",
                     "allowed_values": (
@@ -274,7 +274,7 @@ public class GroqRestConnection inherits RestClient::RestConnection {
                     "default_value": GroqRestClientBase::DefaultApiVersion,
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Groq chat model name",
                     "desc": "Model ID for chat through this connection. Select an active chat model "
                         "using the app's `List Models` action or the "

@@ -44,7 +44,7 @@ public class McpToolInfoDataType inherits HashDataType {
             },
             "inputSchema": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Input Schema",
+                "display_name": "Input schema",
                 "short_desc": "JSON Schema for input",
                 "desc": "JSON Schema defining the tool's input parameters; properties may "
                     "carry an \"x-mcp-header\" annotation naming an HTTP header that the "
@@ -52,7 +52,7 @@ public class McpToolInfoDataType inherits HashDataType {
             },
             "outputSchema": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Output Schema",
+                "display_name": "Output schema",
                 "short_desc": "JSON Schema for structured output",
                 "desc": "JSON Schema describing the tool's structured content, if any",
             },

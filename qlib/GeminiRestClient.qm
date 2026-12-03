@@ -360,7 +360,7 @@ public class GeminiRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GeminiRestClient",
             "GeminiRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Google Gemini REST Connection",
+            "display_name": "Google Gemini REST connection",
             "short_desc": "A connection to the Google Gemini REST API",
             "desc": "A connection to the [Google Gemini](https://ai.google.dev) REST API for generative AI "
                 "services including text generation, embeddings, and multimodal content.\n\n"
@@ -376,7 +376,7 @@ public class GeminiRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Google Gemini API key for authentication",
                     "type": "string",
                     "desc": "The Google Gemini API key used for authentication; sent as the `x-goog-api-key` "
@@ -386,7 +386,7 @@ public class GeminiRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Google Gemini chat model name",
                     "desc": "The Google Gemini chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"

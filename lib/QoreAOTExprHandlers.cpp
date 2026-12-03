@@ -1159,8 +1159,16 @@ static const AbstractQoreFunctionVariant* resolve_expr_constructor_variant(const
     }
 
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = qore_method_private::get(*constructor)->getFunction()
-        ->runtimeFindVariant(&xsink, args, false, nullptr);
+    // a variant resolved from the values of the arguments is bound only if the result depends on nothing else: when
+    // the search can have depended on whether a variant with QCF_CONDITIONAL_ACCESS can be called now, the call is
+    // left to the search made when it runs, as its module tells then whether the variant can be called (qore#8285)
+    bool content_dependent = false;
+    const QoreFunction* ctor_func = qore_method_private::get(*constructor)->getFunction();
+    const AbstractQoreFunctionVariant* variant = ctor_func->runtimeFindVariant(&xsink, args, false, nullptr, nullptr,
+        nullptr, nullptr, &content_dependent);
+    if (!xsink && ctor_func->searchDependsOnCallableCheck(content_dependent)) {
+        return nullptr;
+    }
     if (xsink) {
         error = "exception resolving constructor variant for class '";
         error += class_path ? class_path : qc->getName();
@@ -1663,24 +1671,7 @@ static bool write_expr_global_varref(AOTExprWriteCtx& ctx) {
     const AbstractQoreNode* node = ctx.expr.getInternalNode();
     if (auto* varref = dynamic_cast<const VarRefNode*>(node)) {
         if (varref->getType() == VT_GLOBAL || varref->getType() == VT_THREAD_LOCAL) {
-            Var* global_var = varref->ref.var;
-            if (global_var) {
-                for (size_t i = 0; i < ctx.parent_globals.size(); ++i) {
-                    if (ctx.parent_globals[i].name == global_var->getName()) {
-                        ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                        ctx.writer.writeStringRef(std::to_string(i).c_str());
-                        return true;
-                    }
-                }
-                const char* name = global_var->getName();
-                if (name && *name) {
-                    std::string ref = "name:";
-                    ref += name;
-                    ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                    ctx.writer.writeStringRef(ref.c_str());
-                    return true;
-                }
-            }
+            return qore_aot_write_global_varref(ctx.writer, varref->ref.var, nullptr, ctx.parent_globals);
         }
     }
     return false;
@@ -3454,13 +3445,19 @@ static bool write_expr_parse_ref(AOTExprWriteCtx& ctx) {
     if (auto* prn = dynamic_cast<const ParseReferenceNode*>(node)) {
         ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::PARSE_REF));
         ctx.writer.writeStringRef(qore_get_aot_serializable_type_path(prn->getTypeInfo()).c_str());
-        return classifyAndWriteExpr(ctx.writer, prn->getLVExp(), ctx.parent_locals, ctx.parent_globals,
+        return qore_aot_write_parse_ref_lvalue(ctx.writer, prn->getLVExp(), ctx.parent_locals, ctx.parent_globals,
             ctx.const_reverse_map);
     }
     return false;
 }
 
-static void mark_parse_ref_root_thread_safe(QoreValue n) {
+void qore_aot_normalize_parse_ref_lvalue(QoreValue& inner) {
+    // Mirror the source parser's setThreadSafe() call (ReferenceNode.cpp:281) and reconstruct any
+    // ASSIGN(GLOBAL_VARREF, init_expr) root emitted by qore_aot_write_parse_ref_lvalue() into an
+    // AOTGlobalVarRefInitNode (qore#8291).
+    QoreSquareBracketsOperatorNode* parent_sq = nullptr;
+    QoreHashObjectDereferenceOperatorNode* parent_hd = nullptr;
+    QoreValue n = inner;
     while (n.hasNode()) {
         qore_type_t ntype = n.getType();
         if (ntype == NT_VARREF) {
@@ -3473,13 +3470,48 @@ static void mark_parse_ref_root_thread_safe(QoreValue n) {
         if (ntype == NT_SELF_VARREF || ntype == NT_CLASS_VARREF || ntype != NT_OPERATOR) {
             return;
         }
-        auto* sq = dynamic_cast<QoreSquareBracketsOperatorNode*>(n.getInternalNode());
-        if (sq) {
+        if (auto* assign = dynamic_cast<QoreAssignmentOperatorNode*>(n.getInternalNode())) {
+            QoreValue lhs = assign->getLeft();
+            if (lhs.hasNode() && lhs.getType() == NT_VARREF) {
+                VarRefNode* vr = lhs.get<VarRefNode>();
+                if ((vr->getType() == VT_GLOBAL || vr->getType() == VT_THREAD_LOCAL) && vr->ref.var) {
+#ifdef DEBUG
+                    if (qore_dbg_aot_parse_ref_alloc_fails()) {
+                        throw std::bad_alloc();
+                    }
+#endif
+                    std::unique_ptr<char, decltype(&free)> name_copy(strdup(vr->ref.var->getName()), &free);
+                    if (!name_copy) {
+                        throw std::bad_alloc();
+                    }
+                    AOTGlobalVarRefInitNode* init_node = new AOTGlobalVarRefInitNode(&loc_builtin,
+                        name_copy.get(), vr->ref.var, QoreValue());
+                    name_copy.release();
+                    init_node->setInitExpr(assign->swapRight(QoreValue()));
+                    QoreValue replacement(init_node);
+                    QoreValue old_node;
+                    if (parent_sq) {
+                        old_node = parent_sq->swapLeft(replacement);
+                    } else if (parent_hd) {
+                        old_node = parent_hd->swapLeft(replacement);
+                    } else {
+                        old_node = inner;
+                        inner = replacement;
+                    }
+                    old_node.discard(nullptr);
+                }
+            }
+            return;
+        }
+        if (auto* sq = dynamic_cast<QoreSquareBracketsOperatorNode*>(n.getInternalNode())) {
+            parent_sq = sq;
+            parent_hd = nullptr;
             n = sq->getLeft();
             continue;
         }
-        auto* hd = dynamic_cast<QoreHashObjectDereferenceOperatorNode*>(n.getInternalNode());
-        if (hd) {
+        if (auto* hd = dynamic_cast<QoreHashObjectDereferenceOperatorNode*>(n.getInternalNode())) {
+            parent_sq = nullptr;
+            parent_hd = hd;
             n = hd->getLeft();
             continue;
         }
@@ -3495,6 +3527,7 @@ static QoreValue read_expr_parse_ref(AOTExprReadCtx& ctx) {
     std::string inner_err;
     QoreValue inner = readOneExpr(ctx.reader, ctx.ptr, ctx.end, inner_err, ctx.pgm,
         ctx.locals, ctx.num_locals, ctx.globals, ctx.num_globals, ctx.local_owner_pgm);
+    AOTQoreValueRootGuard inner_guard(inner);
     if (!inner_err.empty()) {
         ctx.error = inner_err;
         return QoreValue();
@@ -3506,12 +3539,10 @@ static QoreValue read_expr_parse_ref(AOTExprReadCtx& ctx) {
         // the type of a reference to a local of a generic function can name its type parameters (qore#5885)
         ref_ti = type_resolver.resolveForSignature(type_path, type_error, qore_aot_get_type_param_owner());
         if (!ref_ti) {
-            inner.discard(nullptr);
             ctx.error = "cannot resolve parse-reference type '" + std::string(type_path) + "': " + type_error;
             return QoreValue();
         }
         if (!QoreTypeInfo::isReference(ref_ti)) {
-            inner.discard(nullptr);
             ctx.error = "resolved parse-reference type '" + std::string(type_path)
                 + "' is not a reference type";
             return QoreValue();
@@ -3519,9 +3550,17 @@ static QoreValue read_expr_parse_ref(AOTExprReadCtx& ctx) {
     }
     // Keep this reader aligned with the source parser and the other AOT
     // expression readers: \local{key} must resolve through the closure-var
-    // reference chain when passed as reference<auto> recursively.
-    mark_parse_ref_root_thread_safe(inner);
-    return QoreValue(new ParseReferenceNode(&loc_builtin, inner, ref_ti));
+    // reference chain, and ASSIGN(GLOBAL_VARREF, init_expr) roots reconstruct
+    // AOTGlobalVarRefInitNode (qore#8291).
+    qore_aot_normalize_parse_ref_lvalue(inner);
+#ifdef DEBUG
+    if (qore_dbg_aot_parse_ref_alloc_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
+    ParseReferenceNode* prn = new ParseReferenceNode(&loc_builtin, inner, ref_ti);
+    inner_guard.release();
+    return QoreValue(prn);
 }
 
 // ============================================================================

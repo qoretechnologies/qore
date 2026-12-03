@@ -311,6 +311,11 @@ static void append_qcc_link_flags(std::string& cmd, const std::vector<std::strin
         cmd += " -L" + shell_quote(dir);
     }
     cmd += " -lqore";
+#ifdef __linux__
+    // the linker does not check the undefined symbols of libqore's dependencies (see
+    // appendAOTExecutableLinkOptions() in QoreAOT.cpp); those of the executable's own objects are still errors
+    cmd += " -Wl,--allow-shlib-undefined";
+#endif
     if (QoreAOT::shouldEmitLinkRPath()) {
         for (const auto& dir : lib_dirs) {
             cmd += " -Xlinker -rpath -Xlinker " + shell_quote(dir);
@@ -373,8 +378,15 @@ static bool has_qo_extension(const char* path) {
     follow whether the library supports signal handling, as it did when qcc started the signal handling thread.
     The host main() that qcc generates for an executable initializes the library with signal handling.
 */
+// --without-module=NAME: the modules made unavailable for the compile, so that a %try-module request for one fails,
+// as on a system without it: the artifact is the optional-module variant of a module (qore#7005)
+static std::vector<std::string> without_modules;
 static void qcc_init_qore() {
     qore_aot_set_compiler_process();
+    // before any module is loaded (qore#7005)
+    if (!without_modules.empty()) {
+        qore_aot_set_unavailable_modules(without_modules);
+    }
     qore_init(QL_GPL, "UTF-8", true, QLO_DISABLE_SIGNAL_HANDLING);
 }
 
@@ -1272,6 +1284,13 @@ static void print_usage(const char* prog) {
            "                         runtime paths (e.g. `--define=NO_ORACLE` excludes\n"
            "                         the oracle-only block in QorusOracleDatasourcePool.qc).\n"
            "                         Repeatable; applied in declaration order.\n");
+    printf("      --without-module=NAME  Make module NAME unavailable for the compile: a\n"
+           "                         %%try-module request for it fails, as on a system\n"
+           "                         without it, and the artifact records it among its\n"
+           "                         unavailable optional modules.  For the optional-module\n"
+           "                         variant <module>.without-<name>.qmod of an AOT module,\n"
+           "                         which the module loader uses when the module cannot be\n"
+           "                         loaded.  Repeatable.\n");
     printf("      --depfile=FILE     Emit Make-format dependency file at FILE after a\n"
            "                         successful compile.  Lists the output, a colon, and\n"
            "                         every source the parser opens (the target source\n"
@@ -1585,6 +1604,7 @@ static struct option long_options[] = {
     {"diag-format",       required_argument, nullptr, 0x12c},
     {"code-frames",       no_argument,       nullptr, 0x12d},
     {"check-module-sources", no_argument, nullptr, 0x12e},
+    {"without-module",    required_argument, nullptr, 0x12f},
     {"from-objects",      no_argument,       nullptr, 'F'},
     {"archive",           no_argument,       nullptr, 'a'},
     {"entry",             required_argument, nullptr, 'e'},
@@ -1696,6 +1716,9 @@ static int parse_options_cmdline(int argc, char** argv) {
                 break;
             case 0x12e:  // --check-module-sources
                 check_module_sources = true;
+                break;
+            case 0x12f:  // --without-module
+                without_modules.emplace_back(optarg);
                 break;
             case 0x106:  // --dump-symbols
                 dump_symbols = true;
@@ -3322,6 +3345,7 @@ static const char* dump_aot_value_tag_name(uint8_t tag) {
         case QoreAOTValueTag::VT_EXPR_NATIVE: return "EXPR_NATIVE";
         case QoreAOTValueTag::VT_PLUGIN_INSTANCE: return "PLUGIN_INSTANCE";
         case QoreAOTValueTag::VT_CHAR: return "CHAR";
+        case QoreAOTValueTag::VT_AMBIENT_DATE: return "AMBIENT_DATE";
     }
     return "UNKNOWN";
 }
@@ -3428,6 +3452,9 @@ static bool dump_skip_serialized_value(const QoreAOTBinaryReader& reader,
         case QoreAOTValueTag::VT_ABS_DATE_REGION:
             return (dump_skip_bytes(p, end, 8) && dump_skip_len_string_ref(reader, p, end))
                 || fail("truncated regional absolute date value");
+
+        case QoreAOTValueTag::VT_AMBIENT_DATE:
+            return dump_skip_bytes(p, end, 11) || fail("truncated ambient date literal");
 
         case QoreAOTValueTag::VT_BINARY: {
             uint32_t size = 0;
@@ -3729,7 +3756,7 @@ static bool dump_scan_class_defaults(const QoreAOTBinaryReader& reader,
                 error = "truncated class constant entry";
                 return false;
             }
-            const bool pending = has_const_pending_flag && *(p - 1);
+            const bool pending = has_const_pending_flag && ((*(p - 1) & QORE_AOT_CONST_FLAG_PENDING) != 0);
             if (!dump_skip_serialized_value(reader, p, end, summary, error, true,
                     "class constant", owner, dump_owner_name(cname, nullptr))) {
                 return false;
@@ -3868,7 +3895,7 @@ static bool dump_scan_constant_defaults(const QoreAOTBinaryReader& reader,
             error = "truncated constant entry";
             return false;
         }
-        const bool pending = *(p - 1) != 0;
+        const bool pending = (*(p - 1) & QORE_AOT_CONST_FLAG_PENDING) != 0;
         if (!dump_skip_serialized_value(reader, p, end, summary, error, true,
                 "constant", "", dump_owner_name(name, nullptr))) {
             return false;
@@ -5742,6 +5769,141 @@ static bool check_link_inputs_debugging(const std::vector<std::string>& paths, c
                 fprintf(stderr, "error: %s: '%s' was compiled %s debugging (qcc -g), but the link is %s it; compile "
                     "and link all objects with the same -g choice\n", mode_label, path.c_str(),
                     debugging ? "with" : "without", compile_debugging ? "with" : "without");
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+//! Reads the module fragments of an object compiled for a module (qcc -c --context): the metadata of its
+//! `qore_aot_<module>_<file>_fragment_blob` symbols
+/** @return false with \a error set if the file is not an object file that can be read or if a fragment symbol does
+    not lie in its section's contents; an object without fragments returns true with none
+
+    Stricter than readQoFragmentBlobs() in libqore, which skips a fragment symbol that it cannot read: an input whose
+    fragment cannot be read cannot have its identity checked
+*/
+static bool read_object_module_fragments(const std::string& path, std::vector<std::vector<uint8_t>>& fragments,
+        std::string& error) {
+    auto binary_or = llvm::object::createBinary(path);
+    if (!binary_or) {
+        error = "it cannot be read as an object file: " + llvm::toString(binary_or.takeError());
+        return false;
+    }
+    auto* obj = llvm::dyn_cast<llvm::object::ObjectFile>(binary_or->getBinary());
+    if (!obj) {
+        error = "it is not an object file";
+        return false;
+    }
+    for (const auto& [sym, size] : llvm::object::computeSymbolSizes(*obj)) {
+        auto name_or = sym.getName();
+        if (!name_or) {
+            llvm::consumeError(name_or.takeError());
+            continue;
+        }
+        // Mach-O names have a leading underscore (as readQoFragmentBlobs() in libqore, which links them)
+        llvm::StringRef logical = *name_or;
+        logical.consume_front("_");
+        if (!logical.starts_with("qore_aot_") || !logical.ends_with("_fragment_blob")) {
+            continue;
+        }
+        const std::string name = name_or->str();
+        auto sec_or = sym.getSection();
+        if (!sec_or) {
+            error = "the section of its fragment symbol '" + name + "' cannot be read: "
+                + llvm::toString(sec_or.takeError());
+            return false;
+        }
+        llvm::object::section_iterator sec = *sec_or;
+        auto addr_or = sym.getAddress();
+        if (!addr_or) {
+            error = "the address of its fragment symbol '" + name + "' cannot be read: "
+                + llvm::toString(addr_or.takeError());
+            return false;
+        }
+        if (sec == obj->section_end()) {
+            error = "its fragment symbol '" + name + "' is not defined in a section";
+            return false;
+        }
+        auto contents_or = sec->getContents();
+        if (!contents_or) {
+            error = "the section of its fragment symbol '" + name + "' cannot be read: "
+                + llvm::toString(contents_or.takeError());
+            return false;
+        }
+        llvm::StringRef contents = *contents_or;
+        const uint64_t section_address = sec->getAddress();
+        const uint64_t contents_size = static_cast<uint64_t>(contents.size());
+        if (*addr_or < section_address || *addr_or - section_address > contents_size
+                || size > contents_size - (*addr_or - section_address)) {
+            error = "its fragment symbol '" + name + "' lies outside its section";
+            return false;
+        }
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(contents.data() + (*addr_or - section_address));
+        // the symbol's storage can be rounded up to its alignment; the metadata gives its exact length
+        size_t exact_size = 0;
+        const uint64_t blob_size = find_aot_metadata_length(p, static_cast<size_t>(size), exact_size)
+            && exact_size ? static_cast<uint64_t>(exact_size) : size;
+        fragments.emplace_back(p, p + blob_size);
+    }
+    return true;
+}
+
+//! Refuses module objects compiled by another qcc than this one (another AOT runtime identity)
+/** A module linked from objects (qcc -m --from-objects, or an archive from objects) takes its slot tables and
+    descriptors from this qcc's walk of the module's sources and stamps this qcc's AOT runtime identity, so the native
+    code of an object compiled by another qcc, whose slot numbering and runtime calls can differ, would load as if it
+    matched and run against the wrong slots; the runtime cannot detect it then.  Each object must therefore have at
+    least one module fragment, and each of its fragments must be metadata that this qcc reads with this qcc's AOT
+    runtime identity in its build information: an object without fragments, or with metadata of an unsupported format
+    or that does not match its checksum, is refused with the reader's error, as its identity cannot be known
+*/
+static bool check_link_inputs_runtime_identity(const std::vector<std::string>& paths, const char* mode_label) {
+    const std::string identity = qore_aot_get_compile_runtime_identity();
+    for (const std::string& path : paths) {
+        std::vector<std::vector<uint8_t>> fragments;
+        std::string error;
+        if (!read_object_module_fragments(path, fragments, error)) {
+            fprintf(stderr, "error: %s: '%s' is not a Qore module object: %s; compile it with qcc -c --context\n",
+                mode_label, path.c_str(), error.c_str());
+            return false;
+        }
+        if (fragments.empty()) {
+            fprintf(stderr, "error: %s: '%s' has no Qore module fragment metadata, so its AOT runtime identity "
+                "cannot be checked; compile it with this qcc (qcc -c --context)\n", mode_label, path.c_str());
+            return false;
+        }
+        for (const std::vector<uint8_t>& fragment : fragments) {
+            if (fragment.size() > UINT32_MAX) {
+                fprintf(stderr, "error: %s: the module fragment metadata of '%s' is too large (%zu bytes)\n",
+                    mode_label, path.c_str(), fragment.size());
+                return false;
+            }
+            const uint32_t size = static_cast<uint32_t>(fragment.size());
+            QoreAOTBinaryReader reader;
+            if (!reader.open(fragment.data(), size, error)) {
+                fprintf(stderr, "error: %s: the module fragment metadata of '%s' cannot be read: %s; recompile it "
+                    "with this qcc\n", mode_label, path.c_str(), error.c_str());
+                return false;
+            }
+            std::vector<std::pair<std::string, std::string>> info;
+            if (!readBuildInfo(fragment.data(), size, info, error)) {
+                fprintf(stderr, "error: %s: the build information of '%s' cannot be read: %s; recompile it with "
+                    "this qcc\n", mode_label, path.c_str(), error.c_str());
+                return false;
+            }
+            const std::string* object_identity = nullptr;
+            for (const auto& [key, value] : info) {
+                if (key == "aot-runtime-identity") {
+                    object_identity = &value;
+                    break;
+                }
+            }
+            if (!object_identity || *object_identity != identity) {
+                fprintf(stderr, "error: %s: '%s' was compiled for AOT runtime identity '%s', but this qcc has AOT "
+                    "runtime identity '%s'; recompile it with this qcc\n", mode_label, path.c_str(),
+                    object_identity ? object_identity->c_str() : "<none>", identity.c_str());
                 return false;
             }
         }
@@ -8263,14 +8425,18 @@ static bool build_qcc_manifest_content(const QCCBuildManifest& manifest,
     write_json_file_bool_field(f, "strict_call_relocations", strict_call_relocations, 4);
     write_json_file_bool_field(f, "script_aggregate_native_registers",
         script_aggregate_native_registers, 4);
+    // the depfile options change only the depfile: a manifest without one records their defaults, so that the
+    // manifest that a batch writes for its fused script aggregate is the one that the standalone aggregate compile of
+    // the build expects, whose command has no depfile (qore#8175)
+    const bool has_depfile = !manifest.depfile.empty();
     write_json_file_bool_field(f, "depfile_qo_input_content_stamps",
-        depfile_qo_input_content_stamps, 4);
+        has_depfile && depfile_qo_input_content_stamps, 4);
     write_json_file_bool_field(f, "depfile_compile_contract_stamps",
-        depfile_compile_contract_stamps, 4);
+        has_depfile && depfile_compile_contract_stamps, 4);
     write_json_file_bool_field(f, "depfile_declaration_contract_stamps",
-        depfile_declaration_contract_stamps, 4);
+        has_depfile && depfile_declaration_contract_stamps, 4);
     write_json_file_string_field(f, "depfile_module_deps",
-        depfile_module_deps_mode_name(), 4);
+        has_depfile ? depfile_module_deps_mode_name() : "source", 4);
     write_json_file_string_field(f, "aggregate_symbol", manifest.aggregate_symbol, 4, "");
     fputs("  },\n", f);
 
@@ -8349,6 +8515,18 @@ static bool build_qcc_manifest_content(const QCCBuildManifest& manifest,
         json_file_string(f, parse_option_flags[i]);
     }
     fputs("],\n", f);
+    // the modules made unavailable for the compile, only if any, so that the manifests of the other compiles stay as
+    // they were (qore#7005)
+    if (!without_modules.empty()) {
+        fprintf(f, "  \"without_modules\": [");
+        for (size_t i = 0; i < without_modules.size(); ++i) {
+            if (i) {
+                fputs(", ", f);
+            }
+            json_file_string(f, without_modules[i]);
+        }
+        fputs("],\n", f);
+    }
     fprintf(f, "  \"load_modules\": [");
     for (size_t i = 0; i < load_modules.size(); ++i) {
         if (i) {
@@ -8752,19 +8930,22 @@ static void cleanup_qcc_temp_dir(const std::string& temp_dir) {
     rmdir(temp_dir.c_str());
 }
 
-//! Mirror QoreAOT.cpp's scriptBatchSourceId() for batch `.qo` output names.
+//! The batch `.qo` output name of a source: libqore's batch compile names it with the same identity
+//! (qore_aot_script_source_id(), bounded so that it fits in a file name whatever the length of the path).
 static bool get_batch_object_path(const std::string& source_path,
         const std::string& output_dir, std::string& object_path,
         std::string& error) {
-    char* resolved = realpath(source_path.c_str(), nullptr);
+    std::unique_ptr<char, decltype(&free)> resolved(realpath(source_path.c_str(), nullptr), &free);
     if (!resolved) {
         error = "cannot resolve source file '" + source_path + "': "
             + strerror(errno);
         return false;
     }
-    std::string canon = resolved;
-    free(resolved);
-    object_path = output_dir + "/" + sanitize_c_identifier(canon) + ".qo";
+    std::string source_id;
+    if (!qore_aot_script_source_id(resolved.get(), source_id, error)) {
+        return false;
+    }
+    object_path = output_dir + "/" + source_id + ".qo";
     return true;
 }
 
@@ -10708,6 +10889,30 @@ int main(int argc, char** argv) {
             opt_level, target_triple, include_source,
             load_modules, stub_files, parse_defines,
             parse_option_flags, &compiled_count, false);
+        // the object names are derived while the library is still initialized: a long source path is named with
+        // a SHA-256 digest (qore_aot_script_source_id()), and qore_cleanup() unloads the OpenSSL providers
+        std::vector<std::string> object_paths;
+        if (ok) {
+            object_paths.reserve(target_files.size());
+            for (const auto& source : target_files) {
+                std::string object_path;
+                if (!get_batch_object_path(source, temp_dir, object_path, error)) {
+                    qore_cleanup();
+                    fprintf(stderr,
+                        "error: multi-source executable object collection failed "
+                        "for output '%s' and source '%s': %s\n",
+                        output_path, source.c_str(), error.c_str());
+                    if (save_temps) {
+                        fprintf(stderr, "qcc: temporary files saved in '%s'\n",
+                            temp_dir.c_str());
+                    } else {
+                        cleanup_qcc_temp_dir(temp_dir);
+                    }
+                    return 1;
+                }
+                object_paths.push_back(std::move(object_path));
+            }
+        }
         qore_cleanup();
         if (!ok) {
             fprintf(stderr,
@@ -10723,29 +10928,14 @@ int main(int argc, char** argv) {
             return 1;
         }
 
-        std::vector<std::string> object_paths;
-        object_paths.reserve(target_files.size());
-        for (const auto& source : target_files) {
-            std::string object_path;
-            if (!get_batch_object_path(source, temp_dir, object_path, error)) {
-                fprintf(stderr,
-                    "error: multi-source executable object collection failed "
-                    "for output '%s' and source '%s': %s\n",
-                    output_path, source.c_str(), error.c_str());
-                if (save_temps) {
-                    fprintf(stderr, "qcc: temporary files saved in '%s'\n",
-                        temp_dir.c_str());
-                } else {
-                    cleanup_qcc_temp_dir(temp_dir);
-                }
-                return 1;
-            }
+        for (size_t i = 0; i < object_paths.size(); ++i) {
+            const std::string& object_path = object_paths[i];
             if (!is_file(object_path)) {
                 fprintf(stderr,
                     "error: multi-source executable object collection failed "
                     "for output '%s': expected temporary object '%s' for "
                     "source '%s' was not generated\n",
-                    output_path, object_path.c_str(), source.c_str());
+                    output_path, object_path.c_str(), target_files[i].c_str());
                 if (save_temps) {
                     fprintf(stderr, "qcc: temporary files saved in '%s'\n",
                         temp_dir.c_str());
@@ -10754,7 +10944,6 @@ int main(int argc, char** argv) {
                 }
                 return 1;
             }
-            object_paths.push_back(std::move(object_path));
         }
 
         std::string glue_path = join_path(temp_dir, "qcc-main.cpp");
@@ -10823,6 +11012,9 @@ int main(int argc, char** argv) {
         }
 
         if (!check_link_inputs_debugging(object_paths, "archive")) {
+            return 1;
+        }
+        if (!check_link_inputs_runtime_identity(object_paths, "archive")) {
             return 1;
         }
         qcc_init_qore();
@@ -10898,6 +11090,9 @@ int main(int argc, char** argv) {
         }
 
         if (!check_link_inputs_debugging(object_paths, "--from-objects")) {
+            return 1;
+        }
+        if (!check_link_inputs_runtime_identity(object_paths, "--from-objects")) {
             return 1;
         }
         qcc_init_qore();
@@ -11436,7 +11631,10 @@ int main(int argc, char** argv) {
             manifest.output = batch_script_aggregate_output;
             manifest.index_json = write_index_json_path
                 ? write_index_json_path : "";
-            manifest.depfile = depfile_path ? depfile_path : "";
+            // the manifest describes the standalone script aggregate compile of the build, which adopts the fused
+            // output when the manifest is current: that compile has no depfile, so the manifest names none (the
+            // batch's depfile describes the whole group, and its inputs and options are not the aggregate's) and
+            // records the inputs that the standalone compile records (qore#8175)
             manifest.aggregate_symbol = batch_script_aggregate_symbol;
             manifest.inputs = batch_sources;
             manifest.extra_inputs = batch_script_aggregate_manifest_inputs;

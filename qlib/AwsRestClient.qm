@@ -1439,7 +1439,7 @@ public class AwsRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "data": <ConnectionOptionInfo>{
-                    "display_name": "Data Serialization",
+                    "display_name": "Data serialization",
                     "short_desc": "The data serialization to use",
                     "type": "string",
                     "desc": "Data serialization options are limited to `json` with this object",
@@ -1452,27 +1452,27 @@ public class AwsRestConnection inherits RestClient::RestConnection {
                     "default_value": "json",
                 },
                 "aws_keyid": <ConnectionOptionInfo>{
-                    "display_name": "AWS Key ID",
+                    "display_name": "AWS key ID",
                     "short_desc": "The AWS key ID",
                     "type": "string",
                     "desc": "The AWS key ID",
                 },
                 "aws_secret": <ConnectionOptionInfo>{
-                    "display_name": "AWS Secret",
+                    "display_name": "AWS secret",
                     "short_desc": "The AWS secret access key value",
                     "type": "string",
                     "desc": "The AWS secret access key value",
                     "sensitive": True,
                 },
                 "aws_region": <ConnectionOptionInfo>{
-                    "display_name": "AWS Region",
+                    "display_name": "AWS region",
                     "short_desc": "The AWS region to use",
                     "type": "string",
                     "desc": "The AWS region to use (ex: `us-east-1`)",
                     "example_value": "us-east-1",
                 },
                 "aws_service": <ConnectionOptionInfo>{
-                    "display_name": "AWS Service",
+                    "display_name": "AWS service",
                     "short_desc": "The AWS service to use",
                     "type": "string",
                     "desc": "The AWS service to use (ex: `iam`)",
@@ -1487,7 +1487,7 @@ public class AwsRestConnection inherits RestClient::RestConnection {
                     "default_value": False,
                 },
                 "aws_token": <ConnectionOptionInfo>{
-                    "display_name": "AWS Token",
+                    "display_name": "AWS token",
                     "short_desc": "A temporary session token",
                     "type": "string",
                     "desc": "A temporary session token from AWS Security Token Service for this HTTP session",
@@ -2761,7 +2761,7 @@ public class AwsS3CompatibleRestConnection inherits AwsS3RestConnectionBase {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AwsRestClient",
             "AwsS3CompatibleRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "S3-Compatible Storage",
+            "display_name": "S3-compatible storage",
             "short_desc": "A connection to S3-compatible object storage such as MinIO or Ceph",
             "desc": "A connection to object storage that speaks the Amazon S3 protocol but is not Amazon S3, "
                 "such as [MinIO](https://min.io) or [Ceph](https://ceph.io).\n\n"
@@ -2788,7 +2788,7 @@ public class AwsS3CompatibleRestConnection inherits AwsS3RestConnectionBase {
                     "default_value": "us-east-1",
                 }),
                 "path_style": <ConnectionOptionInfo>{
-                    "display_name": "Path-Style Addressing",
+                    "display_name": "Path-style addressing",
                     "short_desc": "Address buckets in the URI path rather than in the hostname",
                     "type": "bool",
                     "desc": "Address buckets in the URI path (`https://<host>/<bucket>/<key>`) rather than in "

@@ -8,7 +8,7 @@
           "message": "Spojenie s REST rozhraním BaseLinker na správu objednávok, produktov, zásob, kurýrskych služieb a integrácií s externým úložiskom.\n\nBaseLinker poskytuje RPC pre HTTP: každá operácia je POST požiadavka na jediný koncový bod (`https://api.baselinker.com/connector.php`) s form-encoded telesom vo forme `method=<name>&parameters=<URL-encoded JSON>`.\n\nOverenie identity sa vykonáva odoslaním hrubého API tokenu v hlavičke `X-BLToken` HTTP (bez predpony `Bearer`).\n\n**Ako získať váš API token:**\n1. Prihláste sa do vášho panelu BaseLinker\n2. Otvorte **Účet a iné** → **Môj účet**\n3. Otvorte kartu **API**\n4. Vygenerujte nový token a skopírujte jeho hodnotu\n\n**Poznámka:** Token sa odosiela na každú požiadavku ako hlavička `X-BLToken`."
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "BaseLinker REST Connection",
+          "source": "BaseLinker REST connection",
           "message": "Spojenie s BaseLinker REST"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "API token BaseLinker používaný na overenie identity. Odosiela sa na každú požiadavku ako hlavička `X-BLToken` (hrubý token, bez predpony `Bearer`).\n\n**Ako získať váš API token:**\n1. Prihláste sa do vášho panelu BaseLinker\n2. Otvorte **Účet a iné** → **Môj účet**\n3. Otvorte kartu **API**\n4. Vygenerujte nový token a skopírujte jeho hodnotu"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API token"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

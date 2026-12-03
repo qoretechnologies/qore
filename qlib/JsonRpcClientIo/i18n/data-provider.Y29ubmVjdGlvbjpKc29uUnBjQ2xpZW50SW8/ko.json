@@ -8,7 +8,7 @@
           "message": "HTTP/3, HTTP/2, HTTP/1.1을 자동으로 협상하는 HttpClientIo를 통해 비동기 I/O로 JSON-RPC 서버에 연결 (HTTP/3, HTTP/2, HTTP/1.1)"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "JSON-RPC (Async I/O) Connection",
+          "source": "JSON-RPC (async I/O) connection",
           "message": "JSON-RPC (비동기 I/O) 연결"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.desc": {
@@ -16,7 +16,7 @@
           "message": "사용할 JSON-RPC 프로토콜 버전 (\"1.0\", \"1.1\", 또는 \"2.0\")"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.display_name": {
-          "source": "JSON-RPC Version",
+          "source": "JSON-RPC version",
           "message": "JSON-RPC 버전"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur [AssemblyAI](https://www.assemblyai.com) Sprache-zu-Text-REST-API.\n\nAssemblyAI bietet Aufzeichnungstranskription und Echtzeittranskription, Kurzton-Diktat, Sprachmodelle, Sprachagenten und Sprachanalyse (Zusammenfassung, Stimmung, Entitätenerkennung, Inhaltsicherheit, Themenerkennung).\n\nErfordert einen API-Schlüssel für die `Authorization`-Kopfzeilen-Authentifizierung (Hinweis: AssemblyAI sendet den reinen Schlüssel ohne `Bearer` / `Token`-Präfix). Holen Sie sich Ihren API-Schlüssel im [AssemblyAI-Dashboard](https://www.assemblyai.com/app)."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "AssemblyAI REST-Verbindung"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {
@@ -32,7 +32,7 @@
           "message": "Der AssemblyAI-API-Schlüssel – gesendet als bloßer `Authorization`-Headerwert ohne `Bearer` / `Token`-Präfix."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

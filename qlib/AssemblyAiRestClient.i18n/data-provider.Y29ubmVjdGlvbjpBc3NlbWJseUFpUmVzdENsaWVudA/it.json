@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di [AssemblyAI](https://www.assemblyai.com) per la trascrizione vocale.\n\nAssemblyAI offre trascrizione di registrazioni e in tempo reale, trascrizione per brevi audio, modelli linguistici, agenti vocali e analisi vocale (riassunto, sentiment, rilevamento di entità, sicurezza del contenuto, rilevamento di argomenti).\n\nRichiede una chiave API per l'autenticazione tramite intestazione `Authorization` (nota: AssemblyAI invia la chiave senza prefisso `Bearer` / `Token`). Ottieni la tua chiave API dal [dashboard di AssemblyAI](https://www.assemblyai.com/app)."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "Connessione REST di AssemblyAI"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {
@@ -32,7 +32,7 @@
           "message": "La chiave API di AssemblyAI — inviata come valore grezzo nell'intestazione `Authorization` senza prefisso `Bearer` / `Token`."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

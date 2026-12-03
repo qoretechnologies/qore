@@ -548,7 +548,7 @@ public class AssemblyAiRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("AssemblyAiRestClient",
             "AssemblyAiRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "AssemblyAI REST Connection",
+            "display_name": "AssemblyAI REST connection",
             "short_desc": "A connection to the AssemblyAI speech-to-text REST API",
             "desc": "A connection to the [AssemblyAI](https://www.assemblyai.com) "
                 "speech-to-text REST API.\n\n"
@@ -583,7 +583,7 @@ public class AssemblyAiRestConnection inherits RestClient::RestConnection {
                     ),
                 },
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "AssemblyAI API key (sent as bare Authorization header)",
                     "type": "string",
                     "desc": "The AssemblyAI API key — sent as the bare `Authorization` "

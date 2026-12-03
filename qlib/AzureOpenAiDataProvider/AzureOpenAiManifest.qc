@@ -48,7 +48,7 @@ public class AzureOpenAiManifest {
                     "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-audio-deployment", "preselected": True, "validation_regex": "\\S"},
                     "input": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "instructions": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
                     "voice": <RestSchemaFieldOverlayInfo>{"display_name": "Voice", "example_value": "alloy", "allowed_values": ({"value": "alloy", "display_name": "Alloy"}, {"value": "echo", "display_name": "Echo"}, {"value": "fable", "display_name": "Fable"}, {"value": "onyx", "display_name": "Onyx"}, {"value": "nova", "display_name": "Nova"}, {"value": "shimmer", "display_name": "Shimmer"},), "allowed_values_creatable": True, "preselected": True},
                 },
                 "flatten_body": True,
@@ -63,7 +63,7 @@ public class AzureOpenAiManifest {
                 "desc": "Submit an uploaded JSONL file for asynchronous processing. Inspect the batch to retrieve output and error file IDs when processing finishes.",
                 "groups": ("Batches",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "accept": <RestSchemaFieldOverlayInfo>{"ignore": True, "connection_option": "accept"},
                     "input_file_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "required_groups": ("input-source",), "exclusive_with": ("input_blob",), "ref_data": "files", "supports_custom_values": True},
                     "input_blob": <RestSchemaFieldOverlayInfo>{"preselected": True, "required_groups": ("input-source",), "exclusive_with": ("input_file_id",)},
@@ -91,7 +91,7 @@ public class AzureOpenAiManifest {
                 "desc": "List your organization's batches.",
                 "groups": ("Batches",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "accept": <RestSchemaFieldOverlayInfo>{"ignore": True, "connection_option": "accept"},
                 },
                 "flatten_body": True,
@@ -109,7 +109,7 @@ public class AzureOpenAiManifest {
                 "desc": "Retrieves a batch.",
                 "groups": ("Batches",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "accept": <RestSchemaFieldOverlayInfo>{"ignore": True, "connection_option": "accept"},
                     "batch_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "batches", "supports_custom_values": True},
                 },
@@ -136,7 +136,7 @@ public class AzureOpenAiManifest {
                 "desc": "Cancels an in-progress batch.",
                 "groups": ("Batches",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "accept": <RestSchemaFieldOverlayInfo>{"ignore": True, "connection_option": "accept"},
                     "batch_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "batches", "supports_custom_values": True},
                 },
@@ -170,7 +170,7 @@ public class AzureOpenAiManifest {
                     "max_completion_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "max_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "temperature": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "response_fields": {
                     "created": <RestSchemaFieldOverlayInfo>{"codec": "unix-seconds"},
@@ -193,7 +193,7 @@ public class AzureOpenAiManifest {
                     "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
                     "max_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "temperature": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -210,7 +210,7 @@ public class AzureOpenAiManifest {
                 "desc": "List Containers.",
                 "groups": ("Code Interpreter",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -228,7 +228,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Code Interpreter",),
                 "fields": {
                     "name": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -246,7 +246,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get Container.",
                 "groups": ("Code Interpreter",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "container_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "containers", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -265,7 +265,7 @@ public class AzureOpenAiManifest {
                 "desc": "Delete Container.",
                 "groups": ("Code Interpreter",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "container_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "containers", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -280,7 +280,7 @@ public class AzureOpenAiManifest {
                 "desc": "List Container Files.",
                 "groups": ("Code Interpreter",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "container_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "containers", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -298,7 +298,7 @@ public class AzureOpenAiManifest {
                 "desc": "Create Container File.",
                 "groups": ("Code Interpreter",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "container_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "containers", "supports_custom_values": True},
                     "file_id": <RestSchemaFieldOverlayInfo>{"desc": "Choose an uploaded file to copy into this container, or upload a new file with `file`.", "preselected": True, "required_groups": ("input-source",), "exclusive_with": ("file",), "ref_data": "files", "supports_custom_values": True},
                     "file": <RestSchemaFieldOverlayInfo>{"preselected": True, "required_groups": ("input-source",), "exclusive_with": ("file_id",)},
@@ -318,7 +318,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get Container File.",
                 "groups": ("Code Interpreter",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "container_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "containers", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -336,7 +336,7 @@ public class AzureOpenAiManifest {
                 "desc": "Delete Container File.",
                 "groups": ("Code Interpreter",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "container_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "containers", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -351,7 +351,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get Container File Content.",
                 "groups": ("Code Interpreter",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "container_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "containers", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -486,7 +486,7 @@ public class AzureOpenAiManifest {
                     "model": <RestSchemaFieldOverlayInfo>{"name": "deployment", "display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-embedding-deployment", "preselected": True, "validation_regex": "\\S"},
                     "input": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "dimensions": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -500,7 +500,7 @@ public class AzureOpenAiManifest {
                 "desc": "List evaluations for a project.",
                 "groups": ("Evaluations",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -518,7 +518,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Evaluations",),
                 "fields": {
                     "name": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -535,7 +535,7 @@ public class AzureOpenAiManifest {
                 "desc": "Retrieve an evaluation by its ID.",
                 "groups": ("Evaluations",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -554,7 +554,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Evaluations",),
                 "fields": {
                     "name": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -572,7 +572,7 @@ public class AzureOpenAiManifest {
                 "desc": "Delete Evaluation.",
                 "groups": ("Evaluations",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -587,7 +587,7 @@ public class AzureOpenAiManifest {
                 "desc": "List Evaluation Runs.",
                 "groups": ("Evaluations",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -606,7 +606,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Evaluations",),
                 "fields": {
                     "name": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -624,7 +624,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get Evaluation Run.",
                 "groups": ("Evaluations",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -642,7 +642,7 @@ public class AzureOpenAiManifest {
                 "desc": "Cancel Evaluation Run.",
                 "groups": ("Evaluations",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -660,7 +660,7 @@ public class AzureOpenAiManifest {
                 "desc": "Delete Evaluation Run.",
                 "groups": ("Evaluations",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -675,7 +675,7 @@ public class AzureOpenAiManifest {
                 "desc": "List Evaluation Output Items.",
                 "groups": ("Evaluations",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -693,7 +693,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get Evaluation Run Output Item.",
                 "groups": ("Evaluations",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "eval_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "evaluations", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -711,7 +711,7 @@ public class AzureOpenAiManifest {
                 "desc": "Upload a named file for the selected `purpose`. Supply a file value containing `name`, `content`, and optionally `mime_type`; keep the original extension.",
                 "groups": ("Files",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "purpose": <RestSchemaFieldOverlayInfo>{"display_name": "Purpose", "default_value": "batch", "preselected": True},
                 },
                 "flatten_body": True,
@@ -730,7 +730,7 @@ public class AzureOpenAiManifest {
                 "desc": "List Files.",
                 "groups": ("Files",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -747,7 +747,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get File.",
                 "groups": ("Files",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "file_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -766,7 +766,7 @@ public class AzureOpenAiManifest {
                 "desc": "Delete File.",
                 "groups": ("Files",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "file_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -781,7 +781,7 @@ public class AzureOpenAiManifest {
                 "desc": "Download File.",
                 "groups": ("Files",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "file_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -797,7 +797,7 @@ public class AzureOpenAiManifest {
                 "desc": "Run a grader. This Azure API is an alpha feature; availability depends on the resource.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -812,7 +812,7 @@ public class AzureOpenAiManifest {
                 "desc": "Validate a grader. This Azure API is an alpha feature; availability depends on the resource.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -826,7 +826,7 @@ public class AzureOpenAiManifest {
                 "desc": "List checkpoint permissions.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -843,7 +843,7 @@ public class AzureOpenAiManifest {
                 "desc": "Create checkpoint permissions.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -860,7 +860,7 @@ public class AzureOpenAiManifest {
                 "desc": "Delete checkpoint permission.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -875,7 +875,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Fine-Tuning",),
                 "fields": {
                     "training_file": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "validation_file": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -895,7 +895,7 @@ public class AzureOpenAiManifest {
                 "desc": "List your organization's fine-tuning jobs.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -912,7 +912,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get info about a fine-tuning job.\n\n[Learn more about fine-tuning](/docs/guides/fine-tuning).",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -932,7 +932,7 @@ public class AzureOpenAiManifest {
                 "desc": "Immediately cancel a fine-tune job.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -952,7 +952,7 @@ public class AzureOpenAiManifest {
                 "desc": "List the checkpoints for a fine-tuning job.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -970,7 +970,7 @@ public class AzureOpenAiManifest {
                 "desc": "Copy Fine-Tuning Checkpoint.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "aoai-copy-ft-checkpoints": <RestSchemaFieldOverlayInfo>{"name": "checkpoint_copy_version", "display_name": "Checkpoint Copy API", "desc": "The checkpoint-copy API currently requires `preview`.", "default_value": "preview"},
                     "accept": <RestSchemaFieldOverlayInfo>{"ignore": True, "connection_option": "accept"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
@@ -987,7 +987,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get Fine-Tuning Checkpoint Copy.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "aoai-copy-ft-checkpoints": <RestSchemaFieldOverlayInfo>{"name": "checkpoint_copy_version", "display_name": "Checkpoint Copy API", "desc": "The checkpoint-copy API currently requires `preview`.", "default_value": "preview"},
                     "accept": <RestSchemaFieldOverlayInfo>{"ignore": True, "connection_option": "accept"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
@@ -1004,7 +1004,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get status updates for a fine-tuning job.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1022,7 +1022,7 @@ public class AzureOpenAiManifest {
                 "desc": "Pause a fine-tune job.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1042,7 +1042,7 @@ public class AzureOpenAiManifest {
                 "desc": "Resume a paused fine-tune job.",
                 "groups": ("Fine-Tuning",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "fine_tuning_job_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "fine-tuning-jobs", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1066,7 +1066,7 @@ public class AzureOpenAiManifest {
                     "stream": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "partial_images": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-image-deployment", "preselected": True, "validation_regex": "\\S"},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
                     "size": <RestSchemaFieldOverlayInfo>{"display_name": "Image Size", "allowed_values": ({"value": "auto", "display_name": "auto"}, {"value": "1024x1024", "display_name": "1024x1024"}, {"value": "1536x1024", "display_name": "1536x1024"}, {"value": "1024x1536", "display_name": "1024x1536"},), "allowed_values_creatable": True},
                     "image": <RestSchemaFieldOverlayInfo>{"display_name": "Images to Edit", "desc": "A named image file or a list of named image files. Use PNG, JPEG, or WebP images supported by your deployment.", "preselected": True},
                 },
@@ -1089,7 +1089,7 @@ public class AzureOpenAiManifest {
                     "stream": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "partial_images": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-image-deployment", "preselected": True, "validation_regex": "\\S"},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
                     "size": <RestSchemaFieldOverlayInfo>{"display_name": "Image Size", "allowed_values": ({"value": "auto", "display_name": "auto"}, {"value": "1024x1024", "display_name": "1024x1024"}, {"value": "1536x1024", "display_name": "1536x1024"}, {"value": "1024x1536", "display_name": "1024x1536"},), "allowed_values_creatable": True},
                 },
                 "flatten_body": True,
@@ -1107,7 +1107,7 @@ public class AzureOpenAiManifest {
                 "desc": "List the model catalog exposed by this resource. **These model IDs are not deployment names.** Find actual deployments in the Azure Foundry portal under Models and endpoints.",
                 "groups": ("Models",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1124,7 +1124,7 @@ public class AzureOpenAiManifest {
                 "desc": "Retrieve model information by its catalog ID. This does not retrieve a deployment configuration.",
                 "groups": ("Models",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "model": <RestSchemaFieldOverlayInfo>{"display_name": "Catalog Model", "desc": "Model ID from the resource catalog. This is not an Azure deployment name.", "ref_data": "models", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1142,7 +1142,7 @@ public class AzureOpenAiManifest {
                 "desc": "Deletes a model instance.",
                 "groups": ("Models",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "model": <RestSchemaFieldOverlayInfo>{"display_name": "Catalog Model", "desc": "Model ID from the resource catalog. This is not an Azure deployment name.", "ref_data": "models", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1157,7 +1157,7 @@ public class AzureOpenAiManifest {
                 "desc": "Create a new Realtime API call over WebRTC and receive the SDP answer needed to complete the peer connection. Realtime features require a compatible deployment. This action manages the session or call; audio is exchanged by the connected realtime client.",
                 "groups": ("Realtime",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -1174,7 +1174,7 @@ public class AzureOpenAiManifest {
                     "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-chat-deployment", "preselected": True, "validation_regex": "\\S"},
                     "instructions": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "max_output_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -1188,7 +1188,7 @@ public class AzureOpenAiManifest {
                 "desc": "End an active Realtime API call, whether it was initiated over SIP or WebRTC. Realtime features require a compatible deployment. This action manages the session or call; audio is exchanged by the connected realtime client.",
                 "groups": ("Realtime",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -1202,7 +1202,7 @@ public class AzureOpenAiManifest {
                 "desc": "Transfer an active SIP call to a new destination using the SIP REFER verb. Realtime features require a compatible deployment. This action manages the session or call; audio is exchanged by the connected realtime client.",
                 "groups": ("Realtime",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -1216,7 +1216,7 @@ public class AzureOpenAiManifest {
                 "desc": "Decline an incoming SIP call by returning a SIP status code to the caller. Realtime features require a compatible deployment. This action manages the session or call; audio is exchanged by the connected realtime client.",
                 "groups": ("Realtime",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -1230,7 +1230,7 @@ public class AzureOpenAiManifest {
                 "desc": "Create a Realtime client secret with an associated session configuration. Realtime features require a compatible deployment. This action manages the session or call; audio is exchanged by the connected realtime client.",
                 "groups": ("Realtime",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1249,7 +1249,7 @@ public class AzureOpenAiManifest {
                 "fields": {
                     "instructions": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "temperature": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of an Azure realtime model deployment. The service generates the client secret returned by this action.", "preselected": True, "validation_regex": "\\S"},
                 },
                 "flatten_body": True,
@@ -1267,7 +1267,7 @@ public class AzureOpenAiManifest {
                 "desc": "Create an ephemeral API token for use in client-side applications with the Realtime API specifically for realtime transcriptions. Realtime features require a compatible deployment. This action manages the session or call; audio is exchanged by the connected realtime client.",
                 "groups": ("Realtime",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1291,7 +1291,7 @@ public class AzureOpenAiManifest {
                     "instructions": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "max_output_tokens": <RestSchemaFieldOverlayInfo>{"preselected": True},
                     "temperature": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1308,7 +1308,7 @@ public class AzureOpenAiManifest {
                 "desc": "Get Response.",
                 "groups": ("Responses",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1325,7 +1325,7 @@ public class AzureOpenAiManifest {
                 "desc": "Delete Response.",
                 "groups": ("Responses",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -1339,7 +1339,7 @@ public class AzureOpenAiManifest {
                 "desc": "Cancel Response.",
                 "groups": ("Responses",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1356,7 +1356,7 @@ public class AzureOpenAiManifest {
                 "desc": "List Response Input Items.",
                 "groups": ("Responses",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
             },
@@ -1370,7 +1370,7 @@ public class AzureOpenAiManifest {
                 "desc": "Returns a list of vector stores.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1388,7 +1388,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Vector Stores",),
                 "fields": {
                     "name": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1407,7 +1407,7 @@ public class AzureOpenAiManifest {
                 "desc": "Retrieves a vector store.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1428,7 +1428,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Vector Stores",),
                 "fields": {
                     "name": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1448,7 +1448,7 @@ public class AzureOpenAiManifest {
                 "desc": "Delete a vector store.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1463,7 +1463,7 @@ public class AzureOpenAiManifest {
                 "desc": "Create a vector store file batch.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                     "file_ids": <RestSchemaFieldOverlayInfo>{"preselected": True, "required_groups": ("input-source",), "exclusive_with": ("files",)},
                     "files": <RestSchemaFieldOverlayInfo>{"preselected": True, "required_groups": ("input-source",), "exclusive_with": ("file_ids",)},
@@ -1483,7 +1483,7 @@ public class AzureOpenAiManifest {
                 "desc": "Retrieves a vector store file batch.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1501,7 +1501,7 @@ public class AzureOpenAiManifest {
                 "desc": "Cancel a vector store file batch. This attempts to cancel the processing of files in this batch as soon as possible.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1519,7 +1519,7 @@ public class AzureOpenAiManifest {
                 "desc": "Returns a list of vector store files in a batch.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1537,7 +1537,7 @@ public class AzureOpenAiManifest {
                 "desc": "Returns a list of vector store files.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1555,7 +1555,7 @@ public class AzureOpenAiManifest {
                 "desc": "Create a vector store file by attaching a [File](/docs/api-reference/files) to a [vector store](/docs/api-reference/vector-stores/object).",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "file_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
@@ -1574,7 +1574,7 @@ public class AzureOpenAiManifest {
                 "desc": "Retrieves a vector store file.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "file_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
@@ -1593,7 +1593,7 @@ public class AzureOpenAiManifest {
                 "desc": "Update Vector Store File Attributes.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "file_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
@@ -1612,7 +1612,7 @@ public class AzureOpenAiManifest {
                 "desc": "Delete a vector store file. This will remove the file from the vector store but the file itself will not be deleted. To delete the file, use the [delete file](/docs/api-reference/files/delete) endpoint.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "file_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
@@ -1628,7 +1628,7 @@ public class AzureOpenAiManifest {
                 "desc": "Retrieve vector store file content.",
                 "groups": ("Vector Stores",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "file_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "files", "supports_custom_values": True},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
@@ -1646,7 +1646,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Vector Stores",),
                 "fields": {
                     "query": <RestSchemaFieldOverlayInfo>{"preselected": True},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "v1"},
                     "vector_store_id": <RestSchemaFieldOverlayInfo>{"preselected": True, "ref_data": "vector-stores", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1662,7 +1662,7 @@ public class AzureOpenAiManifest {
                 "groups": ("Videos",),
                 "fields": {
                     "model": <RestSchemaFieldOverlayInfo>{"display_name": "Model Deployment", "desc": "Name of a model deployment in this Azure resource. In the Azure Foundry portal, open Models and endpoints and copy the deployment name. It can differ from the model ID.", "example_value": "my-video-deployment", "preselected": True, "validation_regex": "\\S"},
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1681,7 +1681,7 @@ public class AzureOpenAiManifest {
                 "desc": "Browse videos generated in this Azure resource to check their status and select a video for download or removal.",
                 "groups": ("Videos",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
                 },
                 "flatten_body": True,
                 "response_fields": {
@@ -1698,7 +1698,7 @@ public class AzureOpenAiManifest {
                 "desc": "Check the status and details of a generated video before downloading it.",
                 "groups": ("Videos",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
                     "video-id": <RestSchemaFieldOverlayInfo>{"name": "video_id", "display_name": "Video", "preselected": True, "ref_data": "videos", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1718,7 +1718,7 @@ public class AzureOpenAiManifest {
                 "desc": "Remove a generated video when it is no longer needed.",
                 "groups": ("Videos",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
                     "video-id": <RestSchemaFieldOverlayInfo>{"name": "video_id", "display_name": "Video", "preselected": True, "ref_data": "videos", "supports_custom_values": True},
                 },
                 "flatten_body": True,
@@ -1733,7 +1733,7 @@ public class AzureOpenAiManifest {
                 "desc": "Download the completed video to use it in a publishing or media workflow.",
                 "groups": ("Videos",),
                 "fields": {
-                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API Version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
+                    "api-version": <RestSchemaFieldOverlayInfo>{"display_name": "API version", "desc": "Azure v1 API version. Use preview for audio, image, and video operations. This is independent of the dated version used by the legacy LLM client.", "default_value": "preview"},
                     "video-id": <RestSchemaFieldOverlayInfo>{"name": "video_id", "display_name": "Video", "preselected": True, "ref_data": "videos", "supports_custom_values": True},
                 },
                 "flatten_body": True,

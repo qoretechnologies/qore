@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu [AWS Textract](https://aws.amazon.com/textract/) zur Extraktion von Text und Struktur aus Dokumenten über SigV4-signierte REST-Aufrufe. Erbt alle AWS-Anmeldeformen von AwsRestConnection (statische Schlüssel, Umgebungsvariablen, ECS-Auftragsrolle, IMDSv2, STS AssumeRole). Der Ping authentifiziert sich mit `ListAdapters` und erfordert `textract:ListAdapters`; eine Berechtigungsverweigerung wird als Fehler gemeldet"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "AWS Textract-Verbindung"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {
@@ -16,7 +16,7 @@
           "message": "Externe ID für eine STS-Rolle, die eine Kontoverifizierung über Kontogrenzen erfordert"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.display_name": {
-          "source": "STS External ID",
+          "source": "STS external ID",
           "message": "STS-Externe ID"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Auf `True` setzen, wenn Anmeldeinformationen explizit über Optionen oder die Umgebung bereitgestellt werden müssen."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2ltZHNfZGlzYWJsZWQ.display_name": {
-          "source": "Disable Instance Credentials",
+          "source": "Disable instance credentials",
           "message": "Instanzanmeldeinformationen deaktivieren"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2ltZHNfZGlzYWJsZWQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Rollen-ARN, den nach der Auflösung der Basisanmeldeinformationen angenommen wird."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfYXJu.display_name": {
-          "source": "STS Role ARN",
+          "source": "STS role ARN",
           "message": "STS-Rollen-ARN"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfYXJu.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Sitzungsname, der mit `aws_role_arn` an AWS STS gesendet wird."
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.display_name": {
-          "source": "STS Role Session Name",
+          "source": "STS role session name",
           "message": "STS-Rollen-Sitzungsname"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX3JvbGVfc2Vzc2lvbl9uYW1l.short_desc": {

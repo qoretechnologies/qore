@@ -412,7 +412,7 @@
           "message": "保存されたメッセージに設定するフラグ (例: `\\Seen`)"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.display_name": {
-          "source": "Internal Date",
+          "source": "Internal date",
           "message": "内部日付"
         },
         "app.SU1BUA.action.YXBwZW5kLW1lc3NhZ2U.option.aW50ZXJuYWxfZGF0ZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "どの新着メッセージを通知するかを決定するIMAP検索条件。\n\nマッチングはサーバー上で行われるため、一致しないメッセージが転送されることはありません。例えば `UNSEEN FROM \"orders@example.com\"` は特定の送信者からの未読メールにのみ反応します"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.SU1BUA.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "どの新着メッセージを通知するかを決定するIMAP検索条件。\n\nマッチングはサーバー上で行われるため、一致しないメッセージが転送されることはありません。例えば `UNSEEN FROM \"orders@example.com\"` は特定の送信者からの未読メールにのみ反応します"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.SU1BUA.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

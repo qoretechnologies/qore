@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Instantly pro chladné emailové outreach a automatizaci prodeje.\n\nInstantly je platforma pro chladné emailové outreach umožňující správu kampaní, kontaktů, emailových účtů a sledování metrik zapojení.\n\n**Verze API:** v2\n**Autentizace:** Bearer token (API klíč)"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Připojení k Instantly REST"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Klíč API pro Instantly používaný pro ověření pomocí Bearer tokenu.\n\n**Jak získat svůj klíč API:**\n1. Přihlaste se do svého účtu Instantly na https://app.instantly.ai\n2. Přejděte na Nastavení > Integrace > API\n3. Vytvořte nový klíč API s požadovanými oprávněními\n\n**Poznámka:** Přístup k API vyžaduje plán Growth nebo vyšší."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

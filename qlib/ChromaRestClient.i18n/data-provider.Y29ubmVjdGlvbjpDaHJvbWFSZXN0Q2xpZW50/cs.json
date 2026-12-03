@@ -8,7 +8,7 @@
           "message": "Připojení k vektorové databázi [Chroma](https://www.trychroma.com).\n\nChroma je lehká, místně zaměřená vektorová databáze, která přirozeně doplňuje místní vložení Ollama pro samostatnou RAG.\n\nMístní nasazení nepotřebují ověření; uveďte `apikey` pro Chroma Cloud nebo přesměrovávaná nasazení.\n\nPřipojení používá schéma `chroma://` pro běžný HTTP a `chromas://` pro servery za TLS."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "Připojení k úložišti vektorů Chroma"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Volitelný Bearer token. Místní servery Chroma nepotřebují ověření; uveďte pouze pro hostované Chroma Cloud nebo přesměrovávaná nasazení."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

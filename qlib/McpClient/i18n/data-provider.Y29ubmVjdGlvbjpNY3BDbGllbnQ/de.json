@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem MCP-Server zum Zugriff auf KI-Tools, Ressourcen und Prompts"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.display_name": {
-          "source": "MCP Connection",
+          "source": "MCP connection",
           "message": "MCP-Verbindung"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.desc": {
@@ -16,7 +16,7 @@
           "message": "Der Name dieses Clients, der dem MCP-Server während der Initialisierung gemeldet wird"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.display_name": {
-          "source": "Client Name",
+          "source": "Client name",
           "message": "Clientname"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Die Version dieses Clients, die dem MCP-Server während der Initialisierung gemeldet wird"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.display_name": {
-          "source": "Client Version",
+          "source": "Client version",
           "message": "Client-Version"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.short_desc": {

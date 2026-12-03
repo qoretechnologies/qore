@@ -134,7 +134,7 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
             },
             "invoice_number": {
                 "type": StringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "The invoice number",
                 "desc": "The invoice number for reference",
                 "example_value": "INV-001",
@@ -147,7 +147,7 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
             },
             "create_date": {
                 "type": StringOrNothingType,
-                "display_name": "Create Date",
+                "display_name": "Create date",
                 "short_desc": "The creation date",
                 "desc": "The date the invoice was created (YYYY-MM-DD format)",
             },
@@ -159,7 +159,7 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "The currency code",
                 "desc": "The ISO 4217 currency code for the invoice",
                 "example_value": "USD",
@@ -190,7 +190,7 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
             },
             "discount_value": {
                 "type": StringOrNothingType,
-                "display_name": "Discount Value",
+                "display_name": "Discount value",
                 "short_desc": "The discount value",
                 "desc": "The discount value applied to the invoice",
             },
@@ -208,7 +208,7 @@ public class FreshBooksInvoiceDataType inherits HashDataType {
             },
             "po_number": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "The purchase order number",
                 "desc": "The purchase order number associated with the invoice",
             },
@@ -246,14 +246,14 @@ public class FreshBooksInvoiceCreateDataType inherits HashDataType {
             },
             "invoice_number": {
                 "type": StringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "The invoice number",
                 "desc": "The invoice number for reference",
                 "example_value": "INV-001",
             },
             "create_date": {
                 "type": StringOrNothingType,
-                "display_name": "Create Date",
+                "display_name": "Create date",
                 "short_desc": "The creation date",
                 "desc": "The date the invoice was created (YYYY-MM-DD format)",
             },
@@ -265,7 +265,7 @@ public class FreshBooksInvoiceCreateDataType inherits HashDataType {
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "The currency code",
                 "desc": "The ISO 4217 currency code for the invoice",
                 "example_value": "USD",
@@ -278,7 +278,7 @@ public class FreshBooksInvoiceCreateDataType inherits HashDataType {
             },
             "discount_value": {
                 "type": StringOrNothingType,
-                "display_name": "Discount Value",
+                "display_name": "Discount value",
                 "short_desc": "The discount value",
                 "desc": "The discount value to apply to the invoice",
             },
@@ -296,13 +296,13 @@ public class FreshBooksInvoiceCreateDataType inherits HashDataType {
             },
             "po_number": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "The purchase order number",
                 "desc": "The purchase order number to associate with the invoice",
             },
             "lines": {
                 "type": new ListDataType("InvoiceLineList", new FreshBooksInvoiceLineDataType(), True),
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Invoice line items",
                 "desc": "List of invoice line items",
             },
@@ -335,14 +335,14 @@ public class FreshBooksInvoiceUpdateDataType inherits HashDataType {
             },
             "invoice_number": {
                 "type": StringOrNothingType,
-                "display_name": "Invoice Number",
+                "display_name": "Invoice number",
                 "short_desc": "The invoice number",
                 "desc": "The new invoice number for reference",
                 "example_value": "INV-001",
             },
             "create_date": {
                 "type": StringOrNothingType,
-                "display_name": "Create Date",
+                "display_name": "Create date",
                 "short_desc": "The creation date",
                 "desc": "The new creation date (YYYY-MM-DD format)",
             },
@@ -354,7 +354,7 @@ public class FreshBooksInvoiceUpdateDataType inherits HashDataType {
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "The currency code",
                 "desc": "The new ISO 4217 currency code for the invoice",
                 "example_value": "USD",
@@ -367,7 +367,7 @@ public class FreshBooksInvoiceUpdateDataType inherits HashDataType {
             },
             "discount_value": {
                 "type": StringOrNothingType,
-                "display_name": "Discount Value",
+                "display_name": "Discount value",
                 "short_desc": "The discount value",
                 "desc": "The new discount value for the invoice",
             },
@@ -385,13 +385,13 @@ public class FreshBooksInvoiceUpdateDataType inherits HashDataType {
             },
             "po_number": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "The purchase order number",
                 "desc": "The new purchase order number for the invoice",
             },
             "lines": {
                 "type": new ListDataType("InvoiceLineList", new FreshBooksInvoiceLineDataType(), True),
-                "display_name": "Line Items",
+                "display_name": "Line items",
                 "short_desc": "Invoice line items",
                 "desc": "List of line items (replaces existing lines - include ALL desired lines)",
             },

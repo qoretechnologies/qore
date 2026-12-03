@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API Bitly для скорочення посилань, брендованих посилань, QR-кодів, кампаній та аналітики кліків"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Bitly REST Connection",
+          "source": "Bitly REST connection",
           "message": "З’єднання з REST API Bitly"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Токен доступу до API Bitly, що використовується для автентифікації за допомогою Bearer-токенів.\n\n**Щоб отримати токен доступу:**\n1. Увійдіть у свій обліковий запис Bitly\n2. Перейдіть до **Налаштувань** > **Налаштування розробника** > **API**\n3. Створіть новий токен доступу\n\nОбмеження швидкості: 5 паралельних з’єднань, годинні та місячні ліміти залежать від тарифного плану"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Access Token",
+          "source": "API access token",
           "message": "Токен доступу до API"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

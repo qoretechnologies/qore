@@ -20,13 +20,13 @@ public class KatanaSalesOrderAddressesDataProvider inherits KatanaDataProviderBa
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Sales order address ID to retrieve"},
             "sales_order_id": <DataProviderOptionInfo>{
-                "display_name": "Sales Order ID",
+                "display_name": "Sales order ID",
                 "short_desc": "Filter by sales order",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Filter by parent sales order ID",
                 "ref_data": "sales_orders"},
             "entity_type": <DataProviderOptionInfo>{
-                "display_name": "Entity Type",
+                "display_name": "Entity type",
                 "short_desc": "Address type",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by address type (`billing` or `shipping`)",

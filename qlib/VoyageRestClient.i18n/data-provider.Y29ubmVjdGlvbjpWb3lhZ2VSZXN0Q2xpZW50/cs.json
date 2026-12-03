@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Voyage AI pro textové vektorizace a reranking.\n\nVyžaduje API klíč (nastavený jako `apikey`) z [Panelu Voyage AI](https://dash.voyageai.com/). Připojení používá schéma URL `voyage://`.\n\nModely používané při výběru této konfigurace pro vektorizaci a reranking jsou nastaveny nezávisle pomocí možností `embedding-model` a `rerank-model`"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Připojení k REST API Voyage AI"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {
@@ -16,7 +16,7 @@
           "message": "Verze API k použití"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "API klíč Voyage AI používaný pro ověření; odesílán jako hlavička `Authorization: Bearer`.\n\nZískejte svůj API klíč z [Panelu Voyage AI](https://dash.voyageai.com/)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Model vektorizace Voyage AI používaný klienty při výběru této konfigurace pro vektorizaci; odesílán jako parametr `model` na koncový bod `/embeddings`.\n\nPříklady hodnot: `voyage-4-large` (nejvyšší kvalita), `voyage-4` (vyvážené), `voyage-4-lite` (nejrychlejší; výchozí), `voyage-code-3` (zdrojový kód)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model vektorizace"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Nejvyšší počet požadavků na vektorizaci za minutu, které může jeden proces odeslat pro tento API klíč a model; po překročení limity požadavky čekají místo selhání s HTTP 429.\n\nPokud není nastaveno, použije se 95 % publikovaného limitu pro úroveň 1 (2 000 požadavků za minutu). Nastavte ho pro vyšší rychlostní úroveň nebo pro rozdělení klíče mezi více procesů, které používají stejný API klíč"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.display_name": {
-          "source": "Embedding Requests Per Minute",
+          "source": "Embedding requests per minute",
           "message": "Počet požadavků na vektorizaci za minutu"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Model pro řazení výsledků Voyage AI používaný klienty při řazení výsledků, pokud je tato připojení vybráno pro řazení; odesílán jako parametr `model` na koncový bod `/rerank`.\n\nModely pro řazení výsledků tvoří samostatnou skupinu oproti modelům pro vektorizaci a nelze je navzájem zaměňovat.\n\nPříklady hodnot: `rerank-2.5` (nejvyšší kvalita), `rerank-2.5-lite` (nejrychlejší; výchozí), `rerank-2` (předchozí generace)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Model pro přeřazení"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Nejvyšší počet požadavků na řazení výsledků za minutu, které klienty v jednom procesu odesílají pro tento klíč API a model pro řazení; po překročení limity požadavky čekají místo selhání s HTTP 429.\n\nPokud není nastaveno, použije se 95 % publikovaného limitu pro úroveň 1 (2 000 požadavků za minutu). Modely pro řazení jsou omezeny zvlášť od modelů pro vektorizaci"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.display_name": {
-          "source": "Reranking Requests Per Minute",
+          "source": "Reranking requests per minute",
           "message": "Počet požadavků na řazení výsledků za minutu"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Nejvyšší počet tokenů pro řazení výsledků za minutu, které klienty v jednom procesu odesílají pro tento klíč API a model pro řazení.\n\nPokud není nastaveno, použije se 95 % publikovaného limitu pro úroveň 1 modelu (4 miliony tokenů za minutu pro modely `-lite`, 2 miliony pro ostatní)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.display_name": {
-          "source": "Reranking Tokens Per Minute",
+          "source": "Reranking tokens per minute",
           "message": "Tokeny na minutu pro přeřazování"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Nejvyšší počet tokenů pro vektorizaci na minutu, které může jeden proces odeslat pro tuto připojení a klíč API; po překročení limity požadavky čekají místo selhání s HTTP 429.\n\nPokud není nastaveno, použije se 95 % publikovaného limitu pro úroveň 1 pro daný model (např. 16M tokenů za minutu pro `voyage-4-lite`, 8M pro `voyage-4` a 3M pro `voyage-4-large`). Nastavte ho pro vyšší úroveň rychlosti omezení nebo pro rozdělení rychlosti mezi více procesů používajících stejný klíč API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.display_name": {
-          "source": "Embedding Tokens Per Minute",
+          "source": "Embedding tokens per minute",
           "message": "Tokeny na minutu pro vektorizaci"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.short_desc": {

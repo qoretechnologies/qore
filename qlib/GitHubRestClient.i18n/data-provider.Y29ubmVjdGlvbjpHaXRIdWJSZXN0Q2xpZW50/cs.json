@@ -8,7 +8,7 @@
           "message": "Připojení k [GitHub](https://github.com) pro úložiště, problémy, výzvy k přijetí, vydání a tajné klíče Actions.\n\n**Autentizace** je buď:\n- **osobní přístupový token** v `token`, jemně nastavený nebo klasický, odesílaný jako nosič tokenu. Jemně nastavený token může být omezen na jedno úložiště, což je nejúzká možnost; nebo\n- **tok autorizace OAuth2** s `oauth2_client_id` a `oauth2_client_secret` z aplikace zaregistrované na GitHubu.\n\nKaždá žádost odesílá `X-GitHub-Api-Version: 2022-11-28`, protože GitHub verze své REST API podle data a odeslání žádné verze znamená přijetí aktuální výchozí verze.\n\nGitHub je ochranná známka společnosti GitHub, Inc."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "GitHub REST Connection",
+          "source": "GitHub REST connection",
           "message": "REST připojení k GitHubu"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.aGVhZGVycw.desc": {
@@ -20,7 +20,7 @@
           "message": "Osobní přístupový token pro GitHub, odesílaný jako nosič tokenu.\n\n**Jak získat:** **Nastavení > Vývojářská nastavení > Osobní přístupové tokeny**. Jemně nastavený token je omezen na vybraná úložiště a oprávnění a je úzkou volbou; klasický token používá oprávnění jako `repo`.\n\nNechte to prázdné, abyste místo toho použili tok OAuth2."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Přístupový token"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

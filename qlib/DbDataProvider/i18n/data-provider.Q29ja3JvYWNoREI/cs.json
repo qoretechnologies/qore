@@ -8,7 +8,7 @@
           "message": "Znaková sada pro připojení (např. utf8)"
         },
         "app.Q29ja3JvYWNoREI.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "Znaková sada"
         },
         "app.Q29ja3JvYWNoREI.connection.option.Y2hhcnNldA.short_desc": {
@@ -20,7 +20,7 @@
           "message": "Cesta k souboru JAR s JDBC ovladačem"
         },
         "app.Q29ja3JvYWNoREI.connection.option.Y2xhc3NwYXRo.display_name": {
-          "source": "JDBC Classpath",
+          "source": "JDBC classpath",
           "message": "JDBC classpath"
         },
         "app.Q29ja3JvYWNoREI.connection.option.Y2xhc3NwYXRo.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Maximální počet připojení v fondu"
         },
         "app.Q29ja3JvYWNoREI.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "Maximální velikost fondu"
         },
         "app.Q29ja3JvYWNoREI.connection.option.bWF4.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Minimální počet připojení v fondu"
         },
         "app.Q29ja3JvYWNoREI.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "Minimální velikost fondu"
         },
         "app.Q29ja3JvYWNoREI.connection.option.bWlu.short_desc": {

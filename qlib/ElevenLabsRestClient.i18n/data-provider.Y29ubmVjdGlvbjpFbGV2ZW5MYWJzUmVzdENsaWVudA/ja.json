@@ -8,7 +8,7 @@
           "message": "AI音声合成、テキスト読み上げ、音声処理サービス用の [ElevenLabs](https://elevenlabs.io) REST API への接続。\n\n認証には API キーが必要です。取得するには、ElevenLabs アカウントにログインし、[elevenlabs.io](https://elevenlabs.io) の左下メニューの **プロフィール + API キー** に移動してください"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ElevenLabs REST Connection",
+          "source": "ElevenLabs REST connection",
           "message": "ElevenLabs REST 接続"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "認証に使用されるElevenLabs APIキー；`xi-api-key`ヘッダーとして送信されます。キーを取得するには、[elevenlabs.io](https://elevenlabs.io)にログインし、左下メニューの**プロフィール + APIキー**に移動してください"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

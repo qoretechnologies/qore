@@ -8,7 +8,7 @@
           "message": "Połączenie z serwerem MCP do uzyskiwania dostępu do narzędzi AI, zasobów i promptów"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.display_name": {
-          "source": "MCP Connection",
+          "source": "MCP connection",
           "message": "Połączenie MCP"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.desc": {
@@ -16,7 +16,7 @@
           "message": "Nazwa tego klienta do zgłaszania serwerowi MCP podczas inicjalizacji"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.display_name": {
-          "source": "Client Name",
+          "source": "Client name",
           "message": "Nazwa klienta"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Wersja tego klienta do zgłaszania serwerowi MCP podczas inicjalizacji"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.display_name": {
-          "source": "Client Version",
+          "source": "Client version",
           "message": "Wersja klienta"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.short_desc": {

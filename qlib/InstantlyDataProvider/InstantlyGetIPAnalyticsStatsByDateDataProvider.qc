@@ -31,13 +31,13 @@ public class InstantlyGetIPAnalyticsStatsByDateRequestDataType inherits HashData
         const Fields = {
             "start_date": {
                 "type": DateOrNothingType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Start date for the date range",
                 "desc": "The start date for the analytics date range filter",
             },
             "end_date": {
                 "type": DateOrNothingType,
-                "display_name": "End Date",
+                "display_name": "End date",
                 "short_desc": "End date for the date range",
                 "desc": "The end date for the analytics date range filter",
             },

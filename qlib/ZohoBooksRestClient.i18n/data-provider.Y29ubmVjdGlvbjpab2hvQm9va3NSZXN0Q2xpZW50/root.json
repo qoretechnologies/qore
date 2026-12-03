@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Zoho Books REST Connection",
-          "message": "Zoho Books REST Connection"
+          "source": "Zoho Books REST connection",
+          "message": "Zoho Books REST connection"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Zoho Books REST API",
@@ -120,8 +120,8 @@
           "message": "Japan data center"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
-          "message": "Sub Domain"
+          "source": "Sub domain",
+          "message": "Sub domain"
         },
         "connection.Wm9ob0Jvb2tzUmVzdENsaWVudA.scheme.Wm9ob0Jvb2tzUmVzdENvbm5lY3Rpb24.option.c3ViZG9tYWlu.short_desc": {
           "source": "Zoho subdomain",

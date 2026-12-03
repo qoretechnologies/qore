@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST API Kit do marketingu e-mailowego, w tym subskrybentów, tagów, pól niestandardowych, rozsyłek, formularzy, sekwencji i zakupów"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Kit REST Connection",
+          "source": "Kit REST connection",
           "message": "Połączenie REST Kit"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Klucz API Kit używany do uwierzytelniania za pomocą nagłówka `X-Kit-Api-Key`.\n\n**Aby uzyskać klucz API:**\n1. Zaloguj się do swojego konta Kit\n2. Przejdź do **Ustawienia** > **Programista**\n3. Utwórz nowy klucz API w wersji 4\n\nLimit szybkości: 120 żądań co 60 sekund przy uwierzytelnianiu za pomocą klucza API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -16,7 +16,7 @@
           "message": "Définit le jeton de rafraîchissement Haltian, le cas échéant (complète l’option `token`)"
         },
         "connection.RW1wYXRoaWNCdWlsZGluZ0RhdGFQcm92aWRlcg.scheme.RW1wYXRoaWNCdWlsZGluZ1Jlc3RDb25uZWN0aW9u.option.cmVmcmVzaF90b2tlbg.display_name": {
-          "source": "Refresh Token",
+          "source": "Refresh token",
           "message": "Jeton de rafraîchissement"
         },
         "connection.RW1wYXRoaWNCdWlsZGluZ0RhdGFQcm92aWRlcg.scheme.RW1wYXRoaWNCdWlsZGluZ1Jlc3RDb25uZWN0aW9u.option.cmVmcmVzaF90b2tlbg.short_desc": {

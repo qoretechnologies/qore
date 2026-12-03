@@ -36,7 +36,7 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
         #! Connection scheme information
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("MongoDbDataProvider",
             "MongoDbConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "MongoDB Connection",
+            "display_name": "MongoDB connection",
             "short_desc": "A connection to a MongoDB server or an Atlas cluster",
             "desc": "A connection to a [MongoDB](https://www.mongodb.com) server or a "
                 "[MongoDB Atlas](https://www.mongodb.com/atlas) cluster, for document storage, "
@@ -89,14 +89,14 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
                 "sensitive": True,
             },
             "database": <ConnectionOptionInfo>{
-                "display_name": "Default Database",
+                "display_name": "Default database",
                 "short_desc": "The database used when an action does not name one",
                 "type": "string",
                 "desc": "The database used when an action does not name one, and the default "
                     "authentication database when `authsource` is not set.",
             },
             "authsource": <ConnectionOptionInfo>{
-                "display_name": "Authentication Database",
+                "display_name": "Authentication database",
                 "short_desc": "The database holding the user's credentials",
                 "type": "string",
                 "desc": "The database holding the user's credentials, sent as the `authSource` URI "
@@ -105,7 +105,7 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
                     "when this is not set; set it only where the credentials live elsewhere.",
             },
             "appname": <ConnectionOptionInfo>{
-                "display_name": "Application Name",
+                "display_name": "Application name",
                 "short_desc": "The name this client reports to the server",
                 "type": "string",
                 "desc": "The name this client reports to the server, sent as the `appName` URI "
@@ -123,7 +123,7 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
                     "needed for a `mongodb://` server that requires TLS without advertising it.",
             },
             "connect_timeout": <ConnectionOptionInfo>{
-                "display_name": "Connect Timeout",
+                "display_name": "Connect timeout",
                 "short_desc": "How long to wait for a connection to be established",
                 "type": "timeout",
                 "desc": "How long to wait for a connection to be established, sent as the "
@@ -131,7 +131,7 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
                 "default_value": 10000,
             },
             "server_selection_timeout": <ConnectionOptionInfo>{
-                "display_name": "Server Selection Timeout",
+                "display_name": "Server selection timeout",
                 "short_desc": "How long to wait for a suitable server to be found",
                 "type": "timeout",
                 "desc": "How long to wait for a suitable server to be found, sent as the "
@@ -141,7 +141,7 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
                 "default_value": 30000,
             },
             "socket_timeout": <ConnectionOptionInfo>{
-                "display_name": "Socket Timeout",
+                "display_name": "Socket timeout",
                 "short_desc": "How long to wait for a reply on an established connection",
                 "type": "timeout",
                 "desc": "How long to wait for a reply on an established connection, sent as the "
@@ -157,7 +157,7 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
                 "default_value": 300000,
             },
             "ping_timeout": <ConnectionOptionInfo>{
-                "display_name": "Ping Timeout",
+                "display_name": "Ping timeout",
                 "short_desc": "The upper bound on a single connection ping",
                 "type": "timeout",
                 "desc": "The upper bound on a single connection ping.\n\n"

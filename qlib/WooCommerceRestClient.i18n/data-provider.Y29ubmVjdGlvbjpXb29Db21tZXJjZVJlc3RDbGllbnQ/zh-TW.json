@@ -8,7 +8,7 @@
           "message": "連線至 WooCommerce REST API v3，用於電子商務管理。\n\nWooCommerce 是基於 WordPress 建立的最流行的開源電子商務平台。此整合功能可管理訂單、產品、客戶、優惠券、Webhook、報表、運送、稅金及商店設定。\n\n**驗證：**\n- 使用 HTTP Basic Auth 搭配使用者金鑰與使用者密碼\n- 在 WordPress 管理介面中產生 API 憑證：WooCommerce > 設定 > 進階 > REST API\n\n**分頁：**\n- 使用 `page` 和 `per_page` 參數進行頁面導向（每頁最多 `100` 筆）\n- 總筆數可於 `X-WP-Total` 和 `X-WP-TotalPages` 回應標頭中取得"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "WooCommerce REST Connection",
+          "source": "WooCommerce REST connection",
           "message": "WooCommerce REST 連接"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "用於 HTTP Basic Auth 的 WooCommerce REST API 消費者金鑰。\n\n**取得您的 API 憑證：**\n1. 登入您的 WordPress 管理介面\n2. 前往 **WooCommerce > 設定 > 進階 > REST API**\n3. 點選 **新增金鑰**\n4. 輸入描述、選取使用者，並選擇 **讀取/寫入** 權限\n5. 點選 **產生 API 金鑰**\n6. 複製 **消費者金鑰**（以 `ck_` 開頭）"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.display_name": {
-          "source": "Consumer Key",
+          "source": "Consumer key",
           "message": "消費者金鑰"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.short_desc": {
@@ -36,7 +36,7 @@
           "message": "用於 HTTP Basic Auth 的 WooCommerce REST API 消費者密碼。\n\n**取得您的 API 憑證：**\n1. 按照上述消費者金鑰的步驟操作\n2. 複製 **消費者密碼**（以 `cs_` 開頭）\n\n**注意：** 消費者密碼僅在產生時顯示一次。若遺失，您將需要產生新的憑證。"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.display_name": {
-          "source": "Consumer Secret",
+          "source": "Consumer secret",
           "message": "消費者密碼"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.short_desc": {

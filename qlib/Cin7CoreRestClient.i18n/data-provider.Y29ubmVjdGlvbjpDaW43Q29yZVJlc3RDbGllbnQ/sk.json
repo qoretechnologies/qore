@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API Cin7Core pre správu zásob, predaj a spracovanie objednávok.\n\nCin7Core (dodnes DEAR Inventory) je komplexný nástroj na správu zásob a ERP platforma, ktorá vám umožňuje spravovať produkty, predaje, nákupy, zákazníkov, dodávateľov a úrovne zásob.\n\n**Funkcie:**\n- Správa zákazníkov a dodávateľov\n- Vytváranie a sledovanie predajných objednávok\n- Spracovanie platieb a faktúr\n- Monitorovanie zásob a úrovní zásob\n- Spracovanie úprav zásob\n- Sledovanie dopravy a vybavenia\n\n**Overenie identity:**\nCin7Core používa overenie pomocou ID účtu a kľúča API. Obe povinné údaje sú potrebné."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Cin7Core REST Connection",
+          "source": "Cin7Core REST connection",
           "message": "Pripojenie REST Cin7Core"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -36,7 +36,7 @@
           "message": "Vaš kľúč aplikácie/ API pre Cin7Core pre overenie.\n\n**Ako získať kľúč API:**\n1. Prejdite na https://inventory.dearsystems.com/ExternalApi\n2. Vytvorte novú aplikáciu alebo vyberte existujúcu\n3. Nájdite svoj **Kľúč aplikácie** na záložke **Nastavenie**\n\n**Poznámka:** Pre overenie sú potrebné oboje – účtové ID aj kľúč API."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

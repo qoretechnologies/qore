@@ -8,7 +8,7 @@
           "message": "Une connexion à une base de données vectorielle [Chroma](https://www.trychroma.com).\n\nChroma est une base de données vectorielle légère, conçue pour fonctionner localement, qui s'associe naturellement aux embeddings Ollama auto-hébergés pour les systèmes RAG auto-hébergés.\n\nLes déploiements locaux n'exigent pas d'authentification ; fournissez un `apikey` pour les déploiements Chroma Cloud ou derrière un proxy inversé.\n\nLa connexion utilise le schéma d'URL `chroma://` pour HTTP simple et `chromas://` pour les serveurs derrière TLS."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
+          "source": "Chroma vector store connection",
           "message": "Connexion au magasin de vecteurs Chroma"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Jeton Bearer facultatif. Les serveurs Chroma locaux n'exigent pas d'authentification ; fournissez-le uniquement pour les déploiements Chroma Cloud hébergés ou proxyés."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

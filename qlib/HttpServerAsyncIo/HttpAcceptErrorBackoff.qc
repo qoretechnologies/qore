@@ -98,5 +98,10 @@ public class HttpAcceptErrorBackoff {
     forget(string owner) {
         remove errors{owner};
     }
+
+    #! Forgets every listener
+    clear() {
+        errors = {};
+    }
 }
 }

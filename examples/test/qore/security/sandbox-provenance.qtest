@@ -24,6 +24,21 @@ class SandboxProvenanceTest inherits QUnit::Test {
         code sub bind(code callback) { return SandboxManager::bindCall(callback); }
         code sub capability(code callback) { return SandboxManager::createSystemPolicyCall(callback); }
         sub configure(object reader, string path) { reader.setPath(path); }
+        class OwnReader {
+            # a method reference does not keep its object alive
+            public { static OwnReader keep; }
+            string read(string path) { return ReadOnlyFile::readTextFile(path); }
+        }
+        string sub own_load(string path) { return ReadOnlyFile::readTextFile(path); }
+        code<string(string)> sub own_ref() { return \\own_load(); }
+        code<string(string)> sub own_method_ref() {
+            OwnReader::keep = new OwnReader();
+            return \\OwnReader::keep.read();
+        }
+        code<string(string)> sub own_closure() {
+            return string sub (string path) { return ReadOnlyFile::readTextFile(path); };
+        }
+        string sub own_call(code<string(string)> callback, string path) { return callback(path); }
         list<auto> sub wait(object reader, Queue gate, Queue result) { return reader.startWaiter(gate, result); }
         object sub hooks(string path, Queue result) { return new SandboxProvenanceFixture::Hooks(path, result); }
     ";
@@ -35,6 +50,7 @@ class SandboxProvenanceTest inherits QUnit::Test {
         addTestCase("pre-existing callbacks bind at registration", \registration());
         addTestCase("async work and worker reuse", \workers());
         addTestCase("live policies and manager replacement", \lifetime());
+        addTestCase("same-Program callbacks retain creation context", \sameProgramCallbacks());
         addTestCase("network policy", \network());
         addTestCase("interrupts and composed thread budgets", \interrupts());
         addTestCase("bound closures participate in cycle collection", \cycles());
@@ -186,6 +202,66 @@ class SandboxProvenanceTest inherits QUnit::Test {
         assertThrows("FILESYSTEM-ACCESS-DENIED", NOTHING, \reader.read());
     }
 
+    #! a call reference, a method reference and a closure that a Program created under one manager keep that
+    #! manager's policy when the Program's own code calls them after the Program's manager was replaced by a more
+    #! permissive one: the caller and the target share the Program, and a cached fast call must still apply the
+    #! creation context of the callback (PR #5578); in a debug build, no call through the function or method
+    #! reference takes the runtime's fast call through a reference (counted), which declines a reference whose
+    #! creation context is not the current one (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()), so that
+    #! the generic call path applies all of it; the fast call of a closure applies its creation context itself
+    #! (QoreSandboxProvenanceHelper in execClosureDirect_t()), so only its result is checked
+    private sameProgramCallbacks() {
+        # control: the same calls in a Program without a manager take the fast call outside the AST interpreter, so
+        # that the counts compared below can change
+        if (exists referenceFastCalls()) {
+            Program control(PO_MODERN);
+            control.parse(Source, "sandbox-provenance-control");
+            if (control.getExecMode() != EM_AST) {
+                foreach string factory in (("own_ref", "own_method_ref")) {
+                    code<string(string)> callback = control.callFunction(factory);
+                    int fast_calls = referenceFastCalls();
+                    for (int i = 0; i < 3; ++i) {
+                        assertEq("provenance fixture\n", control.callFunction("own_call", callback, path));
+                    }
+                    assertGt(fast_calls, referenceFastCalls(), factory + ": the control takes the fast call");
+                }
+            }
+        }
+        foreach string factory in (("own_ref", "own_method_ref", "own_closure")) {
+            SandboxManager original();
+            Program program = sandbox(original);
+            code<string(string)> callback = program.callFunction(factory);
+            SandboxManager replacement();
+            replacement.setFilesystemDefaultPolicy(True);
+            program.setSandboxManager(replacement);
+            assertEq("provenance fixture\n", program.callFunction("own_load", path), factory + ": the new manager");
+            *int fast_calls = referenceFastCalls();
+            # repeated, so that a call path that caches the call is taken too
+            for (int i = 0; i < 3; ++i) {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", NOTHING, \program.callFunction(),
+                    ("own_call", callback, path), factory + ": the creation context");
+            }
+            if (exists fast_calls) {
+                assertEq(fast_calls, referenceFastCalls(), factory + ": no fast call through the reference");
+            }
+            # the creation context is live: allowing its policy allows the callback
+            original.setFilesystemDefaultPolicy(True);
+            assertEq("provenance fixture\n", program.callFunction("own_call", callback, path),
+                factory + ": the live creation policy");
+        }
+    }
+
+    #! returns the number of calls through references that the runtime made without the generic call path, or
+    #! NOTHING if this is not a debug build, which counts them
+    static private *int referenceFastCalls() {
+        if (!exists_function("dbg_function_reference_fast_calls")) {
+            return;
+        }
+        return call_function("dbg_function_reference_fast_calls")
+            + call_function("dbg_static_method_reference_fast_calls")
+            + call_function("dbg_method_reference_fast_calls");
+    }
+
     private network() {
         SandboxManager manager();
         Program program = sandbox(manager);
@@ -195,26 +271,25 @@ class SandboxProvenanceTest inherits QUnit::Test {
     }
 
     private waitForTermination(int tid) {
-        for (int i = 0; i < 1000; ++i) {
-            bool running = False;
-            foreach int active in (thread_list()) {
-                if (active == tid) { running = True; break; }
-            }
-            if (!running) { return; }
-            usleep(10000);
+        if (!thread_join(tid, 10s)) {
+            throw "TEST-THREAD-TIMEOUT", sprintf("thread %d did not finish", tid);
         }
-        throw "TEST-THREAD-TIMEOUT", sprintf("thread %d did not finish", tid);
     }
 
     private cycles() {
-        Queue results();
-        SandboxProvenanceFixture::Cycle::make(results);
-        assertEq("collected", results.get(1s));
         code bound = auto sub () { return "bound"; };
         for (int i = 0; i < 1000; ++i) {
             bound = SandboxManager::bindCall(bound);
         }
         assertEq("bound", bound());
+
+        # the cycle is collected only by the garbage collector
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+        Queue results();
+        SandboxProvenanceFixture::Cycle::make(results);
+        assertEq("collected", results.get(1s));
     }
 
     private hooks() {

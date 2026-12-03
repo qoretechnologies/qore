@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Close CRM REST Connection",
-          "message": "Close CRM REST Connection"
+          "source": "Close CRM REST connection",
+          "message": "Close CRM REST connection"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Close CRM REST API",
@@ -16,8 +16,8 @@
           "message": "A connection to the Close CRM REST API for managing leads, contacts, opportunities, tasks, and activities"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
-          "message": "API Key"
+          "source": "API key",
+          "message": "API key"
         },
         "connection.Q2xvc2VSZXN0Q2xpZW50.scheme.Q2xvc2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
           "source": "Close API key for authentication",

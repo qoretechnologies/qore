@@ -8,7 +8,7 @@
           "message": "連接到 [Weaviate](https://weaviate.io) — 一個開源向量資料庫，支援混合搜尋（向量 + 關鍵字）、多租戶及多種向量轉換模組。\n\n驗證：可選 Bearer 權杖（Weaviate Cloud Services / WCD）或匿名（本地部署）。\n\n此連接使用 `weaviate://` 協定進行純 HTTP，`weaviates://` 用於 TLS 後端伺服器。"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Weaviate Vector DB Connection",
+          "source": "Weaviate vector DB connection",
           "message": "Weaviate 向量資料庫連接"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "選擇性 Bearer 權杖。本機 Weaviate 伺服器不需要驗證。"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.V2VhdmlhdGVSZXN0Q2xpZW50.scheme.V2VhdmlhdGVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

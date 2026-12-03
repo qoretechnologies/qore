@@ -55,14 +55,14 @@ public class BaseLinkerOrderReturnsDataProvider inherits BaseLinkerDataProviderB
                 "ref_data": "orders",
             },
             "date_from": <DataProviderOptionInfo>{
-                "display_name": "Date From",
+                "display_name": "Date from",
                 "short_desc": "Filter by creation date/time",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
                 "desc": "Return order returns created at or after this date/time. The date "
                     "is converted to Unix seconds before being passed to the BaseLinker API.",
             },
             "id_from": <DataProviderOptionInfo>{
-                "display_name": "ID From",
+                "display_name": "ID from",
                 "short_desc": "Starting return ID for cursor pagination",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Pagination cursor: return records with `return_id` greater "

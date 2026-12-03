@@ -20,7 +20,7 @@
           "message": "使用する API バージョン。"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Bearer 認証に使用される Jina AI API キーです。[Jina AI ダッシュボード](https://jina.ai/api-dashboard/key-manager)からキーを取得してください。"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -116,7 +116,7 @@
           "message": "この接続が埋め込み処理に選択された際に、埋め込みクライアントで使用される Jina AI 埋め込みモデルです。`model` パラメータとして `/embeddings` エンドポイントに送信されます。\n\n例: `jina-embeddings-v3`（多言語、タスク対応；デフォルト）、`jina-embeddings-v2-base-en`（英語専用 v2）、`jina-embeddings-v2-base-code`（コード専用）"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "埋め込みモデル"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -164,7 +164,7 @@
           "message": "この接続が再ランク付けに選択された際に、再ランク付けクライアントで使用される Jina AI 再ランク付けモデルです。`model` パラメータとして `/rerank` エンドポイントに送信されます。\n\n再ランク付けモデルは埋め込みモデルとは別種のファミリーであり、互換性がありません。\n\n例: `jina-reranker-v2-base-multilingual`（多言語クロスエンコーダ；デフォルト）、`jina-colbert-v2`（後期相互作用、マルチベクトル）"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "再ランクモデル"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {

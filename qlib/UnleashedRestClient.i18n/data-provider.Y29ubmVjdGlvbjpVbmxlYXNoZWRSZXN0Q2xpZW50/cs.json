@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Unleashed Software pro správu zásob.\n\nUnleashed je výkonná cloudová platforma pro správu zásob, která umožňuje spravovat produkty, objednávky, nákupy, zákazníky, dodavatele a stav zásob.\n\n**Funkce:**\n- Správa zákazníků a kontaktů\n- Vytváření a sledování objednávek\n- Zpracování kreditních účtů\n- Správa produktů a zásob\n- Sledování stavu zásob v depozitech\n\n**Ověření:**\nUnleashed používá ověření pomocí podpisu HMAC-SHA256. Je vyžadován jak ID API, tak klíč API."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Připojení REST Unleashed"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -36,7 +36,7 @@
           "message": "Vaše Unleashed API klíč používaný pro výpočet podepisování HMAC-SHA256.\n\n**Získání API klíče:**\n1. Přihlaste se do Unleashed jako Vlastník účtu\n2. Přejděte na Nastavení > Integrace > Přístup k API\n3. Zkopírujte svůj **API klíč**\n\n**Poznámka:** Pouze vlastník účtu může přistupovat k přihlašovacím údajům.\nUchovejte svůj API klíč v bezpečí – poskytuje plný přístup k API vašeho účtu."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

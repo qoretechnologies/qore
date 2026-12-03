@@ -17,7 +17,7 @@ public class BaseLinkerCourierFieldDefinitionDataType inherits HashDataType {
                 "type": SoftStringType,
             },
             "name": {
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "short_desc": "Human-readable field label",
                 "type": SoftStringOrNothingType,
             },
@@ -34,7 +34,7 @@ public class BaseLinkerCourierFieldDefinitionDataType inherits HashDataType {
                 "desc": "For `select` fields, a hash of allowed values keyed by option ID.",
             },
             "default": {
-                "display_name": "Default Value",
+                "display_name": "Default value",
                 "short_desc": "Default value",
                 "type": SoftStringOrNothingType,
             },

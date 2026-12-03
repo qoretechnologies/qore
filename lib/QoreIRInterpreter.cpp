@@ -14,6 +14,10 @@
 #include <qore/intern/QoreHashKeyHelper.h>
 #include "qore/intern/qore_string_private.h"
 #include "QoreIRTypeProfile.h"
+// the bodies of QoreValue::getType(), isNothing() and isNull() for inlining: this file is compiled outside the single
+// compilation unit (qore#7936), where it would not see them, and QoreIRInterpreter::execute() would then call them out
+// of line, so that every value whose type it tests would need a stack slot of its own in its frame
+#include "qore/intern/QoreValueBound.h"
 
 #include <algorithm>
 #include <cmath>
@@ -654,6 +658,18 @@ static QoreValue evalTmpCallAndRef(AbstractFunctionCallNode* node, ExceptionSink
         return QoreValue();
     }
     return result;
+}
+
+//! Calls a self call (also a scoped one, Class::method(args) within the class hierarchy, lowered through a CallStatic
+//! slot) through a copy of its node with the evaluated arguments \a args
+/** Out of line: the frame of QoreIRInterpreter::execute() is on the stack at every level of a recursion of IR code,
+    and the node copy, which cannot share its stack slot with the lvalue helpers there, took a slot of its own
+    (qore#8081).
+*/
+static QORE_INTERN_NOINLINE QoreValue evalTmpSelfCall(const SelfFunctionCallNode& call, QoreListNode* args,
+        ExceptionSink* xsink) {
+    SelfFunctionCallNode clone(call, args);
+    return evalTmpCallAndRef(&clone, xsink);
 }
 
 //! Calls a function through its call node with the evaluated arguments \a args (buildArgList(),
@@ -1568,8 +1584,17 @@ public:
     DLLLOCAL void set(size_t i, QoreValue v) {
         slots[i] = v;
         if (isRealSlot(i) && v.getType() == NT_OBJECT) {
-            qore_object_private::get(*v.get<QoreObject>())->setRealReference();
+            setRealReference(v);
         }
+    }
+
+    //! Marks the object of an object local's slot with a real reference
+    /** Out of line: QoreValue::get<QoreObject>() follows an enum value to its value recursively, which GCC inlines
+        three levels deep at each of the copies of set() inlined in QoreIRInterpreter::execute(), each level with a
+        QoreValue in its own stack slot of the frame (qore#7936)
+    */
+    DLLLOCAL static QORE_INTERN_NOINLINE void setRealReference(QoreValue v) {
+        qore_object_private::get(*v.get<QoreObject>())->setRealReference();
     }
 
     //! Returns true if the slot is that of an object local, whose object has a real reference from the slot
@@ -1694,6 +1719,17 @@ public:
         }
     }
 
+    //! As releaseAll(), releasing only the values that hold a reference (see clearSlot())
+    /** For IRCallFrame::resetInPlace(), whose slots the end of the frame's last call released (releaseReferences()):
+        a slot left NOTHING costs only its test, not a call of QoreValue::discard() (qore#8295).  releaseAll(), which
+        QoreIRInterpreter::execute() inlines, is not changed, so that the code of execute() is not changed either
+    */
+    DLLLOCAL void clearAll(ExceptionSink* xsink) {
+        for (size_t i = slots.size(); i; --i) {
+            clearSlot(i - 1, xsink);
+        }
+    }
+
     //! Returns the vector of the stored values, for the frames and the native code that share the slots
     /** The slots of object locals are never shared: their locals are not referenced by any other frame
     */
@@ -1714,7 +1750,7 @@ public:
         slots.resize(size);
     }
 
-    //! Forgets the slots of the object locals, for a frame whose slots releaseAll() has set to NOTHING and which keeps
+    //! Forgets the slots of the object locals, for a frame whose slots clearAll() has set to NOTHING and which keeps
     //! its size (IRCallFrame::resetInPlace(), qore#6627)
     DLLLOCAL void clearRealSlots() {
         real_slots.clear();
@@ -2190,7 +2226,9 @@ struct IRCallFrame {
     // allocation after the first call at each recursion depth.
     // IMPORTANT: QoreValue has no destructor that calls discard(), so we must
     // explicitly discard all reference-counted values before clearing vectors.
-    void releaseReferences(ExceptionSink* xsink) {
+    // Inlined explicitly into its only caller, the frame guard of QoreIRInterpreter::execute(), which runs it at the
+    // end of each call: GCC's decision to inline it depended on the size of the libqore unit (qore#8024)
+    QORE_INTERN_ALWAYS_INLINE void releaseReferences(ExceptionSink* xsink) {
         for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) {
             uint32_t id = *it;
             if (id < values.size()) {
@@ -2256,7 +2294,7 @@ struct IRCallFrame {
         }
         if (local_slot_count > 0) {
             // the slots are NOTHING after the release and keep their number
-            locals_slot_cache.releaseAll(nullptr);
+            locals_slot_cache.clearAll(nullptr);
             locals_slot_cache.clearRealSlots();
             std::fill(locals_lvar_cache.begin(), locals_lvar_cache.end(), nullptr);
             std::fill(locals_ir_only.begin(), locals_ir_only.end(), false);
@@ -2605,7 +2643,8 @@ static QoreListNode* buildArgListFromIROperands(
     // back to the thread's spare lists (see buildArgList(); qore#8056); a list that is kept with a node that another
     // thread evaluates (a background expression) is a new one
     // held until it is returned: the reservation can fail with std::bad_alloc; the list holds no value then
-    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args() : new QoreListNode(autoTypeInfo), nullptr);
+    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args(end - first) : new QoreListNode(autoTypeInfo),
+        nullptr);
     qore_list_private* priv = qore_list_private::get(**arg_list);
     priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
@@ -2897,12 +2936,11 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
         // held until the call node takes it: an allocation that fails releases it (qore#7466)
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
-        SetSelfFunctionCallNode* call_node =
-            new SetSelfFunctionCallNode(*sfcn, arg_list.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
+        // the call node is held while do_op_background() copies it, which can fail (qore#8071)
+        ReferenceHolder<SetSelfFunctionCallNode> call_node(new SetSelfFunctionCallNode(*sfcn, arg_list.release()),
+            xsink);
         // do_op_background() runs a copy; releasing the node releases its reference to the object as well
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background foo(args) — free function call
     if (auto* fcn = qore_get_function_call_node(inner)) {
@@ -2910,10 +2948,9 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreListNode* fargs = fcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (fargs ? fargs->size() : 0);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
-        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        // copyWithArgs() takes the argument list over, also when it fails
+        ReferenceHolder<FunctionCallNode> call_node(fcn->copyWithArgs(arg_list.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background Class::staticMethod(args)
     if (auto* smcn = qore_get_static_method_call_node(inner)) {
@@ -2921,10 +2958,8 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreListNode* sargs = smcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
-        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<StaticMethodCallNode> call_node(new StaticMethodCallNode(*smcn, arg_list.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background obj.method(args) — receiver pre-evaluated in operand 0
     if (auto* devn = dynamic_cast<const QoreDotEvalOperatorNode*>(inner)) {
@@ -2936,23 +2971,19 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         ValueHolder recv(getIRValue(values, operands[0]).refSelf(), xsink);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
         ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*m, arg_list.release()), xsink);
-        QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background callref(args) — call-ref pre-evaluated in operand 0
     if (auto* crcn = qore_get_call_reference_call_node(inner)) {
         ValueHolder callee(getIRValue(values, operands[0]).refSelf(), xsink);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
-        CallReferenceCallNode* call_node =
-            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
+        ReferenceHolder<CallReferenceCallNode> call_node(
+            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release()), xsink);
         // a named call keeps the names of its arguments
         call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     return {false, QoreValue()};
 }
@@ -2967,17 +2998,16 @@ static std::pair<bool, QoreValue> runBackgroundMetadata(
 
     if (bg_inst->kind == QoreIRBackgroundKind::DotEval) {
         // the receiver's reference, the arguments and the method call are held until the call node takes them: an
-        // allocation that fails releases them (qore#7466)
+        // allocation that fails releases them (qore#7466); the call node is held while do_op_background() copies
+        // it, which can fail (qore#8071)
         ValueHolder recv(getIRValue(values, bg_inst->operands[0]).refSelf(), xsink);
         ReferenceHolder<QoreListNode> arg_list(
             buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values), xsink);
         ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()),
             arg_list.release()), xsink);
-        QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
 
     if (bg_inst->kind == QoreIRBackgroundKind::StaticMethod) {
@@ -4018,7 +4048,7 @@ static bool incrementClosureVarIntFast(LocalVar* var, int64_t delta, int64_t& re
     if (cv->isReadOnly() || cv->finalized || !cv->val.assigned || cv->val.type != QV_Int) {
         return false;
     }
-    result = cv->val.getAsBigInt() + delta;
+    result = qore_int_add(cv->val.getAsBigInt(), delta);
     discard(cv->val.assign(static_cast<int64>(result)), xsink);
     return !(xsink && *xsink);
 }
@@ -4339,14 +4369,14 @@ static void updateLocalVarFromLvalue(
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 //! Returns a new list of the evaluated arguments of a call
-/** The list is one of the thread's spare implicit argument lists if it has one (thread_take_call_args()): a call that
+/** The list is one of the thread's spare argument lists if it has one (thread_take_call_args()): a call that
     releases it with thread_release_call_args() once it has returned (evalTmpCallAndRef()) allocates no list for its
     arguments (qore#8056); a list released otherwise is freed as any other.
 */
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
     // held until it is returned: the reservation can fail with std::bad_alloc
-    QoreCallArgsHolder args(thread_take_call_args(), xsink);
+    QoreCallArgsHolder args(thread_take_call_args(operands.size() - start_index), xsink);
     qore_list_private* priv = qore_list_private::get(**args);
     priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
@@ -4768,7 +4798,8 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::AddAny
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::SubAny
                             || is_new_container(def_inst[inc.value.id]->opcode))))
-                    && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]) {
+                    && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]
+                    && !qore_ir_phi_released_with_element(def_inst[inc.value.id], phi->result.id)) {
                 phi_takes_incoming[inc.value.id] = 1;
             }
         }
@@ -4789,7 +4820,8 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                 for (const auto& inc : phi->incoming) {
                     uint32_t id = inc.value.id;
                     if (!inc.value.isValid() || id >= counts.size() || phi_takes_incoming[id] || phi_uses[id] != 1
-                            || !used_elsewhere[id] || !def_inst[id] || !def_block[id]) {
+                            || !used_elsewhere[id] || !def_inst[id] || !def_block[id]
+                            || qore_ir_phi_released_with_element(def_inst[id], phi->result.id)) {
                         continue;
                     }
                     // the result container of map and hash map: a new list or hash (issue #6262)
@@ -5300,6 +5332,38 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
     }
     qore_ir_find_open_implicit_contexts(func, func.interpreter_open_implicit_contexts);
     func.interpreter_operand_use_counts = std::move(operand_use_counts);
+    // the parameters that a load reads from their slots: a frame bound from the runtime stack fills their slots when it
+    // starts (seedRuntimeStackParamSlots(), qore#8274)
+    {
+        std::vector<IRTakeOverParam> seed_params;
+        if (!param_local_vars.empty() && local_slot_count > 0) {
+            std::vector<uint8_t> slot_read(local_slot_count, 0);
+            for (const auto& b : func.blocks) {
+                for (const auto& inst_ptr : b->instructions) {
+                    if (inst_ptr->opcode != QoreIROpcode::LoadLocal) {
+                        continue;
+                    }
+                    const auto* load = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get());
+                    // the loads that take the slot path of QoreIROpcode::LoadLocal
+                    if (load->local && !load->is_closure && load->slot_id < local_slot_count
+                            && (load->auto_ref || locals_ir_only[load->slot_id])) {
+                        slot_read[load->slot_id] = 1;
+                    }
+                }
+            }
+            for (size_t i = 0, e = std::min(param_local_vars.size(), param_slot_ids.size()); i < e; ++i) {
+                const LocalVar* lv = param_local_vars[i];
+                uint32_t sid = param_slot_ids[i];
+                if (!lv || sid >= local_slot_count || !slot_read[sid] || lv->closureUse()
+                        || std::any_of(take_over_param_moves.begin(), take_over_param_moves.end(),
+                            [sid](const IRTakeOverParam& p) { return p.slot_id == sid; })) {
+                    continue;
+                }
+                seed_params.push_back({sid, lv});
+            }
+        }
+        func.interpreter_seed_param_slots = std::move(seed_params);
+    }
     func.interpreter_param_slot_ids = std::move(param_slot_ids);
     func.interpreter_param_local_vars = std::move(param_local_vars);
     func.interpreter_locals_ir_only = std::move(locals_ir_only);
@@ -5626,7 +5690,22 @@ static const QoreIRFunction* getInterpreterDirectCallEffectCallee(
     return uvb ? uvb->getCachedIR() : nullptr;
 }
 
-static bool refineInterpreterEffectSummary(const QoreIRFunction& root, ExceptionSink* xsink) {
+static QORE_INTERN_NOINLINE bool refineInterpreterEffectSummaryIntern(const QoreIRFunction& root,
+        ExceptionSink* xsink);
+
+//! Refines the effect summary of \a root and its callees, once (see refineInterpreterEffectSummaryIntern())
+/** The summary is ready on every call but the first ones, and the test is made here, out of line as the refinement
+    was (so that QoreIRInterpreter::execute(), which calls it on every call, is not changed), without the frame of the
+    refinement, which costs a call about 20 Ir (qore#8295)
+*/
+static QORE_INTERN_NOINLINE bool refineInterpreterEffectSummary(const QoreIRFunction& root, ExceptionSink* xsink) {
+    if (root.interpreter_effect_summary_ready.load(std::memory_order_acquire)) {
+        return true;
+    }
+    return refineInterpreterEffectSummaryIntern(root, xsink);
+}
+
+static bool refineInterpreterEffectSummaryIntern(const QoreIRFunction& root, ExceptionSink* xsink) {
     if (root.interpreter_effect_summary_ready.load(std::memory_order_acquire)) {
         return true;
     }
@@ -5807,6 +5886,47 @@ static bool preserveInterpreterFastCallArg(QoreValue val) {
     }
 }
 
+//! Returns true if the arguments of a call can be bound to the parameter slots of a callee that takes direct
+//! parameters (QoreIRFunction::direct_params_eligible) as they stand
+/** The direct binding (QoreIRInterpreter::execute() with IRDirectParams) stores each argument in its parameter's
+    slot; it does what the binding on the runtime stack (instantiateInterpreterFastCallParams()) does only for an
+    argument that needs nothing else: a value that a typed parameter takes exactly (an int for an int, a string for
+    a string, ...), or one that an untyped parameter takes without a filter.  An argument that needs evaluation, a
+    reference or a weak reference, a conversion, a check of its type that can fail or the strip of its complex type
+    is bound on the runtime stack, which does all of them as before (qore#8300).
+*/
+static inline bool qore_ir_direct_params_accept_args_inline(const UserSignature* sig, const uint64_t* args) {
+    for (unsigned i = 0, e = sig->numParams(); i < e; ++i) {
+        QoreValue val = fromBits(args[i]);
+        const QoreTypeInfo* ti = sig->lv[i]->getTypeInfo();
+        if (exactPrimitiveTypeAcceptsValue(ti, val)) {
+            continue;
+        }
+        if (val.needsEval() || preserveInterpreterFastCallArg(val) || val.isEnum() || QoreTypeInfo::hasType(ti)
+                || QoreTypeInfo::mayRequireFilter(ti, val)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+#ifdef DEBUG
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+//! the calls whose arguments were bound to the parameter slots of the callee (direct parameters, qore#8300), for the
+//! tests (dbg_ir_direct_param_calls())
+std::atomic<int64_t> qore_dbg_ir_direct_param_calls{0};
+#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+#endif
+
+//! counts a call with direct parameters in a debug build (see qore_dbg_ir_direct_param_calls)
+static QORE_INTERN_ALWAYS_INLINE void qore_ir_dbg_count_direct_params([[maybe_unused]] bool direct) {
+#ifdef DEBUG
+    if (direct) {
+        qore_dbg_ir_direct_param_calls.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
+}
+
 //! The checked string conversion: the string conversion of ToString with one dispatch on the type; returns nullptr for
 //! a type that string() does not accept (see qore_rt_builtin_conversion_accepts())
 static inline __attribute__((always_inline)) QoreStringNode* qore_ir_value_to_string_node_checked(QoreValue val,
@@ -5820,7 +5940,7 @@ static inline __attribute__((always_inline)) QoreStringNode* qore_ir_value_to_st
         case NT_BOOLEAN:
             return new QoreStringNodeMaker(QLLD, val.getAsBigInt());
         case NT_FLOAT:
-            return q_fix_decimal(new QoreStringNodeMaker("%.9g", val.getAsFloat()), 0);
+            return q_float_to_string_node(val.getAsFloat());
         case NT_NOTHING:
             return new QoreStringNode();
         case NT_NUMBER:
@@ -6102,7 +6222,16 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
         if (param_type_info && !exactPrimitiveTypeAcceptsValue(param_type_info, val)
                 && (QoreTypeInfo::hasType(param_type_info)
                 || QoreTypeInfo::mayRequireFilter(param_type_info, val))) {
-            QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
+            // memory that the conversion cannot allocate (the copy of a container without its complex types) raises
+            // MEMORY-ALLOCATION-ERROR as any other error of the binding; the conversion leaves the value with its
+            // reference, which is released with the arguments bound before it (qore#8015)
+            bool alloc_failed = false;
+            try {
+                QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
+            } catch (const std::bad_alloc&) {
+                qore_raise_allocation_failure(xsink, "the binding of a parameter");
+                alloc_failed = true;
+            }
             if (xsink && *xsink) {
                 // the type error is set aside while the arguments are released, so that an exception raised by a
                 // destructor then is kept
@@ -6115,7 +6244,8 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
                 bool released_ok = !*xsink;
                 type_error.assimilate(*xsink);
                 xsink->assimilate(type_error);
-                return released_ok ? QORE_IR_FAST_CALL_PARAM_MISMATCH : -1;
+                // a failed allocation is not a mismatch of the argument, which the generic path would raise for
+                return released_ok && !alloc_failed ? QORE_IR_FAST_CALL_PARAM_MISMATCH : -1;
             }
         }
 
@@ -6183,6 +6313,23 @@ private:
     bool argv_instantiated = false;
 };
 
+//! Returns true if the callee, which has no IR yet, can be lowered by a call: its Program runs in a mode that lowers
+//! code (ir, jit, tiered) and its parse options support IR (see UserVariantBase::evalIntern())
+/** A call site whose callee is not lowered yet stays unchecked only for such a callee (qore#5719), so that the site of
+    a callee that is never lowered (code without %modern, code of a Program in AST mode) is rejected once, as before,
+    and its calls do not take and release the claim of the site
+*/
+static bool qore_ir_unlowered_callee_may_be_lowered(const UserVariantBase* uvb) {
+    if (uvb->irLoweringFailed() || !uvb->pgm) {
+        return false;
+    }
+    const qore_exec_mode_t mode = uvb->pgm->getExecMode();
+    if (mode != QEM_IR && mode != QEM_JIT && mode != QEM_TIERED) {
+        return false;
+    }
+    return qore_parse_options_support_ir(uvb->getParseOptions(qore_program_private::getParseOptions(*uvb->pgm)));
+}
+
 //! Resolves and memoizes a direct call site's inline call state.
 /** @param payload_claimed true when the caller already holds the instruction's inline
     call-state claim (see QoreIRInlineStateClaim); the payload writes below then extend
@@ -6241,6 +6388,11 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
     }
 
     const QoreIRFunction* callee_ir = uvb->getCachedIR();
+    // a method that is not lowered yet, but can be (a method of a user module, which is lowered on its first call;
+    // qore#5719), is lowered by the call path, so the call site is checked again by a later call
+    if (!callee_ir && qore_ir_unlowered_callee_may_be_lowered(uvb)) {
+        return QORE_IR_INLINE_UNCHECKED;
+    }
     const UserSignature* sig = uvb->getUserSignature();
     if (!callee_ir || !sig
             || sig->needsTypeParameterSubstitution()
@@ -6254,8 +6406,9 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
             // call can give one is fixed for the instruction (QORE_IR_GIVES_CALL_TEMPS), so a call that gives none
             // is inlined as before (issue #5958, design/param-take-over.md)
             || (callee_ir->param_take_over && (inst->interpreter_gives_call_args & QORE_IR_GIVES_CALL_TEMPS))
-            || ((!callee_ir->direct_params_eligible || nargs < static_cast<int>(sig->numParams()))
-                && nargs != static_cast<int>(sig->numParams()))) {
+            // a call with excess arguments gives them to argv on the call path, which releases them in the AST
+            // interpreter's order (qore#8300)
+            || nargs != static_cast<int>(sig->numParams())) {
         return reject();
     }
 
@@ -6266,7 +6419,7 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
     inst->cached_uvb = uvb;
     inst->cached_return_type = sig->getReturnTypeInfo();
     int8_t eligible_state = callee_ir->direct_params_eligible
-        && nargs >= static_cast<int>(sig->numParams())
+        && nargs == static_cast<int>(sig->numParams())
         && qore_ir_callee_single_variant(qore_method_private::get(*method)->getFunction())
         ? QORE_IR_INLINE_DIRECT_PARAMS : QORE_IR_INLINE_BOXED_PARAMS;
     return qore_ir_publish_inline_state(inst->inline_ir_state, inst->inline_ir_recorded, eligible_state, callee_ir);
@@ -6485,9 +6638,11 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     }
 
     const QoreIRFunction* callee_ir = uvb->getCachedIR();
-    // a function of another Program is not lowered with the caller's Program; the call path lowers it once it is
-    // called often enough, so the call site is checked again by a later call
-    if (!callee_ir && uvb->pgm != caller_pgm && !uvb->irLoweringFailed()) {
+    // a callee that is not lowered yet, but can be, is lowered by the call path (a function of a user module on its
+    // first call, another once it is called often enough), so the call site is checked again by a later call: a
+    // function of another Program, which is not lowered with the caller's Program, and a function of a user module,
+    // whose Program does not lower its code when it is committed (qore#5719)
+    if (!callee_ir && qore_ir_unlowered_callee_may_be_lowered(uvb)) {
         return QORE_IR_INLINE_UNCHECKED;
     }
     const UserSignature* sig = uvb->getUserSignature();
@@ -6505,8 +6660,9 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
             // call can give one is fixed for the instruction (QORE_IR_GIVES_CALL_TEMPS), so a call that gives none
             // is inlined as before (issue #5958, design/param-take-over.md)
             || (callee_ir->param_take_over && (inst->interpreter_gives_call_args & QORE_IR_GIVES_CALL_TEMPS))
-            || ((!callee_ir->direct_params_eligible || nargs < static_cast<int>(sig->numParams()))
-                && nargs != static_cast<int>(sig->numParams()))) {
+            // a call with excess arguments gives them to argv on the call path, which releases them in the AST
+            // interpreter's order (qore#8300)
+            || nargs != static_cast<int>(sig->numParams())) {
         return reject();
     }
 
@@ -6522,7 +6678,7 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
         && !qore_ir_body_is_context_free(inst->variant, *callee_ir);
     int8_t eligible_state = native_ref_callee ? QORE_IR_INLINE_NATIVE_REF_CALL
         : callee_ir->direct_params_eligible
-            && nargs >= static_cast<int>(sig->numParams())
+            && nargs == static_cast<int>(sig->numParams())
             && qore_ir_callee_single_variant(inst->func)
         ? QORE_IR_INLINE_DIRECT_PARAMS : QORE_IR_INLINE_BOXED_PARAMS;
     inst->inline_ir_state.store(eligible_state, std::memory_order_release);
@@ -6731,7 +6887,7 @@ static bool tryExecuteSimpleClosureIncrement(const QoreClosureBase* cb,
     if (cv->isReadOnly() || cv->finalized || cv->val.getType() != NT_INT) {
         return false;
     }
-    int64_t result_val = cv->val.getAsBigInt() + delta;
+    int64_t result_val = qore_int_add(cv->val.getAsBigInt(), delta);
     discard(cv->val.assign(static_cast<int64>(result_val)), xsink);
     result = QoreValue();
     return !(xsink && *xsink);
@@ -7284,7 +7440,25 @@ bool qore_ir_get_aot_scalar_leaf(const QoreIRFunction* ir, const UserVariantBase
     return true;
 }
 
-bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
+static QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf_intern(QoreIRCallDirectInstruction* inst,
+        uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure);
+
+//! Returns false at once for a callee whose cached state is not a native leaf (qore#8295)
+/** A negative state is final for the descriptor (-1: not a leaf; the JIT closure-leaf cache resets a descriptor that it
+    replaces before the call) or another thread is computing it (-2), and
+    ensureInterpreterNativeLeafState() returns false for both, as every other check of the probe can only add a refusal;
+    the test here spares a call of a function that is not a leaf the frame of the probe (its locals take ~1.4 KB and a
+    stack protector), which costs it about 45 Ir per call
+*/
+QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
+        uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {
+    if (inst->native_leaf_state.load(std::memory_order_acquire) < 0) {
+        return false;
+    }
+    return qore_ir_try_execute_native_leaf_intern(inst, args, nargs, result, closure);
+}
+
+static bool qore_ir_try_execute_native_leaf_intern(QoreIRCallDirectInstruction* inst,
         uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {
     // no code runs in an entry refused for the isolation of a trusted build (qore#6536)
     if (qore_sandbox_isolation_refused()) {
@@ -7325,9 +7499,9 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         int64_t lhs = inst->native_leaf_lhs_param == -2 ? captured : argument;
         int64_t rhs = inst->native_leaf_rhs_param == -2 ? captured : argument;
         switch (inst->native_leaf_opcode) {
-            case QoreIROpcode::AddInt: result = QoreValue(lhs + rhs); break;
-            case QoreIROpcode::SubInt: result = QoreValue(lhs - rhs); break;
-            case QoreIROpcode::MulInt: result = QoreValue(lhs * rhs); break;
+            case QoreIROpcode::AddInt: result = QoreValue(qore_int_add(lhs, rhs)); break;
+            case QoreIROpcode::SubInt: result = QoreValue(qore_int_sub(lhs, rhs)); break;
+            case QoreIROpcode::MulInt: result = QoreValue(qore_int_mul(lhs, rhs)); break;
             case QoreIROpcode::AndInt: result = QoreValue(lhs & rhs); break;
             case QoreIROpcode::OrInt: result = QoreValue(lhs | rhs); break;
             case QoreIROpcode::XorInt: result = QoreValue(lhs ^ rhs); break;
@@ -7517,7 +7691,7 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
                         if (index < 0 || !local_assigned[index]) {
                             return false;
                         }
-                        local_values[index] += increment->delta;
+                        local_values[index] = qore_int_add(local_values[index], increment->delta);
                         writeResult(local_values[index]);
                         break;
                     }
@@ -7549,10 +7723,10 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
                             return false;
                         }
                         switch (operation->opcode) {
-                            case QoreIROpcode::AddInt: writeResult(lhs + rhs); break;
-                            case QoreIROpcode::SubInt: writeResult(lhs - rhs); break;
+                            case QoreIROpcode::AddInt: writeResult(qore_int_add(lhs, rhs)); break;
+                            case QoreIROpcode::SubInt: writeResult(qore_int_sub(lhs, rhs)); break;
                             case QoreIROpcode::MulInt:
-                            case QoreIROpcode::MulAssignAny: writeResult(lhs * rhs); break;
+                            case QoreIROpcode::MulAssignAny: writeResult(qore_int_mul(lhs, rhs)); break;
                             case QoreIROpcode::ModInt:
                                 if (!rhs || (lhs == INT64_MIN && rhs == -1)) { return false; }
                                 writeResult(lhs % rhs);
@@ -7638,13 +7812,13 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
             int64_t rhs = rhs_value.getAsBigInt();
             switch (inst->native_leaf_opcode) {
                 case QoreIROpcode::AddAny:
-                    result = QoreValue(lhs + rhs);
+                    result = QoreValue(qore_int_add(lhs, rhs));
                     return true;
                 case QoreIROpcode::SubAny:
-                    result = QoreValue(lhs - rhs);
+                    result = QoreValue(qore_int_sub(lhs, rhs));
                     return true;
                 case QoreIROpcode::MulAny:
-                    result = QoreValue(lhs * rhs);
+                    result = QoreValue(qore_int_mul(lhs, rhs));
                     return true;
                 case QoreIROpcode::AndAny:
                     result = QoreValue(lhs & rhs);
@@ -7767,13 +7941,13 @@ bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         ? arg_values[inst->native_leaf_rhs_param].getAsBigInt() : inst->native_leaf_rhs_int;
     switch (inst->native_leaf_opcode) {
         case QoreIROpcode::AddInt:
-            result = QoreValue(lhs + rhs);
+            result = QoreValue(qore_int_add(lhs, rhs));
             return true;
         case QoreIROpcode::SubInt:
-            result = QoreValue(lhs - rhs);
+            result = QoreValue(qore_int_sub(lhs, rhs));
             return true;
         case QoreIROpcode::MulInt:
-            result = QoreValue(lhs * rhs);
+            result = QoreValue(qore_int_mul(lhs, rhs));
             return true;
         case QoreIROpcode::AndInt:
             result = QoreValue(lhs & rhs);
@@ -7951,7 +8125,10 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
         return true;
     }
     unsigned num_params = sig->numParams();
-    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS;
+    // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
+    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS
+        && qore_ir_direct_params_accept_args_inline(sig, args);
+    qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
         if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
@@ -8084,6 +8261,14 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         return false;
     }
     QoreProgram* method_caller_pgm = getProgram();
+    // a call of a lent object's method that enters another Program takes the generic call path, which sets the call's
+    // runtime parse options before the object's capability frame (see
+    // qore_object_private::fastMethodCallMayEnterCapability()); the site's state is kept, as other receivers of the
+    // site are inlined (qore#5719)
+    if (exec_pgm != method_caller_pgm
+            && qore_object_private::fastMethodCallMayEnterCapability(self, method_caller_pgm)) {
+        return false;
+    }
     // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
     // after the Program is entered; a refused call does not enter it (qore#7087)
     ProgramThreadCountContextHelper ptcch(xsink,
@@ -8092,6 +8277,9 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     if (xsink && *xsink) {
         result = QoreValue();
         return true;
+    }
+    if (qore_has_pending_program_entry()) [[unlikely]] {
+        qore_release_pending_program_entry();
     }
     // the method runs in this interpreter instead of being called, so the call is counted here for its promotion
     // to native code (only once it runs in its Program); once it is native, this inline path is no longer taken
@@ -8126,7 +8314,10 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
     SelfInstantiationHelper self_helper(selfid, self);
 
-    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS;
+    // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
+    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS
+        && qore_ir_direct_params_accept_args_inline(sig, args);
+    qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, receiver_type_info);
         if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
@@ -8317,9 +8508,10 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
 
     // Claim the cache for the whole resolution below: this receiver/method triple and the
     // callee state filled by ensureInterpreterResolvedInlineIRCallState() are published
-    // together by that function's release store, so they need a single writer.  Every bail
-    // out between here and the payload writes leaves the cache untouched, and the claim is
-    // released by the guard so a later call can retry.
+    // together by that function's release store, so they need a single writer.  A bail out
+    // between here and the payload writes can leave the receiver and method fields written
+    // (ex: a callee that is not lowered yet), which are read only behind an eligible or
+    // suspended state, and the claim is released by the guard so a later call can retry.
     QoreIRInlineStateClaim claim(inst->inline_ir_state);
     if (!claim.held()) {
         // another thread is resolving this call site; use the generic path this pass
@@ -8327,13 +8519,16 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
     }
 
     bool needs_class_ctx = inherited_receiver;
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
     if (!method || inherited_receiver) {
         if (!strcmp(method_name, "copy")) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
         const qore_class_private* priv = qore_class_private::get(*object_class);
-        const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink);
+        dispatch_entry.emplace(xsink);
+        const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink,
+            &*dispatch_entry);
         if (xsink && *xsink) {
             result = QoreValue();
             return true;
@@ -8460,7 +8655,10 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
         return true;
     }
     unsigned num_params = sig->numParams();
-    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS;
+    // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
+    bool use_direct_params = inline_state == QORE_IR_INLINE_DIRECT_PARAMS
+        && qore_ir_direct_params_accept_args_inline(sig, args);
+    qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
         if (bind_rc == QORE_IR_FAST_CALL_PARAM_MISMATCH) {
@@ -8590,10 +8788,10 @@ static bool interpreterInlineClosureNeedsFrame(const QoreClosureBase* cb) {
 /** Out of line: calling QoreTypeInfo::acceptAssignment() in QoreIRInterpreter::execute() instead made every execution
     mode +16 instructions per call in callgrind (the strip was inlined into the interpreter)
 */
-static __attribute__((noinline, cold)) void interpreterStripAnyReturn(QoreValue& return_value) {
+static __attribute__((noinline, cold)) void interpreterStripAnyReturn(QoreValue& return_value, ExceptionSink* xsink) {
     const qore_type_t rt = return_value.getType();
     if (rt == NT_LIST || rt == NT_HASH) {
-        return_value = fromBits(qore_rt_strip_any_param(toBits(return_value)));
+        return_value = fromBits(qore_rt_strip_any_param(toBits(return_value), xsink));
     }
 }
 
@@ -8676,7 +8874,6 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         const UserSignature* sig = nullptr;
         const QoreIRIncrementLocalIntInstruction* simple_increment = nullptr;
         unsigned num_params = 0;
-        bool direct_params_eligible = false;
     };
     static thread_local ClosureInlineCache closure_inline_cache;
 
@@ -8688,9 +8885,7 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     // an entry has a variant, IR and a signature: it is made only with them
     bool use_cached_metadata = closure_inline_cache.serial == uf->getSerial()
         && closure_inline_cache.caller_pgm == caller_pgm
-        && ((closure_inline_cache.direct_params_eligible
-                && nargs >= static_cast<int>(closure_inline_cache.num_params))
-            || nargs == static_cast<int>(closure_inline_cache.num_params));
+        && nargs == static_cast<int>(closure_inline_cache.num_params);
 #ifdef DEBUG
     // a closure function whose variant is at the address of the one cached but with another serial is another closure
     // function; counted for tests that reproduce the reuse of a freed closure's addresses
@@ -8730,8 +8925,9 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
                 // an inlined call has no frame of its own on the thread-local variable stack
                 || callee_ir->needs_call_frame
                 || callee_ir->hasTypeSpecialization()
-                || ((!callee_ir->direct_params_eligible || nargs < static_cast<int>(sig->numParams()))
-                    && nargs != static_cast<int>(sig->numParams()))) {
+                // a call with excess arguments gives them to argv on the call path, which releases them in the
+                // AST interpreter's order (qore#8300)
+                || nargs != static_cast<int>(sig->numParams())) {
             return false;
         }
         num_params = sig->numParams();
@@ -8744,7 +8940,6 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
             sig,
             simple_increment,
             num_params,
-            callee_ir->direct_params_eligible,
         };
     }
     if (nargs != static_cast<int>(num_params)) {
@@ -8823,8 +9018,10 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
     SelfInstantiationHelper self_helper(selfid, self);
 
+    // the arguments are bound to the parameters' slots when they need nothing else (qore#8300)
     bool use_direct_params = callee_ir->direct_params_eligible
-        && nargs >= static_cast<int>(num_params);
+        && nargs == static_cast<int>(num_params) && qore_ir_direct_params_accept_args_inline(sig, args);
+    qore_ir_dbg_count_direct_params(use_direct_params);
     if (!use_direct_params) {
         int bind_rc = instantiateInterpreterFastCallParams(sig, num_params, args, xsink, nullptr);
         if (bind_rc < 0) {
@@ -9369,7 +9566,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                     return QoreValue::makeStringValue(buf, len > 0 ? static_cast<size_t>(len) : 0);
                 }
                 case NT_FLOAT:
-                    return QoreValue(q_fix_decimal(new QoreStringNodeMaker("%.9g", val.getAsFloat()), 0));
+                    return QoreValue(q_float_to_string_node(val.getAsFloat()));
                 case NT_BOOLEAN:
                     return val.getAsBool()
                         ? QoreValue::makeStringValue("1", 1)
@@ -12605,6 +12802,57 @@ static __attribute__((noinline)) void takeOverRuntimeStackParams(const QoreIRFun
     }
 }
 
+//! Returns true if QORE_DISABLE_IR_SEED_PARAM_SLOTS is set: the frames bound from the runtime stack leave the slots of
+//! their parameters to their first loads (qore#8274), for comparisons
+static bool qore_ir_seed_param_slots_disabled() {
+    // read once per process
+    static constinit QoreEnvFlag disabled_env("QORE_DISABLE_IR_SEED_PARAM_SLOTS");
+    return disabled_env.get();
+}
+
+//! Fills the slots of the parameters that a load reads from their slots from their variables
+/** For a frame whose parameters are bound on the runtime stack (setupCall(), instantiateInterpreterFastCallParams()),
+    whose pre-instantiated locals are the function's own (QoreIRFunction::cached_pre_instantiated), which hold its
+    parameters: each slot gets what the first load of the parameter would put there, so that the load takes the slot
+    path: the reference itself for a variable that holds a reference (read through on every load), a reference to
+    the value otherwise.  A variable that holds a weak reference is left to the loads, which read it from the variable
+    every time.  The parameter is marked instantiated, as its first load marks it; a pre-instantiated local needs
+    nothing else (ensureLocalInstantiated() instantiates none; cleanupInstantiatedLocals() and
+    releaseFrameRuntimeLocal() look it up in the pre-instantiated set).  The slots are invalidated as after a first load
+    (after a call, a debugger event; qore#8274)
+*/
+static void seedRuntimeStackParamSlots(const QoreIRFunction& func, IRLocalSlotCache& locals_slot_cache,
+        std::vector<bool>& locals_instantiated) {
+    for (const IRTakeOverParam& p : func.interpreter_seed_param_slots) {
+        assert(p.slot_id < locals_slot_cache.size() && p.slot_id < locals_instantiated.size());
+        assert(func.cached_pre_instantiated && func.cached_pre_instantiated->count(p.var));
+        if (locals_instantiated[p.slot_id]) {
+            continue;
+        }
+        // raw slot: the frame's slots are empty when its parameters are bound
+        assert(locals_slot_cache.storage(p.slot_id).isNothing());
+        LocalVarValue* lvv = thread_try_find_lvar(p.var);
+        if (!lvv) {
+            continue;
+        }
+        qore_type_t t = lvv->val.getType();
+        if (t == NT_WEAKREF || t == NT_WEAKREF_HASH || t == NT_WEAKREF_LIST) {
+            continue;
+        }
+        if (t == NT_REFERENCE) {
+            locals_slot_cache.set(p.slot_id, lvv->val.get<ReferenceNode>()->refRefSelf());
+        } else {
+            bool needs_deref = true;
+            QoreValue val = lvv->val.getReferencedValue(needs_deref);
+            if (!needs_deref && val.needsRef()) {
+                val.refSelf();
+            }
+            locals_slot_cache.set(p.slot_id, val);
+        }
+        locals_instantiated[p.slot_id] = true;
+    }
+}
+
 //! Raises the error of an IR function whose parent slot count its frame or its parent's frame does not hold
 /** Only IR read from a malformed AOT module gives such a count (qore#6451); the error is raised out of the
     interpreter loop, so that its variadic call does not enlarge the frame of QoreIRInterpreter::execute(), which
@@ -13110,6 +13358,14 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (!func.interpreter_take_over_param_moves.empty() && !parent_slot_cache) [[unlikely]] {
             takeOverRuntimeStackParams(func, locals_slot_cache, locals_instantiated);
         }
+        // the parameters that a load reads from their slots get their values in their slots now, as their first loads
+        // would put them there (qore#8274); only with the function's own pre-instantiated locals, which hold its
+        // parameters
+        if (!func.interpreter_seed_param_slots.empty() && !parent_slot_cache
+                && pre_instantiated_set == func.cached_pre_instantiated
+                && !qore_ir_seed_param_slots_disabled()) {
+            seedRuntimeStackParamSlots(func, locals_slot_cache, locals_instantiated);
+        }
     } else if (direct_params->nargs > 0) {
         for (int i = 0; i < direct_params->nargs; ++i) {
             // Find the slot_id for this param's LocalVar
@@ -13135,11 +13391,22 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                         const QoreTypeInfo* paramTypeInfo = lv->getTypeInfo();
                         if (!exactPrimitiveTypeAcceptsValue(paramTypeInfo, val)
                                 && (val.isEnum() || QoreTypeInfo::mayRequireFilter(paramTypeInfo, val))) {
-                            QoreTypeInfo::acceptInputParam(paramTypeInfo, i, lv->getName(), val, xsink);
+                            // memory that the conversion cannot allocate raises MEMORY-ALLOCATION-ERROR; the conversion
+                            // leaves the value with its reference (qore#8015)
+                            bool alloc_failed = false;
+                            try {
+                                QoreTypeInfo::acceptInputParam(paramTypeInfo, i, lv->getName(), val, xsink);
+                            } catch (const std::bad_alloc&) {
+                                qore_raise_allocation_failure(xsink, "the binding of a parameter");
+                                alloc_failed = true;
+                            }
                             if (*xsink) {
                                 val.discard(xsink);
                                 // Error in type filtering - cleanup already-instantiated locals
                                 cleanupDirectParamSlots(i - 1);
+                                if (alloc_failed) {
+                                    return false;
+                                }
                                 // the error of the AST interpreter when no variant matches the arguments (issue
                                 // #5686)
                                 qore_ir_fast_call_param_mismatch(func.source_qf, nullptr,
@@ -17613,7 +17880,7 @@ load_local_done:
                         sv.discard(xsink);
                     }
                 }
-                int64 result_val = target_val + source_val;
+                int64 result_val = qore_int_add(target_val, source_val);
                 // Update slot cache (always); a result outside the immediate int range is a heap
                 // value, so the slot must release the value it replaces
                 if (fused_inst->target_slot_id < locals_slot_cache.size()) {
@@ -17733,7 +18000,7 @@ load_local_done:
                         lv.discard(xsink);
                     }
                 }
-                int64 result_val = local_val + fused_inst->delta;
+                int64 result_val = qore_int_add(local_val, fused_inst->delta);
                 // Update slot cache (always); a result outside the immediate int range is a heap
                 // value, so the slot must release the value it replaces
                 if (fused_inst->slot_id < locals_slot_cache.size()) {
@@ -17925,8 +18192,8 @@ load_local_done:
                             // statically a hash with int values, so a hashdecl-typed element
                             // cannot reach it; the non-checking accessor cannot raise here
                             qore_list_private::pushCanonical(**result,
-                                elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt()
-                                    + offset,
+                                qore_int_add(elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt(),
+                                    offset),
                                 xsink);
                         } else {
                             qore_list_private::pushCanonical(**result, offset, xsink);
@@ -17979,8 +18246,8 @@ load_local_done:
                             // statically a hash with int values, so a hashdecl-typed element
                             // cannot reach it; the non-checking accessor cannot raise here
                             qore_list_private::pushCanonical(**result,
-                                elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt()
-                                    * scale,
+                                qore_int_mul(elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt(),
+                                    scale),
                                 xsink);
                         } else {
                             qore_list_private::pushCanonical(**result, 0ll, xsink);
@@ -21443,7 +21710,7 @@ load_local_done:
                         str = new QoreStringNodeMaker(QLLD, val.getAsBigInt());
                         break;
                     case NT_FLOAT:
-                        str = q_fix_decimal(new QoreStringNodeMaker("%.9g", val.getAsFloat()), 0);
+                        str = q_float_to_string_node(val.getAsFloat());
                         break;
                     case NT_BOOLEAN:
                         str = new QoreStringNodeMaker(QLLD, val.getAsBigInt());
@@ -23811,9 +24078,8 @@ load_local_done:
                         }
                     } else if (effective_opcode == QoreIROpcode::CallMethod) {
                         if (auto* call = qore_get_self_function_call_node(call_expr.getInternalNode())) {
-                            // Direct evalImpl() — avoids evalExprNode() overhead
-                            SelfFunctionCallNode clone(*call, arg_list);
-                            res = evalTmpCallAndRef(&clone, xsink);
+                            // through a copy of the node, out of line (evalTmpSelfCall())
+                            res = evalTmpSelfCall(*call, arg_list, xsink);
                             used_operands = true;
                         } else if (auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(
                                 call_expr.getInternalNode()); dot && dot->getMethodCall()
@@ -23836,8 +24102,7 @@ load_local_done:
                             // expr. Dispatch via the self-call node with the IR operand args so the
                             // call receives its arguments (the AST node itself carries none — the
                             // args live in inv->operands).
-                            SelfFunctionCallNode clone(*call, arg_list);
-                            res = evalTmpCallAndRef(&clone, xsink);
+                            res = evalTmpSelfCall(*call, arg_list, xsink);
                             used_operands = true;
                         } else if (auto* call = qore_get_function_call_node(
                                 call_expr.getInternalNode())) {
@@ -25037,7 +25302,7 @@ load_local_done:
                     // The flag is set once per return by the function's analysis; the strip is out of line and the
                     // test is marked unlikely, so that the code of this function stays as it is for other returns
                     if (ret->interpreter_strips_any) [[unlikely]] {
-                        interpreterStripAnyReturn(return_value);
+                        interpreterStripAnyReturn(return_value, xsink);
                     }
                 } else {
                     return_value = QoreValue();
@@ -25218,7 +25483,7 @@ QoreValue QoreIRInterpreter::evalUnary(QoreIROpcode op, const QoreValue& value, 
             return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::UnaryMinusInt:
-            return QoreValue(-value.getAsBigInt());
+            return QoreValue(qore_int_neg(value.getAsBigInt()));
         case QoreIROpcode::UnaryMinusFloat:
             return QoreValue(-value.getAsFloat());
         case QoreIROpcode::UnaryMinusAny: {
@@ -25290,14 +25555,161 @@ QoreValue QoreIRInterpreter::evalUnary(QoreIROpcode op, const QoreValue& value, 
     return QoreValue();
 }
 
+#ifdef DEBUG
+//! the evaluations of the generic arithmetic and bitwise opcodes (AddAny, SubAny, MulAny, AndAny, OrAny, XorAny) by
+//! evalBinary() that ir_generic_arith_fast() computed (dbg_ir_generic_arith_fast_evals(); qore#8275)
+std::atomic<int64_t> qore_dbg_ir_generic_arith_fast_evals{0};
+//! the evaluations of the generic arithmetic and bitwise opcodes by evalBinary() through an AST operator node
+//! (dbg_ir_generic_arith_node_evals(); qore#8275)
+std::atomic<int64_t> qore_dbg_ir_generic_arith_node_evals{0};
+#endif
+
+//! counts an evaluation of a generic arithmetic or bitwise opcode through an AST operator node (debug builds)
+static inline void ir_count_generic_arith_node_eval() {
+#ifdef DEBUG
+    qore_dbg_ir_generic_arith_node_evals.fetch_add(1, std::memory_order_relaxed);
+#endif
+}
+
+//! the kinds of the operands of a generic arithmetic or bitwise opcode that ir_generic_arith_fast() computes
+enum class IRArithOperandKind : unsigned char {
+    Int,        //!< an inline (48-bit) int
+    Nothing,    //!< NOTHING
+    Float,      //!< an inline float
+    Other,      //!< any other value: the operator node computes the operation
+};
+
+//! returns the kind of an operand of a generic arithmetic or bitwise opcode for ir_generic_arith_fast()
+/** Only the inline representations: an int out of the inline range and a float stored as a node are Other, and the
+    operator node computes their operations
+*/
+static inline IRArithOperandKind ir_arith_operand_kind(const QoreValue& v) {
+    if (v.isInt()) {
+        return IRArithOperandKind::Int;
+    }
+    // NOTHING is the value with no bits set (QoreValue::VAL_NOTHING)
+    if (!v.rawBits()) {
+        return IRArithOperandKind::Nothing;
+    }
+    if (v.isFloat()) {
+        return IRArithOperandKind::Float;
+    }
+    return IRArithOperandKind::Other;
+}
+
+//! returns the value of an operand of kind Int, Nothing or Float as QoreValue::getAsBigInt() gives it
+static inline int64 ir_arith_operand_int(const QoreValue& v, IRArithOperandKind kind) {
+    switch (kind) {
+        case IRArithOperandKind::Int:
+            return v.getInt();
+        case IRArithOperandKind::Float:
+            // saturated; NaN gives 0, as QoreValue::getAsBigInt() converts a float
+            return q_float_to_int64(v.getDouble());
+        default:
+            assert(kind == IRArithOperandKind::Nothing);
+            return 0;
+    }
+}
+
+//! returns the value of an operand of kind Int, Nothing or Float as QoreValue::getAsFloat() gives it
+static inline double ir_arith_operand_float(const QoreValue& v, IRArithOperandKind kind) {
+    switch (kind) {
+        case IRArithOperandKind::Float:
+            return v.getDouble();
+        case IRArithOperandKind::Int:
+            return static_cast<double>(v.getInt());
+        default:
+            assert(kind == IRArithOperandKind::Nothing);
+            return 0.0;
+    }
+}
+
+//! Computes a generic arithmetic or bitwise opcode for two operands that are inline ints, inline floats or NOTHING
+//! without an AST operator node, with the result that the operator gives (qore#8275)
+/** The cases of QorePlusOperatorNode, QoreMinusOperatorNode and QoreMultiplicationOperatorNode::evalImpl() for these
+    types, in their order:
+    - x - NOTHING: x itself (the minus operator's first case; a float -0.0 stays -0.0)
+    - a float operand: the float operation on both operands converted with getAsFloat() (NOTHING is 0.0, so
+      x + NOTHING is x + 0.0, which is 0.0 for -0.0)
+    - NOTHING with NOTHING: NOTHING
+    - an int operand: the int operation on both operands converted with getAsBigInt() (NOTHING is 0); the operations
+      wrap on overflow, as the operators' int64 operations do in the code that the compilers generate for them and as
+      the native code of the opcodes does (QoreIRToLLVM::emitAnyArithFastPath())
+
+    and of QoreBinaryAndOperatorNode, QoreBinaryOrOperatorNode and QoreBinaryXorOperatorNode::evalImpl(), which apply
+    no plugin operation to these types: the int operation on both operands converted with getAsBigInt() (NOTHING is 0,
+    so NOTHING & NOTHING is 0; a float is converted saturated).
+
+    @return true with the result in \a result, or false if an operand is of another type (or a value of these types
+    that is not stored inline), whose operation the caller evaluates with the operator node
+*/
+static inline bool ir_generic_arith_fast(QoreIROpcode op, const QoreValue& left, const QoreValue& right,
+        QoreValue& result) {
+    IRArithOperandKind lk = ir_arith_operand_kind(left);
+    if (lk == IRArithOperandKind::Other) {
+        return false;
+    }
+    IRArithOperandKind rk = ir_arith_operand_kind(right);
+    if (rk == IRArithOperandKind::Other) {
+        return false;
+    }
+#ifdef DEBUG
+    qore_dbg_ir_generic_arith_fast_evals.fetch_add(1, std::memory_order_relaxed);
+#endif
+    switch (op) {
+        case QoreIROpcode::AddAny:
+        case QoreIROpcode::SubAny:
+        case QoreIROpcode::MulAny: {
+            // the minus operator gives its left operand itself for a right operand with no value, before every other
+            // case
+            if (op == QoreIROpcode::SubAny && rk == IRArithOperandKind::Nothing) {
+                result = left;
+                return true;
+            }
+            if (lk == IRArithOperandKind::Float || rk == IRArithOperandKind::Float) {
+                double l = ir_arith_operand_float(left, lk);
+                double r = ir_arith_operand_float(right, rk);
+                result = QoreValue(op == QoreIROpcode::AddAny ? l + r : (op == QoreIROpcode::SubAny ? l - r : l * r));
+                return true;
+            }
+            if (lk == IRArithOperandKind::Nothing && rk == IRArithOperandKind::Nothing) {
+                result = QoreValue();
+                return true;
+            }
+            // two's complement wrapping, without the undefined behavior of a signed overflow
+            uint64_t l = static_cast<uint64_t>(ir_arith_operand_int(left, lk));
+            uint64_t r = static_cast<uint64_t>(ir_arith_operand_int(right, rk));
+            result = QoreValue(static_cast<int64>(op == QoreIROpcode::AddAny
+                ? l + r : (op == QoreIROpcode::SubAny ? l - r : l * r)));
+            return true;
+        }
+        case QoreIROpcode::AndAny:
+        case QoreIROpcode::OrAny:
+        case QoreIROpcode::XorAny: {
+            int64 l = ir_arith_operand_int(left, lk);
+            int64 r = ir_arith_operand_int(right, rk);
+            result = QoreValue(op == QoreIROpcode::AndAny ? (l & r) : (op == QoreIROpcode::OrAny ? (l | r) : (l ^ r)));
+            return true;
+        }
+        default:
+            assert(false);
+            return false;
+    }
+}
+
 QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, const QoreValue& right,
         ExceptionSink* xsink) {
     switch (op) {
         case QoreIROpcode::AddInt:
-            return QoreValue(left.getAsBigInt() + right.getAsBigInt());
+            return QoreValue(qore_int_add(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::AddFloat:
             return QoreValue(left.getAsFloat() + right.getAsFloat());
         case QoreIROpcode::AddAny: {
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
             QorePlusOperatorNode node(nullptr, ir_operator_operand(left), ir_operator_operand(right));
             return evalAndRef(&node, xsink);
         }
@@ -25358,10 +25770,15 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::AppendStringCow:
             return fromBits(qore_rt_string_append_cow(toBits(left), toBits(right), xsink));
         case QoreIROpcode::SubInt:
-            return QoreValue(left.getAsBigInt() - right.getAsBigInt());
+            return QoreValue(qore_int_sub(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::SubFloat:
             return QoreValue(left.getAsFloat() - right.getAsFloat());
         case QoreIROpcode::SubAny: {
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
             QoreMinusOperatorNode node(nullptr, ir_operator_operand(left), ir_operator_operand(right));
             return evalAndRef(&node, xsink);
         }
@@ -25395,10 +25812,15 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::MulInt:
-            return QoreValue(left.getAsBigInt() * right.getAsBigInt());
+            return QoreValue(qore_int_mul(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::MulFloat:
             return QoreValue(left.getAsFloat() * right.getAsFloat());
         case QoreIROpcode::MulAny: {
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
             QoreMultiplicationOperatorNode node(nullptr, ir_operator_operand(left), ir_operator_operand(right));
             return evalAndRef(&node, xsink);
         }
@@ -25458,40 +25880,61 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::AndInt:
             return QoreValue(left.getAsBigInt() & right.getAsBigInt());
         case QoreIROpcode::AndAny: {
-            ValueHolder node(QoreValue(new QoreBinaryAndOperatorNode(get_runtime_location(), ir_operator_operand(left),
-                ir_operator_operand(right))), xsink);
-            return evalAndRef(*node, xsink);
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
+            // on the stack, as for the arithmetic operators: the operands hold references of their own, so the node
+            // never releases the last reference of a value
+            QoreBinaryAndOperatorNode node(get_runtime_location(), ir_operator_operand(left),
+                ir_operator_operand(right));
+            return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::OrInt:
             return QoreValue(left.getAsBigInt() | right.getAsBigInt());
         case QoreIROpcode::OrAny: {
-            ValueHolder node(QoreValue(new QoreBinaryOrOperatorNode(get_runtime_location(), ir_operator_operand(left),
-                ir_operator_operand(right))), xsink);
-            return evalAndRef(*node, xsink);
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
+            // on the stack, as for the arithmetic operators: the operands hold references of their own, so the node
+            // never releases the last reference of a value
+            QoreBinaryOrOperatorNode node(get_runtime_location(), ir_operator_operand(left),
+                ir_operator_operand(right));
+            return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::XorInt:
             return QoreValue(left.getAsBigInt() ^ right.getAsBigInt());
         case QoreIROpcode::XorAny: {
-            ValueHolder node(QoreValue(new QoreBinaryXorOperatorNode(get_runtime_location(), ir_operator_operand(left),
-                ir_operator_operand(right))), xsink);
-            return evalAndRef(*node, xsink);
+            QoreValue rv;
+            if (ir_generic_arith_fast(op, left, right, rv)) {
+                return rv;
+            }
+            ir_count_generic_arith_node_eval();
+            // on the stack, as for the arithmetic operators: the operands hold references of their own, so the node
+            // never releases the last reference of a value
+            QoreBinaryXorOperatorNode node(get_runtime_location(), ir_operator_operand(left),
+                ir_operator_operand(right));
+            return evalAndRef(&node, xsink);
         }
         case QoreIROpcode::AddAssignInt:
             // a char operand is added as its one-character string is (qore_plus_equals_int_operand())
-            return QoreValue(left.getAsBigInt() + qore_plus_equals_int_operand(right));
+            return QoreValue(qore_int_add(left.getAsBigInt(), qore_plus_equals_int_operand(right)));
         case QoreIROpcode::AddAssignFloat:
             return QoreValue(left.getAsFloat() + right.getAsFloat());
         case QoreIROpcode::AddAssignAny:
             // the value the AST interpreter gives the lvalue (see qore_compound_assign_value())
             return qore_compound_assign_value(LVCompoundOp::AddAssign, left, right, xsink);
         case QoreIROpcode::SubAssignInt:
-            return QoreValue(left.getAsBigInt() - right.getAsBigInt());
+            return QoreValue(qore_int_sub(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::SubAssignFloat:
             return QoreValue(left.getAsFloat() - right.getAsFloat());
         case QoreIROpcode::SubAssignAny:
             return qore_compound_assign_value(LVCompoundOp::SubAssign, left, right, xsink);
         case QoreIROpcode::MulAssignInt:
-            return QoreValue(left.getAsBigInt() * right.getAsBigInt());
+            return QoreValue(qore_int_mul(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::MulAssignFloat:
             return QoreValue(left.getAsFloat() * right.getAsFloat());
         case QoreIROpcode::MulAssignAny:
@@ -25544,25 +25987,25 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
         case QoreIROpcode::XorAssignAny:
             return qore_compound_assign_value(LVCompoundOp::XorAssign, left, right, xsink);
         case QoreIROpcode::ShlInt:
-            return QoreValue(left.getAsBigInt() << right.getAsBigInt());
+            return QoreValue(qore_int_shl(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::ShlAny: {
             ValueHolder node(QoreValue(new QoreShiftLeftOperatorNode(get_runtime_location(), ir_operator_operand(left),
                 ir_operator_operand(right))), xsink);
             return evalAndRef(*node, xsink);
         }
         case QoreIROpcode::ShrInt:
-            return QoreValue(left.getAsBigInt() >> right.getAsBigInt());
+            return QoreValue(qore_int_shr(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::ShrAny: {
             ValueHolder node(QoreValue(new QoreShiftRightOperatorNode(get_runtime_location(), ir_operator_operand(left),
                 ir_operator_operand(right))), xsink);
             return evalAndRef(*node, xsink);
         }
         case QoreIROpcode::ShlAssignInt:
-            return QoreValue(left.getAsBigInt() << right.getAsBigInt());
+            return QoreValue(qore_int_shl(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::ShlAssignAny:
             return qore_compound_assign_value(LVCompoundOp::ShlAssign, left, right, xsink);
         case QoreIROpcode::ShrAssignInt:
-            return QoreValue(left.getAsBigInt() >> right.getAsBigInt());
+            return QoreValue(qore_int_shr(left.getAsBigInt(), right.getAsBigInt()));
         case QoreIROpcode::ShrAssignAny:
             return qore_compound_assign_value(LVCompoundOp::ShrAssign, left, right, xsink);
         case QoreIROpcode::FoldlAny:
@@ -25593,7 +26036,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 result = right.getAsBigInt();
             }
             for (size_t i = start_idx; i < sz; ++i) {
-                result += lp->entry[i].getAsBigInt();
+                result = qore_int_add(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -25641,7 +26084,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 result = right.getAsBigInt();
             }
             for (size_t i = start_idx; i < sz; ++i) {
-                result *= lp->entry[i].getAsBigInt();
+                result = qore_int_mul(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -25689,7 +26132,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 result = right.getAsBigInt();
             }
             for (size_t i = start_idx; i < sz; ++i) {
-                result -= lp->entry[i].getAsBigInt();
+                result = qore_int_sub(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -25839,7 +26282,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = right.isNothing() ? 0ll : right.getAsBigInt();
             for (size_t i = 0; i < sz; ++i) {
-                result += lp->entry[i].getAsBigInt();
+                result = qore_int_add(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -25871,7 +26314,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = right.isNothing() ? 1ll : right.getAsBigInt();
             for (size_t i = 0; i < sz; ++i) {
-                result *= lp->entry[i].getAsBigInt();
+                result = qore_int_mul(result, lp->entry[i].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -25905,7 +26348,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = lp->entry[sz - 1].getAsBigInt();
             for (size_t i = sz - 1; i > 0; --i) {
-                result -= lp->entry[i - 1].getAsBigInt();
+                result = qore_int_sub(result, lp->entry[i - 1].getAsBigInt());
             }
             return QoreValue(result);
         }
@@ -26038,7 +26481,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                             if (!has_next) break;
                             ValueHolder iv(h.getValue(xsink), xsink);
                             if (*xsink) return QoreValue();
-                            qore_list_private::pushCanonical(**result, iv->getAsBigInt() * scale, xsink);
+                            qore_list_private::pushCanonical(**result, qore_int_mul(iv->getAsBigInt(), scale), xsink);
                         }
                         return result.release();
                     }
@@ -26047,14 +26490,14 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 // Handle single-value input: apply operation and return directly
                 int64_t val = left.getAsBigInt();
                 int64_t scale = right.getAsBigInt();
-                return val * scale;
+                return qore_int_mul(val, scale);
             }
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             int64_t scale = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             for (size_t i = 0; i < sz; ++i) {
-                qore_list_private::pushCanonical(**result, l->retrieveEntry(i).getAsBigInt() * scale, xsink);
+                qore_list_private::pushCanonical(**result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale), xsink);
             }
             return result.release();
         }
@@ -26117,7 +26560,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                             if (!has_next) break;
                             ValueHolder iv(h.getValue(xsink), xsink);
                             if (*xsink) return QoreValue();
-                            qore_list_private::pushCanonical(**result, iv->getAsBigInt() + offset, xsink);
+                            qore_list_private::pushCanonical(**result, qore_int_add(iv->getAsBigInt(), offset), xsink);
                         }
                         return result.release();
                     }
@@ -26126,14 +26569,14 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 // Handle single-value input: apply operation and return directly
                 int64_t val = left.getAsBigInt();
                 int64_t offset = right.getAsBigInt();
-                return val + offset;
+                return qore_int_add(val, offset);
             }
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             int64_t offset = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             for (size_t i = 0; i < sz; ++i) {
-                qore_list_private::pushCanonical(**result, l->retrieveEntry(i).getAsBigInt() + offset, xsink);
+                qore_list_private::pushCanonical(**result, qore_int_add(l->retrieveEntry(i).getAsBigInt(), offset), xsink);
             }
             return result.release();
         }
@@ -26196,7 +26639,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                             ValueHolder iv(h.getValue(xsink), xsink);
                             if (*xsink) return QoreValue();
                             int64_t val = iv->getAsBigInt();
-                            qore_list_private::pushCanonical(**result, val * val, xsink);
+                            qore_list_private::pushCanonical(**result, qore_int_mul(val, val), xsink);
                         }
                         return result.release();
                     }
@@ -26204,14 +26647,14 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 }
                 // Handle single-value input: apply operation and return directly
                 int64_t val = left.getAsBigInt();
-                return val * val;
+                return qore_int_mul(val, val);
             }
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
             for (size_t i = 0; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
-                qore_list_private::pushCanonical(**result, val * val, xsink);
+                qore_list_private::pushCanonical(**result, qore_int_mul(val, val), xsink);
             }
             return result.release();
         }
@@ -26337,7 +26780,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             for (size_t i = 0; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
-                    qore_list_private::pushCanonical(**result, val * scale, xsink);
+                    qore_list_private::pushCanonical(**result, qore_int_mul(val, scale), xsink);
                 }
             }
             return result.release();
@@ -26371,7 +26814,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             for (size_t i = 0; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
-                    qore_list_private::pushCanonical(**result, val + offset, xsink);
+                    qore_list_private::pushCanonical(**result, qore_int_add(val, offset), xsink);
                 }
             }
             return result.release();
@@ -26404,7 +26847,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             for (size_t i = 0; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
-                    qore_list_private::pushCanonical(**result, val * val, xsink);
+                    qore_list_private::pushCanonical(**result, qore_int_mul(val, val), xsink);
                 }
             }
             return result.release();
@@ -26437,9 +26880,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 return QoreValue();
             }
             int64_t scale = right.getAsBigInt();
-            int64_t result = l->retrieveEntry(0).getAsBigInt() * scale;
+            int64_t result = qore_int_mul(l->retrieveEntry(0).getAsBigInt(), scale);
             for (size_t i = 1; i < sz; ++i) {
-                result += l->retrieveEntry(i).getAsBigInt() * scale;
+                result = qore_int_add(result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale));
             }
             return QoreValue(result);
         }
@@ -26471,10 +26914,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 return QoreValue();
             }
             int64_t first = l->retrieveEntry(0).getAsBigInt();
-            int64_t result = first * first;
+            int64_t result = qore_int_mul(first, first);
             for (size_t i = 1; i < sz; ++i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
-                result += val * val;
+                result = qore_int_add(result, qore_int_mul(val, val));
             }
             return QoreValue(result);
         }
@@ -26507,9 +26950,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 return QoreValue();
             }
             int64_t scale = right.getAsBigInt();
-            int64_t result = l->retrieveEntry(0).getAsBigInt() * scale;
+            int64_t result = qore_int_mul(l->retrieveEntry(0).getAsBigInt(), scale);
             for (size_t i = 1; i < sz; ++i) {
-                result *= l->retrieveEntry(i).getAsBigInt() * scale;
+                result = qore_int_mul(result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale));
             }
             return QoreValue(result);
         }
@@ -26539,9 +26982,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 return QoreValue();
             }
             int64_t offset = right.getAsBigInt();
-            int64_t result = l->retrieveEntry(0).getAsBigInt() + offset;
+            int64_t result = qore_int_add(l->retrieveEntry(0).getAsBigInt(), offset);
             for (size_t i = 1; i < sz; ++i) {
-                result += l->retrieveEntry(i).getAsBigInt() + offset;
+                result = qore_int_add(result, qore_int_add(l->retrieveEntry(i).getAsBigInt(), offset));
             }
             return QoreValue(result);
         }
@@ -26934,15 +27377,30 @@ public:
 
     DLLLOCAL ~LValueMergeDerefHelper() {
         if (value_list) {
-            for (QoreValue value : *value_list) {
-                lvalue.saveTemp(value);
-            }
-            value_list->clear();
+            saveValues();
         }
     }
 
 private:
     LValueHelper& lvalue;
+
+    //! Saves the values in the lvalue's helper; out of line: the destructor is inlined in the frames of the
+    //! interpreter's loop, which its exception handling would grow (qore#8081)
+    DLLLOCAL __attribute__((noinline)) void saveValues() {
+        // room for all of them first, so that no save fails in the destructor; if there is none, the lvalue's
+        // helper takes over the whole list, without an allocation, and releases it after its locks (qore#8081)
+        try {
+            lvalue.reserveTemp(value_list->size());
+        } catch (std::bad_alloc&) {
+            lvalue.adoptPendingValues(value_list);
+            value_list = nullptr;
+            return;
+        }
+        for (QoreValue value : *value_list) {
+            lvalue.saveTemp(value);
+        }
+        value_list->clear();
+    }
 };
 
 //! Merges into the object \a o after the lvalue that holds it has released its lock
@@ -27628,7 +28086,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
                     const QoreNumberNode* num = right.get<const QoreNumberNode>();
                     v.assign(num->negate());
                 } else {
-                    v.assign(-right.getAsBigInt());
+                    v.assign(qore_int_neg(right.getAsBigInt()));
                 }
                 if (*xsink) {
                     return QoreValue();
@@ -28163,6 +28621,9 @@ void qore_ir_dbg_inline_site_states(int64& eligible, int64& suspended) {
 #endif
 
 QoreIRFunction::~QoreIRFunction() {
+#ifdef DEBUG
+    qore_aot_dbg_assert_not_outlined(this);
+#endif
     // no eviction may run on the guard profiles once they are being freed (issue #6421)
     if (guard_profile_types) {
         qore_generic_cache_unregister(guard_profile_types.get());

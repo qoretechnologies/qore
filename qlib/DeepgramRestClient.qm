@@ -177,7 +177,7 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DeepgramRestClient",
             "DeepgramRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Deepgram REST Connection",
+            "display_name": "Deepgram REST connection",
             "short_desc": "A connection to the Deepgram speech (ASR + TTS) REST API",
             "desc": "A connection to the [Deepgram](https://deepgram.com) speech API.\n\n"
                 "Deepgram provides automatic speech recognition (ASR) via `/v1/listen` "
@@ -196,7 +196,7 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Deepgram API key (sent as Authorization: Token header)",
                     "type": "string",
                     "desc": "The Deepgram API key — sent as the `Authorization: Token <key>` "

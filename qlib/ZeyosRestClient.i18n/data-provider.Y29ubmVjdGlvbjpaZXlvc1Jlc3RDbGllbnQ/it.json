@@ -8,7 +8,7 @@
           "message": "Una connessione a un'istanza ZeyOS con l'API REST"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "ZeyOS Connection",
+          "source": "ZeyOS connection",
           "message": "Connessione ZeyOS"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.desc": {
@@ -16,7 +16,7 @@
           "message": "Imposta il segreto dell'applicazione Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.display_name": {
-          "source": "Zeyos App Secret",
+          "source": "Zeyos app secret",
           "message": "Segreto dell'applicazione Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Imposta il nome dell'istanza Zeyos (primo segmento del percorso URI)"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aW5zdGFuY2U.display_name": {
-          "source": "Zeyos Instance",
+          "source": "Zeyos instance",
           "message": "Istanza Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aW5zdGFuY2U.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Imposta l'identificatore Zeyos; se non ne viene fornito alcuno, viene utilizzato una stringa identificatore casuale"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aWRlbnRpZmllcg.display_name": {
-          "source": "Zeyos Identifier",
+          "source": "Zeyos identifier",
           "message": "Identificatore Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aWRlbnRpZmllcg.short_desc": {

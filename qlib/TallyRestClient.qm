@@ -171,7 +171,7 @@ public class TallyRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("TallyRestClient",
             "TallyRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Tally REST Connection",
+            "display_name": "Tally REST connection",
             "short_desc": "A connection to the Tally.so REST API",
             "desc": "A connection to the Tally.so REST API for form building and management.\n\n"
                 "Requires an API key (set as `apikey`) from your "
@@ -187,7 +187,7 @@ public class TallyRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Tally API key for authentication",
                     "type": "string",
                     "desc": "The Tally API key used for authentication; sent as the `Authorization: Bearer` "

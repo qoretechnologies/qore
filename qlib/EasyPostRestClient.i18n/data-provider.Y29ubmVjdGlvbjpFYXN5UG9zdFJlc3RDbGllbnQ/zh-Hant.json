@@ -8,7 +8,7 @@
           "message": "用於寄送標籤生成、追蹤、地址驗證、價格比對及多運輸商履行的 EasyPost REST API 連接。\n\nEasyPost 提供跨 100 多家運輸商（如 USPS、UPS、FedEx、DHL 等）的統一 API。\n\n**驗證方式：** 單一 API 金鑰作為 HTTP Basic Auth 的使用者名稱（密碼為空）。\n\n**測試與生產金鑰：**\n- 測試金鑰（以 `EZTK...` 開頭）僅返回模擬的標籤/追蹤資料，且免費\n- 生產金鑰（以 `EZAK...` 開頭）會從 EasyPost 錢包計費真實運送"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "EasyPost REST Connection",
+          "source": "EasyPost REST connection",
           "message": "EasyPost REST 連接"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "您的 EasyPost API 金鑰。測試金鑰以 `EZTK...` 開頭，僅返回模擬的標籤/追蹤資料；生產金鑰以 `EZAK...` 開頭，會計費真實運送。請至 https://www.easypost.com/account/api-keys 取得金鑰。"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

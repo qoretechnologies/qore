@@ -8,7 +8,7 @@
           "message": "Une connexion à un sidecar d'embedding FastAPI [BGE-M3](https://huggingface.co/BAAI/bge-m3).\n\nBGE-M3 est un modèle d'embeddings multilingue supportant des représentations denses, creuses et multi-vecteurs. Le sidecar expose :\n- `POST /embed` — générer des embeddings denses et/ou creux\n- `GET /health` — disponibilité avec des informations sur la pression mémoire hôte\n- `GET /metrics` — métriques au format texte Prometheus\n\nLe sidecar sert un seul modèle ; l'option `model` est par défaut `bge-m3` et est renvoyée via `getModel()` pour la comptabilité des métadonnées de collection.\n\nSi le déploiement nécessite une authentification, définissez `apikey` ; elle est envoyée comme en-tête `Authorization: Bearer`.\n\nLa connexion utilise le schéma d'URL `bge-m3://` ; `bge-m3-fastapi://` est accepté comme alias."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "Connexion FastAPI BGE-M3"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Clé API facultative pour les déploiements de sidecar avec authentification activée ; envoyée comme en-tête `Authorization: Bearer`. Les déploiements locaux n'ont généralement pas besoin de clé.\n\n**Notez que la vérification de cette connexion ne peut pas valider cette option.** Le sidecar BGE-M3 sert `/health`, `/metrics` et `/embed` sans authentification, et `/health` — la cible de ping — est également le chemin d'indicateur de disponibilité et de préparation Kubernetes, donc il doit rester non authentifié même lorsque une passerelle impose une authentification devant le sidecar. Il n'existe donc pas d'endpoint qui renvoie 401 pour une clé manquante ou erronée. Un ping réussi signifie que le sidecar est accessible et que le modèle est chargé ; cela ne signifie pas que cette clé est correcte. Lorsqu'une passerelle impose l'authentification, une clé erronée ou manquante apparaît lors du premier appel à `/embed`."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Le nom du modèle renvoyé via `getModel()`. Le sidecar FastAPI BGE-M3 sert toujours le modèle `bge-m3` ; cette option existe afin que les métadonnées de collection downstream puissent enregistrer le nom du modèle sans avoir besoin d'un aller-retour supplémentaire vers le serveur."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Nom du modèle"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

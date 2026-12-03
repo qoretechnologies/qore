@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 connections, extended CONNECT streams and their flow control
 
 /*  HttpServerHttp2ConnectBodyCredit.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -26,6 +25,10 @@
     listener's maximum request body size, and discards the chunk that went over it.  The server credited that chunk
     to neither the stream nor the connection, so every such tunnel took its size from the connection's flow-control
     window, until the client could send nothing more on the connection.  The discarded data is now credited.
+
+    qore#8113: the server reset such a tunnel, which it had accepted, with REFUSED_STREAM, which tells the client that
+    the stream was not processed and can be opened again (RFC 9113 section 8.7); it now resets it with
+    ENHANCE_YOUR_CALM, as the client went over the server's limit.
 */
 
 %modern
@@ -124,14 +127,26 @@ class HttpServerHttp2ConnectBodyCreditTest inherits QUnit::Test {
         stream.sendData(ws_encode_message(binary(strmul("x", Chunk)), WSOP_Binary, True));
         # the server resets the tunnel when it gets the data, which is the next event of the stream; without the fix,
         # the data of the sixth tunnel never reached the server, and the next event was the server's WebSocket ping
-        # (its heartbeat), 20 seconds later
+        # (its heartbeat), 20 seconds later; the reset reaches the reader as an error, not as the end of the tunnel
+        # (issue #8105); the tunnel was accepted, so the server resets it with ENHANCE_YOUR_CALM (0xb: the client went
+        # over its limit), not with REFUSED_STREAM, which would tell the client that the tunnel was not processed and
+        # could be opened again as it was (RFC 9113 section 8.7, issue #8113)
         string event;
+        string desc;
         try {
             auto d = stream.readData(HangGuard);
-            event = (d.typeCode() == NT_HASH && d.end_stream && !d.body) ? "end" : sprintf("data: %y", d);
+            if (d.typeCode() == NT_HASH && d.error) {
+                event = d.error.err;
+                desc = d.error.desc;
+            } else {
+                event = sprintf("data: %y", d);
+            }
         } catch (hash<ExceptionInfo> ex) {
             event = ex.err;
+            desc = ex.desc;
         }
-        assertEq("end", event, sprintf("tunnel %d: the server resets the tunnel", i));
+        assertEq("HTTP2-STREAM-RESET", event, sprintf("tunnel %d: the server resets the tunnel", i));
+        assertRegex("error_code=11\\b", desc,
+            sprintf("tunnel %d: the server resets the tunnel with ENHANCE_YOUR_CALM", i));
     }
 }

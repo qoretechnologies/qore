@@ -47,7 +47,7 @@ public class AbstractODataEntityDataProvider inherits CdsRestDataProviderBase {
                 "desc": "The maximum number of records to return; `$top` argument for the query expression",
             },
             "orderby": <DataProviderOptionInfo>{
-                "display_name": "Order By",
+                "display_name": "Order by",
                 "short_desc": "Fields to order the query result by",
                 "type": new QoreListDataType(new Type("softlist<string>")),
                 "desc": "Fields to order the query result by; `$orderby` argument for the query expression",

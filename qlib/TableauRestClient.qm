@@ -354,7 +354,7 @@ public class TableauRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("TableauRestClient",
             "TableauRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Tableau REST Connection",
+            "display_name": "Tableau REST connection",
             "short_desc": "A connection to the Tableau REST API",
             "desc": "A connection to the Tableau REST API for analytics and data management",
             "cls": Class::forName("TableauRestConnection"),
@@ -378,14 +378,14 @@ public class TableauRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "token_name": <ConnectionOptionInfo>{
-                    "display_name": "Token Name",
+                    "display_name": "Token name",
                     "short_desc": "Personal Access Token name",
                     "type": "string",
                     "desc": "The name of the Personal Access Token for authentication",
                     "preselected": True,
                 },
                 "token_secret": <ConnectionOptionInfo>{
-                    "display_name": "Token Secret",
+                    "display_name": "Token secret",
                     "short_desc": "Personal Access Token secret",
                     "type": "string",
                     "desc": "The secret value of the Personal Access Token",
@@ -393,7 +393,7 @@ public class TableauRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "content_url": <ConnectionOptionInfo>{
-                    "display_name": "Site Name",
+                    "display_name": "Site name",
                     "short_desc": "Tableau site content URL",
                     "type": "string",
                     "desc": "The content URL (site name) for the Tableau site. "
@@ -401,7 +401,7 @@ public class TableauRestConnection inherits RestClient::RestConnection {
                     "default_value": "",
                 },
                 "api_version": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "Tableau REST API version",
                     "type": "string",
                     "desc": "The Tableau REST API version (e.g., `3.27`)",

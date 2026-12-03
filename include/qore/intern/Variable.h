@@ -471,6 +471,27 @@ public:
 
     DLLLOCAL QoreValue eval() const;
 
+    //! Returns true if a read through a reference to the variable can read it with referenceFastRead() (qore#8263)
+    /** The variable is neither imported from another Program (its value is then that of the other Program's
+        variable, read with that variable's lock) nor thread_local (its value is the thread's); both are fixed when
+        the variable is created, so this can be read without the lock
+    */
+    DLLLOCAL bool referenceFastReadable() const {
+        return !is_ref && !is_thread_local;
+    }
+
+    //! Reads the value of a global variable for a read through a reference to it, as eval() reads it (qore#8263)
+    /** The variable must be referenceFastReadable(); it is read only if it holds neither a reference, which is
+        followed in the context of the reference, nor a weak reference; the type of the value is read under the
+        variable's read lock, as another thread can assign it
+
+        @param rv takes a reference to the value if the variable was read, as eval() gives it
+
+        @return true if the variable was read; false if it must be read with eval() in the context of the reference
+        (nothing was read then)
+    */
+    DLLLOCAL bool referenceFastRead(QoreValue& rv) const;
+
     // Returns 1 for an assigned integer, 0 for NOTHING, and -1 when the
     // variable requires the general reference-aware evaluation path.
     DLLLOCAL int evalInt(int64& result) const;
@@ -865,6 +886,120 @@ private:
     std::vector<Step> steps;
 };
 
+//! The values that an lvalue helper releases after its locks (LValueHelper::tvec, qore#8081)
+/** A vector of node pointers in two words instead of std::vector's three, so that the helper, which is in the frame of
+    each function that uses one (QoreIRInterpreter::execute() among them, which every level of a recursion of
+    interpreted code puts on the stack), is no larger for the values that it keeps when memory runs out.  Growth raises
+    std::bad_alloc, as std::vector's does.
+*/
+class LValueTempVec {
+public:
+    typedef AbstractQoreNode** iterator;
+    typedef AbstractQoreNode* const* const_iterator;
+
+    DLLLOCAL LValueTempVec() noexcept = default;
+
+    DLLLOCAL LValueTempVec(LValueTempVec&& o) noexcept : data(o.data), count(o.count), cap(o.cap) {
+        o.data = nullptr;
+        o.count = 0;
+        o.cap = 0;
+    }
+
+    LValueTempVec(const LValueTempVec&) = delete;
+    LValueTempVec& operator=(const LValueTempVec&) = delete;
+
+    //! no call when there is no storage, as with std::vector: most helpers save nothing
+    DLLLOCAL ~LValueTempVec() {
+        if (data) {
+            ::operator delete(data);
+        }
+    }
+
+    DLLLOCAL size_t size() const {
+        return count;
+    }
+
+    DLLLOCAL size_t capacity() const {
+        return cap;
+    }
+
+    DLLLOCAL bool empty() const {
+        return !count;
+    }
+
+    DLLLOCAL iterator begin() {
+        return data;
+    }
+
+    DLLLOCAL iterator end() {
+        return data + count;
+    }
+
+    DLLLOCAL const_iterator begin() const {
+        return data;
+    }
+
+    DLLLOCAL const_iterator end() const {
+        return data + count;
+    }
+
+    DLLLOCAL AbstractQoreNode*& operator[](size_t i) {
+        assert(i < count);
+        return data[i];
+    }
+
+    DLLLOCAL AbstractQoreNode* operator[](size_t i) const {
+        assert(i < count);
+        return data[i];
+    }
+
+    //! adds \a n; std::bad_alloc if the vector is full and cannot grow, with nothing changed
+    DLLLOCAL void push_back(AbstractQoreNode* n) {
+        if (count == cap) [[unlikely]] {
+            grow(count + 1);
+        }
+        data[count++] = n;
+    }
+
+    //! makes room for \a n values in all; std::bad_alloc if it cannot, with nothing changed
+    DLLLOCAL void reserve(size_t n) {
+        if (n > cap) {
+            resize(n);
+        }
+    }
+
+    //! inserts \a n before \a pos; std::bad_alloc if the vector is full and cannot grow, with nothing changed
+    DLLLOCAL iterator insert(iterator pos, AbstractQoreNode* n) {
+        size_t i = pos - data;
+        assert(i <= count);
+        if (count == cap) [[unlikely]] {
+            grow(count + 1);
+        }
+        memmove(data + i + 1, data + i, (count - i) * sizeof(AbstractQoreNode*));
+        data[i] = n;
+        ++count;
+        return data + i;
+    }
+
+    //! removes the value at \a pos
+    DLLLOCAL iterator erase(iterator pos) {
+        assert(pos >= data && pos < data + count);
+        memmove(pos, pos + 1, (data + count - pos - 1) * sizeof(AbstractQoreNode*));
+        --count;
+        return pos;
+    }
+
+private:
+    AbstractQoreNode** data = nullptr;
+    uint32_t count = 0;
+    uint32_t cap = 0;
+
+    //! grows to at least \a n values, doubling the capacity as std::vector does; out of line
+    DLLLOCAL void grow(size_t n);
+    //! grows to exactly \a n values; std::bad_alloc if it cannot; out of line
+    DLLLOCAL void resize(size_t n);
+};
+
 class LValueHelper final {
     friend struct qore_type_safe_ref_helper_priv_t;
     friend class LValueRemoveHelper;
@@ -941,21 +1076,14 @@ protected:
             assert(current_value->is_unique());
             return;
         }
-        if (qv) {
-            // a value stored in a container can be held through an opaque reference: the copy keeps its
-            // representation, and the value replaced is released as it is held (see qore_value_copy_on_write())
-            saveTemp(qore_value_copy_on_write(*qv));
-            // the copy of a pinned container is pinned, as the container that holds it counts it so (qore#7318)
-            qore_weak_target_pin_copy(current_value, qv->getInternalNode());
-            return;
-        }
-        // a variable holds its node as an ordinary reference (QoreLValue never holds an opaque value)
-        assert(!val->getValue().isOpaque());
-        AbstractQoreNode* old = current_value;
-        assignNodeIntern(current_value->realCopy());
-        qore_weak_target_pin_copy(old, val->getValue().getInternalNode());
-        saveTemp(old);
+        // the copy, out of line, so that the inline check stays small (qore#8081)
+        copyOnWriteNode(current_value);
     }
+
+    //! Replaces the shared node that the lvalue holds with a copy and saves the node for release after the locks
+    /** Room for the save is made first, so that a failure changes nothing (qore#8081)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void copyOnWriteNode(AbstractQoreNode* current_value);
 
     //! if the only references to \a n other than that of the lvalue holding it are the ones that the helper holds
     //! in its temporaries (the references it took as it locked \a n at weak steps of its path, or the original that
@@ -1074,9 +1202,18 @@ public:
     AutoVLock vl;
 
 private:
-    typedef std::vector<AbstractQoreNode*> nvec_t;
+    typedef LValueTempVec nvec_t;
     //! values released when the helper is destroyed, after the locks; getValue() adds the nodes that it creates
     mutable nvec_t tvec;
+    //! values that the helper owns and could not save in tvec for lack of memory (saveTemp()), and those that an
+    //! assignment still held when it failed for lack of memory (keepFailedInput()), released after the locks as the
+    //! values of tvec are; set only when the operation fails with std::bad_alloc: the value of the save that failed or
+    //! the value of the assignment, and the source of a weak or opaque assignment (qore#8081)
+    //! (valid only with ColdPendingRelease: the normal path neither initializes nor reads it)
+    AbstractQoreNode* pending_release[2];
+    //! the values of a merge's SafeDerefHelper that could not be saved in tvec for lack of memory, taken over without
+    //! an allocation and released after the locks (adoptPendingValues(), qore#8081)
+    arg_vec_t* pending_values;
     lvid_set_t* lvid_set = nullptr;
     //! the Programs of the references that the lvalue was reached through, entered until the lvalue has been used
     /** see keepReferenceProgram() and adoptReferenceProgram()
@@ -1084,8 +1221,96 @@ private:
     QoreLValueReferencePrograms ref_pgms;
     // to track object count changes
     ocvec_t ocvec;
+public:
+    //! how a helper made with ReadAccess resolves the lvalue
+    enum read_access_e : uint8_t {
+        //! for writing: the default
+        RA_NONE = 0,
+        //! only to read the variable that a reference names directly
+        RA_VAR = 1,
+        //! only to read an element or member of a variable that a reference names
+        RA_ELEMENT = 2,
+    };
+private:
+    // the small members, together, in four words (qore#8081): a helper is in the frame of each function that uses
+    // one, such as QoreIRInterpreter::execute(), which every level of a recursion of interpreted code puts on the
+    // stack
     //! true if a container of ocvec was reached through a weak reference (qore#7321)
     bool path_has_weak_step = false;
+    //! the bits above; 0 on the normal path, where the destructor tests the bits of its work with one instruction, as
+    //! it tests the flag of develop's weak locks
+    uint8_t cold_flags = 0;
+    // flag if the changed value was a container before the assignment
+    bool before = false;
+    // recursive delta: change to recursive reference count; next to the flags above, in the padding before the
+    // pointers that follow, so that the helper, which the frames of the interpreters hold, is no larger
+    int rdt = 0;
+    // flag to suppress the recursive-reference scan of the target RObject in the destructor; set only when the
+    // caller can guarantee that the set of objects reachable from the lvalue is unchanged (see
+    // suppressObjectScan())
+    bool no_object_scan = false;
+    //! set when the lvalue was changed other than by the removal; see disableRemovalScanSkip()
+    bool removal_no_skip = false;
+    //! set when members were removed from an object; see objectRemoved()
+    bool removal_object_reported = false;
+    //! set when a value removed from an object needs a recursive-reference scan; see objectRemoved()
+    bool removal_object_scan = false;
+    //! the number of the entries at the start of tvec that hold the helper's own locks of the lists and hashes of
+    //! weak references (holdWeakLock()), which scanWeakContainerRemovals() does not walk; saturates (qore#7373)
+    uint8_t weak_lock_count = 0;
+    //! true for the helper of an assignment (the for_assignment argument), whose store site has a retry (qore#7391)
+    /** Every store site that makes a helper for an assignment tests isBindPending() after a failed store and makes the
+        store again (see deferBinds()): the AST assignments (QoreAssignmentOperatorNode, QoreListAssignmentOperatorNode)
+        and the IR, JIT and AOT stores, which also enable their retry with enableBindRetry().  The retry of an AST
+        assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
+    */
+    bool assignment_only = false;
+    //! set while the helper only reads the lvalue that a reference names (see ReadAccess)
+    /** A read-only import, such as a sandboxed Program's import of a trusted module's public variable, can then be
+        read through a reference.  Resolving an element or member of such a variable could change it (it can create
+        a missing hash key or copy a shared container), so its containers are then resolved without being changed
+        (see setReadOnlyResolution())
+    */
+    read_access_e read_access = RA_NONE;
+    //! set when the caller needs isWriteProtected(): only then is the variable that a reference names checked
+    bool track_write_protection = false;
+    //! set with read_access when the variable read could not have been written; see isWriteProtected()
+    bool write_protected = false;
+    // the following flags are bits of one byte: they are initialized together, and ensureUniqueImpl() tests three of
+    // them at once (see the #7297 follow-up)
+    //! set while the containers of a write-protected variable are resolved to read an element; see
+    //! setReadOnlyResolution()
+    bool read_only_resolution : 1 = false;
+    //! set when the value of a reference is only read (ReadAccess): the containers on the whole path, also past an
+    //! object, are resolved without being changed (qore#6435)
+    bool read_value_only : 1 = false;
+    //! the helper designates the container of the lvalue's weak reference (see viewWeakContainer())
+    bool weak_target_view : 1 = false;
+    //! the lvalue's storage is not changed and is not read again (see leaveUnchangedLValue())
+    bool unchanged_lvalue : 1 = false;
+    //! the operation on the unchanged lvalue added or removed a value that needs a scan (see changedScannedValue())
+    bool unchanged_lvalue_scan : 1 = false;
+    //! set when the source of a weak assignment is resolved to make its container unique (WeakSourceAccess,
+    //! setWeakSourceResolution()): an element that does not exist (also an index beyond the start of a list) is no
+    //! lvalue, without an exception, as an rvalue read of it gives no value (qore#7242)
+    bool weak_source_resolution = false;
+#ifdef DEBUG
+    //! true if the path is resolved for delete or remove (startRemovalPath())
+    bool removal_path = false;
+#endif
+    //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
+    bool write_rejected = false;
+    bool member_lvalue_modified = false;
+    //! The kind of container whose value type produced the current lvalue's type, if any
+    /** Assigning through a complex hash or list gives the target the container's value type, so
+        a rejected assignment there can be explained by that value type.  Assigning to a plain
+        variable, an object member, a hashdecl member, a return value or a cast cannot, and must
+        not be reported as if a container were involved.  Only the two container element lvalue
+        paths set this; every method that (re)binds the target resets it.
+    */
+    q_lvalue_vts_e value_type_source = QLVTS_None;
+    //! the scan count of a list or hash in \a removal_container when the removal started
+    unsigned removal_scan_count = 0;
     //! the bits of cold_flags (qore#7391)
     enum : uint8_t {
         //! the helper locked a list or a hash at a weak step of its path (see releaseOwnWeakLocks(), qore#7352)
@@ -1093,8 +1318,11 @@ private:
         //! bind_retry was allocated by this helper for a store site that has a retry, when its store recorded
         //! references; it is released after the locks if the store site does not take it (qore#7391)
         ColdBindRetryAllocated = 2,
+        //! the helper keeps values for lack of memory (pending_release, pending_values), which are valid only with
+        //! this bit; released after the locks (qore#8081)
+        ColdPendingRelease = 16,
         //! the work of the destructor: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated,
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdPendingRelease,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1102,15 +1330,7 @@ private:
         //! bind_retry is valid
         BindRetrySet = ColdBindRetryAllocated | BindRetryGiven,
     };
-    //! the bits above; 0 on the normal path, where the destructor tests the bits of its work with one instruction, as
-    //! it tests the flag of develop's weak locks
-    uint8_t cold_flags = 0;
 
-    // flag if the changed value was a container before the assignment
-    bool before = false;
-    // recursive delta: change to recursive reference count; next to the flags above, in the padding before the
-    // pointers that follow, so that the helper, which the frames of the interpreters hold, is no larger
-    int rdt = 0;
 #ifndef NDEBUG
     //! the container changed through the weak reference that the lvalue holds, whose changes are allowed while it is
     //! shared until the helper is destroyed (see viewWeakContainer())
@@ -1128,27 +1348,7 @@ private:
     static_assert(std::is_trivially_destructible_v<QoreValue>, "weak_view is never destroyed: QoreValue must be "
         "trivially destructible");
 
-    // flag to suppress the recursive-reference scan of the target RObject in the destructor; set only when the
-    // caller can guarantee that the set of objects reachable from the lvalue is unchanged (see
-    // suppressObjectScan())
-    bool no_object_scan = false;
 
-    //! set when the lvalue was changed other than by the removal; see disableRemovalScanSkip()
-    bool removal_no_skip = false;
-    //! set when members were removed from an object; see objectRemoved()
-    bool removal_object_reported = false;
-    //! set when a value removed from an object needs a recursive-reference scan; see objectRemoved()
-    bool removal_object_scan = false;
-    //! the number of the entries at the start of tvec that hold the helper's own locks of the lists and hashes of
-    //! weak references (holdWeakLock()), which scanWeakContainerRemovals() does not walk; saturates (qore#7373)
-    uint8_t weak_lock_count = 0;
-    //! true for the helper of an assignment (the for_assignment argument), whose store site has a retry (qore#7391)
-    /** Every store site that makes a helper for an assignment tests isBindPending() after a failed store and makes the
-        store again (see deferBinds()): the AST assignments (QoreAssignmentOperatorNode, QoreListAssignmentOperatorNode)
-        and the IR, JIT and AOT stores, which also enable their retry with enableBindRetry().  The retry of an AST
-        assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
-    */
-    bool assignment_only = false;
     //! objects other than \a robj that a value needing a scan was removed from; each holds a weak reference
     std::vector<RObject*> removal_objects;
     //! the objects removed by this write, which it still holds while it scans; see removedValue()
@@ -1156,8 +1356,6 @@ private:
 
     //! the container that values are removed from; set by startContainerRemoval()
     const AbstractQoreNode* removal_container = nullptr;
-    //! the scan count of a list or hash in \a removal_container when the removal started
-    unsigned removal_scan_count = 0;
 
     //! an entry created while navigating to the lvalue target
     /** a container entry (a hash key or list elements) or a container created for an lvalue slot that had no
@@ -1279,46 +1477,6 @@ private:
         }
         return 0;
     }
-public:
-    //! how a helper made with ReadAccess resolves the lvalue
-    enum read_access_e : uint8_t {
-        //! for writing: the default
-        RA_NONE = 0,
-        //! only to read the variable that a reference names directly
-        RA_VAR = 1,
-        //! only to read an element or member of a variable that a reference names
-        RA_ELEMENT = 2,
-    };
-private:
-    //! set while the helper only reads the lvalue that a reference names (see ReadAccess)
-    /** A read-only import, such as a sandboxed Program's import of a trusted module's public variable, can then be
-        read through a reference.  Resolving an element or member of such a variable could change it (it can create
-        a missing hash key or copy a shared container), so its containers are then resolved without being changed
-        (see setReadOnlyResolution())
-    */
-    read_access_e read_access = RA_NONE;
-    //! set when the caller needs isWriteProtected(): only then is the variable that a reference names checked
-    bool track_write_protection = false;
-    //! set with read_access when the variable read could not have been written; see isWriteProtected()
-    bool write_protected = false;
-    // the following flags are bits of one byte: they are initialized together, and ensureUniqueImpl() tests three of
-    // them at once (see the #7297 follow-up)
-    //! set while the containers of a write-protected variable are resolved to read an element; see
-    //! setReadOnlyResolution()
-    bool read_only_resolution : 1 = false;
-    //! set when the value of a reference is only read (ReadAccess): the containers on the whole path, also past an
-    //! object, are resolved without being changed (qore#6435)
-    bool read_value_only : 1 = false;
-    //! the helper designates the container of the lvalue's weak reference (see viewWeakContainer())
-    bool weak_target_view : 1 = false;
-    //! the lvalue's storage is not changed and is not read again (see leaveUnchangedLValue())
-    bool unchanged_lvalue : 1 = false;
-    //! the operation on the unchanged lvalue added or removed a value that needs a scan (see changedScannedValue())
-    bool unchanged_lvalue_scan : 1 = false;
-    //! set when the source of a weak assignment is resolved to make its container unique (WeakSourceAccess,
-    //! setWeakSourceResolution()): an element that does not exist (also an index beyond the start of a list) is no
-    //! lvalue, without an exception, as an rvalue read of it gives no value (qore#7242)
-    bool weak_source_resolution = false;
     //! set when the source of a weak assignment reaches a step that an lvalue cannot take: the value reached and the
     //! steps left, which the caller reads after the lvalue is released (see WeakSourceRead, qore#7351)
     std::unique_ptr<WeakSourceRead> weak_source_read;
@@ -1332,13 +1490,6 @@ private:
     //! object; not set up or used on other paths (qore#6435)
     const QoreTypeInfo* ref_list_type;
     const QoreTypeInfo* ref_decl_type;
-#ifdef DEBUG
-    //! true if the path is resolved for delete or remove (startRemovalPath())
-    bool removal_path = false;
-#endif
-    //! set when the lvalue rejected the value an operation converted for it; see ~LValueHelper()
-    bool write_rejected = false;
-    bool member_lvalue_modified = false;
 
     RObject* robj = nullptr;
     //! set when the lvalue is a static variable whose value is held in external storage
@@ -1353,14 +1504,6 @@ public:
     QoreValue* qv = nullptr;
     const QoreTypeInfo* typeInfo = nullptr;
 
-    //! The kind of container whose value type produced the current lvalue's type, if any
-    /** Assigning through a complex hash or list gives the target the container's value type, so
-        a rejected assignment there can be explained by that value type.  Assigning to a plain
-        variable, an object member, a hashdecl member, a return value or a cast cannot, and must
-        not be reported as if a container were involved.  Only the two container element lvalue
-        paths set this; every method that (re)binds the target resets it.
-    */
-    q_lvalue_vts_e value_type_source = QLVTS_None;
 
 private:
     //! the retry of the store that this helper makes: given by the store site (BindRetryGiven) or allocated for a
@@ -1854,7 +1997,96 @@ public:
         }
     }
 
+    //! Saves a value that the caller gives to the helper to release after the locks (a transfer, qore#8081)
+    /** The helper owns the value from the call on: room is made in tvec first, and if it cannot be made
+        (std::bad_alloc), the value is kept in pending_release, which the destructor releases after the locks, and the
+        exception is passed on.  A caller that detaches the value from a holder or changes a slot to get it makes room
+        first with reserveTemp(), while the old owner still holds it, so that a failure changes nothing; a value that
+        its holder keeps until the save succeeded is saved with saveTempKept()
+    */
     DLLLOCAL void saveTemp(QoreValue n);
+
+    //! Saves a value that its holder keeps until the save succeeded, such as the value still installed in its slot,
+    //! which the caller overwrites after the save (qore#8081)
+    /** Room is made in tvec first: if it cannot be made (std::bad_alloc), nothing changes, the holder keeps the value,
+        and the exception is passed on
+    */
+    DLLLOCAL void saveTempKept(const QoreValue& n);
+
+    //! Makes room in tvec for \a n more saves (qore#8081)
+    /** Called before a value is detached from its holder or a slot is changed for a save: a failure (std::bad_alloc)
+        changes nothing; no allocation when there is room, and otherwise the one that the save would have made
+    */
+    DLLLOCAL void reserveTemp(size_t n = 1) {
+        if (tvec.capacity() - tvec.size() < n) [[unlikely]] {
+            growTemps(n);
+        }
+    }
+
+    //! Grows tvec for \a n more saves; std::bad_alloc if it cannot (see reserveTemp()); out of line and cold
+    DLLLOCAL void growTemps(size_t n);
+
+    //! Keeps the value that an operation of the helper owns and has not stored when it fails for lack of memory
+    //! (std::bad_alloc), to release after the locks (qore#8081)
+    DLLLOCAL void keepFailedInput(QoreValue& n) noexcept;
+
+    //! Keeps \a n (see keepFailedInput()) and passes on the std::bad_alloc that is being handled; called from a
+    //! handler only, out of line and cold
+    [[noreturn]] DLLLOCAL void rethrowKeepingInput(QoreValue& n);
+
+    //! Makes room in tvec for one more save, as reserveTemp() does, keeping \a n, which the caller owns and has not
+    //! stored, if it cannot (qore#8081); \a n is given by value, so that the caller's value stays in registers
+    DLLLOCAL void reserveTempKeeping(QoreValue n) {
+        if (tvec.capacity() == tvec.size()) [[unlikely]] {
+            growTempsKeeping(n);
+        }
+    }
+
+    //! Grows tvec for one more save; keeps \a n and passes on the std::bad_alloc if it cannot; out of line and cold
+    DLLLOCAL void growTempsKeeping(QoreValue n);
+
+    //! Keeps a value of the helper that tvec could not take in pending_release (see saveTemp())
+    DLLLOCAL void keepPendingRelease(AbstractQoreNode* n) noexcept;
+
+    //! Takes over a list of values to release after the locks, without an allocation (qore#8081): the values of a
+    //! merge's SafeDerefHelper when tvec cannot take them
+    DLLLOCAL void adoptPendingValues(arg_vec_t* values) noexcept;
+
+    //! Calls \a f with each value that the helper keeps for lack of memory (pending_release, pending_values)
+    template <typename F>
+    DLLLOCAL void forEachPending(F f) const {
+        assert(hasPending());
+        for (AbstractQoreNode* n : pending_release) {
+            if (n) {
+                f(n);
+            }
+        }
+        if (pending_values) [[unlikely]] {
+            for (const QoreValue& v : *pending_values) {
+                if (v.hasNode()) {
+                    f(const_cast<AbstractQoreNode*>(v.getInternalNode()));
+                }
+            }
+        }
+    }
+
+    //! true if the helper keeps a value for lack of memory
+    DLLLOCAL bool hasPending() const {
+        return cold_flags & ColdPendingRelease;
+    }
+
+    //! Releases the values kept for lack of memory, after the locks (see ColdPendingRelease); out of line and cold
+    DLLLOCAL void releasePending();
+
+    //! Makes the storage of the values kept for lack of memory valid (see ColdPendingRelease)
+    DLLLOCAL void initPending() noexcept {
+        if (!(cold_flags & ColdPendingRelease)) {
+            pending_release[0] = nullptr;
+            pending_release[1] = nullptr;
+            pending_values = nullptr;
+            cold_flags |= ColdPendingRelease;
+        }
+    }
 
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it
     //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198)
@@ -1927,12 +2159,13 @@ public:
         references"); a variable holds its node as an ordinary reference
     */
     DLLLOCAL void saveCurrentValue() {
+        // the lvalue holds the value until the caller overwrites it: a save that fails leaves it there (qore#8081)
         if (qv) {
-            saveTemp(*qv);
+            saveTempKept(*qv);
         } else {
             // the node that the variable holds, if any: a scalar that it stores natively has none (getValue() would
             // return it in a new node that this helper already keeps)
-            saveTemp(val->getInternalNode());
+            saveTempKept(val->getInternalNode());
         }
     }
 
@@ -2192,7 +2425,7 @@ public:
     DLLLOCAL int64 preIncrementBigInt(const char* desc = "<lvalue>");
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE int64 preIncrementBigIntInline(const char* desc) {
         if (intResultNeedsConversion()) {
-            return storeIntResult(getAsBigInt() + 1, desc);
+            return storeIntResult(qore_int_add(getAsBigInt(), 1), desc);
         }
         if (val) {
             if (makeIntVal(desc)) {
@@ -2206,9 +2439,11 @@ public:
         // computed from the old value, as in postIncrementBigInt(): the compiler keeps one register less than for a new
         // value that is both stored and returned
         int64 oldVal = qv->getAsBigInt();
-        saveTemp(*qv);
-        qv->set(oldVal + 1);
-        return oldVal + 1;
+        // the value stays in the slot until it is overwritten (qore#8081)
+        saveTempKept(*qv);
+        int64 newVal = qore_int_add(oldVal, 1);
+        qv->set(newVal);
+        return newVal;
     }
     DLLLOCAL int64 preDecrementBigInt(const char* desc = "<lvalue>");
     DLLLOCAL int64 postIncrementBigInt(const char* desc = "<lvalue>");
@@ -2243,6 +2478,8 @@ public:
             AbstractQoreNode** p = &val->v.n;
             assert(get_node_type(*p) == NT_NUMBER);
             if (!(*p)->is_unique()) {
+                // room for the save first (qore#8081)
+                reserveTemp();
                 AbstractQoreNode* old = (*p);
                 (*p) = (*p)->realCopy();
                 saveTemp(old);
@@ -2255,6 +2492,8 @@ public:
             AbstractQoreNode* node = qv->getInternalNode();
             assert(get_node_type(node) == NT_NUMBER);
             if (!node->is_unique()) {
+                // room for the save first (qore#8081)
+                reserveTemp();
                 AbstractQoreNode* old = node;
                 node = node->realCopy();
                 saveTemp(old);
@@ -2806,6 +3045,13 @@ public:
     }
 
     DLLLOCAL void doRemove(QoreValue exp);
+
+    //! removes the lvalue that a reference refers to, in the context of the reference (qore#8094)
+    /** The reference is resolved as for its other uses (RuntimeReferenceHelper): in its Program, with its object and
+        class as the context of its lvalue expression (a reference to a member of \c self names the member of the
+        object that created it), with the stack and circular references checked
+    */
+    DLLLOCAL void doRemoveReference(const ReferenceNode& ref);
 
     DLLLOCAL operator bool() const {
         return !*xsink;

@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST Deel pour la gestion du personnel mondial.\n\nDeel est une plateforme RH mondiale pour embaucher, gérer et payer des prestataires et des employés à temps plein dans le monde entier. Cette intégration prend en charge les contrats, les feuilles de temps, les ajustements de factures, les travailleurs, les congés, les entités juridiques, les factures et les déclencheurs d'événements.\n\n**L'authentification** se fait par OAuth2 (code d'autorisation avec jetons d'actualisation) avec une application enregistrée dans le Developer Center de Deel, ou à défaut par un **jeton API**."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
+          "source": "Deel REST connection",
           "message": "Connexion REST Deel"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Le jeton d'accès à l'API Deel utilisé pour l'authentification.\n\nGénérez un jeton dans le **Centre développeur** à https://app.deel.com/developer-center\n\nLes jetons **personnels** (liés à un compte utilisateur) et les jetons **d'organisation** (accès au niveau du service) sont tous deux pris en charge."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Jeton API"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Si `True`, les appels API ciblent l'environnement de test Deel (`https://api-sandbox.demo.deel.com/rest/v2`) pour des tests sécurisés.\n\nSi `False` (par défaut), les appels API ciblent l'environnement de production (`https://api.letsdeel.com/rest/v2`).\n\n**Remarque :** Les environnements de test et de production utilisent des jetons API séparés. Générez un jeton de test depuis le Centre développeur lorsque vous utilisez cette option."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.display_name": {
-          "source": "Use Sandbox",
+          "source": "Use sandbox",
           "message": "Utiliser le sandbox"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.short_desc": {

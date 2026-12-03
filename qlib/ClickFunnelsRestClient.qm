@@ -304,7 +304,7 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ClickFunnelsRestClient",
             "ClickFunnelsRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "ClickFunnels REST Connection",
+            "display_name": "ClickFunnels REST connection",
             "short_desc": "A connection to the ClickFunnels REST API",
             "desc": "A connection to the ClickFunnels REST API for managing contacts, orders, "
                 "products, funnels, courses, forms, and fulfillments\n\n"
@@ -349,7 +349,7 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
                     "default_value": ClickFunnelsRestClientBase::DefaultPingPath,
                 }),
                 "team": <ConnectionOptionInfo>{
-                    "display_name": "Team Subdomain",
+                    "display_name": "Team subdomain",
                     "short_desc": "ClickFunnels team subdomain",
                     "type": "string",
                     "desc": "The ClickFunnels team subdomain used to build the API URL. "
@@ -358,7 +358,7 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "ClickFunnels API Bearer token",
                     "type": "string",
                     "desc": "The ClickFunnels API Bearer token for authentication. "

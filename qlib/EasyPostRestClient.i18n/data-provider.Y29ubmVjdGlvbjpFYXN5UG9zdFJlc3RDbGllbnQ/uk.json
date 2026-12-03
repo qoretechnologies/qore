@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API EasyPost для генерації марок доставки, відстеження, перевірки адрес, порівняння цін та багатоносійного виконання.\n\nEasyPost надає єдиний API для понад 100 перевізників (USPS, UPS, FedEx, DHL та інші).\n\n**Аутентифікація:** для HTTP Basic Auth використовується єдиний ключ API (з порожнім паролем).\n\n**Тестові та виробничі ключі:**\n- Тестові ключі (з префіксом `EZTK...`) повертають лише симульовані дані марок/відстеження і є безкоштовними\n- Виробничі ключі (з префіксом `EZAK...`) відраховують кошти з гаманця EasyPost за реальні відправки"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "EasyPost REST Connection",
+          "source": "EasyPost REST connection",
           "message": "З’єднання EasyPost REST"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Ваш ключ API EasyPost. Ключі для тестування мають префікс `EZTK...` і повертають лише симульовані дані накладної/трекерів; ключі для продакшну мають префікс `EZAK...` і списують кошти з гаманця на реальні відправлення. Отримайте ключ за адресою https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

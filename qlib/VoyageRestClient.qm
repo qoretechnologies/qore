@@ -436,7 +436,7 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("VoyageRestClient",
             "VoyageRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Voyage AI REST Connection",
+            "display_name": "Voyage AI REST connection",
             "short_desc": "A connection to the Voyage AI REST API",
             "desc": "A connection to the Voyage AI REST API for text embeddings and reranking.\n\n"
                 "Requires an API key (set as `apikey`) from the "
@@ -455,7 +455,7 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Voyage AI API key for authentication",
                     "type": "string",
                     "desc": "The Voyage AI API key used for authentication; sent as the `Authorization: Bearer` "
@@ -465,14 +465,14 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The API version to use",
                     "type": "string",
                     "default_value": VoyageRestClientBase::DefaultApiVersion,
                 },
                 "embedding-model": <ConnectionOptionInfo>{
-                    "display_name": "Embedding Model",
+                    "display_name": "Embedding model",
                     "short_desc": "Voyage AI embedding model name",
                     "desc": "The Voyage AI embedding model used by embedding clients when "
                         "this connection is selected for embeddings; sent as the `model` "
@@ -484,7 +484,7 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
                     "default_value": VoyageRestClientBase::DefaultEmbeddingModel,
                 },
                 "rerank-model": <ConnectionOptionInfo>{
-                    "display_name": "Reranking Model",
+                    "display_name": "Reranking model",
                     "short_desc": "Voyage AI reranking model name",
                     "desc": "The Voyage AI reranking model used by reranking clients when "
                         "this connection is selected for reranking; sent as the `model` "
@@ -497,7 +497,7 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
                     "default_value": VoyageRestClientBase::DefaultRerankModel,
                 },
                 "requests-per-minute": <ConnectionOptionInfo>{
-                    "display_name": "Embedding Requests Per Minute",
+                    "display_name": "Embedding requests per minute",
                     "short_desc": "Client-side limit on embedding requests per minute",
                     "desc": "The most embedding requests per minute that embedding clients in one process "
                         "send for this connection's API key and model; requests over the limit wait "
@@ -508,7 +508,7 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
                     "type": "int",
                 },
                 "tokens-per-minute": <ConnectionOptionInfo>{
-                    "display_name": "Embedding Tokens Per Minute",
+                    "display_name": "Embedding tokens per minute",
                     "short_desc": "Client-side limit on embedding tokens per minute",
                     "desc": "The most embedding tokens per minute that embedding clients in one process "
                         "send for this connection's API key and model; requests over the limit wait "
@@ -520,7 +520,7 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
                     "type": "int",
                 },
                 "rerank-requests-per-minute": <ConnectionOptionInfo>{
-                    "display_name": "Reranking Requests Per Minute",
+                    "display_name": "Reranking requests per minute",
                     "short_desc": "Client-side limit on reranking requests per minute",
                     "desc": "The most reranking requests per minute that reranking clients in one process "
                         "send for this connection's API key and reranking model; requests over the limit wait "
@@ -530,7 +530,7 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
                     "type": "int",
                 },
                 "rerank-tokens-per-minute": <ConnectionOptionInfo>{
-                    "display_name": "Reranking Tokens Per Minute",
+                    "display_name": "Reranking tokens per minute",
                     "short_desc": "Client-side limit on reranking tokens per minute",
                     "desc": "The most reranking tokens per minute that reranking clients in one process "
                         "send for this connection's API key and reranking model.\n\n"

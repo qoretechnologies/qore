@@ -8,7 +8,7 @@
           "message": "Spojenie s [Exa](https://exa.ai) (dodnes Metaphor) — neurónové webové vyhľadávanie s výsledkami založenými na významových vektoroch spolu s kľúčovými slovami, odpoveďami s citáciami, autonómnym výskumným agentom a websetmi: štruktúrovanými, overenými zoznamami vecí nájdených na webe.\n\nVyžaduje kľúč API odoslaný ako hlavička `x-api-key` (NIKOLI `Authorization: Bearer`). Získajte svoj kľúč API z [panelu Exa](https://dashboard.exa.ai/)."
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Exa Connection",
+          "source": "Exa connection",
           "message": "Spojenie Exa"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Kľúč Exa API — odoslaný ako hlavička `x-api-key`."
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

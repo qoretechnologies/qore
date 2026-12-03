@@ -252,7 +252,7 @@ public class GrokRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("GrokRestClient",
             "GrokRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "xAI Grok REST Connection",
+            "display_name": "xAI Grok REST connection",
             "short_desc": "A connection to the xAI Grok REST API",
             "desc": "A connection to the xAI Grok REST API.\n\n"
                 "Requires an API key for Bearer authentication. "
@@ -267,7 +267,7 @@ public class GrokRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "xAI Grok API key for authentication",
                     "type": "string",
                     "desc": "The xAI Grok API key used for Bearer authentication.\n\n"
@@ -276,14 +276,14 @@ public class GrokRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The API version to use",
                     "type": "string",
                     "default_value": GrokRestClientBase::DefaultApiVersion,
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "xAI Grok chat model name",
                     "desc": "The xAI Grok chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"

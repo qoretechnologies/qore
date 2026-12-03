@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - AOT code generation and linking of qcc executables and the AOT runtime's builtin call frames
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -86,7 +85,9 @@ class AOTStringSplitTrimTest inherits QUnit::Test {
         assertLine(out, "params 2: [\"\", \"\"]");
         assertLine(out, "params 5: [\"\", \"a\", \"b\"]");
         assertLine(out, "params 6: [\"a\", \"\", \"b\"]");
-        assertLine(out, "params 9: [\"a<NUL>b\", \"c\"]");
+        # the NUL character is kept in the field: "%y" writes it as "\x00" (a backslash in the text would be written
+        # as "\\"), see emit() in the fixture
+        assertLine(out, "params 9: [\"a\\x00b\", \"c\"]");
         assertLine(out, "keep-trailing 6: [\"a\", \"\", \"b\", \"\"]");
         assertLine(out, "with-separator 6: [\"a,\", \",\", \"b,\"]");
         assertLine(out, "multi-char: [\"left\", \"right\"]");
@@ -99,9 +100,11 @@ class AOTStringSplitTrimTest inherits QUnit::Test {
         assertLine(out, "UTF-16LE-result-encoding: [\"UTF-16LE\", \"UTF-16LE\", \"UTF-16LE\"]");
         assertLine(out, "ISO-8859-1-multi-byte: [\"é,\", \"b,,\"]");
         assertLine(out, "enum-long-separator: [\"x\", \"y\"]");
+        # a text that is not valid UTF-8 is split at the separator with its invalid byte kept
+        assertLine(out, "malformed-utf8: [\"61ff\", \"62\"]");
         # trim: the default characters are " \n\r\t\v\0", and the characters are decoded
         assertLine(out, "trim param 2: \"\"");
-        assertLine(out, "trim param 6: \"embedded<NUL>null\"");
+        assertLine(out, "trim param 6: \"embedded\\x00null\"");
         assertLine(out, "trim param 7: \"日本語 é\"");
         assertLine(out, "trim chars 4: \"\"");
         assertLine(out, "trim multi-byte-chars 7: \"本語\"");

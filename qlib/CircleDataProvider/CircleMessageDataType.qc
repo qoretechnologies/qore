@@ -81,7 +81,7 @@ public class CircleMessageResponseDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "The date and time the message was created",
             },

@@ -16,7 +16,7 @@
           "message": "Imposta la versione dell'API per CDS"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Versione API"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Imposta il profilo API in base all'API CDS in uso; questa opzione imposterà le opzioni REST se non sono già impostate (`oauth2_scopes`, `ping_body`, `ping_headers`, e `ping_method`); valori validi:\n- `none`: nessuna opzione configurata (predefinito)\n- `dynamics`: imposta le opzioni per l'API Dynamics 365\n- `dynamics-business-central`: imposta le opzioni per l'API Dynamics 365 Business Central"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "Profilo API"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Tipo di istanza Business Central (ad esempio 'sandbox', 'produzione' o GUID dell'ambiente); richiesto quando api_profile è 'dynamics-business-central'"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Tipo Istanza"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Una connessione a un server REST di Microsoft Dynamics 365 Business Central per l'accesso ai dati ERP"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Microsoft Business Central REST Server",
+          "source": "Microsoft Business Central REST server",
           "message": "Server REST Microsoft Business Central"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.QnVzaW5lc3NDZW50cmFsUmVzdENvbm5lY3Rpb24.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Una connessione a un server REST di Microsoft Dynamics 365 Business Central"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Microsoft Dynamics REST Server",
+          "source": "Microsoft Dynamics REST server",
           "message": "Server REST di Microsoft Dynamics"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.RHluYW1pY3NSZXN0Q29ubmVjdGlvbg.option.YXBpX3Byb2ZpbGU.allowed_values.c3RyaW5nOmR5bmFtaWNz.desc": {

@@ -78,13 +78,13 @@ public class TallyFormDataType inherits HashDataType {
                 "type": new ListDataType(new TallyPaymentDataType(), True),
             },
             "createdAt": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the form was created",
                 "type": AbstractDataProviderTypeMap."*date",
             },
             "updatedAt": {
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Timestamp when the form was last updated",
                 "type": AbstractDataProviderTypeMap."*date",

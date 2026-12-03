@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem DataStream-API-Server mit RestClientIo für multiplexte HTTP/1.1-, HTTP/2- und HTTP/3-Verbindungen"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.display_name": {
-          "source": "DataStream REST Connection (Multiplexed I/O)",
+          "source": "DataStream REST connection (multiplexed I/O)",
           "message": "DataStream REST-Verbindung (Multiplexed I/O)"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.option.bWF4X21lc3NhZ2Vfc2l6ZQ.desc": {
@@ -16,7 +16,7 @@
           "message": "Maximale Nachrichtengröße in Bytes für den Connect-Modus (0 = keine Begrenzung)"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.option.bWF4X21lc3NhZ2Vfc2l6ZQ.display_name": {
-          "source": "Max Message Size",
+          "source": "Max message size",
           "message": "Maximale Nachrichtengröße"
         },
         "connection.RGF0YVN0cmVhbUNsaWVudElv.scheme.RGF0YVN0cmVhbUNvbm5lY3Rpb25Jbw.option.bWF4X21lc3NhZ2Vfc2l6ZQ.short_desc": {

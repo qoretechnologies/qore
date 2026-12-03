@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de Shippo para envíos, creación de etiquetas y gestión de pedidos.\n\nShippo es una API de envíos multioperadora que te permite conectarte con múltiples transportistas (USPS, UPS, FedEx, DHL y más de 85) mediante una sola integración.\n\n**Características:**\n- Comparar tarifas de envío entre transportistas\n- Crear etiquetas de envío\n- Rastrear envíos\n- Validar direcciones\n- Gestionar pedidos\n\n**Autenticación:**\nPuedes autenticarte usando cualquiera de estos métodos:\n- **Token de API**: Recomendado para integraciones servidor a servidor\n- **OAuth2**: Para acceso autorizado por usuario"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "Conexión REST de Shippo"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Tu token de API de Shippo utilizado para autenticación.\n\n**Para obtener tu token de API:**\n1. Inicia sesión en https://apps.goshippo.com/\n2. Navega a **Configuración > API**\n3. Copia tu **Token en vivo** para uso en producción\n4. Usa el **Token de prueba** para desarrollo/pruebas\n\n**Formato de token:** `shippo_live_xxxxx` o `shippo_test_xxxxx`\n\n**Nota:** Usa el token de API o autenticación OAuth2, pero no ambos."
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

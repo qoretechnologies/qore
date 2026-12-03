@@ -33,6 +33,12 @@
 
 #define _QORE_REFERENCEARGUMENTHELPER_H
 
+class ReferenceNode;
+class ExceptionSink;
+class QoreValue;
+
+#include <qore/common.h>
+
 //! allows a reference to be passed as an argument to Qore code
 /** this class creates a fake local variable and then creates a reference the local
     variable that can be used in an argument list to be passed to a function.

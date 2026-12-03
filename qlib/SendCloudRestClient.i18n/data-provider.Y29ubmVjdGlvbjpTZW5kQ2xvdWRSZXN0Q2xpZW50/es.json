@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de SendCloud para automatización de envíos.\n\nSendCloud es una plataforma de envíos utilizada por comerciantes de comercio electrónico europeos para gestionar paquetes, transportistas, etiquetas de envío, devoluciones y seguimiento. La API pública de SendCloud se autentica mediante **Autenticación Básica HTTP**, donde el nombre de usuario es su **public_key** de integración y la contraseña es la **secret_key** asociada.\n\n**Importante:** SendCloud **no** ofrece un entorno de pruebas. Al escribir pruebas de integración, use el ID de método de envío `8` (*Carta sin sello*) para que no se genere ni facture ningún paquete real.\n\nEn lugar de la autenticación básica HTTP, la conexión puede autenticarse con **OAuth2** (client credentials): establezca el ID de cliente y el secreto de OAuth2 en las claves pública y secreta de la integración; se solicita un token de acceso con el ámbito `api`, que se renueva cuando caduca."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SendCloud REST Connection",
+          "source": "SendCloud REST connection",
           "message": "Conexión REST de SendCloud"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La **clave secreta de API de SendCloud** utilizada como contraseña para la Autenticación Básica HTTP.\n\n**Para obtener sus credenciales de API:**\n1. Inicie sesión en el [Panel de Sendcloud](https://panel.sendcloud.sc)\n2. Navegue hasta **Configuración > Integraciones**\n3. Haga clic en **+ Añadir Integración** y seleccione **API de Sendcloud**\n4. Tras crear la integración, copie el **Clave pública** y la **Clave secreta** mostrados en la página de detalles de la integración\n\nAlmacene este valor de forma segura; solo es visible en la página de detalles de la integración."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.display_name": {
-          "source": "Secret Key",
+          "source": "Secret key",
           "message": "Clave secreta"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "La clave pública de la API de SendCloud utilizada como nombre de usuario para la autenticación HTTP básica.\n\n**Para obtener tus credenciales de API:**\n1. Inicia sesión en el [Panel de Sendcloud](https://panel.sendcloud.sc)\n2. Navega hasta **Configuración > Integraciones**\n3. Haz clic en **+ Añadir integración** y selecciona **API de Sendcloud**\n4. Tras crear la integración, copia la **Clave pública** y la **Clave secreta** mostradas en la página de detalles de la integración\n\nAmbas claves son necesarias para autenticar cada solicitud."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "Clave pública"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "La versión de la API de SendCloud utilizada en la URL base.\n\n- `v2` — **estable**; esta es la única versión actualmente configurada en esta integración.\n- `v3` — reservada para una actualización futura y **aún no implementada**; seleccionarla provocará que las solicitudes fallen con un error `SENDCLOUD-UNSUPPORTED-VERSION`."
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Versión de API"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.short_desc": {

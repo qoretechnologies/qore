@@ -633,9 +633,12 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         call_function("dbg_http2_client_tls_write_waits_read", 1);
         on_exit call_function("dbg_http2_client_tls_write_waits_read", 0);
         int n = 0;
+        # the item that ended the stream: the NOTHING sentinel for a clean end, or a hash with an "err" key
+        auto end;
         while (True) {
             auto e = q.get(HangGuard);
             if (!e || e.hasKey("err")) {
+                end = e;
                 break;
             }
             assertEq(string(n), e.id);
@@ -643,6 +646,7 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         }
         assertEq(0, call_function("dbg_http2_client_tls_write_waits_read", 0), "the window update's write waited");
         assertEq(events, n, "the event Queue gets every event");
+        assertNothing(end, "the stream ends with the end sentinel, not an error");
         assertEq(0, written.waitForZero(HangGuard));
         assertNothing(write_err, "the server wrote every event");
     }

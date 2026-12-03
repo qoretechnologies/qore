@@ -8,7 +8,7 @@
           "message": "透過 REST/JSON-LD 連接到 IATA ONE Record 伺服器，用於航空貨物資料共用"
         },
         "connection.T25lUmVjb3JkQ2xpZW50.scheme.T25lUmVjb3JkQ29ubmVjdGlvbg.display_name": {
-          "source": "ONE Record Connection",
+          "source": "ONE Record connection",
           "message": "ONE Record 連接"
         },
         "connection.T25lUmVjb3JkQ2xpZW50.scheme.T25lUmVjb3JkQ29ubmVjdGlvbg.short_desc": {

@@ -1,0 +1,24 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode, whose restricted Programs set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ./library-member-refusal/LibraryMemberRefusalCases.qm
+
+%include LibraryMemberRefusal.qc
+
+%exec-class LibraryMemberRefusalPart3
+
+#! runs part 3 of 4 of the cases of LibraryMemberRefusalBase: the control of debugged programs and the debug sessions
+class LibraryMemberRefusalPart3 inherits LibraryMemberRefusalBase {
+    constructor() : LibraryMemberRefusalBase("LibraryMemberRefusalPart3", 3) {
+    }
+}

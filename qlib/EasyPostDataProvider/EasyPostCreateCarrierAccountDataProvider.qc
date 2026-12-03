@@ -43,7 +43,7 @@ public class EasyPostCreateCarrierAccountRequestDataType inherits HashDataType {
                 "sensitive": True,
             },
             "test_credentials": {
-                "display_name": "Test Credentials",
+                "display_name": "Test credentials",
                 "short_desc": "Test credentials hash",
                 "desc": "Carrier-specific credentials hash for the test environment. Same shape as `credentials` - "
                     "select a `type` to populate this field with the carrier's specific schema.",
@@ -145,7 +145,7 @@ public class EasyPostCreateCarrierAccountDataProvider inherits EasyPostDataProvi
             if (cred_type) {
                 dyn_fields."test_credentials" = new QoreDataField({
                     "name": "test_credentials",
-                    "display_name": "Test Credentials",
+                    "display_name": "Test credentials",
                     "short_desc": sprintf("%s test credentials", ct.readable ?? carrier_type),
                     "desc": sprintf("Test credentials for `%s`", carrier_type),
                     "type": cred_type,

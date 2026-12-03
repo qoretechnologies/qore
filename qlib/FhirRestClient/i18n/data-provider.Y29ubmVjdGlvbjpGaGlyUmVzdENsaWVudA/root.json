@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "FHIR REST Connection",
-          "message": "FHIR REST Connection"
+          "source": "FHIR REST connection",
+          "message": "FHIR REST connection"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to a FHIR REST server",
@@ -16,8 +16,8 @@
           "message": "A connection to a FHIR REST server using JSON resources"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.display_name": {
-          "source": "No Charset in Content-Type?",
-          "message": "No Charset in Content-Type?"
+          "source": "No charset in Content-Type?",
+          "message": "No charset in Content-Type?"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.short_desc": {
           "source": "Do not append a charset parameter to request Content-Type headers",

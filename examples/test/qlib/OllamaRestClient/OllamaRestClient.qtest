@@ -5,6 +5,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires ConnectionProvider
 %requires QUnit
 %requires QoreLlmTypes
 %requires QoreLlmUtils
@@ -36,7 +37,9 @@ public class OllamaRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("ollama");
-        assertEq("Ollama Local LLM Connection", info.display_name);
+        assertEq("Ollama local LLM connection", info.display_name);
+        assertEq(info.display_name,
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("ollamas").display_name);
         assertTrue(info.schemes.ollama);
         # apikey is NOT required for Ollama (local runtime needs no auth)
         assertEq(NOTHING, info.required_options);

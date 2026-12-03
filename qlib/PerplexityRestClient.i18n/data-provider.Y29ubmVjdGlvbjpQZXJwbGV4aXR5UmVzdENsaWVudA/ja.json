@@ -8,7 +8,7 @@
           "message": "Perplexity AI REST APIへの接続"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Perplexity AI REST Connection",
+          "source": "Perplexity AI REST connection",
           "message": "Perplexity AI REST 接続"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "この接続がチャットに選択された場合、LLM クライアントで使用される Perplexity チャットモデルです。\n\nチャットモデルは埋め込みモデルとは別種であり、互換性がありません。\n\n例: `sonar`（デフォルト）"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "チャットモデル"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -36,7 +36,7 @@
           "message": "認証に使用される Perplexity API キー；`Authorization` ヘッダーに Bearer トークンとして送信されます。キーを取得するには、[perplexity.ai](https://www.perplexity.ai) でサインインし、**設定** → **API** に移動してください。"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

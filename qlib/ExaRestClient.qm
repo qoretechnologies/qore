@@ -151,7 +151,7 @@ public class ExaRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ExaRestClient",
             "ExaRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Exa Connection",
+            "display_name": "Exa connection",
             "short_desc": "A connection to the Exa web search and research API",
             "desc": "A connection to [Exa](https://exa.ai) (formerly Metaphor) — a neural web-search "
                 "API providing embedding-based semantic retrieval alongside keyword search, plus "
@@ -166,7 +166,7 @@ public class ExaRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "exa"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Exa API key (x-api-key header)",
                     "type": "string",
                     "desc": "The Exa API key — sent as the `x-api-key` header.",

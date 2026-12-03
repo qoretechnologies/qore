@@ -812,7 +812,7 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
 
 QoreStringNode* format_float_intern(const QoreString& fmt, double num, ExceptionSink* xsink) {
     if (fmt.empty()) {
-        return q_fix_decimal(new QoreStringNodeMaker("%.9g", num), 0);
+        return q_float_to_string_node(num);
     }
 
     SimpleRefHolder<QoreStringNode> str(q_fix_decimal(new QoreStringNodeMaker("%.*f", OP_DBL_Digs + 6, num), 0));
@@ -983,8 +983,8 @@ hashdecl Qore::UnicodeByteOrderInfo {
     |\c w|String where field widths specify actual character widths instead of the number of characters (ex: the character width of \c "ス" is 2)
     |\c x|Integer, output in base 16 (hexadecimal) format with lower-case a-f
     |\c X|Integer, output in base 16 (hexadecimal) format with upper-case A-F
-    |\c y|Any %Qore value, formatted as a pseudo-YAML string, without any line breaks; this format option is similar to \c "%n", but uses a YAML-like format; see @ref yaml_format_specifications.  Note that the output is not guaranteed to be parsable by the yaml module's parse_yaml() function; it is for display purposes only; to get real YAML functionality, use the yaml module.
-    |\c Y|Any %Qore value, formatted as a multi-line pseudo-YAML string with proper indentation for nested structures; similar to \c "%y" but with line breaks and indentation for readability; see @ref yaml_format_specifications. Note that the output is not guaranteed to be parsable by the yaml module's parse_yaml() function; it is for display purposes only; to get real YAML functionality, use the yaml module.
+    |\c y|Any %Qore value, formatted as a pseudo-YAML string, without any line breaks; this format option is similar to \c "%n", but uses a YAML-like format and escapes special and control characters in strings (ex: a tab as \c \\t); see @ref yaml_format_specifications and @ref yaml_format_escapes.  Note that the output is not guaranteed to be parsable by the yaml module's parse_yaml() function; it is for display purposes only; to get real YAML functionality, use the yaml module.
+    |\c Y|Any %Qore value, formatted as a multi-line pseudo-YAML string with proper indentation for nested structures; similar to \c "%y" but with line breaks and indentation for readability, and with the same escapes in strings; see @ref yaml_format_specifications and @ref yaml_format_escapes. Note that the output is not guaranteed to be parsable by the yaml module's parse_yaml() function; it is for display purposes only; to get real YAML functionality, use the yaml module.
 
     @note The value format specifications (\c "%n", \c "%N", \c "%y", and \c "%Y") expand each object once
     per conversion. A later reference displays <tt>{reference to MyClass object #2}</tt>, where 2 is the object's
@@ -1011,6 +1011,47 @@ hashdecl Qore::UnicodeByteOrderInfo {
 <MyClass object>:
   a: 1
   b: 2@endverbatim
+    - @ref string "strings" and @ref char "chars" are written with their special characters escaped, so that the
+      text of a value cannot be confused with the text around it and control characters are visible; see
+      @ref yaml_format_escapes
+
+    @anchor yaml_format_escapes
+    <b>String Escapes in the YAML Formats</b>
+
+    The \c "%y" and \c "%Y" format specifications write a string in double quotes (and a @ref char "char" as a char
+    literal in single quotes: <tt>c'a'</tt>), with the following characters escaped; the escapes are those of a
+    %Qore @ref string "string literal" and also those of a YAML double-quoted scalar, so the text written for a
+    string or a char can be used as a %Qore literal with the same value (in a source of the same encoding):
+
+    |!Character|!Output
+    |the quote character (<tt>&quot;</tt> for a string, <tt>'</tt> for a char)|a backslash followed by the quote character
+    |a backslash|\c \\\\ (two backslashes)
+    |alert (BEL, U+0007)|\c \\a
+    |backspace (U+0008)|\c \\b
+    |tab (U+0009)|\c \\t
+    |newline (U+000A)|\c \\n
+    |vertical tab (U+000B)|\c \\v
+    |form feed (U+000C)|\c \\f
+    |carriage return (U+000D)|\c \\r
+    |escape (U+001B)|\c \\e
+    |the other C0 control characters (U+0000 - U+001F, including NUL) and DEL (U+007F)|\c \\x<em>NN</em>, with two upper-case hexadecimal digits (ex: \c \\x01, \c \\x7F)
+    |when the value is formatted in UTF-8 (the default encoding, in which values are formatted before they are converted to the encoding of the format string): the C1 control characters (U+0080 - U+009F), the line separator (U+2028) and the paragraph separator (U+2029)|\c \\u<em>NNNN</em>, with four upper-case hexadecimal digits (ex: \c \\u0085, \c \\u2028)
+
+    All other characters are written unchanged.  A string in another encoding is converted to the encoding of the
+    output first, as with the other value format specifications, so the escapes apply to its characters in any
+    encoding.  A hash key or object member name is written as it is unless it has a character that is escaped other
+    than the quote character and the backslash, or starts with a double quote, in which case it is written in
+    double quotes with the same escapes, so that it cannot break the structure of the output nor be mistaken for
+    another key.  The \c "%n" and \c "%N" format specifications
+    escape only the quote character and the backslash in strings, and write control characters as they are.
+
+    @par Example:
+    @code{.py}
+printf("%y\n", "a\tb \"c\"\n");           # "a\tb \"c\"\n"
+printf("%y\n", {"key": ("x\r", c'\e')});  # {key: ["x\r", c'\e']}
+printf("%y\n", {"a\nb": "\x01"});         # {"a\nb": "\x01"}
+printf("%n\n", "a\tb");                   # "a<tab>b", with the tab character written as it is
+    @endcode
 
     @note
     - YAML timestamps support UTC offsets with a resolution of one minute only; absolute date/time values with an
@@ -1021,13 +1062,17 @@ hashdecl Qore::UnicodeByteOrderInfo {
 
     <b>String Escape Characters</b>
     |!Escape Characters|!Description
+    |\c \\a|an alert (bell) character
     |\c \\b|a backspace character
+    |\c \\e|an escape character
     |\c \\f|a form-feed character
     |\c \\n|a newline character
     |\c \\r|a carriage-return character
     |\c \\t|a tab character
     |\c \\v|a vertical tab character
     |\c \\<em>num</em>|an 8-bit character whose value is the 1, 2, or 3 digit octal number \a num
+    |\c \\x<em>hh</em>|an 8-bit character whose value is the 1 or 2 digit hexadecimal number \a hh
+    |\c \\u<em>hhhh</em>, \c \\u{<em>h...</em>}, \c \\U<em>hhhhhhhh</em>|the Unicode character with the hexadecimal code point given (4 digits, 1 to 6 digits in braces, or 8 digits)
     |\c \\\"|a double-quote character (\c \")
     |\c \\\\|a backslash character
 

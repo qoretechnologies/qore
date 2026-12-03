@@ -239,7 +239,7 @@ public class KitRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("KitRestClient",
             "KitRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Kit REST Connection",
+            "display_name": "Kit REST connection",
             "short_desc": "A connection to the Kit REST API",
             "desc": "A connection to the Kit REST API for email marketing including subscribers, tags, "
                 "custom fields, broadcasts, forms, sequences, and purchases",
@@ -253,7 +253,7 @@ public class KitRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Kit API key for authentication",
                     "type": "string",
                     "desc": "The Kit API key used for API key authentication via the `X-Kit-Api-Key` header.\n\n"

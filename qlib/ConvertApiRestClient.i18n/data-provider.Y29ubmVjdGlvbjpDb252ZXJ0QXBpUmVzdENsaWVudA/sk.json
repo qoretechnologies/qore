@@ -4,7 +4,7 @@
     "sk": {
       "messages": {
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "ConvertAPI REST Connection",
+          "source": "ConvertAPI REST connection",
           "message": "Spojenie ConvertAPI REST"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.short_desc": {
@@ -24,7 +24,7 @@
           "message": "1. Zaregistrujte sa alebo sa prihláste na https://www.convertapi.com/a\n2. Otvorte stránku **Authentication** vášho účtu\n3. Skopírujte API token (alebo vytvorte nový) a vložte ho do poľa **API token**\n\n**Poznámka:** každá konverzia spotrebúva kredity konverzií; zostávajúci zostatok skontrolujte vo svojom účte ConvertAPI."
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API token"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

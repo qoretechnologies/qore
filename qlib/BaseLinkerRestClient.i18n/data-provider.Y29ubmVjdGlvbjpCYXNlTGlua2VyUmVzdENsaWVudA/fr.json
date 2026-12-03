@@ -8,7 +8,7 @@
           "message": "Une connexion à l’API REST de BaseLinker pour la gestion des commandes, produits, stocks, transporteurs et intégrations de stockage externes.\n\nBaseLinker expose une API RPC sur HTTP : chaque opération est une requête POST vers un seul point d’entrée (`https://api.baselinker.com/connector.php`) avec un corps encodé en forme (`method=<name>&parameters=<URL-encoded JSON>`).\n\nL’authentification se fait en envoyant le jeton API brut dans l’en-tête HTTP `X-BLToken` (sans préfixe `Bearer`).\n\n**Pour obtenir votre jeton API :**\n1. Connectez-vous à votre tableau de bord BaseLinker\n2. Ouvrez **Compte et autres** → **Mon compte**\n3. Allez dans l’onglet **API**\n4. Générez un nouveau jeton et copiez sa valeur\n\n**Remarque :** Le jeton est envoyé à chaque requête dans l’en-tête `X-BLToken`."
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "BaseLinker REST Connection",
+          "source": "BaseLinker REST connection",
           "message": "Connexion REST BaseLinker"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Le jeton d’API BaseLinker utilisé pour l’authentification. Il est envoyé à chaque requête sous la forme de l’en-tête HTTP `X-BLToken` (jeton brut, sans préfixe `Bearer`).\n\n**Pour obtenir votre jeton d’API :**\n1. Connectez-vous à votre tableau de bord BaseLinker\n2. Ouvrez **Compte et autres** → **Mon compte**\n3. Ouvrez l’onglet **API**\n4. Générez un nouveau jeton et copiez sa valeur"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Jeton API"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -57,7 +57,7 @@ public class BitlyBitlinkClicksDataType inherits HashDataType {
             },
             "unit_reference": {
                 "type": StringOrNothingType,
-                "display_name": "Unit Reference",
+                "display_name": "Unit reference",
                 "short_desc": "The reference timestamp",
                 "desc": "The ISO 8601 timestamp used as the reference point for the query",
             },

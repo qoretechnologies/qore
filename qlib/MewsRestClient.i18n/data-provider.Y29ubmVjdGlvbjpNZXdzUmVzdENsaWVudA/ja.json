@@ -8,7 +8,7 @@
           "message": "Mews REST APIへの接続"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Mews REST Connection",
+          "source": "Mews REST connection",
           "message": "Mews REST 接続"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.desc": {
@@ -16,7 +16,7 @@
           "message": "リクエスト用の Mews クライアント値"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.display_name": {
-          "source": "Mews Client",
+          "source": "Mews client",
           "message": "Mews クライアント"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.short_desc": {
@@ -28,7 +28,7 @@
           "message": "指定された Mews インスタンスへのアクセスに使用する Mews クライアントトークン"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50X3Rva2Vu.display_name": {
-          "source": "Mews Client Token",
+          "source": "Mews client token",
           "message": "Mews クライアントトークン"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50X3Rva2Vu.short_desc": {
@@ -40,7 +40,7 @@
           "message": "指定された Mews インスタンスへのアクセスに使用する Mews アカウントトークン"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.YWNjZXNzX3Rva2Vu.display_name": {
-          "source": "Mews Account Token",
+          "source": "Mews account token",
           "message": "Mews アカウントトークン"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.YWNjZXNzX3Rva2Vu.short_desc": {

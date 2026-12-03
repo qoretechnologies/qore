@@ -8,7 +8,7 @@
           "message": "Připojení k REST API [Fireworks AI](https://fireworks.ai)\\n\\nFireworks poskytuje modely pro čtení (Llama 3.1/3.3, Qwen, DeepSeek, Mixtral) a modely pro vektorizaci prostřednictvím kompatibilního API s OpenAI.\\n\\nVyžaduje klíč API pro ověření pomocí Bearer. Získejte svůj klíč API na [Fireworks Dashboard](https://fireworks.ai/account/api-keys).\\n\\nPřipojení ověřuje ověření výpisem účtů bez generování tokenů."
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Fireworks AI REST Connection",
+          "source": "Fireworks AI REST connection",
           "message": "REST připojení Fireworks AI"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Chatovací model Fireworks používaný klienty LLM, když je toto připojení vybráno pro chat.\\n\\nChatovací modely tvoří samostatnou skupinu oproti modelům pro vektorizaci a nelze je navzájem zaměňovat.\\n\\nPříklad hodnot: `accounts/fireworks/models/gpt-oss-120b` (výchozí)"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatový model"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Verze API, kterou chcete použít."
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Klíč API Fireworks AI používaný pro ověření pomocí Bearer.\\n\\nZískejte svůj klíč API na [Fireworks Dashboard](https://fireworks.ai/account/api-keys)."
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

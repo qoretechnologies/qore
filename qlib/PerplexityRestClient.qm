@@ -305,7 +305,7 @@ public class PerplexityRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("PerplexityRestClient",
             "PerplexityRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Perplexity AI REST Connection",
+            "display_name": "Perplexity AI REST connection",
             "short_desc": "A connection to the Perplexity AI REST API",
             "desc": "A connection to the Perplexity AI REST API",
             "cls": Class::forName("PerplexityRestConnection"),
@@ -318,7 +318,7 @@ public class PerplexityRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Perplexity API key for authentication",
                     "type": "string",
                     "desc": "The Perplexity API key used for authentication; sent as a Bearer token in the "
@@ -328,7 +328,7 @@ public class PerplexityRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Perplexity chat model name",
                     "desc": "The Perplexity chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"

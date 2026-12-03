@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zu einem JSON-RPC-Server über asynchrone I/O mittels HttpClientIo mit automatischer Protokollvereinbarung (HTTP/3, HTTP/2, HTTP/1.1)"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.display_name": {
-          "source": "JSON-RPC (Async I/O) Connection",
+          "source": "JSON-RPC (async I/O) connection",
           "message": "JSON-RPC (asynchrone I/O) Verbindung"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.desc": {
@@ -16,8 +16,8 @@
           "message": "Die zu verwendende JSON-RPC-Protokollversion (\"1.0\", \"1.1\" oder \"2.0\")"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.display_name": {
-          "source": "JSON-RPC Version",
-          "message": "JSON-RPC Version"
+          "source": "JSON-RPC version",
+          "message": "JSON-RPC version"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.short_desc": {
           "source": "The JSON-RPC protocol version",

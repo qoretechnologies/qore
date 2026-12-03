@@ -8,7 +8,7 @@
           "message": "Підключення до REST API Circle для управління спільнотою, включаючи дописи, коментарі, учасників, простори, події та повідомлення"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Circle REST Connection",
+          "source": "Circle REST connection",
           "message": "Підключення до REST API Circle"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Токен API Circle, що використовується для автентифікації через Bearer-токен.\n\n**Щоб отримати токен API:**\n1. Увійдіть у вашу спільноту Circle як адміністратор\n2. Натисніть на вашу спільноту у верхньому лівому куті\n3. Виберіть **Розробник** > **Токени**\n4. Натисніть **Створити токен** і виберіть **Admin V2**\n\n**Примітка:** Доступ до API вимагає плану Business або вище.\n\nЛіміт швидкості: 2 000 запитів за 5 хвилин на IP-адресу"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API-токен"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

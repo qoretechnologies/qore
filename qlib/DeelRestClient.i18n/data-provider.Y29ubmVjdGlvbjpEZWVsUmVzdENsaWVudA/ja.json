@@ -8,7 +8,7 @@
           "message": "グローバルな人材管理のための Deel REST API への接続。\n\nDeel は、世界中のコンタクトやフルタイム従業員の採用、管理、支払いを行うグローバルなHRプラットフォームです。この統合は、契約、タイムシート、請求書調整、従業員、休暇、法的実体、請求書、イベントトリガーをサポートしています。\n\n**認証**は、Deel の Developer Center に登録したアプリによる OAuth2（リフレッシュトークン付きの認可コード）、または代替手段として **APIトークン** で行います。"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
+          "source": "Deel REST connection",
           "message": "Deel REST 接続"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "認証に使用されるDeel APIのアクセストークンです。\n\nhttps://app.deel.com/developer-center の **Developer Center** でトークンを生成してください。\n\n**個人用トークン**（ユーザーアカウントに紐づく）と **組織用トークン**（サービスレベルのアクセス）の両方をサポートしています。"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "APIトークン"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "`True` の場合、API呼び出しは安全なテスト用にDeelサンドボックス環境 (`https://api-sandbox.demo.deel.com/rest/v2`) を対象とします。\n\n`False` （デフォルト）の場合は、API呼び出しは本番環境 (`https://api.letsdeel.com/rest/v2`) を対象とします。\n\n**注意:** サンドボックスと本番環境では別々のAPIトークンを使用します。このオプションを使用する際は、Developer Centerからサンドボックス用トークンを生成してください。"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.display_name": {
-          "source": "Use Sandbox",
+          "source": "Use sandbox",
           "message": "サンドボックスを使用"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.short_desc": {

@@ -61,10 +61,14 @@ QoreValue QoreYamlParser::parse() {
     return rv.release();
 }
 
-QoreValue QoreYamlParser::parseNode(bool favor_string) {
+QoreValue QoreYamlParser::parseNode(bool favor_string, bool* merge_key) {
     // parsing recurses with the nesting of the document, which is unbounded
     if (q_check_stack(xsink)) {
         return QoreValue();
+    }
+    bool is_merge = yaml_is_merge_key(event);
+    if (merge_key) {
+        *merge_key = is_merge;
     }
     QoreValue rv;
     std::string anchor;
@@ -73,7 +77,7 @@ QoreValue QoreYamlParser::parseNode(bool favor_string) {
     }
     switch (event.type) {
         case YAML_SCALAR_EVENT:
-            rv = parseScalar(favor_string);
+            rv = is_merge ? QoreValue(new QoreStringNode("<<")) : parseScalar(favor_string);
             break;
 
         case YAML_SEQUENCE_START_EVENT:
@@ -85,7 +89,7 @@ QoreValue QoreYamlParser::parseNode(bool favor_string) {
             break;
 
         case YAML_ALIAS_EVENT:
-            return parseAlias();
+            return parseAlias(merge_key);
 
         default:
             xsink->raiseException(QY_PARSE_ERR, "Unexpected event '%s' when parsing YAML document",
@@ -97,10 +101,10 @@ QoreValue QoreYamlParser::parseNode(bool favor_string) {
         alias_map_t::iterator i = alias_map.lower_bound(anchor);
         if (i != alias_map.end() && i->first == anchor) {
             // Replace existing anchor
-            i->second.discard(xsink);
-            i->second = rv.refSelf();
+            i->second.value.discard(xsink);
+            i->second = {rv.refSelf(), is_merge};
         } else {
-            alias_map.insert(i, alias_map_t::value_type(anchor, rv.refSelf()));
+            alias_map.insert(i, alias_map_t::value_type(anchor, AnchoredNode{rv.refSelf(), is_merge}));
         }
     }
     return rv;
@@ -155,8 +159,9 @@ QoreHashNode* QoreYamlParser::parseMap() {
         if (event.type == YAML_MAPPING_END_EVENT)
             break;
 
+        bool merge_key = false;
         // get key node and convert to string
-        ValueHolder key(parseNode(true), xsink);
+        ValueHolder key(parseNode(true, &merge_key), xsink);
         if (*xsink)
             return nullptr;
 
@@ -181,7 +186,7 @@ QoreHashNode* QoreYamlParser::parseMap() {
             return nullptr;
 
         // Check for merge key
-        if (!strcmp(str->c_str(), "<<")) {
+        if (merge_key) {
             // Handle merge key - collect values to merge later
             if (!merge_values) {
                 merge_values = new QoreListNode(autoTypeInfo);
@@ -250,14 +255,17 @@ QoreHashNode* QoreYamlParser::parseMap() {
     return h.release();
 }
 
-QoreValue QoreYamlParser::parseAlias() {
+QoreValue QoreYamlParser::parseAlias(bool* merge_key) {
     std::string anchor((const char*)event.data.alias.anchor);
     alias_map_t::iterator i = alias_map.find(anchor);
     if (i == alias_map.end()) {
         xsink->raiseException(QY_PARSE_ERR, "Reference to unknown anchor '%s' in alias", anchor.c_str());
         return QoreValue();
     }
-    return i->second.refSelf();
+    if (merge_key) {
+        *merge_key = i->second.merge_key;
+    }
+    return i->second.value.refSelf();
 }
 
 QoreValue QoreYamlParser::parseScalar(bool favor_string) {

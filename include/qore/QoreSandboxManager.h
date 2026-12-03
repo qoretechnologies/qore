@@ -759,6 +759,37 @@ public:
     */
     DLLEXPORT bool trustsUncontrolledApis() const;
 
+    //! Sets whether code that the sandbox governs may choose the connection target of a datasource
+    /** @param allow true if the code may construct a \c Datasource or \c DatasourcePool from a driver and parameters,
+        a connection string or an option hash, deserialize one, or change the target of one (a connection value or an
+        option that chooses the target); false (the default) if it may only use the datasources and pools that trusted
+        code created and lent it
+
+        The policy is checked when a datasource connects: the connection is refused (\c DATASOURCE-ACCESS-DENIED) if
+        any of the code that chose its target is governed by a sandbox that denies raw datasources
+        (Datasource::getConnectChoosers()).  A sandbox that allows uncontrolled APIs allows raw datasources effectively
+        (getRawDatasourcePolicy()), as uncontrolled APIs reach any database.
+
+        @since %Qore 3.0 (qore#8320)
+    */
+    DLLEXPORT void setRawDatasourcePolicy(bool allow);
+
+    //! Returns the effective raw datasource policy; see setRawDatasourcePolicy()
+    /** @return true if the stored setting allows raw datasources or the manager allows uncontrolled APIs; for a
+        composition, true only if every member's effective policy is true (an empty composition denies)
+
+        @since %Qore 3.0 (qore#8320)
+    */
+    DLLEXPORT bool getRawDatasourcePolicy() const;
+
+    //! Returns the stored raw datasource setting (setRawDatasourcePolicy()), without the uncontrolled-API policy
+    /** For a composition, true only if every member's setting is true.  copy() and getConfiguration() carry this
+        setting, not the effective policy
+
+        @since %Qore 3.0 (qore#8320)
+    */
+    DLLEXPORT bool getRawDatasourcePolicySetting() const;
+
     //! @name Enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL)
     //@{
     //! Sets the enforcement level of the sandbox
@@ -1104,6 +1135,13 @@ public:
         default behavior of the no-argument constructor) for anything else, notably
         interrupt/force-terminate checks, which must never be suppressed by a barrier
 
+        A @ref Policy lookup fails closed: for the code of a Program that a policy governs (a sandbox manager of its
+        own, or the policy manager of the code that created it), a lookup that resolves no policy gives a manager that
+        denies every access instead of no manager, so that a check written as
+        <tt>if (policy && !policy->checkFilesystemAccess(...))</tt> refuses the access; no manager is given only
+        for code that no policy governs (and while library code is initialized), which a module can therefore
+        treat as unrestricted (issue #6942)
+
         @since Qore 3.0
     */
     QoreSandboxManagerHelper(Purpose purpose);
@@ -1158,6 +1196,9 @@ private:
     that a host attaches only for resource limits, interrupts or I/O policy, and that allows uncontrolled APIs, therefore
     does not make its code count as restricted.
 
+    With QoreSandboxManagerHelper::Policy, the check fails closed as the policy lookup does (issue #6942): the code of
+    a Program that a policy governs whose policy cannot be resolved is refused uncontrolled APIs.
+
     @param purpose how the governing sandboxes are resolved
 
     @return true if the code may use uncontrolled APIs, false if a governing sandbox refuses them
@@ -1165,6 +1206,14 @@ private:
     @since %Qore 3.0
 */
 DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose purpose);
+
+//! Returns true if the code running on the current thread may choose the connection target of a datasource
+/** Every sandbox that governs the code, resolved as for qore_sandbox_allows_uncontrolled_apis(), must allow raw
+    datasources (QoreSandboxManager::getRawDatasourcePolicy()); fails closed as that function does
+
+    @since %Qore 3.0 (qore#8320)
+*/
+DLLEXPORT bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose);
 
 //! Returns true if the code that calls into library code on the current thread is restricted from a functional domain
 /** A module is a capability: its code runs with its own Program's options, whatever the restrictions of the code that
@@ -1488,11 +1537,13 @@ DLLEXPORT QoreProgram* qore_get_caller_program();
       it, which records that sandbox; Program::callFunction() of the same user function by the sandboxed code still
       reports the Program, as the builtin calls of that function are the Program's code.  The call of a reference to a
       builtin method or static method is judged as a whole, as the builtin's frame records the calling code's Program.
-      A builtin call in an argument expression of a call of a closure or of a reference to user code that enters
-      another Program is the calling code's own call (the Program that that code runs in), whenever the arguments are
-      evaluated.  An argument of a call of a reference to a builtin, and an argument of a call that enters the calling
-      code's own Program (where it cannot be told from a default argument value of the called code), fail closed when
-      they are evaluated inside the call, which depends on the execution mode and the code path
+      A builtin call in an argument expression of a call of a closure or of a reference to user code (a function or
+      method with no builtin variant) is the calling code's own call (the Program that that code runs in) in every
+      execution mode, as the calling code evaluates the arguments before the call, also when the call enters the
+      calling code's own Program.  A default argument value is evaluated by the called code, and fails closed when the
+      call enters the calling code's own Program, where it cannot be told from the calling code.  An argument of a call
+      of a reference to a builtin, or to a function or method with builtin variants, fails closed when it is evaluated
+      inside the call, which depends on the execution mode and the code path
     - while a call of a call reference or closure with sandbox provenance runs that the library could not record for
       lack of memory
     - when the frame records no Program
@@ -1614,6 +1665,14 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
     @since %Qore 3.0
 */
 #define _QORE_HAS_SANDBOX_UNCONTROLLED_API_POLICY 1
+
+//! defined if the raw datasource policy of sandboxes is available (qore#8320)
+/** QoreSandboxManager::setRawDatasourcePolicy(), QoreSandboxManager::getRawDatasourcePolicy(),
+    QoreSandboxManager::getRawDatasourcePolicySetting() and qore_sandbox_allows_raw_datasources()
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_SANDBOX_RAW_DATASOURCE_POLICY 1
 
 // ---- sandbox enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL): caller query ----
 //! Returns true if the owner rules apply to the code running on the current thread

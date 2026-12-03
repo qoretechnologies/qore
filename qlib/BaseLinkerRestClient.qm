@@ -224,7 +224,7 @@ public class BaseLinkerRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BaseLinkerRestClient",
             "BaseLinkerRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "BaseLinker REST Connection",
+            "display_name": "BaseLinker REST connection",
             "short_desc": "A connection to the BaseLinker REST API",
             "desc": "A connection to the BaseLinker REST API for managing orders, products, "
                 "inventories, couriers, and external storage integrations.\n\n"
@@ -250,7 +250,7 @@ public class BaseLinkerRestConnection inherits RestClient::RestConnection {
             "required_options": "apikey",
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Token",
+                    "display_name": "API token",
                     "short_desc": "BaseLinker API token for authentication",
                     "type": "string",
                     "desc": "The BaseLinker API token used for authentication. It is sent on "

@@ -16,7 +16,7 @@
           "message": "La versione dell'API LinkedIn in formato `YYYYMM`, inviata nell'intestazione `LinkedIn-Version` con ogni richiesta versionata. LinkedIn non prevede mai una versione predefinita: una versione mancante o deprecata è un errore, e ogni versione è supportata per un periodo limitato, quindi deve essere aggiornata periodicamente.\n\nNota che le API Marketing di LinkedIn e le sue API di portabilità dei dati delle pagine (DMA) hanno serie di versioni **separate**; un valore di una serie non è valido nell'altra."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Versione API LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {
@@ -40,7 +40,7 @@
           "message": "La versione dell'API LinkedIn in formato `YYYYMM`, inviata nell'intestazione `LinkedIn-Version` con ogni richiesta versionata. LinkedIn non prevede mai una versione predefinita: una versione mancante o deprecata è un errore, e ogni versione è supportata per un periodo limitato, quindi deve essere aggiornata periodicamente.\n\nNota che le API Marketing di LinkedIn e le sue API di portabilità dei dati delle pagine (DMA) hanno serie di versioni **separate**; un valore di una serie non è valido nell'altra."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Versione API LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {

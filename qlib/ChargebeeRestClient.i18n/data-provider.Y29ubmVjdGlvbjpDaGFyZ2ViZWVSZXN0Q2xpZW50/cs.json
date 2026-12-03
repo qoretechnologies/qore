@@ -8,7 +8,7 @@
           "message": "Připojení k rozhraní API Chargebee pro správu předplatných a příjmy.\n\nChargebee je platforma pro správu předplatných a příjmů, která pomáhá podnikům spravovat jejich opakující se příjmy. Tato integrace umožňuje spravovat předplatná, zákazníky, faktury, kupóny a přijímat oznámení o událostech.\n\n**Omezení rychlosti:**\n- Přibližně 150 požadavků za minutu pro testovací stránky\n- Závislé na plánu pro provozní stránky\n- HTTP 429 s hlavičkou Retry-After při překročení"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chargebee REST Connection",
+          "source": "Chargebee REST connection",
           "message": "Připojení k rozhraní API Chargebee"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Klíč API pro Chargebee používaný jako uživatelské jméno pro HTTP Basic Auth.\n\n**Jak získat klíč API:**\n1. Přihlaste se k vašemu účtu Chargebee\n2. Přejděte na Nastavení > Konfigurace Chargebee > Klíče API (v části API a webhooky)\n3. Zkopírujte existující klíč API nebo vytvořte nový\n\n**Poznámka:** Používejte klíče testovacího účtu pro vývoj a klíče produkčního účtu pro produkční prostředí."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Název vašeho účtu Chargebee. Jedná se o poddoménu vaší adresy Chargebee.\n\nNapříklad, pokud je vaše adresa Chargebee https://acme-test.chargebee.com, je název účtu 'acme-test'."
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Název účtu"
         },
         "connection.Q2hhcmdlYmVlUmVzdENsaWVudA.scheme.Q2hhcmdlYmVlUmVzdENvbm5lY3Rpb24.option.c2l0ZQ.short_desc": {

@@ -8,7 +8,7 @@
           "message": "Pripojenie k [Confluence Cloud](https://www.atlassian.com/software/confluence) pre stránky, blogy, priestory a úlohy.\n\n**Súčasťou pripojenia je webstránka.** Pri toku autorizácie OAuth2 sa webstránka vyplní automaticky – `cloud_id` sa načíta z povolenia po jeho vydání – a pri použití API tokenu je `site` (napr. `example.atlassian.net`). Cieľová adresa sa odvodí z toho, čo je nastavené, a uložená adresa, ktorá sa odlišuje, sa ignoruje namiesto toho, aby určovala, ktorú webstránku dosiahneme.\n\n**Autentifikácia** je jedna z dvoch možností:\n- **API token** v `password` s e-mailom účtu v `username`, odoslaný ako základná autentifikácia – vytvorený na **id.atlassian.com > Bezpečnosť > API tokeny**; alebo\n- **Tok OAuth2 authorization code** s `oauth2_client_id` a `oauth2_client_secret` z aplikácie vytvorenej v Atlassian developer console.\n\nToto pripojenie cieľuje na Confluence **Cloud**; Confluence Data Center má iný API.\n\nConfluence je ochranná známka spoločnosti Atlassian Pty Ltd."
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Confluence REST Connection",
+          "source": "Confluence REST connection",
           "message": "Pripojenie k REST rozhraniu Confluence"
         },
         "connection.Q29uZmx1ZW5jZVJlc3RDbGllbnQ.scheme.Q29uZmx1ZW5jZVJlc3RDb25uZWN0aW9u.option.Y2xvdWRfaWQ.desc": {

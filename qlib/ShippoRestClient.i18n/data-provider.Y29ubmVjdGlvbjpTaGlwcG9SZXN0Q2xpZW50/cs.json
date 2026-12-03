@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Shippo pro dopravu, vytváření štítků a správu objednávek.\n\nShippo je vícepřepravcový API pro dopravu, který vám umožňuje připojit se k více dopravcům (USPS, UPS, FedEx, DHL a více než 85 dalších) prostřednictvím jediné integrace.\n\n**Funkce:**\n- Srovnávání cen dopravy mezi dopravci\n- Vytváření dopravních štítků\n- Sledování zásilek\n- Ověřování adres\n- Správa objednávek\n\n**Ověření:**\nMůžete se ověřit pomocí:\n- **API tokenu**: Doporučeno pro integrace mezi servery\n- **OAuth2**: Pro uživatelsky autorizovaný přístup"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Shippo REST Connection",
+          "source": "Shippo REST connection",
           "message": "Připojení k REST API Shippo"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Váš API token Shippo používaný pro ověření.\n\n**Chcete-li získat svůj API token:**\n1. Přihlaste se k https://apps.goshippo.com/\n2. Přejděte na **Nastavení > API**\n3. Zkopírujte svůj **Live token** pro produkční použití\n4. Pro vývoj a testování použijte **Test token**\n\n**Formát tokenu:** `shippo_live_xxxxx` nebo `shippo_test_xxxxx`\n\n**Poznámka:** Použijte buď API token, nebo ověření OAuth2 – ne obě současně."
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - debugger attach, and AOT code generation and linking of the debug IR of handlers
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -18,7 +17,7 @@
 
 %exec-class InlineHandlerFlowLoopPart1
 
-#! runs part 1 of 3 of the cases of InlineHandlerFlowLoopBase: the execution modes
+#! runs part 1 of 6 of the cases of InlineHandlerFlowLoopBase: half of the functions in the execution modes
 class InlineHandlerFlowLoopPart1 inherits InlineHandlerFlowLoopBase {
     constructor() : InlineHandlerFlowLoopBase("InlineHandlerFlowLoopPart1", 1) {
     }

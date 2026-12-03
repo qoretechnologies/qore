@@ -8,7 +8,7 @@
           "message": "Une connexion à [LlamaParse](https://docs.cloud.llamaindex.ai/llamaparse/getting_started), la plateforme de documents de LlamaIndex : analyser les documents en markdown, texte et éléments structurés, extraire des données structurées selon un schéma, classer les documents selon des règles, et diviser un document contenant plusieurs éléments.\n\nExige une clé d’API pour l’authentification Bearer. Obtenez votre clé d’API dans le tableau de bord [LlamaCloud](https://cloud.llamaindex.ai/).\n\nUne clé d’API appartient à une région spécifique et est rejetée par l’autre. Lorsque la région configurée rejette la clé, la connexion tente l’autre région connue lors de la prochaine vérification et se déplace vers celle qui l’accepte."
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "LlamaParse Connection",
+          "source": "LlamaParse connection",
           "message": "Connexion LlamaParse"
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "La clé API LlamaParse utilisée pour l'authentification Bearer."
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.TGxhbWFQYXJzZVJlc3RDbGllbnQ.scheme.TGxhbWFQYXJzZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -1484,6 +1484,41 @@ static bool qpp_line_has_qpp_only_syntax(const std::string& orig_line) {
     return false;
 }
 
+//! returns true if the line starts a class constant definition: \c "const Class::NAME = ..." (qore#1789)
+static bool qpp_line_is_class_constant(const std::string& orig_line) {
+    std::string line = orig_line;
+    trim(line);
+    if (line.compare(0, 6, "const ")) {
+        return false;
+    }
+    // the name is "Class::NAME", with no type before it (not a C++ definition such as "const int X::y = 1;")
+    size_t eq = line.find('=');
+    std::string lhs(line, 6, eq == std::string::npos ? std::string::npos : eq - 6);
+    trim(lhs);
+    size_t sep = lhs.find("::");
+    if (sep == std::string::npos || !sep || lhs.find_first_of(" \t") != std::string::npos) {
+        return false;
+    }
+    if (!isalpha(static_cast<unsigned char>(lhs[0])) && lhs[0] != '_') {
+        return false;
+    }
+    for (size_t i = 1; i < sep; ++i) {
+        if (!isalnum(static_cast<unsigned char>(lhs[i])) && lhs[i] != '_') {
+            return false;
+        }
+    }
+    return true;
+}
+
+//! returns the class name of a class constant definition line (see qpp_line_is_class_constant())
+static std::string qpp_class_constant_class(const std::string& orig_line) {
+    std::string line = orig_line;
+    trim(line);
+    std::string lhs(line, 6);
+    trim(lhs);
+    return lhs.substr(0, lhs.find("::"));
+}
+
 //! returns true if the (trimmed) line is a %Qore constant definition, which has no type: \c "const Name = ..."
 static bool qpp_line_is_qore_constant(const std::string& line) {
     if (line.compare(0, 6, "const ")) {
@@ -7859,6 +7894,13 @@ protected:
     mmap_t normal_mmap,            // normal method map
         static_mmap;               // static method map
 
+    //! a class constant (qore#1789): "const Class::NAME = value;" in the class's qpp file
+    struct ClassConstant {
+        std::string name, value, doc, fileName;
+        unsigned line;
+    };
+    //! the class constants in the order of their definitions
+    std::vector<ClassConstant> class_constants;
     //! the function that gives the Qore values that the private data of the class holds (qore#7745), or empty
     std::string values_visitor;
 
@@ -7866,6 +7908,7 @@ protected:
         upm = false,               // unset public member flag
         is_pseudo = false,
         is_final = false,
+        is_deprecated = false,
         //! the private data of the class holds no Qore value, object or code (qore#7745)
         no_qore_values = false,
         module_public = true,
@@ -8011,6 +8054,10 @@ public:
                     }
                     if (l[i] == "final") {
                         is_final = true;
+                        continue;
+                    }
+                    if (l[i] == "deprecated") {
+                        is_deprecated = true;
                         continue;
                     }
                     // the private data holds no Qore value, object or code (qore#7745)
@@ -8186,6 +8233,34 @@ public:
             rv += ">";
         }
         return rv;
+    }
+
+    //! adds a class constant (qore#1789); its value has the syntax of the value of a namespace constant
+    int addConstant(const std::string& cname, const std::string& value, const std::string& cdoc,
+            const std::string& fn, unsigned line) {
+        for (const ClassConstant& c : class_constants) {
+            if (c.name == cname) {
+                error("%s:%d: constant %s::%s is already defined on line %u\n", fn.c_str(), line, name.c_str(),
+                    cname.c_str(), c.line);
+                return -1;
+            }
+        }
+        int vt = get_val_type(value);
+        if (vt == T_QORE_RUNTIME || vt == T_QORE_DOMAIN) {
+            error("%s:%d: constant %s::%s: qore_runtime() and qore_domain() values are only supported for namespace "
+                "constants\n", fn.c_str(), line, name.c_str(), cname.c_str());
+            return -1;
+        }
+        // the value is checked when the constant is added, so that its error has the constant's location
+        std::string qv;
+        const char* prefix = nullptr;
+        if (get_qore_value(value, qv, cname.c_str(), &prefix)) {
+            error("%s:%d: constant %s::%s has an invalid value: %s\n", fn.c_str(), line, name.c_str(),
+                cname.c_str(), value.c_str());
+            return -1;
+        }
+        class_constants.push_back({cname, value, cdoc, fn, line});
+        return 0;
     }
 
     int addMethod(const std::string& mname, attr_t attr, const std::string& return_type, const paramlist_t& params,
@@ -8563,6 +8638,9 @@ public:
         if (is_final)
             fprintf(fp, "\n    QC_%s->setFinal();\n", UC.c_str());
 
+        if (is_deprecated) {
+            fprintf(fp, "\n    QC_%s->setDeprecated();\n", UC.c_str());
+        }
         // how the value-aware registration checks judge the private data of the class (qore#7745)
         if (no_qore_values) {
             fprintf(fp, "\n    qore_class_set_private_data_value_free(QC_%s);\n", UC.c_str());
@@ -8585,6 +8663,28 @@ public:
                 error("error processing bindings for static method %s::%s()\n", name.c_str(), i->second->getName());
                 valid = false;
                 return -1;
+            }
+        }
+
+        // class constants (qore#1789); each in a block of its own, so that the variable of a value that needs one
+        // does not clash with that of a namespace constant of the same name
+        if (!class_constants.empty()) {
+            fputs("\n    // class constants\n", fp);
+            for (const ClassConstant& c : class_constants) {
+                std::string qv;
+                const char* prefix = nullptr;
+                if (get_qore_value(c.value, qv, c.name.c_str(), &prefix)) {
+                    valid = false;
+                    return -1;
+                }
+                fprintf(fp, "# %u \"%s\"\n", c.line, c.fileName.c_str());
+                if (prefix) {
+                    fprintf(fp, "    {\n    %s\n    QC_%s->addBuiltinConstant(\"%s\", %s_%s);\n    }\n", qv.c_str(),
+                        UC.c_str(), c.name.c_str(), prefix, c.name.c_str());
+                } else {
+                    fprintf(fp, "    QC_%s->addBuiltinConstant(\"%s\", %s);\n", UC.c_str(), c.name.c_str(),
+                        qv.c_str());
+                }
             }
         }
 
@@ -8649,6 +8749,20 @@ public:
         }
 
         fputs(" {\n", fp);
+
+        // the class constants (qore#1789)
+        for (const ClassConstant& c : class_constants) {
+            std::string cdoc = c.doc;
+            process_comment(cdoc);
+            fputs("\npublic:\n", fp);
+            output_file(fp, cdoc);
+            std::string qv;
+            if (get_dox_value(c.value, qv)) {
+                rc = -1;
+                continue;
+            }
+            fprintf(fp, "    const %s = %s;\n", c.name.c_str(), qv.c_str());
+        }
 
         // every method is written even if one fails, so that all errors are reported
         for (mmap_t::const_iterator i = normal_mmap.begin(), e = normal_mmap.end(); i != e; ++i) {
@@ -8723,6 +8837,19 @@ public:
         emit_member_block("public", public_members);
         emit_member_block("private", private_members);
         emit_member_block("private:internal", internal_members);
+
+        // the class constants (qore#1789)
+        if (!class_constants.empty()) {
+            fputs("    public {\n", fp);
+            for (const ClassConstant& c : class_constants) {
+                std::string qv;
+                if (get_dox_value(c.value, qv)) {
+                    return -1;
+                }
+                fprintf(fp, "        const %s = %s;\n", c.name.c_str(), qv.c_str());
+            }
+            fputs("    }\n", fp);
+        }
 
         for (mmap_t::const_iterator i = normal_mmap.begin(), e = normal_mmap.end(); i != e; ++i) {
             if (i->second->serializeStubMethod(fp)) {
@@ -8813,6 +8940,7 @@ public:
         }
 
         fprintf(fp, ",\"is_final\":%s", is_final ? "true" : "false");
+        fprintf(fp, ",\"is_deprecated\":%s", is_deprecated ? "true" : "false");
 
         // class-level domains
         if (!dom.empty()) {
@@ -8877,6 +9005,21 @@ public:
                 m.is_static ? "true" : "false");
         }
         fputs("]", fp);
+
+        // class constants (qore#1789)
+        if (!class_constants.empty()) {
+            fputs(",\"constants\":[", fp);
+            bool first_const = true;
+            for (const ClassConstant& c : class_constants) {
+                if (!first_const) {
+                    fputc(',', fp);
+                }
+                first_const = false;
+                fprintf(fp, "{\"name\":\"%s\",\"value\":\"%s\"}", json_escape_string(c.name).c_str(),
+                    json_escape_string(c.value).c_str());
+            }
+            fputc(']', fp);
+        }
 
         fputc('}', fp);
     }
@@ -9175,6 +9318,15 @@ protected:
                     continue;
                 }
 
+                // a class constant (qore#1789): "const Class::NAME = value;"
+                if (qpp_line_is_class_constant(sc)) {
+                    if (parseClassConstant(sc, fp, str)) {
+                        valid = false;
+                        break;
+                    }
+                    continue;
+                }
+
                 const char* p0;
                 // issue #219: a constant is never a method, also with "::" in its value
                 if (!sc.compare(0, 6, "const ")) {
@@ -9310,6 +9462,17 @@ protected:
                 }
             }
 
+            // a class constant of a class of the file must be documented (qore#1789): without its doc comment it
+            // would be copied into the C++ code
+            if (qpp_line_is_class_constant(str) && cemap.find(qpp_class_constant_class(str)) != cemap.end()) {
+                std::string trimmed = str;
+                trim(trimmed);
+                error("%s:%d: '%s': a class constant must have a leading doc comment ('//! ...')\n", fileName,
+                    read_line_number(str, lineNumber), trimmed.c_str());
+                valid = false;
+                continue;
+            }
+
             copied.text(str);
             buf += str;
         }
@@ -9332,6 +9495,63 @@ protected:
 
         fclose(fp);
 
+        return rc;
+    }
+
+    //! parses a class constant definition: "const Class::NAME = value;", on one or more lines (qore#1789)
+    int parseClassConstant(std::string& sc, FILE* fp, std::string& doc) {
+        // the line of the definition, which has been read
+        unsigned sl = read_line_number(sc, lineNumber);
+        while (sc.find(';') == std::string::npos) {
+            std::string l;
+            if (read_line(lineNumber, l, fp)) {
+                error("%s:%d: premature EOF reading the class constant definition starting on line %d\n", fileName,
+                    lineNumber, sl);
+                return -1;
+            }
+            sc += l;
+        }
+        trim(sc);
+        size_t eq = sc.find('=');
+        size_t semi = sc.rfind(';');
+        if (eq == std::string::npos || semi == std::string::npos || semi < eq || semi != sc.size() - 1) {
+            error("%s:%d: invalid class constant definition (expecting 'const Class::NAME = value;'): %s\n",
+                fileName, sl, sc.c_str());
+            return -1;
+        }
+        std::string lhs(sc, 6, eq - 6);
+        trim(lhs);
+        std::string value(sc, eq + 1, semi - eq - 1);
+        trim(value);
+        size_t sep = lhs.rfind("::");
+        assert(sep != std::string::npos);
+        std::string cn(lhs, 0, sep);
+        std::string cname(lhs, sep + 2);
+        trim(cn);
+        trim(cname);
+        bool ident = !cname.empty() && (isalpha(static_cast<unsigned char>(cname[0])) || cname[0] == '_');
+        for (char c : cname) {
+            if (!isalnum(static_cast<unsigned char>(c)) && c != '_') {
+                ident = false;
+            }
+        }
+        if (!ident || value.empty()) {
+            error("%s:%d: invalid class constant definition (expecting 'const Class::NAME = value;'): %s\n",
+                fileName, sl, sc.c_str());
+            return -1;
+        }
+        cemap_t::iterator ci = cemap.find(cn);
+        if (ci == cemap.end()) {
+            error("%s:%d: constant of undefined class '%s'\n", fileName, sl, cn.c_str());
+            return -1;
+        }
+        if (doc.empty()) {
+            error("%s:%d: constant %s::%s must have a leading doc comment ('//! ...')\n", fileName, sl, cn.c_str(),
+                cname.c_str());
+            return -1;
+        }
+        int rc = ci->second->addConstant(cname, value, doc, fileName, sl);
+        doc.clear();
         return rc;
     }
 
@@ -10018,6 +10238,8 @@ void init() {
     fset.insert("OWN_PROGRAM_STATE");
     fset.insert("CURRENT_THREAD_ONLY");
     fset.insert("MODULE_OWNED");
+    fset.insert("NO_PARTIAL_ARGS");
+    fset.insert("CONDITIONAL_ACCESS");
     fset.insert("PURE");
     fset.insert("TOTAL");
 }

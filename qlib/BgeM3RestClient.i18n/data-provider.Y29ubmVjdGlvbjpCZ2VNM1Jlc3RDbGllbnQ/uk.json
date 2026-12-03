@@ -8,7 +8,7 @@
           "message": "Підключення до [BGE-M3](https://huggingface.co/BAAI/bge-m3) FastAPI-сервісу для генерації вкладень.\n\nBGE-M3 — багатомовна модель для генерації текстових вкладень, що підтримує щільні, розріджені та багатовекторні представлення. Сервіс надає:\n- `POST /embed` — генерація щільних і/або розріджених вкладень\n- `GET /health` — стан живості з інформацією про навантаження пам’яті\n- `GET /metrics` — метрики у форматі Prometheus\n\nСервіс віддає одну модель; параметр `model` за замовчуванням має значення `bge-m3` і повертається через `getModel()` для збирання метаданих.\n\nЯкщо розгортання вимагає автентифікації, встановіть `apikey`; він надсилається як заголовок `Authorization: Bearer`.\n\nПідключення використовує схему URL `bge-m3://`; `bge-m3-fastapi://` приймається як псевдонім."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "З’єднання BGE-M3 FastAPI"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Необов’язковий ключ API для розгортань sidecar, які дозволяють автентифікацію; надсилається як заголовок `Authorization: Bearer`. Локальні розгортання зазвичай не потребують ключа.\n\n**Зауважте, що перевірка з’єднання не може перевірити цю опцію.** Сайдкар BGE-M3 надає доступ до `/health`, `/metrics` та `/embed` без автентифікації, а `/health` — це шлях для перевірки працездатності (liveness і readiness) у Kubernetes, тому він повинен залишатися без автентифікації, навіть якщо шлюз вимагає автентифікацію перед сайдкаром. Тому немає жодного ендпоїнту, який повертає 401 при відсутності або неправильному ключі. Успішна перевірка означає, що сайдкар доступний і модель завантажена; це не означає, що ключ правильний. Коли шлюз вимагає автентифікацію, неправильний або відсутній ключ виявиться під час першого виклику `/embed`."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Назва моделі, що повертається через `getModel()`. Сайдкар BGE-M3 FastAPI завжди надає модель `bge-m3`; ця опція існує, щоб нижчі рівні могли записати назву моделі без додаткового запиту до сервера для отримання інформації."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Назва моделі"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

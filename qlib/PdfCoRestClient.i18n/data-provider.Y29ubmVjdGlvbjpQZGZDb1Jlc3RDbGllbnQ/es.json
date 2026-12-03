@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de PDF.co para procesamiento de documentos.\n\nPDF.co ofrece APIs para conversión de PDF, manipulación, extracción de datos, generación y lectura de códigos de barras, clasificación de documentos y más."
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "PDF.co REST Connection",
+          "source": "PDF.co REST connection",
           "message": "Conexión REST de PDF.co"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "La clave de API de PDF.co utilizada para la autenticación.\n\nObtenga su clave de API desde su [panel de PDF.co](https://app.pdf.co/)."
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

@@ -91,7 +91,7 @@ public class OneDriveCreateSharingLinkRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "expirationDateTime": {
-                "display_name": "Expiration Date",
+                "display_name": "Expiration date",
                 "short_desc": "When the link expires",
                 "desc": "The date and time when the sharing link expires",
                 "type": AbstractDataProviderTypeMap."*date",

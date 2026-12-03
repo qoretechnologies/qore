@@ -8,7 +8,7 @@
           "message": "Pripojenie k Deel REST API pre globálne správanie pracovníkov.\n\nDeel je globálna HR platforma pre nábor, správu a platby kontraktov a plnočasových zamestnancov po celom svete. Táto integrácia podporuje zmluvy, pracovné hodiny, úpravy faktúr, pracovníkov, dovolenky, právne subjekty, faktúry a udalosti.\n\n**Overovanie** prebieha cez OAuth2 (autorizačný kód s obnovovacími tokenmi) s aplikáciou registrovanou v Developer Center Deel alebo ako záložná možnosť cez **API token**."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Deel REST Connection",
+          "source": "Deel REST connection",
           "message": "Pripojenie k Deel REST"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Prístupový token Deel API používaný na overenie.\n\nVygenerujte token v **Centrále pre vývojárov** na https://app.deel.com/developer-center\n\nPodporované sú ako **osobné tokeny** (spojené s účtom používateľa), tak aj **organizačné tokeny** (prístup na úrovni služby)."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API token"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Ak `True`, volania API smerujú do testovacieho prostredia Deel (`https://api-sandbox.demo.deel.com/rest/v2`) pre bezpečné testovanie.\n\nAk `False` (predvolené), volania API smerujú do produkčného prostredia (`https://api.letsdeel.com/rest/v2`).\n\n**Poznámka:** Testovacie a produkčné prostredia používajú samostatné prístupové tokeny. Pri používaní tejto možnosti vygenerujte testovací token v Centrále pre vývojárov."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.display_name": {
-          "source": "Use Sandbox",
+          "source": "Use sandbox",
           "message": "Použiť sandbox"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.short_desc": {

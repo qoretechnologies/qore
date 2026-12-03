@@ -32,6 +32,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/ql_misc.h"
+#include "qore/intern/Base64Transforms.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -61,6 +62,8 @@
 #include <cstring>
 #include <ctime>
 #include <vector>
+
+extern QoreClass* QC_TRANSFORM;
 
 // returns the arguments of call_function() from \a offset to give to the call, or nullptr if there are none
 /* The values are taken from the argument list when nothing else holds it, as a direct call takes its evaluated
@@ -1447,7 +1450,8 @@ bool b = exists_function("func_name");
     @endcode
 
     @since %Qore 0.8.12 as a replacement for deprecated camel-case existsFunction()
-
+    @since %Qore 3.0 a name with a namespace path (ex: \c "Qore::abs") is resolved as
+    @ref Qore::Program::callFunction() "Program::callFunction()" resolves it; it was looked up as a whole and not found
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL
@@ -2563,6 +2567,118 @@ string str = parse_base64_url_string_to_string(base64_string);
 string parse_base64_url_string_to_string(string base64_url_string, *string encoding) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
    return base64_url_string->parseBase64UrlToString(qe, xsink);
+}
+
+//! Returns a @ref Transform object that encodes data in base64 for use with @ref TransformInputStream and @ref TransformOutputStream
+/** The output for the whole of the data written is the same as that of make_base64_string() for the same data and
+    maximum line length, however the data is divided into blocks.
+
+    @par Example:
+    @code{.py}
+Qore::FileOutputStream of("my-file.b64");
+Qore::TransformOutputStream ts(of, get_base64_encoder(76));
+ts.write(data);
+ts.close();
+    @endcode
+
+    @param max_line_length the maximum length of a line of the output in bytes; if this value is > 0 then the output
+    lines are separated by CRLF characters, as with make_base64_string()
+
+    @return a @ref Transform object that encodes data in base64
+
+    @see
+    - make_base64_string()
+    - get_base64_decoder()
+    - get_base64_url_encoder()
+
+    @since %Qore 3.0
+*/
+Transform get_base64_encoder(softint max_line_length = -1) [flags=NAMED_ARGS] {
+   return new QoreObject(QC_TRANSFORM, getProgram(), Base64Transforms::getEncoder(max_line_length, false));
+}
+
+//! Returns a @ref Transform object that decodes base64 data for use with @ref TransformInputStream and @ref TransformOutputStream
+/** The output for the whole of the data written is the same as that of parse_base64_string() for the same data, however
+    the data is divided into blocks: CR and LF characters in the data are skipped, a \c "=" padding character (and a
+    NUL character where a group of four characters starts) ends the data, and any other character that is not a base64
+    character is an error; after an error, the transformation raises an error for any further data.
+
+    @par Example:
+    @code{.py}
+Qore::FileInputStream inf("my-file.b64");
+Qore::TransformInputStream ts(inf, get_base64_decoder());
+binary data = ts.read(-1);
+    @endcode
+
+    @return a @ref Transform object that decodes base64 data
+
+    @throw BASE64-PARSE-ERROR (when the transformation is applied) an invalid base64 character, or the end of the data
+    inside a group of four base64 characters, as with parse_base64_string()
+
+    @see
+    - parse_base64_string()
+    - get_base64_encoder()
+    - get_base64_url_decoder()
+
+    @since %Qore 3.0
+*/
+Transform get_base64_decoder() {
+   return new QoreObject(QC_TRANSFORM, getProgram(), Base64Transforms::getDecoder(false));
+}
+
+//! Returns a @ref Transform object that encodes data in base64url for use with @ref TransformInputStream and @ref TransformOutputStream
+/** Base64-URL encoding is defined by <a href="https://datatracker.ietf.org/doc/html/rfc4648">RFC-4648</a>; the output
+    for the whole of the data written is the same as that of make_base64_url_string() for the same data (without
+    padding or line breaks), however the data is divided into blocks.
+
+    @par Example:
+    @code{.py}
+Qore::StringOutputStream sos();
+Qore::TransformOutputStream ts(sos, get_base64_url_encoder());
+ts.write(data);
+ts.close();
+string encoded = sos.getData();
+    @endcode
+
+    @return a @ref Transform object that encodes data in base64url
+
+    @see
+    - make_base64_url_string()
+    - get_base64_url_decoder()
+    - get_base64_encoder()
+
+    @since %Qore 3.0
+*/
+Transform get_base64_url_encoder() {
+   return new QoreObject(QC_TRANSFORM, getProgram(), Base64Transforms::getEncoder(0, true));
+}
+
+//! Returns a @ref Transform object that decodes base64url data for use with @ref TransformInputStream and @ref TransformOutputStream
+/** Base64-URL encoding is defined by <a href="https://datatracker.ietf.org/doc/html/rfc4648">RFC-4648</a>; the output
+    for the whole of the data written is the same as that of parse_base64_url_string() for the same data, however the
+    data is divided into blocks.
+
+    @par Example:
+    @code{.py}
+Qore::BinaryInputStream bis(binary(encoded));
+Qore::TransformInputStream ts(bis, get_base64_url_decoder());
+binary data = ts.read(-1);
+    @endcode
+
+    @return a @ref Transform object that decodes base64url data
+
+    @throw BASE64-PARSE-ERROR (when the transformation is applied) an invalid base64url character, or the end of the
+    data after the first character of a group of four base64url characters, as with parse_base64_url_string()
+
+    @see
+    - parse_base64_url_string()
+    - get_base64_url_encoder()
+    - get_base64_decoder()
+
+    @since %Qore 3.0
+*/
+Transform get_base64_url_decoder() {
+   return new QoreObject(QC_TRANSFORM, getProgram(), Base64Transforms::getDecoder(true));
 }
 
 //! Returns a list of hashes describing the currently-loaded %Qore modules
@@ -4239,7 +4355,9 @@ string encode_uri_request(string url) [flags=CONSTANT,NAMED_ARGS] {
     - \c option: The string description of the option
     - \c constant: A string giving the name of the constant that has the boolean value for this option
     - \c type: The type of option
-    - \c value: The boolean value of the option
+    - \c value: The boolean value of the option; for \c HAVE_DETERMINISTIC_GC and \c HAVE_SIGNAL_HANDLING, the value
+      in the running library, which is @ref False if it was initialized with the feature disabled (<tt>qore -g</tt>,
+      <tt>qore -b</tt>), as the constants are
 
     @par Example:
     @code{.py}
@@ -4257,7 +4375,7 @@ list<hash<auto>> get_qore_option_list() [flags=CONSTANT] {
         hh->setKeyValueIntern("option", new QoreStringNode(qore_option_list[j].option));
         hh->setKeyValueIntern("constant", new QoreStringNode(qore_option_list[j].constant));
         hh->setKeyValueIntern("type", new QoreStringNode(tlist[qore_option_list[j].type]));
-        hh->setKeyValueIntern("value", qore_option_list[j].value);
+        hh->setKeyValueIntern("value", qore_option_runtime_value(qore_option_list[j]));
         l->push(h, xsink);
     }
     return l;
@@ -4268,7 +4386,9 @@ list<hash<auto>> get_qore_option_list() [flags=CONSTANT] {
     - \c option: The string description of the option
     - \c constant: A string giving the name of the constant that has the boolean value for this option (equal to the hash key name)
     - \c type: The type of option
-    - \c value: The boolean value of the option
+    - \c value: The boolean value of the option; for \c HAVE_DETERMINISTIC_GC and \c HAVE_SIGNAL_HANDLING, the value
+      in the running library, which is @ref False if it was initialized with the feature disabled (<tt>qore -g</tt>,
+      <tt>qore -b</tt>), as the constants are
 
     @par Example:
     @code{.py}
@@ -4287,7 +4407,7 @@ hash<string, hash<auto>> get_qore_option_hash() [flags=CONSTANT] {
         h->setKeyValue("option", new QoreStringNode(qore_option_list[j].option), xsink);
         h->setKeyValue("constant", new QoreStringNode(qore_option_list[j].constant), xsink);
         h->setKeyValue("type", new QoreStringNode(tlist[qore_option_list[j].type]), xsink);
-        h->setKeyValue("value", qore_option_list[j].value, xsink);
+        h->setKeyValue("value", qore_option_runtime_value(qore_option_list[j]), xsink);
 
         rv->setKeyValue(qore_option_list[j].constant, h, 0);
     }
@@ -4538,13 +4658,97 @@ nothing set_local_var_value(int frame, string name, auto value) [dom=DEBUGGER;fl
       xsink->raiseException("UNKNOWN-VARIABLE", "cannot find local variable '%s' in stack frame %d", name->c_str(), (int)frame);
 }
 
+//! returns the variables of the current %Program that have a value for each thread, with the current thread's values
+/** These are the top-level local variables of the %Program, which have global scope and a value for each thread,
+    and its @ref thread_local "thread_local" variables: the variables that the code that the current thread runs in
+    the %Program sees with the thread's own values.
+
+    @par Example:
+    @code{.py}
+hash<auto> h = get_thread_vars();
+    @endcode
+
+    @return a hash of the variables; the keys are the names of the top-level local variables that are instantiated
+    in the current thread, and the namespace-qualified names of the @ref thread_local "thread_local" variables (a
+    @ref thread_local "thread_local" variable of the root namespace with the name of a top-level local variable is
+    given with a leading \c "::"); the values are hashes with the following keys, as returned by
+    @ref get_local_vars():
+    - \c "type": \c "local" or \c "closure" (a top-level local variable that a closure uses) for a top-level local
+      variable, \c "thread_local" for a @ref thread_local "thread_local" variable
+    - \c "value": the current thread's value of the variable; a variable that the thread has not assigned has no value
+    - \c "declaredType": the name of the declared type of the variable, if it has one
+    - \c "unassigned": @ref True if the variable has no value but its declared type requires one; missing otherwise
+    - \c "unavailable": @ref True if the value of the variable cannot be read, as the
+      @ref exec_mode_aot "AOT-compiled" top-level code keeps it in native code (see @ref aot_local_variables); the hash
+      then has no \c "value" key; missing otherwise
+
+    @throw DEBUGGING the %Program does not allow debugging (see @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING")
+
+    @see
+    - @ref set_thread_var_value()
+    - @ref Qore::Program::getThreadVars() "Program::getThreadVars()"
+    - @ref Qore::ProgramControl::getTopLevelLocalVars() "ProgramControl::getTopLevelLocalVars()"
+
+    @since %Qore 3.0
+ */
+hash<auto> get_thread_vars() [dom=DEBUGGER] {
+    QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    if (!pgm->checkAllowDebugging(xsink)) {
+        return QoreValue();
+    }
+    return qore_program_private::get(*pgm)->getThreadVars(xsink);
+}
+
+//! sets the current thread's value of a top-level local variable or of a thread_local variable of the current %Program
+/** The value is assigned as an assignment in the code assigns it: converted to the declared type of the variable, or
+    refused; the values of the other threads are not changed.
+
+    @par Example:
+    @code{.py}
+set_thread_var_value("counter", 1);
+    @endcode
+
+    @param name the name of a top-level local variable, or the namespace-qualified name of a
+    @ref thread_local "thread_local" variable (with a leading \c "::" for one of the root namespace that has the name
+    of a top-level local variable), as returned by @ref get_thread_vars()
+    @param value the value to assign
+
+    @throw UNKNOWN-VARIABLE the name is not that of a top-level local variable that is instantiated in the current
+    thread or of a @ref thread_local "thread_local" variable, also for a global variable that is not
+    @ref thread_local "thread_local", which every thread shares, or the name contains a NUL character
+    @throw AOT-FRAME-ERROR the @ref exec_mode_aot "AOT-compiled" top-level code keeps the variable in native code,
+    which would not see the value (see @ref aot_local_variables)
+    @throw DEBUGGING the %Program does not allow debugging (see @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING")
+
+    @note other exceptions can be raised by the assignment, such as \c RUNTIME-TYPE-ERROR for a value that the
+    declared type of the variable does not accept
+
+    @see
+    - @ref get_thread_vars()
+    - @ref Qore::Program::setThreadVarValue() "Program::setThreadVarValue()"
+
+    @since %Qore 3.0
+*/
+nothing set_thread_var_value(string name, auto value) [dom=DEBUGGER;flags=NAMED_ARGS] {
+    // the name is looked up as a C string, which would be cut at a NUL character and name another variable
+    if (q_check_no_nul(name->c_str(), name->size(), "variable name", "variable names", "UNKNOWN-VARIABLE", xsink)) {
+        return QoreValue();
+    }
+    QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    if (!pgm->checkAllowDebugging(xsink)) {
+        return QoreValue();
+    }
+    qore_program_private::get(*pgm)->setThreadVarValue(name->c_str(), value.refSelf(), xsink);
+}
+
 //! returns a hash of global variables
 /** @par Example:
     @code{.py}
 hash<auto> h = get_global_vars();
     @endcode
 
-    @return a hash of global variables and their values
+    @return a hash of global variables and their values; it includes the @ref thread_local "thread_local" variables
+    with the current thread's values, which @ref get_thread_vars() returns with the top-level local variables
 
     @see @ref Qore::Program::getGlobalVars()
 

@@ -212,12 +212,11 @@ class ReadLineMarkerBoundaryTest inherits QUnit::Test {
     }
 
     #! skips the test if Qore cannot read lines of the encoding with a marker on this platform
-    /** The marker is converted to the encoding of the text, and Qore learns the characters of an encoding that it has
-        no built-in support for by encoding sample text: the iconv of some platforms (musl's) can decode EUC-KR and
-        GB18030 but not encode them (issue #6812)
+    /** The marker is converted to the encoding of the text: the iconv of some platforms (musl's) can decode EUC-KR and
+        GB18030 but not encode them
     */
     private checkEncoding(string enc, string c) {
-        *string reason = encoding_characters_unknown(enc, c);
+        *string reason = encoding_marker_unconvertible(enc, c);
         if (reason) {
             testSkip(reason);
         }

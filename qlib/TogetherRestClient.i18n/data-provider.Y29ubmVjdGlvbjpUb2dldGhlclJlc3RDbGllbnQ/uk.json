@@ -8,7 +8,7 @@
           "message": "Підключення до REST API [Together AI](https://www.together.ai).\n\nTogether надає відкриті моделі чату (Llama, Qwen, DeepSeek, Mixtral), векторні моделі (`BAAI/bge-*`, `togethercomputer/m2-bert-*`), та моделі генерації зображень (FLUX, Stable Diffusion XL) через API, сумісне з OpenAI.\n\nДля автентифікації за допомогою токена Bearer потрібен ключ API. Отримайте свій ключ у [Консолі Together AI](https://api.together.ai/settings/api-keys)."
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Together AI REST Connection",
+          "source": "Together AI REST connection",
           "message": "Підключення до REST API Together AI"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Модель чату Together, яка використовується клієнтами LLM, коли це підключення вибрано для чату.\n\nМоделі чату — це окрема група від моделей векторизації і не можуть використовуватися взаємозамінно.\n\nПриклади значень: `meta-llama/Llama-3.3-70B-Instruct-Turbo` (за замовчуванням)"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Модель чату"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -24,7 +24,7 @@
           "message": "Назва моделі чату Together"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.allowed_values.c3RyaW5nOnYx.display_name": {
-          "source": "V1",
+          "source": "v1",
           "message": "V1"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {
@@ -32,7 +32,7 @@
           "message": "Версія API, яку потрібно використовувати."
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBp.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Ключ API Together AI для автентифікації за допомогою токена Bearer.\n\nОтримайте свій ключ API у [Консолі Together AI](https://api.together.ai/settings/api-keys)."
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.VG9nZXRoZXJSZXN0Q2xpZW50.scheme.VG9nZXRoZXJSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

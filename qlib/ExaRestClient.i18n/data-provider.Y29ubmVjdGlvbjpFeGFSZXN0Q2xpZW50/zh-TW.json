@@ -8,7 +8,7 @@
           "message": "與 [Exa](https://exa.ai) 的連接（原為 Metaphor）—— 一個神經網路網路搜尋 API，提供基於嵌入的語意檢索與關鍵字搜尋，並附上帶有引用來源的答案、自主研究代理程式，以及 Websets：結構化、經驗證的網路內容清單。\n\n需要透過 `x-api-key` 標頭傳送 API 金鑰（非 `Authorization: Bearer`）。請至 [Exa 控制台](https://dashboard.exa.ai/) 取得您的 API 金鑰。"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Exa Connection",
+          "source": "Exa connection",
           "message": "Exa 連接"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Exa API 金鑰 —— 以 `x-api-key` 標頭傳送。"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

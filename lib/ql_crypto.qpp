@@ -33,6 +33,7 @@
 #include "qore/intern/ql_crypto.h"
 #include "qore/intern/EncryptionTransforms.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QorePasswordHash.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -41,7 +42,6 @@
 #include <openssl/rand.h>
 #include <openssl/x509.h>
 
-#ifdef OPENSSL_3_PLUS
 #include <openssl/kdf.h>
 #include <map>
 #include <string>
@@ -53,7 +53,6 @@ static digest_cache_t digest_cache;
 static QoreThreadLock digest_cache_lock;
 // the digest cache can be used in a child process created with fork() (see QoreForkHandlers.h)
 static QoreForkThreadLock digest_cache_fork_handler(digest_cache_lock, QFLR_LEAF, "digest_cache");
-#endif
 
 #define QCRYPTO_DECRYPT 0
 #define QCRYPTO_ENCRYPT 1
@@ -73,6 +72,13 @@ DLLLOCAL unsigned char def_iv_8[] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 
 // default 16-byte initialization vector
 DLLLOCAL unsigned char def_iv_16[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+// clears a std::string that holds a copy of a password (pbkdf2())
+static void q_cleanse_std_string(std::string* str) {
+    if (!str->empty()) {
+        OPENSSL_cleanse(str->data(), str->size());
+    }
+}
 
 // raises ENCRYPT-ERROR or DECRYPT-ERROR for a cipher name with a NUL character: the name is looked up as a C
 // string, which would be cut at the NUL character and name another cipher
@@ -127,6 +133,7 @@ public:
 
     DLLLOCAL int doCipher(const EVP_CIPHER* type, const char* cipher, int do_crypt, ExceptionSink *xsink) {
         const char *err = (do_crypt ? "ENCRYPT-ERROR" : "DECRYPT-ERROR");
+        QoreOpenSSLErrorScope err_scope;
 
         QoreEvpCipherCtxHelper ctx;
         EVP_CipherInit_ex(*ctx, type, 0, 0, 0, do_crypt);
@@ -247,7 +254,6 @@ private:
 };
 
 static const EVP_MD* q_lookup_digest(const char* digest) {
-#ifdef OPENSSL_3_PLUS
     // refs #4910: use cache to avoid memory leaks from EVP_MD_fetch()
     AutoLocker al(digest_cache_lock);
     digest_cache_t::iterator di = digest_cache.find(digest);
@@ -256,19 +262,26 @@ static const EVP_MD* q_lookup_digest(const char* digest) {
     }
 
     // fetch and cache
+    QoreOpenSSLErrorScope err_scope;
     EVP_MD* md = EVP_MD_fetch(nullptr, digest, nullptr);
     if (md) {
         digest_cache[digest] = md;
     }
     return md;
-#else
-    // find digest
-    digest_map_t::const_iterator i = digest_map.find(digest);
-    return i == digest_map.end() ? nullptr : i->second;
-#endif
 }
 
-#ifdef OPENSSL_3_PLUS
+// returns a digest of OpenSSL's legacy provider (MD2, MD4, MDC2, RIPEMD-160), fetched by name at run time, or raises err and returns
+// nullptr if the OpenSSL library does not provide it: the digest is never referenced at link time, as a library can
+// declare it in its headers but not export it (ex: the system OpenSSL of Fedora does not export the MDC2 digest)
+static const EVP_MD* q_lookup_legacy_digest(const char* err, const char* name, ExceptionSink* xsink) {
+    const EVP_MD* md = q_lookup_digest(name);
+    if (!md) {
+        xsink->raiseException(err, "the %s digest is not available from the OpenSSL library (it is provided by "
+            "OpenSSL's legacy provider, which is not available or does not provide it)", name);
+    }
+    return md;
+}
+
 void digest_cache_cleanup() {
     // refs #4910: free all cached digest references
     AutoLocker al(digest_cache_lock);
@@ -277,10 +290,9 @@ void digest_cache_cleanup() {
     }
     digest_cache.clear();
 }
-#endif
 
 int HMACHelper::doHMAC(const char* err, const char* digest, const char* ptr, size_t len, ExceptionSink* xsink) {
-#ifdef OPENSSL_3_PLUS
+    QoreOpenSSLErrorScope err_scope;
     EVP_MAC* mac = EVP_MAC_fetch(nullptr, "hmac", nullptr);
     if (!mac) {
         xsink->raiseException(err, "error looking up MAC '%s'", digest);
@@ -308,34 +320,6 @@ int HMACHelper::doHMAC(const char* err, const char* digest, const char* ptr, siz
         return -1;
     }
     md_len = (unsigned int)len;
-#else
-    QoreHmacHelper ctx;
-    if (!*ctx) {
-        xsink->raiseException(err, "error allocating HMAC object");
-        return -1;
-    }
-    const EVP_MD* md = q_lookup_digest(digest);
-    if (!md) {
-        xsink->raiseException("DIGEST-ERROR", "error looking up digest '%s' for HMAC", digest);
-        return -1;
-    }
-#ifdef HAVE_OPENSSL_HMAC_RV
-    int rc = HMAC_Init_ex(*ctx, ptr, len, md, 0);
-    if (!rc) {
-        xsink->raiseException(err, "error initializing HMAC");
-        return -1;
-    }
-    if (!HMAC_Update(*ctx, input, input_len)
-        || !HMAC_Final(*ctx, md_value, &md_len)) {
-        xsink->raiseException(err, "error calculating HMAC");
-        return -1;
-    }
-#else
-    HMAC_Init_ex(*ctx, ptr, len, md, 0);
-    HMAC_Update(*ctx, input, input_len);
-    HMAC_Final(*ctx, md_value, &md_len);
-#endif
-#endif
     return 0;
 }
 
@@ -759,15 +743,15 @@ const CRYPTO_DIGEST_RIPEMD160 = "ripemd160";
 //! A hash keyed by supported digest name where each value is @ref True "True"
 /** @since %Qore 0.9.3
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all digests known to the OpenSSL
-    library, so digest names not included as keys in this hash may also be recognized as aliases for known digests
+    @note %Qore uses dynamic lookups of all digests known to the OpenSSL library, so digest names not included as keys
+    in this hash may also be recognized as aliases for known digests
 */
 const DigestMap = qore(init_digest_map_hash());
 
 //! A hash keyed by supported cipher name where each value is an informational hash
 /**
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, so cipher names not included as keys in this hash may also be recognized as aliases for known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library, so cipher names not included as keys
+    in this hash may also be recognized as aliases for known ciphers
 
     @since %Qore 1.4
 */
@@ -781,6 +765,7 @@ const CipherMap = qore(init_cipher_map_hash());
         - @ref digest_functions
         - @ref hmac_functions
         - @ref cryptographic_constants
+        - @ref openssl_legacy_provider "the OpenSSL legacy provider"
 
     Some functions require fixed-length keys, and some allow the use of variable-length keys. For functions requiring fixed-length keys any excess bytes are ignored. The same applies to initialization vector arguments.
 
@@ -821,7 +806,7 @@ binary bin = des_random_key();
     calls to it are never elided.
  */
 binary des_random_key() {
-#ifdef OPENSSL_3_PLUS
+    QoreOpenSSLErrorScope err_scope;
     QoreEvpCipherCtxHelper ctx;
     if (!ctx) {
         xsink->outOfMemory();
@@ -846,11 +831,6 @@ binary des_random_key() {
         return QoreValue();
     }
     return new BinaryNode(key, len);
-#else
-    DES_cblock* db = (DES_cblock*)malloc(sizeof(DES_cblock));
-    DES_random_key(db);
-    return new BinaryNode(db, sizeof(DES_cblock));
-#endif
 }
 
 //! Encrypts data using the <a href="http://en.wikipedia.org/wiki/Cipher_block_chaining#Cipher-block_chaining_.28CBC.29">Cipher Block Chaining</a> function for the <a href="http://www.counterpane.com/blowfish.html">blowfish algorithm</a>
@@ -1889,6 +1869,14 @@ string rc5_decrypt_cbc_to_string(binary[doc] data, data[doc] key, data[doc] iv =
 
     For more info: <a href="http://en.wikipedia.org/wiki/Cryptographic_hash_function">Wikipedia's Cryptographic hash function article</a>.
 
+    @anchor openssl_legacy_provider
+    With OpenSSL 3 or later, the older algorithms (digests such as MD4 and MDC2, ciphers such as Blowfish, CAST5,
+    single DES, RC2 and RC4) are implemented by OpenSSL's \c legacy provider, which %Qore loads at startup.  It is
+    a module that OpenSSL loads from its modules directory (\c OPENSSL_MODULES), which an OpenSSL built without it
+    does not have and which some distributions package separately.  When it cannot be loaded, %Qore runs without
+    it: the other algorithms work, and these raise their documented exceptions where they are used (ex:
+    \c MD4-DIGEST-ERROR from @ref Qore::MD4() "MD4()", \c DIGEST-ERROR from @ref Qore::MD4_hmac() "MD4_hmac()").
+
     See also:
         - @ref cryptographic_functions
         - @ref hmac_functions
@@ -1911,16 +1899,20 @@ string rc5_decrypt_cbc_to_string(binary[doc] data, data[doc] key, data[doc] iv =
 string str = MD2("hello"); # returns "a9046c73e00331af68917d3804f70655"
     @endcode
 
-    @throw MD2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MD2
+    (@ref Qore::Option::HAVE_MD2 "HAVE_MD2" is @ref False)
+    @throw MD2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MD2, is not
+    available)
 
     @see
     - MD2_bin()
     - digest()
  */
 string MD2(data[doc] data) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_MD2) && !defined(NO_MD2)
+#ifndef OPENSSL_NO_MD2
     DigestHelper dh(args);
-    if (dh.doDigest(MD2_ERR, EVP_md2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD2_ERR, "MD2", xsink);
+    if (!md || dh.doDigest(MD2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -1949,7 +1941,8 @@ string str = MD4("hello"); # returns "866437cb7a794bce2b727acc0362ee27"
  */
 string MD4(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(MD4_ERR, EVP_md4(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD4_ERR, "MD4", xsink);
+    if (!md || dh.doDigest(MD4_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2005,17 +1998,8 @@ string str = SHA("hello"); returns "ac62a630ca850b4ea07eda664eaecf9480843152"
     - digest()
 */
 string SHA(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef HAVE_OPENSSL_SHA
-    DigestHelper dh(args);
-    if (dh.doDigest(SHA_ERR, EVP_sha(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     missing_openssl_feature("SHA", xsink);
     return 0;
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/SHA-1">SHA1</a> message digest of the supplied argument as a hex string
@@ -2069,16 +2053,12 @@ string str = SHA224("hello"); # returns "ea09ae9cc6768c50fcee903ed054556e5bfc834
     - SHA224_bin()
 */
 string SHA224(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA224_ERR, EVP_sha224(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA224", xsink);
-#endif
 }
 
 //! Returns the SHA-256 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a hex string
@@ -2104,16 +2084,12 @@ string str = SHA256("hello"); # returns "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5
     - digest()
 */
 string SHA256(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA256_ERR, EVP_sha256(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA256", xsink);
-#endif
 }
 
 //! Returns the SHA-384 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a hex string
@@ -2139,16 +2115,12 @@ string str = SHA384("hello"); # returns "59e1748777448c69de6b800d7a33bbfb9ff1b46
     - digest()
 */
 string SHA384(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA384_ERR, EVP_sha384(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA384", xsink);
-#endif
 }
 
 //! Returns the SHA-512 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a hex string
@@ -2174,16 +2146,12 @@ string str = SHA512("hello"); # returns "9b71d224bd62f3785d96d46ad3ea3d73319bfbc
     - digest()
 */
 string SHA512(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA512_ERR, EVP_sha512(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA512", xsink);
-#endif
 }
 
 //! Returns the DSS message digest (based on SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a hex string
@@ -2203,19 +2171,11 @@ string str = DSS("hello"); # returns "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
     - DSS_bin()
     - digest()
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 */
 string DSS(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    DigestHelper dh(args);
-    if (dh.doDigest(DSS_ERR, EVP_dss(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the DSS1 message digest (based on <a href="http://en.wikipedia.org/wiki/SHA-1">SHA1</a> and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a hex string
@@ -2235,19 +2195,11 @@ string str = DSS1("hello"); # returns "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
     - DSS1_bin()
     - digest()
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
  */
 string DSS1(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    DigestHelper dh(args);
-    if (dh.doDigest(DSS1_ERR, EVP_dss1(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MDC2">MDC2 message digest</a> of the supplied argument as a hex string
@@ -2264,16 +2216,20 @@ string DSS1(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 string str = MDC2("hello"); # returns "4517036cf97b2407d6fe22aa5ab878a3"
     @endcode
 
-    @throw MDC2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MDC2
+    (@ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" is @ref False)
+    @throw MDC2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MDC2, is not
+    available)
 
     @see
     - MDC2_bin()
     - digest()
  */
 string MDC2(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
     DigestHelper dh(args);
-    if (dh.doDigest(MDC2_ERR, EVP_mdc2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MDC2_ERR, "MDC2", xsink);
+    if (!md || dh.doDigest(MDC2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2302,7 +2258,8 @@ string str = RIPEMD160("hello"); # returns "108f07b8382412612c048d07d13f81411844
 */
 string RIPEMD160(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(RIPEMD160_ERR, EVP_ripemd160(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(RIPEMD160_ERR, "RIPEMD160", xsink);
+    if (!md || dh.doDigest(RIPEMD160_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2323,16 +2280,20 @@ string RIPEMD160(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 binary bin = MD2_bin("hello");
     @endcode
 
-    @throw MD2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MD2
+    (@ref Qore::Option::HAVE_MD2 "HAVE_MD2" is @ref False)
+    @throw MD2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MD2, is not
+    available)
 
     @see
     - MD2()
     - digest()
 */
 binary MD2_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MD2
     DigestHelper dh(args);
-    if (dh.doDigest(MD2_ERR, EVP_mdc2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD2_ERR, "MD2", xsink);
+    if (!md || dh.doDigest(MD2_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2361,7 +2322,8 @@ binary bin = MD4_bin("hello");
 */
 binary MD4_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(MD4_ERR, EVP_md4(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MD4_ERR, "MD4", xsink);
+    if (!md || dh.doDigest(MD4_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2413,17 +2375,8 @@ binary bin = SHA_bin("hello");
     - digest()
 */
 binary SHA_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef HAVE_OPENSSL_SHA
-    DigestHelper dh(args);
-    if (dh.doDigest(SHA_ERR, EVP_sha(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getBinary();
-#else
     missing_openssl_feature("SHA", xsink);
     return 0;
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/SHA-1">SHA1</a> message digest of the supplied argument as a binary value
@@ -2473,16 +2426,12 @@ binary bin = SHA224_bin("hello");
     - digest()
 */
 binary SHA224_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA224_ERR, EVP_sha224(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA224", xsink);
-#endif
 }
 
 //! Returns the SHA-256 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a binary value
@@ -2506,16 +2455,12 @@ binary bin = SHA256_bin("hello");
     - digest()
 */
 binary SHA256_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA256_ERR, EVP_sha256(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA256", xsink);
-#endif
 }
 
 //! Returns the SHA-384 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a binary value
@@ -2539,16 +2484,12 @@ binary bin = SHA384_bin("hello");
     - digest()
 */
 binary SHA384_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA384_ERR, EVP_sha384(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA384", xsink);
-#endif
 }
 
 //! Returns the SHA-512 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a binary value
@@ -2572,16 +2513,12 @@ binary bin = SHA512_bin("hello");
     - digest()
 */
 binary SHA512_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA512_ERR, EVP_sha512(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA512", xsink);
-#endif
 }
 
 //! Returns the DSS message digest (based on SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a binary value
@@ -2601,19 +2538,11 @@ binary bin = DSS_bin("hello");
     - DSS()
     - digest()
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 */
 binary DSS_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    DigestHelper dh(args);
-    if (dh.doDigest(DSS_ERR, EVP_dss(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getBinary();
-#else
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the DSS1 message digest (based on SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a binary value
@@ -2633,19 +2562,11 @@ binary bin = DSS1_bin("hello");
     - DSS1()
     - digest()
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 */
 binary DSS1_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    DigestHelper dh(args);
-    if (dh.doDigest(DSS1_ERR, EVP_dss1(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getBinary();
-#else
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MDC2">MDC2 message digest</a> of the supplied argument as a binary value
@@ -2662,22 +2583,26 @@ binary DSS1_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 binary bin = MDC2_bin("hello");
     @endcode
 
-    @throw MDC2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MDC2
+    (@ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" is @ref False)
+    @throw MDC2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MDC2, is not
+    available)
 
     @see
-    - MDC2_bin()
+    - MDC2()
     - digest()
 */
 binary MDC2_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
     DigestHelper dh(args);
-    if (dh.doDigest(MDC2_ERR, EVP_mdc2(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(MDC2_ERR, "MDC2", xsink);
+    if (!md || dh.doDigest(MDC2_ERR, md, xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
 #else
-   return missing_openssl_feature("MDC2", xsink);
+    return missing_openssl_feature("MDC2", xsink);
 #endif
 }
 
@@ -2700,7 +2625,8 @@ binary bin = RIPEMD160_bin("hello");
 */
 binary RIPEMD160_binary(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     DigestHelper dh(args);
-    if (dh.doDigest(RIPEMD160_ERR, EVP_ripemd160(), xsink)) {
+    const EVP_MD* md = q_lookup_legacy_digest(RIPEMD160_ERR, "RIPEMD160", xsink);
+    if (!md || dh.doDigest(RIPEMD160_ERR, md, xsink)) {
         return QoreValue();
     }
 
@@ -2747,6 +2673,10 @@ string str = MD2_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "27f5f17500b408e97643403ea8ef1413"
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MD2
+    (@ref Qore::Option::HAVE_MD2 "HAVE_MD2" is @ref False)
+    @throw DIGEST-ERROR the HMAC cannot be set up for MD2 (ex: OpenSSL's \c legacy provider, which provides MD2, is
+    not available)
     @throw MD2-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see
@@ -2754,7 +2684,7 @@ string str = MD2_hmac("Hello There This is a Test - 1234567890", "a key");
     - MD2_bin()
  */
 string MD2_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_MD2) && !defined(NO_MD2)
+#ifndef OPENSSL_NO_MD2
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2850,21 +2780,9 @@ string str = SHA_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
  */
 string SHA_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#ifdef HAVE_OPENSSL_SHA
-    HMACHelper dh(args);
-    const char* ptr;
-    size_t len;
-    q_get_data(key, ptr, len);
-    if (dh.doHMAC("SHA-HMAC-ERROR", "sha", ptr, len, xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     (void)key;
     missing_openssl_feature("SHA", xsink);
     return QoreValue();
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA1</a> based HMAC of the supplied argument as a hex string
@@ -2919,7 +2837,6 @@ string str = SHA224_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
  */
 string SHA224_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2929,10 +2846,6 @@ string SHA224_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA224", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA256</a> based HMAC of the supplied argument as a hex string
@@ -2956,7 +2869,6 @@ string str = SHA256_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
 */
 string SHA256_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2966,10 +2878,6 @@ string SHA256_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA256", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA384</a> based HMAC of the supplied argument as a hex string
@@ -2993,7 +2901,6 @@ string str = SHA384_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
 */
 string SHA384_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -3003,10 +2910,6 @@ string SHA384_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA384", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA512</a> based HMAC of the supplied argument as a hex string
@@ -3030,7 +2933,6 @@ string str = SHA512_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
 */
 string SHA512_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -3040,10 +2942,6 @@ string SHA512_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA512", xsink);
-#endif
 }
 
 //! Returns the DSS (SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) based HMAC of the supplied argument as a hex string
@@ -3059,27 +2957,16 @@ string str = DSS_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "37a3cc73159aa129b0eb22bbdf4b9309d389f629"
     @endcode
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 
     @throw DSS-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see hmac()
 */
 string DSS_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    HMACHelper dh(args);
-    const char* ptr;
-    size_t len;
-    q_get_data(key, ptr, len);
-    if (dh.doHMAC(DSS_ERR, "dss", ptr, len, xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     (void)key;
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the DSS1 (SHA-1 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) based HMAC of the supplied argument as a hex string
@@ -3095,31 +2982,23 @@ string str = DSS1_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "37a3cc73159aa129b0eb22bbdf4b9309d389f629"
     @endcode
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 
     @throw DSS1-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see hmac()
 */
 string DSS1_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    HMACHelper dh(args);
-    const char* ptr;
-    size_t len;
-    q_get_data(key, ptr, len);
-    if (dh.doHMAC(DSS1_ERR, "dss1", ptr, len, xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     (void)key;
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MDC2">MDC2</a> based HMAC of the supplied argument as a hex string
 /**
+    @par Platform Availability:
+    @ref Qore::Option::HAVE_MDC2
+
     @param data the data to process and produce a digest for; the trailing null character is not included in the digest when processing string arguments
     @param key a secret passphrase/key
 
@@ -3131,12 +3010,16 @@ string str = MDC2_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "e0ef6a6803e58807c5db395e180a999c"
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MDC2
+    (@ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" is @ref False)
+    @throw DIGEST-ERROR the HMAC cannot be set up for MDC2 (ex: OpenSSL's \c legacy provider, which provides MDC2, is
+    not available)
     @throw MDC2-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see hmac()
 */
 string MDC2_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -3196,9 +3079,8 @@ binary bin = digest("md2", "Hello There This is a Test - 1234567890");
     @throw DIGEST-ERROR unknown digest, or the digest name contains a NUL character
     @throw DIGEST-CALCULATION-ERROR error calculating digest (should not normally happen)
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all digests known to the OpenSSL
-    library, otherwise it tried to match the digest with known digests at compile time; use @ref DigestMap
-    for a list of known digests
+    @note %Qore uses dynamic lookups of all digests known to the OpenSSL library; use @ref DigestMap for a list of
+    known digests
 
     @since %Qore 0.9.3
 */
@@ -3233,9 +3115,8 @@ binary bin = hmac("ripemd160", "Hello There This is a Test - 1234567890", "a key
 
     @see @ref Qore::DigestMap "DigestMap"
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all digests known to the OpenSSL
-    library, otherwise it tried to match the digest with known digests at compile time; use @ref DigestMap
-    for a list of known digests
+    @note %Qore uses dynamic lookups of all digests known to the OpenSSL library; use @ref DigestMap for a list of
+    known digests
 
     @since %Qore 0.9.3
 */
@@ -3314,9 +3195,8 @@ Qore::TransformOutputStream ts(of, get_encryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     - @ref Qore::get_crypto_info()
     - @ref Qore::get_decryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3376,9 +3256,8 @@ Qore::TransformOutputStream ts(of, get_decryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     - @ref Qore::get_crypto_info()
     - @ref Qore::get_encryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3439,9 +3318,8 @@ binary bin = encrypt(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     - @ref Qore::get_decryptor()
     - @ref Qore::get_encryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3511,9 +3389,8 @@ binary bin = decrypt_to_binary(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     - @ref Qore::get_decryptor()
     - @ref Qore::get_encryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3582,9 +3459,8 @@ string str = decrypt_to_string(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     - @ref Qore::get_decryptor()
     - @ref Qore::get_encryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3665,21 +3541,7 @@ hash<auto> h = get_crypto_info();
     @since %Qore 0.8.13
  */
 hash<auto> get_crypto_info() [flags=RET_VALUE_ONLY] {
-#ifdef OPENSSL_3_PLUS
     return init_cipher_map_hash();
-#else
-    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
-
-    int iter = 0;
-    for (auto& i : crypto_map) {
-        if (++iter % 100 == 0 && qore_check_cancel(xsink, "building crypto info")) {
-            return QoreValue();
-        }
-        rv->setKeyValue(i.first.c_str(), i.second.getInfo(), nullptr);
-    }
-
-    return rv.release();
-#endif
 }
 
 //! Returns the locations of the CA certificates that TLS connections trust by default
@@ -3718,9 +3580,8 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
 
     @return a hash with information about the cipher or @ref NOTHING if the cipher is unknown
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @throw ENCODING-CONVERSION-ERROR this error is thrown if the string cannot be converted to the
     @ref default_encoding "default character encoding"
@@ -3740,19 +3601,11 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
         return QoreValue();
     }
 
-#ifdef OPENSSL_3_PLUS
     const EVP_CIPHER* c = q_lookup_cipher(temp->c_str());
     if (!c) {
         return QoreValue();
     }
     return q_get_cipher_hash(c);
-#else
-    crypto_map_t::const_iterator i = crypto_map.find(temp->c_str());
-    if (i == crypto_map.end()) {
-        return QoreValue();
-    }
-    return i->second.getInfo();
-#endif
 }
 
 //! Returns @ref True if the given digest is supported, @ref False if not
@@ -3760,9 +3613,8 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
 
     @return @ref True if the given digest is supported, @ref False if not
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all digests known to the OpenSSL
-    library, otherwise it tried to match the digest with known digests at compile time; use @ref DigestMap
-    for a list of known digests
+    @note %Qore uses dynamic lookups of all digests known to the OpenSSL library; use @ref DigestMap for a list of
+    known digests
 
     @throw ENCODING-CONVERSION-ERROR this error is thrown if the string cannot be converted to the
     @ref default_encoding "default character encoding"
@@ -3796,22 +3648,32 @@ binary key = pbkdf2("sha256", "my password", salt, 600000, 32);
     digest algorithms
     @param password the password or passphrase to derive from
     @param salt the cryptographic salt (use @ref get_random_bytes() to generate; recommended minimum 16 bytes)
-    @param iterations the number of iterations (recommended minimum: 600,000 for SHA-256 per OWASP 2024 guidelines)
+    @param iterations the number of iterations (recommended minimum: 600,000 for SHA-256 per OWASP 2024 guidelines);
+    at most 100,000,000
     @param key_length the desired output key length in bytes (e.g. 32 for a 256-bit key)
 
     @return the derived key as binary data of the requested length
 
-    @throw PBKDF2-ERROR invalid arguments (iterations or key_length <= 0) or error deriving key
+    @throw PBKDF2-ERROR invalid arguments (iterations or key_length <= 0, more than 100,000,000 iterations) or error
+    deriving key
     @throw DIGEST-ERROR unknown or unsupported digest algorithm, or the digest name contains a NUL character
     @throw ENCODING-CONVERSION-ERROR this error is thrown if the digest string cannot be converted to the
     @ref default_encoding "default character encoding"
 
-    @note If %Qore is compiled with OpenSSL 3+, it uses the EVP_KDF API; otherwise it uses PKCS5_PBKDF2_HMAC()
+    @note
+    - The key is derived with OpenSSL's EVP_KDF API
+    - The iteration count is capped at 100,000,000, which keeps a single call to well under a minute of CPU time,
+      as for the @ref password_hashing "password hashing functions"
+    - A string password or salt is used with the bytes of its own encoding; for password storage, use
+      @ref Qore::password_hash() "password_hash()", which converts strings to UTF-8
 
     @see
     - @ref hmac()
     - @ref get_random_bytes()
     - @ref DigestMap
+    - @ref Qore::password_hash() "password_hash()"
+    - @ref Qore::scrypt() "scrypt()"
+    - @ref Qore::argon2id() "argon2id()"
 
     @since %Qore 3.0
 */
@@ -3820,8 +3682,9 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
         xsink->raiseException("PBKDF2-ERROR", "iterations must be > 0; got " QLLD, iterations);
         return QoreValue();
     }
-    if (iterations > INT_MAX) {
-        xsink->raiseException("PBKDF2-ERROR", "iterations value " QLLD " exceeds maximum %d", iterations, INT_MAX);
+    if (iterations > QORE_PBKDF2_MAX_ITERATIONS) {
+        xsink->raiseException("PBKDF2-ERROR", "iterations value " QLLD " exceeds maximum " QLLD, iterations,
+            QORE_PBKDF2_MAX_ITERATIONS);
         return QoreValue();
     }
     if (key_length <= 0) {
@@ -3845,6 +3708,8 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
 
     // get password data
     std::string pass_storage;
+    // the storage holds a copy of an inline short string password
+    ON_BLOCK_EXIT(q_cleanse_std_string, &pass_storage);
     const char* pass_ptr;
     size_t pass_len;
     q_get_data(password, pass_ptr, pass_len, pass_storage);
@@ -3859,7 +3724,7 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     rv->preallocate(key_length);
 
-#ifdef OPENSSL_3_PLUS
+    QoreOpenSSLErrorClearer err_clearer;
     EVP_KDF* kdf = EVP_KDF_fetch(nullptr, "PBKDF2", nullptr);
     if (!kdf) {
         xsink->raiseException("PBKDF2-ERROR", "error fetching PBKDF2 KDF implementation");
@@ -3884,33 +3749,100 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
 
     if (EVP_KDF_derive(ctx, (unsigned char*)rv->getPtr(), key_length, params) <= 0) {
         unsigned long err = ERR_get_error();
-        char buf[121];
-        ERR_error_string(err, buf);
+        char buf[256];
+        ERR_error_string_n(err, buf, sizeof(buf));
         xsink->raiseException("PBKDF2-ERROR", "error deriving PBKDF2 key with digest '%s': %s",
             temp->c_str(), buf);
         return QoreValue();
     }
-#else
-    const EVP_MD* md = q_lookup_digest(temp->c_str());
-    if (!md) {
-        xsink->raiseException("DIGEST-ERROR", "unknown digest '%s'; check DigestMap for supported digests",
-            temp->c_str());
-        return QoreValue();
-    }
-
-    int rc = PKCS5_PBKDF2_HMAC(pass_ptr, (int)pass_len, (const unsigned char*)salt_ptr, (int)salt_len,
-        (int)iterations, md, (int)key_length, (unsigned char*)rv->getPtr());
-    if (rc != 1) {
-        unsigned long err = ERR_get_error();
-        char buf[121];
-        ERR_error_string(err, buf);
-        xsink->raiseException("PBKDF2-ERROR", "error deriving PBKDF2 key with digest '%s': %s",
-            temp->c_str(), buf);
-        return QoreValue();
-    }
-#endif
 
     return rv.release();
+}
+
+//! Returns a key derived with the scrypt key derivation function (RFC 7914)
+/** @par Example:
+    @code{.py}
+binary salt = get_random_bytes(16);
+# N = 2^15, r = 8, p = 1: 32 MiB of memory
+binary key = scrypt("my passphrase", salt, 32768, 8, 1, 32);
+    @endcode
+
+    @param password the password or passphrase to derive from
+    @param salt the cryptographic salt (use @ref get_random_bytes() to generate; recommended minimum 16 bytes)
+    @param n the CPU/memory cost parameter \c N: a power of 2 from 2 to 2<sup>24</sup>, less than
+    2<sup>16 * r</sup>
+    @param r the block size parameter: 1 - 32
+    @param p the parallelization parameter: 1 - 16
+    @param key_length the length of the derived key in bytes: 1 - 1024
+    @param max_memory the maximum memory in bytes that the derivation may use; the default is 1 GiB.  The derivation
+    needs about <tt>128 * r * (n + p + 2)</tt> bytes; parameters that need more raise an exception instead of
+    allocating it
+
+    @return the derived key as binary data of the requested length
+
+    @throw SCRYPT-ERROR invalid arguments, the parameters need more memory than \a max_memory, the \c SCRYPT KDF is
+    not available in the OpenSSL configuration of the process, or an error deriving the key
+
+    @note
+    - A string password or salt is used with the bytes of its own encoding, as with @ref Qore::pbkdf2() "pbkdf2()";
+      for password storage, use @ref Qore::password_hash() "password_hash()"
+    - The memory is allocated by OpenSSL; it is charged to the @ref sandbox_memory_limit "sandbox memory limit" of
+      the calling code while the derivation runs, and a derivation whose memory does not fit is refused with
+      \c SANDBOX-MEMORY-LIMIT (see @ref password_hash_limits)
+    - The derivation cannot be interrupted: a cancelled thread does not start it, and a cancellation or a sandbox
+      timeout that arrives while it runs takes effect when it returns
+
+    @see
+    - @ref Qore::password_hash() "password_hash()"
+    - @ref Qore::argon2id() "argon2id()"
+    - @ref Qore::pbkdf2() "pbkdf2()"
+
+    @since %Qore 3.0
+*/
+binary scrypt(data password, data salt, int n, int r, int p, int key_length, int max_memory = 1073741824) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_scrypt(password, salt, n, r, p, key_length, max_memory, xsink);
+}
+
+//! Returns a key derived with the Argon2id key derivation function (RFC 9106, Argon2 version 1.3)
+/** @par Example:
+    @code{.py}
+binary salt = get_random_bytes(16);
+# 3 passes over 64 MiB with 4 lanes
+binary key = argon2id("my passphrase", salt, 3, 65536, 4, 32);
+    @endcode
+
+    @param password the password or passphrase to derive from
+    @param salt the cryptographic salt: at least 8 bytes (use @ref get_random_bytes() to generate; recommended 16
+    bytes)
+    @param iterations the number of passes over the memory (\c t): 1 - 64
+    @param memory_kib the memory to use in KiB (\c m): from 8 * \a parallelism to 1048576 (1 GiB)
+    @param parallelism the number of lanes (\c p): 1 - 16; the lanes are computed in the calling thread
+    @param key_length the length of the derived key (the tag) in bytes: 4 - 1024
+    @param secret an optional secret value (the key \c K of RFC 9106)
+    @param ad optional associated data (\c X of RFC 9106)
+
+    @return the derived key as binary data of the requested length
+
+    @throw ARGON2-ERROR invalid arguments, the \c ARGON2ID KDF is not available in the OpenSSL configuration of the
+    process (it needs OpenSSL 3.2 or later), or an error deriving the key
+
+    @note
+    - A string password, salt, secret or associated data value is used with the bytes of its own encoding; for
+      password storage, use @ref Qore::password_hash() "password_hash()"
+    - The memory is allocated by OpenSSL; it is charged to the @ref sandbox_memory_limit "sandbox memory limit" of
+      the calling code while the derivation runs, and a derivation whose memory does not fit is refused with
+      \c SANDBOX-MEMORY-LIMIT (see @ref password_hash_limits)
+    - The derivation cannot be interrupted: a cancelled thread does not start it, and a cancellation or a sandbox
+      timeout that arrives while it runs takes effect when it returns
+
+    @see
+    - @ref Qore::password_hash() "password_hash()"
+    - @ref Qore::scrypt() "scrypt()"
+
+    @since %Qore 3.0
+*/
+binary argon2id(data password, data salt, int iterations, int memory_kib, int parallelism, int key_length, *data secret, *data ad) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_argon2id(password, salt, iterations, memory_kib, parallelism, key_length, secret, ad, xsink);
 }
 
 //! returns a binary value of random bytes using openssl
@@ -3933,16 +3865,384 @@ binary get_random_bytes(int size) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     if (size > 0) {
         rv->preallocate(size);
+        QoreOpenSSLErrorClearer err_clearer;
         int rc = RAND_bytes((unsigned char*)rv->getPtr(), size);
         if (rc <= 0) {
             unsigned long err = ERR_get_error();
-            char buf[121];
-            ERR_error_string(err, buf);
+            char buf[256];
+            ERR_error_string_n(err, buf, sizeof(buf));
             xsink->raiseException("GET-RANDOM-BYTES-ERROR", "the RAND_bytes() returned error code %d with a request "
                 "of length %d: %s", rc, (int)size, buf);
             return QoreValue();
         }
     }
     return rv.release();
+}
+///@}
+
+//! Password hash algorithms for @ref Qore::password_hash() "password_hash()" and @ref Qore::password_needs_rehash() "password_needs_rehash()"
+/** See @ref password_hash_algorithms for how to choose one and @ref password_hash_formats for their hash strings.
+
+    @since %Qore 3.0
+*/
+enum PasswordHashAlgorithm : string {
+    //! Argon2id (RFC 9106, version 1.3) in the PHC string format; the default algorithm; options: \c iterations, \c memory_kib, \c parallelism, \c salt_length, \c key_length; needs OpenSSL 3.2 or later
+    Argon2id = "argon2id",
+    //! scrypt (RFC 7914) in passlib's format; options: \c log_n, \c block_size, \c parallelism, \c salt_length, \c key_length
+    Scrypt = "scrypt",
+    //! bcrypt (<tt>$2b$</tt>); options: \c cost; see @ref password_hash_bcrypt for its limits
+    Bcrypt = "bcrypt",
+    //! PBKDF2 with HMAC-SHA256 in passlib's format; options: \c iterations, \c salt_length, \c key_length
+    Pbkdf2Sha256 = "pbkdf2-sha256",
+    //! PBKDF2 with HMAC-SHA512 in passlib's format; options: \c iterations, \c salt_length, \c key_length
+    Pbkdf2Sha512 = "pbkdf2-sha512",
+};
+
+//! Options for @ref Qore::password_hash() "password_hash()" and @ref Qore::password_needs_rehash() "password_needs_rehash()"
+/** Each option applies only to some algorithms (see @ref Qore::PasswordHashAlgorithm "PasswordHashAlgorithm"); an
+    option that does not apply to the algorithm raises \c PASSWORD-HASH-ERROR.  A missing option takes its default.
+    See @ref password_hash_parameters for the defaults and ranges.
+
+    @since %Qore 3.0
+*/
+hashdecl PasswordHashOptions {
+    //! bcrypt: the cost, the base-2 logarithm of the number of rounds
+    *int cost;
+    //! Argon2id: the number of passes over the memory (\c t); PBKDF2: the number of iterations
+    *int iterations;
+    //! scrypt: the base-2 logarithm of the CPU/memory cost \c N
+    *int log_n;
+    //! scrypt: the block size \c r
+    *int block_size;
+    //! scrypt: the parallelization parameter \c p; Argon2id: the number of lanes \c p
+    *int parallelism;
+    //! Argon2id: the memory to use in KiB (\c m)
+    *int memory_kib;
+    //! Argon2id, scrypt and PBKDF2: the length of the random salt in bytes
+    *int salt_length;
+    //! Argon2id, scrypt and PBKDF2: the length of the hash in bytes
+    *int key_length;
+}
+
+//! Information about a password hash string as returned by @ref Qore::password_get_info() "password_get_info()"
+/** @since %Qore 3.0
+*/
+hashdecl PasswordHashInfo {
+    //! the algorithm: a @ref Qore::PasswordHashAlgorithm "PasswordHashAlgorithm" value
+    string algorithm;
+    //! the parameters of the hash; the options that apply to the algorithm are set (\c salt_length and \c key_length from the decoded salt and hash)
+    hash<PasswordHashOptions> options;
+}
+
+/** @defgroup password_hashing Password Hashing
+    The password hashing functions store and check passwords with a slow, salted hash, so that a stolen password
+    database cannot be used to log in and is expensive to attack offline:
+    - @ref Qore::password_hash() "password_hash()" hashes a password with a new random salt and returns a
+      self-describing hash string (algorithm, parameters, salt and hash) to store
+    - @ref Qore::password_verify() "password_verify()" checks a password against a stored hash string
+    - @ref Qore::password_needs_rehash() "password_needs_rehash()" tells whether a stored hash uses other parameters
+      than the current ones, so that it can be replaced when the user next logs in
+    - @ref Qore::password_get_info() "password_get_info()" returns the algorithm and parameters of a hash string
+    - @ref Qore::get_password_hash_algorithms() "get_password_hash_algorithms()" returns the algorithms available in
+      the process
+
+    The functions follow PHP's well-known <tt>password_*()</tt> functions, and the hash strings use the formats of
+    the common libraries, so hashes can be moved between %Qore, PHP, Python (passlib, argon2-cffi, bcrypt) and C
+    libraries in both directions.
+
+    @par Example: storing a password and checking a login
+    @code{.py}
+# when the user sets a password: store the hash string, never the password
+string hash = password_hash(new_password);
+db.exec("update users set password_hash = %v where name = %v", hash, user);
+
+# when the user logs in
+bool sub check_login(string user, string password) {
+    *string hash = db.selectRow("select password_hash from users where name = %v", user).password_hash;
+    if (!hash || !password_verify(password, hash)) {
+        return False;
+    }
+    # the stored hash uses older parameters or another algorithm: replace it while the password is known
+    if (password_needs_rehash(hash)) {
+        db.exec("update users set password_hash = %v where name = %v", password_hash(password), user);
+    }
+    return True;
+}
+    @endcode
+
+    @anchor password_hash_algorithms
+    @par Choosing an algorithm
+    The default, @ref Qore::PasswordHashAlgorithm::Argon2id "Argon2id", is the first choice of the
+    <a href="https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html">OWASP Password Storage
+    Cheat Sheet</a>: it is memory-hard, which makes attacks with GPUs and dedicated hardware expensive.  In order of
+    preference:
+    - @ref Qore::PasswordHashAlgorithm::Argon2id "Argon2id": the default; needs OpenSSL 3.2 or later
+    - @ref Qore::PasswordHashAlgorithm::Scrypt "scrypt": memory-hard, where Argon2id is not available
+    - @ref Qore::PasswordHashAlgorithm::Bcrypt "bcrypt": for compatibility with existing bcrypt hashes; it uses at
+      most 72 bytes of a password and cannot hash a password with a NUL byte
+    - @ref Qore::PasswordHashAlgorithm::Pbkdf2Sha256 "PBKDF2-SHA256" and
+      @ref Qore::PasswordHashAlgorithm::Pbkdf2Sha512 "PBKDF2-SHA512": where only FIPS-140 approved algorithms may be
+      used (an OpenSSL configuration with only the FIPS provider has PBKDF2 but neither Argon2 nor scrypt)
+
+    Which algorithms can be used depends on the OpenSSL library and its configuration in the process (its providers),
+    which can change without a rebuild of %Qore, so it is checked at run time: an unavailable algorithm raises
+    \c PASSWORD-HASH-UNAVAILABLE, and @ref Qore::get_password_hash_algorithms() "get_password_hash_algorithms()"
+    returns the available ones.  bcrypt is always available: it is built into %Qore (Openwall crypt_blowfish 1.3).
+
+    @anchor password_hash_formats
+    @par Hash string formats
+    |!Algorithm|!Format|!Compatible with
+    |\c argon2id|<tt>$argon2id$v=19$m=</tt><em>memory_kib</em><tt>,t=</tt><em>iterations</em><tt>,p=</tt><em>parallelism</em><tt>$</tt><em>salt</em><tt>$</tt><em>hash</em> (PHC string format, base64 without padding)|the Argon2 reference implementation, PHP, passlib, argon2-cffi
+    |\c scrypt|<tt>$scrypt$ln=</tt><em>log_n</em><tt>,r=</tt><em>block_size</em><tt>,p=</tt><em>parallelism</em><tt>$</tt><em>salt</em><tt>$</tt><em>hash</em> (base64 without padding)|passlib
+    |\c bcrypt|<tt>$2b$</tt><em>cost</em><tt>$</tt><em>salt and hash</em> (bcrypt's own base64); hashes with <tt>$2a$</tt> and <tt>$2y$</tt> are verified too|OpenBSD, PHP (<tt>$2y$</tt>), the C libraries (libxcrypt, musl), Python bcrypt, passlib
+    |\c pbkdf2-sha256, \c pbkdf2-sha512|<tt>$pbkdf2-sha256$</tt><em>iterations</em><tt>$</tt><em>salt</em><tt>$</tt><em>hash</em> (passlib's base64, with \c . instead of \c +, without padding)|passlib
+
+    A hash string of another format, of the bcrypt <tt>$2x$</tt> variant (the output of a buggy implementation), of
+    the \c argon2i and \c argon2d variants or of Argon2 versions other than 19 raises \c PASSWORD-HASH-ERROR.
+
+    @anchor password_hash_parameters
+    @par Parameters and limits
+    The parameters are given in a @ref Qore::PasswordHashOptions "PasswordHashOptions" hash; an option that does not
+    apply to the algorithm raises \c PASSWORD-HASH-ERROR.  The defaults follow the OWASP Password Storage Cheat Sheet.
+    The upper bounds keep a single call, including the check of a hostile stored hash, to roughly a minute of CPU time
+    and 1 GiB of memory; they are applied to the parameters given to
+    @ref Qore::password_hash() "password_hash()" and to the parameters read from a stored hash.  A stored hash with
+    weaker parameters than a new one may have (a short salt, few PBKDF2 iterations) is still verified, and
+    @ref Qore::password_needs_rehash() "password_needs_rehash()" returns @ref True for it.
+    |!Algorithm|!Option|!Default|!Range for password_hash()|!Range in a stored hash
+    |\c argon2id|\c iterations|\c 2|\c 1 - \c 64|\c 1 - \c 64
+    |\c argon2id|\c memory_kib|\c 19456 (19 MiB)|8 * \c parallelism - \c 1048576 (1 GiB)|8 * \c parallelism - \c 1048576
+    |\c argon2id|\c parallelism|\c 1|\c 1 - \c 16|\c 1 - \c 16
+    |\c scrypt|\c log_n|\c 15 (N = 32768)|\c 1 - \c 24, less than 16 * \c block_size|\c 1 - \c 24, less than 16 * \c block_size
+    |\c scrypt|\c block_size|\c 8|\c 1 - \c 32|\c 1 - \c 32
+    |\c scrypt|\c parallelism|\c 3|\c 1 - \c 16|\c 1 - \c 16
+    |\c scrypt|(memory)|32 MiB|at most 1 GiB|at most 1 GiB
+    |\c bcrypt|\c cost|\c 12|\c 4 - \c 20|\c 4 - \c 20
+    |\c pbkdf2-sha256|\c iterations|\c 600000|\c 1000 - \c 100000000|\c 1 - \c 100000000
+    |\c pbkdf2-sha512|\c iterations|\c 210000|\c 1000 - \c 100000000|\c 1 - \c 100000000
+    |all but \c bcrypt|\c salt_length|\c 16|\c 16 - \c 64|\c 0 - \c 64 (\c argon2id: \c 8 - \c 64)
+    |all but \c bcrypt|\c key_length|\c 32 (\c pbkdf2-sha512: \c 64)|\c 16 - \c 64|\c 16 - \c 64
+
+    The salt is made with OpenSSL's \c RAND_bytes() for every hash; bcrypt always uses a 16-byte salt and a 23-byte
+    hash.
+
+    @anchor password_hash_encoding
+    @par Character encodings
+    A string password is converted to UTF-8 before it is hashed, so the same password verifies whatever the encoding
+    of the string that holds it, and the hashes are compatible with other languages, which hash the UTF-8 bytes of a
+    password.  A binary password is used as is.  The password is not normalized: the same text in Unicode NFC and NFD
+    forms (precomposed and decomposed accented characters) gives different hashes; normalize passwords before
+    hashing if they can come in both forms.
+
+    @anchor password_hash_bcrypt
+    @par bcrypt's limits
+    bcrypt uses at most the first 72 bytes of a password and treats the password as a C string.
+    @ref Qore::password_hash() "password_hash()" therefore raises \c PASSWORD-HASH-ERROR for a bcrypt password longer
+    than 72 bytes (in UTF-8) or with a NUL byte instead of hashing a different password than it was given.
+    @ref Qore::password_verify() "password_verify()" uses only the first 72 bytes of the password with a stored
+    bcrypt hash, as bcrypt and PHP do, so that hashes that other systems made from longer passwords still verify; a
+    password with a NUL byte raises \c PASSWORD-HASH-ERROR.  Use Argon2id or scrypt for long passphrases.
+
+    @anchor password_hash_limits
+    @par Sandboxing, cancellation and memory
+    - The functions have no @ref function_domains "functional domain": they are pure computations, like the other
+      cryptographic functions.
+    - A derivation cannot be interrupted, as the OpenSSL KDFs and bcrypt offer no progress callback.  The functions
+      check for a cancellation (see @ref Qore::cancel_thread() "cancel_thread()") and a pending sandbox timeout
+      before they start one; a cancellation or a @ref sandbox_resource_limits "sandbox time limit" that arrives while
+      it runs takes effect at the next cancellation point after it returns.  The caps above bound the time.
+    - The memory of scrypt and Argon2 is allocated by OpenSSL; it is charged to the
+      @ref sandbox_memory_limit "sandbox memory limit" of the calling code while the derivation runs (the memory that
+      the parameters need: \c 128 * r * (N + 2 + p) bytes for scrypt, \c memory_kib KiB for Argon2id), so a
+      derivation whose memory does not fit the limit is refused with \c SANDBOX-MEMORY-LIMIT before it starts
+      (<a href="https://github.com/qoretechnologies/qore/issues/8191">issue 8191</a>).
+    - The passwords, derived keys and decoded salts and hashes that the functions copy are cleared with
+      \c OPENSSL_cleanse() when they are no longer needed, and hashes are compared in constant time
+      (\c CRYPTO_memcmp()).  The caller's own string or binary value with the password cannot be cleared, and
+      neither can the intermediate buffers of the conversion of a password string in another encoding to UTF-8;
+      pass passwords as UTF-8 strings or binary values to avoid them.
+    - The caps still allow a costly stored hash: verifying a hash at the caps (Argon2id with 1 GiB and 64 passes,
+      bcrypt cost 20, 100,000,000 PBKDF2 iterations) takes a minute or more of CPU time, and Argon2id or scrypt up to
+      1 GiB of memory.  Hash strings from untrusted sources can be checked with
+      @ref Qore::password_get_info() "password_get_info()", which computes nothing, before they are verified.
+
+    @since %Qore 3.0
+*/
+///@{
+//! Returns a hash string of the password with a new random salt, to store and check later with @ref Qore::password_verify() "password_verify()"
+/** @par Example:
+    @code{.py}
+# Argon2id with the default parameters
+string hash = password_hash(password);
+# bcrypt with cost 13
+string bhash = password_hash(password, PasswordHashAlgorithm::Bcrypt, <PasswordHashOptions>{"cost": 13});
+# Argon2id with 64 MiB and 3 passes
+string ahash = password_hash(password, PasswordHashAlgorithm::Argon2id,
+    <PasswordHashOptions>{"memory_kib": 65536, "iterations": 3});
+# an algorithm name from a configuration string
+string chash = password_hash(password, cast<enum<PasswordHashAlgorithm>>(config.password_algorithm));
+    @endcode
+
+    @param password the password; a string is converted to UTF-8 (see @ref password_hash_encoding), a binary value
+    is used as is
+    @param algorithm the algorithm; the default is @ref Qore::PasswordHashAlgorithm::Argon2id "Argon2id"; an
+    algorithm name in a string is converted with <tt>cast&lt;enum&lt;PasswordHashAlgorithm&gt;&gt;()</tt> (see @ref enum_cast)
+    @param options the parameters of the hash, as a @ref Qore::PasswordHashOptions "PasswordHashOptions" hash (ex:
+    <tt>&lt;PasswordHashOptions&gt;{"cost": 13}</tt>); missing options take their defaults (see
+    @ref password_hash_parameters)
+
+    @return the hash string in the format of the algorithm (see @ref password_hash_formats), which holds the
+    algorithm, the parameters, the salt and the hash
+
+    @throw PASSWORD-HASH-ERROR an option does not apply to the algorithm or is out of range; a bcrypt password is
+    longer than 72 bytes or contains a NUL byte; the salt could not be generated or the derivation failed
+    @throw PASSWORD-HASH-UNAVAILABLE the algorithm is not available in the OpenSSL configuration of the process (see
+    @ref Qore::get_password_hash_algorithms() "get_password_hash_algorithms()")
+    @throw ENCODING-CONVERSION-ERROR the password string cannot be converted to UTF-8
+
+    @note
+    - Each call uses a new 16-byte (by default) random salt, so two hashes of the same password differ
+    - The call cannot be interrupted once the derivation starts; see @ref password_hash_limits
+
+    @see
+    - @ref password_hashing
+    - @ref Qore::password_verify() "password_verify()"
+    - @ref Qore::password_needs_rehash() "password_needs_rehash()"
+
+    @since %Qore 3.0
+*/
+string password_hash(data password, enum<PasswordHashAlgorithm> algorithm = {PasswordHashAlgorithm::Argon2id}qore(qore_password_hash_default_algorithm()), *hash<PasswordHashOptions> options) [flags=NAMED_ARGS] {
+    return qore_password_hash(password, *algorithm, options, xsink);
+}
+
+//! Returns @ref True if the password matches the stored hash string, @ref False if not
+/** @par Example:
+    @code{.py}
+if (!password_verify(password, stored_hash)) {
+    throw "LOGIN-ERROR", "invalid user name or password";
+}
+    @endcode
+
+    @param password the password to check; a string is converted to UTF-8 (see @ref password_hash_encoding), a
+    binary value is used as is
+    @param hash a hash string made by @ref Qore::password_hash() "password_hash()" or by another implementation of
+    one of the supported formats (see @ref password_hash_formats)
+
+    @return @ref True if the password matches the hash, @ref False if it does not
+
+    The hash is computed again with the stored parameters and salt and compared in constant time.  With a bcrypt
+    hash, only the first 72 bytes of the password are used, as bcrypt itself does (see @ref password_hash_bcrypt).
+
+    @throw PASSWORD-HASH-ERROR the hash string is malformed, of an unsupported format or variant, or its parameters
+    are out of the accepted range (see @ref password_hash_parameters); a password to check against a bcrypt hash
+    contains a NUL byte; the derivation failed
+    @throw PASSWORD-HASH-UNAVAILABLE the algorithm of the hash is not available in the OpenSSL configuration of the
+    process
+    @throw ENCODING-CONVERSION-ERROR the password or hash string cannot be converted to UTF-8
+
+    @note
+    - A wrong password returns @ref False; a corrupted or foreign hash string raises an exception instead, so that a
+      damaged credential store does not go unnoticed
+    - The call cannot be interrupted once the derivation starts; see @ref password_hash_limits
+
+    @see
+    - @ref password_hashing
+    - @ref Qore::password_hash() "password_hash()"
+    - @ref Qore::password_needs_rehash() "password_needs_rehash()"
+
+    @since %Qore 3.0
+*/
+bool password_verify(data password, string hash) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_password_verify(password, *hash, xsink);
+}
+
+//! Returns @ref True if the stored hash string does not use the given algorithm and parameters
+/** Call this after a successful @ref Qore::password_verify() "password_verify()", while the password is known, and
+    store a new hash if it returns @ref True; this moves stored hashes to stronger parameters or another algorithm
+    as users log in.
+
+    @par Example:
+    @code{.py}
+if (password_verify(password, stored_hash)) {
+    if (password_needs_rehash(stored_hash)) {
+        save_hash(user, password_hash(password));
+    }
+    # log in ...
+}
+    @endcode
+
+    @param hash a hash string (see @ref password_hash_formats)
+    @param algorithm the algorithm that new hashes use; the default is
+    @ref Qore::PasswordHashAlgorithm::Argon2id "Argon2id"
+    @param options the parameters that new hashes use; missing options take their defaults (see
+    @ref password_hash_parameters)
+
+    @return @ref True if the hash uses another algorithm or any other parameter (including the salt and hash
+    lengths) than the given ones, @ref False if it uses the same ones; the bcrypt prefix (<tt>$2a$</tt>,
+    <tt>$2b$</tt> or <tt>$2y$</tt>) is not compared
+
+    @throw PASSWORD-HASH-ERROR the hash string is malformed, of an unsupported format, or its parameters are out of
+    the accepted range; an option does not apply to the algorithm or is out of range
+    @throw ENCODING-CONVERSION-ERROR the hash string cannot be converted to UTF-8
+
+    @see
+    - @ref password_hashing
+    - @ref Qore::password_get_info() "password_get_info()"
+
+    @since %Qore 3.0
+*/
+bool password_needs_rehash(string hash, enum<PasswordHashAlgorithm> algorithm = {PasswordHashAlgorithm::Argon2id}qore(qore_password_hash_default_algorithm()), *hash<PasswordHashOptions> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_password_needs_rehash(*hash, *algorithm, options, xsink);
+}
+
+//! Returns the algorithm and parameters of a password hash string
+/** @par Example:
+    @code{.py}
+hash<PasswordHashInfo> info = password_get_info(stored_hash);
+printf("algorithm: %s, options: %y\n", info.algorithm, info.options);
+    @endcode
+
+    @param hash a hash string (see @ref password_hash_formats)
+
+    @return the algorithm and the parameters of the hash; the options that apply to the algorithm are set
+
+    @throw PASSWORD-HASH-ERROR the hash string is malformed, of an unsupported format, or its parameters are out of
+    the accepted range (see @ref password_hash_parameters)
+    @throw ENCODING-CONVERSION-ERROR the hash string cannot be converted to UTF-8
+
+    @see
+    - @ref password_hashing
+    - @ref Qore::password_needs_rehash() "password_needs_rehash()"
+
+    @since %Qore 3.0
+*/
+hash<PasswordHashInfo> password_get_info(string hash) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    return qore_password_get_info(*hash, xsink);
+}
+
+//! Returns the password hash algorithms that can be used in the process
+/** Which algorithms are available depends on the OpenSSL library and on its configuration in the process: an
+    OpenSSL configuration with only the FIPS provider, for example, has PBKDF2 but neither Argon2 nor scrypt, and
+    Argon2 needs OpenSSL 3.2 or later.  bcrypt is built into %Qore and is always available.
+
+    @par Example:
+    @code{.py}
+string alg = get_password_hash_algorithms().contains(PasswordHashAlgorithm::Argon2id)
+    ? PasswordHashAlgorithm::Argon2id
+    : PasswordHashAlgorithm::Pbkdf2Sha256;
+string hash = password_hash(password, cast<enum<PasswordHashAlgorithm>>(alg));
+    @endcode
+
+    @return the @ref Qore::PasswordHashAlgorithm "PasswordHashAlgorithm" values of the available algorithms, in the
+    order of the enum
+
+    @see
+    - @ref password_hash_algorithms
+    - @ref Qore::Option::HAVE_PASSWORD_HASH "HAVE_PASSWORD_HASH"
+
+    @since %Qore 3.0
+*/
+list<string> get_password_hash_algorithms() [flags=RET_VALUE_ONLY] {
+    return qore_get_password_hash_algorithms();
 }
 ///@}

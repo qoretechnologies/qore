@@ -376,7 +376,7 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("LlamaParseRestClient",
             "LlamaParseRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "LlamaParse Connection",
+            "display_name": "LlamaParse connection",
             "short_desc": "A connection to the LlamaIndex Cloud document APIs",
             "desc": "A connection to [LlamaParse](https://docs.cloud.llamaindex.ai/llamaparse/getting_started), "
                 "LlamaIndex's document platform: parsing documents into markdown, text and "
@@ -393,7 +393,7 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "llamaparse"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "LlamaParse API key (Bearer token)",
                     "type": "string",
                     "desc": "The LlamaParse API key used for Bearer authentication.",

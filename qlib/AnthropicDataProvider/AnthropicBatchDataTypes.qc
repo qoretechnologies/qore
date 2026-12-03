@@ -122,7 +122,7 @@ public class AnthropicBatchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "type": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object type, always `message_batch`",
                 "type": AbstractDataProviderTypeMap."string",
@@ -151,13 +151,13 @@ public class AnthropicBatchResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the batch was created",
                 "desc": "RFC 3339 datetime when the batch was created",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "expires_at": {
-                "display_name": "Expires At",
+                "display_name": "Expires at",
                 "short_desc": "When the batch expires",
                 "desc": "RFC 3339 datetime when the batch will expire (24 hours after creation)",
                 "type": AbstractDataProviderTypeMap."string",

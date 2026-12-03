@@ -402,7 +402,7 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BigCommerceRestClient",
             "BigCommerceRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "BigCommerce REST Connection",
+            "display_name": "BigCommerce REST connection",
             "short_desc": "A connection to the BigCommerce REST API",
             "desc": "A connection to the BigCommerce REST API for e-commerce management "
                 "including customers, products, orders, carts, shipments, and blog posts",
@@ -428,7 +428,7 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
                     "default_value": BigCommerceRestClientBase::DefaultPingPath,
                 }),
                 "store_hash": <ConnectionOptionInfo>{
-                    "display_name": "Store Hash",
+                    "display_name": "Store hash",
                     "short_desc": "BigCommerce store hash",
                     "type": "string",
                     "desc": "The store hash identifying your BigCommerce store. "

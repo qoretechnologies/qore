@@ -8,7 +8,7 @@
           "message": "Połączenie z REST API [Cohere](https://cohere.com) do czatu, embeddings, rerankingu i klasyfikacji.\n\nWymaga klucza API do uwierzytelniania typu Bearer. Uzyskaj swój klucz API na [pulpicie Cohere](https://dashboard.cohere.com/api-keys).\n\nModele używane podczas wyboru tego połączenia do czatu, embeddings i rerankingu są ustawiane niezależnie za pomocą opcji `chat-model`, `embedding-model` i `rerank-model`.\n\nTesty pingowe weryfikują klucz API bez generowania treści. Powodzenie testu nie oznacza, że klucz próbny ma jeszcze dostęp do inferencji."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Połączenie REST Cohere"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Model czatowy Cohere używany przez klientów LLM, gdy to połączenie jest wybrane do czatu; wysyłany jako parametr `model` do punktu końcowego `/chat`.\n\nModele czatowe to osobna rodzina niż modele embeddings i rerankingu i nie mogą być używane zamiennie.\n\nPrzykładowe wartości: `command-a-03-2025` (domyślny model czatowy Cohere; domyślny tutaj), `command-a-plus-05-2026` (największy kontekst), `command-r-plus-08-2024` i `command-r-08-2024` (poprzednia generacja), `command-r7b-12-2024` (najmniejszy, najniższy koszt)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Model czatowy"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Wersja interfejsu API dla żądań wnioskowania. Aplikacje używają `v2`."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Wersja API"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -48,7 +48,7 @@
           "message": "Klucz interfejsu API Cohere używany do uwierzytelniania typu Bearer."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Model embeddings Cohere używany przez klientów embeddings, gdy ta połączenie jest wybrane do embeddings; wysyłany jako parametr `model` do punktu końcowego `/embed`.\n\nPrzykładowe wartości: `embed-multilingual-v3.0` (ponad 100 języków; domyślny), `embed-english-v3.0` (tylko język angielski), `embed-multilingual-light-v3.0` (mniejszy, niższy koszt)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model osadzania"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Model rerankingowy Cohere używany przez klientów rerankingowych, gdy ta połączenie jest wybrane do rerankingowania; wysyłany jako parametr `model` do punktu końcowego `/rerank`.\n\nModele rerankingowe to osobna rodzina niż modele embeddingów i nie mogą być wymienione wzajemnie.\n\nPrzykładowe wartości: `rerank-v3.5` (najnowszy cross-encoder; domyślny), `rerank-multilingual-v3.0` (wersja multijęzyczna v3)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Model rerankingowy"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {

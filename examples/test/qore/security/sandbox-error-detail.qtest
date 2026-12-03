@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxErrorDetailTest
+
+#! The errors of the sandboxing restrictions name the functional domain and the option that denies it (qore#152)
+/** The errors of builtin functions and methods named the functional domain and the parse option that restricts it;
+    those of classes (a declaration with a constructor call, the new operator, create_object()) and the parse-time
+    errors of constants did not, or named the whole domain of a constant instead of the denied part
+*/
+class SandboxErrorDetailTest inherits QUnit::Test {
+    constructor() : QUnit::Test("sandboxing error detail", "1.0") {
+        addTestCase("functions", \functionTest());
+        addTestCase("classes", \classTest());
+        addTestCase("constants", \constantTest());
+        set_return_value(main());
+    }
+
+    #! returns the description of the exception that parsing the code in a Program with the options raises
+    private static string parseError(int po, string code) {
+        Program p(PO_NEW_STYLE | po);
+        try {
+            p.parse(code, "detail");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "no error";
+    }
+
+    #! returns the description of the exception that calling f() in a Program with the options raises
+    private static string runError(int po, string code) {
+        Program p(PO_NEW_STYLE | po);
+        p.parse(code, "detail");
+        try {
+            p.callFunction("f");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "no error";
+    }
+
+    functionTest() {
+        assertEq("PARSE-EXCEPTION: parse options do not allow access to builtin function 'mark_thread_resources()'; "
+            "functional domain: THREAD_CONTROL (restricted by PO_NO_THREAD_CONTROL)",
+            SandboxErrorDetailTest::parseError(PO_NO_THREAD_CONTROL, "mark_thread_resources();"));
+        assertEq("INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin function "
+            "'mark_thread_resources()'; functional domain: THREAD_CONTROL (restricted by PO_NO_THREAD_CONTROL)",
+            SandboxErrorDetailTest::runError(PO_NO_THREAD_CONTROL,
+                "sub f() { call_function(\"mark_thread_resources\"); }"));
+        # a domain that the code must allow
+        assertEq("PARSE-EXCEPTION: parse options do not allow access to builtin function 'get_local_vars()'; "
+            "functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)",
+            SandboxErrorDetailTest::parseError(0, "get_local_vars(0);"));
+    }
+
+    classTest() {
+        string detail = "functional domain: FILESYSTEM (restricted by PO_NO_FILESYSTEM)";
+        # a declaration with a constructor call
+        assertEq("ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'File' class; " + detail,
+            SandboxErrorDetailTest::parseError(PO_NO_FILESYSTEM, "File f();"));
+        # the new operator
+        assertEq("ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'File' class; " + detail,
+            SandboxErrorDetailTest::parseError(PO_NO_FILESYSTEM, "object sub f() { return new File(); }"));
+        # create_object(), at run time
+        assertEq("CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'File' "
+            "class; " + detail, SandboxErrorDetailTest::runError(PO_NO_FILESYSTEM,
+                "auto sub f() { return create_object(\"File\"); }"));
+        # a class of two restricted domains: only the denied one is named
+        assertEq("ILLEGAL-CLASS-INSTANTIATION: parse options do not allow access to the 'RWLock' class; functional "
+            "domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)",
+            SandboxErrorDetailTest::parseError(PO_NO_THREAD_CLASSES, "RWLock l();"));
+    }
+
+    constantTest() {
+        assertEq("PARSE-EXCEPTION: parse options do not allow access to constant 'BuildHost' (functional domain: "
+            "EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO))",
+            SandboxErrorDetailTest::parseError(PO_NO_EXTERNAL_INFO, "auto sub f() { return BuildHost; }"));
+    }
+}

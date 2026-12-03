@@ -406,7 +406,7 @@ public class BflRestConnection inherits RestClient::RestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BflRestClient",
             "BflRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Black Forest Labs Connection",
+            "display_name": "Black Forest Labs connection",
             "short_desc": "A connection to Black Forest Labs (FLUX models)",
             "desc": "A connection to [Black Forest Labs](https://bfl.ai) — "
                 "the company behind FLUX image and video generation models.\n\n"
@@ -420,7 +420,7 @@ public class BflRestConnection inherits RestClient::RestConnection {
                 $1.key !~ /^(oauth2_|custom_token_|negotiate_|rest_body_auth_|token)/
                     && !inlist($1.key, ("username", "password"))) + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "BFL API key (sent as x-key header)",
                     "type": "string",
                     "desc": "The BFL API key — sent as the `x-key` header.",

@@ -322,7 +322,7 @@ public class FreshsalesRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("FreshsalesRestClient",
             "FreshsalesRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Freshsales REST Connection",
+            "display_name": "Freshsales REST connection",
             "short_desc": "A connection to the Freshsales CRM REST API",
             "desc": "A connection to the Freshsales CRM REST API for managing contacts, accounts, "
                 "deals, tasks, appointments, and notes.\n\n"
@@ -350,7 +350,7 @@ public class FreshsalesRestConnection inherits RestClient::RestConnection {
             "required_options": "domain,oauth2_client_id,oauth2_client_secret|domain,apikey",
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Freshsales API key for authentication",
                     "type": "string",
                     "desc": "The Freshsales API key used for token authentication.\n\n"
@@ -367,7 +367,7 @@ public class FreshsalesRestConnection inherits RestClient::RestConnection {
                     "default_value": FreshsalesRestClientBase::DefaultData,
                 }),
                 "domain": <ConnectionOptionInfo>{
-                    "display_name": "Freshsales Domain",
+                    "display_name": "Freshsales domain",
                     "short_desc": "Your Freshsales subdomain or full domain",
                     "type": "string",
                     "desc": "The domain of your Freshsales account.\n\n"

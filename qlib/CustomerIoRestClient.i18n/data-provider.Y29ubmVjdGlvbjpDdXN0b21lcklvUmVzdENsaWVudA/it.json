@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Customer.io per l'automazione del marketing, messaggistica e coinvolgimento dei clienti.\n\nCustomer.io ti aiuta a inviare email mirate, notifiche push, messaggi SMS e altro ancora in base al comportamento e agli attributi dei clienti.\n\n**API:**\n- App API (token Bearer): Leggi dati, attiva trasmissioni e messaggi transazionali\n- Track API (autenticazione Basic): Crea/aggiorna clienti, traccia eventi\n\n**Limiti di velocità:**\n- App API: 10 richieste al secondo (standard)\n- Track API: 100 richieste al secondo"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "Connessione REST di Customer.io"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "La chiave API App di Customer.io utilizzata per l'autenticazione con token Bearer con l'API App.\n\n**Per ottenere la tua chiave API App:**\n1. Accedi a [Customer.io](https://fly.customer.io)\n2. Vai a [Impostazioni > Credenziali API](https://fly.customer.io/settings/api_credentials?keyType=app)\n3. Crea o copia la tua chiave API App\n\n**Nota:** le chiavi API App vengono usate per leggere i dati e inviare messaggi."
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.display_name": {
-          "source": "App API Key",
+          "source": "App API key",
           "message": "Chiave API App"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.short_desc": {
@@ -92,7 +92,7 @@
           "message": "La chiave Tracking API di Customer.io utilizzata come password per l'autenticazione Basic Track API.\n\n**Per trovare la tua chiave Tracking API:**\n1. Accedi a [Customer.io](https://fly.customer.io)\n2. Vai a [Impostazioni > Credenziali API](https://fly.customer.io/settings/api_credentials)\n3. La tua chiave API è elencata sotto le chiavi Tracking API"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.display_name": {
-          "source": "Tracking API Key",
+          "source": "Tracking API key",
           "message": "Chiave API di tracciamento"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.short_desc": {

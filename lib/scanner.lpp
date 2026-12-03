@@ -2934,8 +2934,11 @@ c\'                                     {
                                               yylval->String->concatUnicode(codepoint);
                                            }
                                         }
+      \\\r?\n                           {
+                                           // a backslash at the end of a line continues the string on the next line:
+                                           // the line break is removed (qore#786)
+                                        }
       \\.                               yylval->String->concat(yytext[1]);
-      \\\n                              yylval->String->concat('\n');
       [^\\\n\"]+                        {
                                            char* yptr = yytext;
                                            while (*yptr)

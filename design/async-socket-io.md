@@ -79,6 +79,16 @@ the item (in the item's Program, with the module cleanup delegation, as a callba
 `dbg_async_io_pause_after_step_result()` debug hooks, which make the I/O thread wait after the push, or the worker
 wait after it sent the step's result.
 
+After a step that leaves the operation pending, the callback worker calls the operation's
+`getAndClearDataReadyStreams()` and dispatches `onStreamData()` for each stream key that it returns
+(`Http3ServerPollOperation` and the %Qore classes that implement the method).  Only an operation whose class has a
+public method of the name is called (`PollInfo::hasDataReadyStreams()`, looked up by the I/O thread once per
+operation, the first time it dispatches a step of the operation to a worker, and passed with the `DT_CONTINUE_POLL`
+item): before, the worker called it by name on every operation, and for most of them, which have no such method,
+it raised a missing-method exception and dropped it on every step (qore#8132); neither a `methodGate()` of the class
+nor a member of the name that holds a call reference is called for it any more.  `asyncio_data_ready_streams_probe.qtest` counts the exceptions dropped there with the
+`dbg_async_io_data_ready_streams_dropped()` debug hook.
+
 Likewise, the controller's reference to the user data of a fired timer (its callback) is handed over before the
 callback is dispatched, after the dispatched callback has taken its own: a thread that sees the callback's work done
 and then flushes the callbacks sees the reference released.  Before, it was handed over after the dispatch, and with
@@ -397,6 +407,55 @@ Phase 1, the I/O thread sets `processed_seq = submit_seq` and broadcasts `proces
 
 **Edge case**: If called before any `submit()`, both counters are 0 and it returns `True`
 immediately (provided `tid != 0`). This is correct — there is nothing to wait for.
+
+### flushCallbacks() and waitOutsideCallback()
+
+`flushCallbacks()` (`QoreCallDispatcher::waitForIdle()`) waits until no callback item is queued and no worker runs
+one, with three exceptions, all of callbacks that cannot end before the flush returns:
+
+- the callback of the calling worker, when a callback flushes (qore#6508);
+- for a callback caller, the callbacks of the other workers that flush at the same time (`callback_idle_waiters`,
+  qore#7509);
+- for the thread that a callback names in `AsyncIoController::waitOutsideCallback()`, that callback while it waits
+  (`outside_waits`, qore#8182).
+
+`waitOutsideCallback(flusher_tid, code)` lets a callback wait for work of another thread that flushes the callbacks:
+the destructor of an `HttpAsyncSocketIoController` or an `HttpServer` that runs in a callback while another thread
+stops it must not return before that stop has ended (the object's members are freed when it returns), and the stop
+flushes the callbacks.  While the code runs, the worker has an entry in `outside_waits` (the flushing thread, the
+owner of its item from the thread-local `counted_callback_owner`, set with `counted_callback_dispatcher`, and a
+`flushing` count); `waitForIdle()` called by that thread subtracts it from the callbacks that it waits for, and
+`waitForOwnerIdle()` called by that thread for that owner from `active_per_owner`.  The flushes of every other thread
+still wait for the callback: an exemption from every flush let another teardown (a stop of another server, a
+`removeListener()` or the destruction of a connection manager for the callback's owner) return while the callback was
+suspended, and the callback resumed into what that teardown had freed.  The controller's `joinStop()` names the thread
+of the stop that runs (`stop_tid`), `HttpServer` the thread of its `runStop()` (`stop_tid`, known once the stop runs;
+`stopNoWait()` starts it in a thread of its own, which has flushed nothing before).
+
+A callback that flushes while it waits counts as a callback that flushes (`callback_idle_waiters`, qore#7509) as
+before; its entries are marked `flushing`, so that a callback caller that its entries name does not subtract it twice
+(`outsideWaitsLocked(tid, own)`).  Each change of the list broadcasts `idle_cond` and `owner_idle_cond`, and so does a
+decrement of `active_per_owner` while the list is not empty (`decOwnerActiveLocked()`), as the flushes of the owner may
+then wait only for exempt callbacks.  A nested call for the same thread adds no entry, one for another thread adds one
+(thread-local `outside_wait_stack`); a guard removes the entry on every exit (an exception, a cancellation), not in a
+child that the code forked; outside a callback, and for the calling thread itself, the code is just called.
+`waitForProgramIdle()` (Program teardown) is not affected: it still waits for a Program's callbacks.  The builtin
+requires `THREAD_CONTROL` (`MODULE_OWNED`): restricted code cannot exempt its callbacks from the flushes of other code.
+
+The exemption is per thread, not per teardown: code that F runs (a stop hook, a log appender, a destructor that the
+stop runs) and that flushes for another teardown also skips the callback.  The thread is identified by its TID only:
+if F ends between waking the callback and the end of its wait, and a new thread gets the same TID, a flush of the new
+thread can skip the callback in that moment (a per-thread generation would close it; there is none to pair the TID
+with).  The builtin rejects a `flusher_tid` that is not positive or does not fit an `int`, which would be truncated
+to another thread's TID.
+
+What remains: a callback that waits for the work of thread F is still waited for by a flush of another thread that F
+waits for (F joins a stop in another thread, or waits for a callback that flushes while the callback waits for F), so
+these wait for each other, as every such wait did before qore#8182.  The cost for F is the flush guarantee: the
+callback counts as done for F and resumes after F's flush has returned, which is sound only when the wait ends once F's
+work no longer uses what the callback goes on to use; `joinStop()` waits for `stop_running` to be cleared, which the
+stop does as its last access to the controller, and `HttpServer` for `stopping` to be cleared at the end of
+`runStop()`.
 
 ### cancel() / cancelByKey()
 

@@ -28,7 +28,7 @@
           "message": "Lesen Sie Standard-JSON-Dateidaten von einem bestimmten Dateispeicherort.\n\nDie JSON-Datei kann Folgendes enthalten:\n- Ein **Array von Objekten**: Jedes Element wird als separater Datensatz iteriert\n- Ein **einzelnes Objekt**: wird als ein Datensatz zurückgegeben\n- Ein **Array von Nicht-Objekt-Werten**: Jedes Element wird in `{\"value\": <element>}` verpackt\n\n### Hauptoptionen\n- `path`: der Dateispeicherort, aus dem gelesen werden soll (erforderlich)\n- `encoding`: Zeichenkodierung (Standard: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Dateipfad"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.short_desc": {

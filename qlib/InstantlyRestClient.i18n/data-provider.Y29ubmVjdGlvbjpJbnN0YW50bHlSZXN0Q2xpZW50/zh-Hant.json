@@ -8,7 +8,7 @@
           "message": "與 Instantly REST API 的連接，用於電子郵件推廣和銷售自動化。\n\nInstantly 是一個冷郵件推廣平台，可協助管理活動、潛在客戶、郵件帳戶以及追蹤參與度指標。\n\n**API 版本：** v2\n**驗證方式：** Bearer 權杖（API 金鑰）"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Instantly REST 連接"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "用於 Bearer 權杖驗證的 Instantly API 金鑰。\n\n**取得您的 API 金鑰：**\n1. 請至 https://app.instantly.ai 登入您的 Instantly 帳戶\n2. 前往 設定 > 整合 > API\n3. 建立具有所需權限範圍的新 API 金鑰\n\n**注意：** API 存取需訂閱 Growth 方案或更高方案。"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

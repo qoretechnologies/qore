@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Zoho Invoice REST-API für Rechnungsstellung und Abrechnung"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Zoho Invoice REST Connection",
+          "source": "Zoho Invoice REST connection",
           "message": "Zoho Invoice REST-Verbindung"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -144,7 +144,7 @@
           "message": "Wählen Sie die Zoho-Unterdomäne für Ihr Konto aus."
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
+          "source": "Sub domain",
           "message": "Unterdomäne"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.option.c3ViZG9tYWlu.short_desc": {

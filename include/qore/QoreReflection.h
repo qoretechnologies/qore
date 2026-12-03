@@ -32,6 +32,22 @@
 
 #define _QORE_QOREREFLECTION_H
 
+#include <qore/QoreParseOptions.h>
+
+class QoreExternalProgramLocation;
+class QoreClass;
+class QoreNamespace;
+class QoreProgram;
+class QoreTypeInfo;
+class QoreValue;
+class QoreString;
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class ExceptionSink;
+
+#include <qore/common.h>
+
 //! external wrapper class for function and call variants
 /** @since %Qore 0.9
 */
@@ -428,6 +444,17 @@ public:
     */
     DLLEXPORT int64 getCodeFlags() const;
 
+    //! returns flags common to the variants that a caller may see
+    /** As getCodeFlags(), but a user variant that a user module does not export is excluded when the export
+        boundary of \a pgm applies to \a caller (see QoreReflectionCaller::canSeeVariant()).
+
+        @param pgm the Program where the function is defined
+        @param caller the code inspecting the function
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int64 getCodeFlags(const QoreProgram* pgm, const class QoreReflectionCaller& caller) const;
+
 private:
     //! not implemented
     DLLLOCAL QoreExternalFunction();
@@ -799,6 +826,17 @@ DLLEXPORT bool qore_parse_options_allow_domain(const QoreParseOptions& po, int64
 */
 DLLEXPORT int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, ExceptionSink* xsink);
 
+//! Returns the description of functional domains for the error of code that may not use them
+/** Each domain is named with the parse option that restricts it, or that has to allow it, for example
+    \c "FILESYSTEM (restricted by PO_NO_FILESYSTEM)" or \c "DEBUGGER (requires PO_ALLOW_DEBUGGER)", as the errors of
+    the sandboxing restrictions name them (qore#152)
+
+    @param domain the functional domain bits (\c QDOM_*) to describe, normally those that the code may not use
+
+    @since %Qore 3.0
+*/
+DLLEXPORT std::string qore_describe_functional_domains(int64 domain);
+
 //! Returns the namespace in a Program's namespace tree that corresponds to a namespace, or nullptr if there is none
 /** A class, typed hash or enum declared in one Program and inherited by or imported into another keeps referring
     to the namespace where it was declared, which belongs to the declaring Program (or to the system namespace).
@@ -985,9 +1023,11 @@ public:
         class reaches only through a class inherited with \c private:internal below the object's own class is
         reachable as the language makes it reachable: for callers to which the language's member access applies
         (appliesMemberAccess()), only from the class context of the class on that \c private:internal path (the
-        class that inherits \a cls with \c private:internal, or a class between it and \a cls); other callers may
-        use every element of the object's hierarchy, as they may use every element whatever its access (issue
-        #6644)
+        class that inherits \a cls with \c private:internal, or a class between it and \a cls); an element of a class
+        that the object's class inherits privately (\c private, directly or through a class that it inherits) is
+        reachable for those callers only from a class context in the object's hierarchy, as the language refuses it
+        outside (\c BASE-CLASS-IS-PRIVATE; issue #6613); other callers may use every element of the object's
+        hierarchy, as they may use every element whatever its access (issue #6644)
 
         @param obj the object
         @param cls the class that declares the element

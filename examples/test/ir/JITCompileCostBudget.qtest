@@ -32,7 +32,13 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
 
         #! the trace line of a compilation of big() skipped for its compile cost: the effective size and the budget
         const SkippedPattern = "^\\[JIT\\] skipped native compilation of 'big@[^']*' \\(LLVM budget exceeded; "
-            "([0-9]+) LLVM instructions(?: in its split)?; limit ([0-9]+)\\)";
+            "(at least )?([0-9]+) LLVM instructions(?: in its split)?; limit ([0-9]+)\\)";
+
+        #! the K of the compile cost of each optimization level (design/jit-compile-cost-budget.md)
+        const K = (30101, 32887, 34820, 24636);
+
+        #! the largest budget
+        const MaxBudget = 9223372036854775807;
     }
 
     private {
@@ -45,6 +51,7 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
         addTestCase("an invalid budget is ignored", \testInvalid());
         addTestCase("a function compiles up to the budget exactly at each level", \testBoundary());
         addTestCase("a split function is checked by the sum of the costs of its parts", \testSplitSum());
+        addTestCase("the budget decisions agree with the cost model at each level", \testOracle());
         set_return_value(main());
     }
 
@@ -66,20 +73,107 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
     #! a value that is not an unsigned decimal integer is ignored: the defaults are used
     testInvalid() {
         string code = getCode(300, False);
-        foreach string value in (("abc", "-1", "+5", "12x", " ")) {
+        # also a value over INT64_MAX, and one that overflows an unsigned 64-bit integer
+        foreach string value in (("abc", "-1", "+5", "12x", " ", "9223372036854775808", "18446744073709551616",
+                "99999999999999999999999")) {
             hash<auto> r = run(code, "QORE_JIT_OPT_LEVEL=3 QORE_JIT_MAX_LLVM_INSTRUCTIONS='" + value + "'");
             *list<int> skipped = skippedSizes(r);
             assertEq(DefaultBudgets[3], skipped[1], sprintf("%y: the default budget", value));
         }
+        # the largest budget is accepted: a function compiles with it
+        hash<auto> r = run(getCode(20, False), "QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + MaxBudget);
+        assertTrue(compiledNatively(r), "compiled with the largest budget: " + r.trace.join("\n"));
     }
 
-    #! a function of one LLVM function compiles at its size and one over it, not one under it, at each level
+    #! the cost of functions of the given sizes at a level, independently of the library (arbitrary precision)
+    private static number cost(list<int> sizes, int level) {
+        number c = 0n;
+        foreach int size in (sizes) {
+            number n = size.toNumber();
+            c += K[level] * n + n * n;
+        }
+        return c;
+    }
+
+    #! the decisions of the budget for known function sizes agree with the cost model of each level: a module is
+    #! admitted if the sum of K*I + I^2 over its functions is at most K*B + B^2, and its effective size is the smallest
+    #! size of one function whose cost is at least the sum; a raw sum of sizes or another K would disagree
+    testOracle() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hook of the budget's decision");
+        }
+        # one function; the parts of a split function; the members of a batch; around a budget
+        list<list<int>> cases = (
+            (52000,), (52001,), (51999,), (73000,), (64000,), (66000,),
+            (map 19000, xrange(36)),
+            (30000, 2000, 500), (40000, 30000), (36000, 36000),
+            (1000000000, 1000000000), (4294967295,) + (map 4294967295, xrange(15)),
+        );
+        list<int> budgets = (52000, 64000, 66000, 73000, 150000, 1000000);
+        for (int level = 0; level < 4; ++level) {
+            foreach list<int> sizes in (cases) {
+                number c = cost(sizes, level);
+                foreach int budget in (budgets) {
+                    hash<auto> h = call_function("dbg_jit_budget_check", sizes, level, budget);
+                    number limit = cost((budget,), level);
+                    string what = sprintf("level %d, %d functions of up to %d, budget %d", level, sizes.size(),
+                        max(sizes), budget);
+                    assertEq(c <= limit, h.admitted, what + ": admitted");
+                }
+                hash<auto> h = call_function("dbg_jit_budget_check", sizes, level, 1);
+                assertTrue(exists h.effective, sprintf("level %d: an effective size", level));
+                if (exists h.effective) {
+                    int e = h.effective;
+                    assertTrue(cost((e,), level) >= c, sprintf("level %d: the effective size %d costs at least the "
+                        "sum", level, e));
+                    assertTrue(!e || cost((e - 1,), level) < c, sprintf("level %d: the effective size %d is the "
+                        "smallest", level, e));
+                    # the effective size as the budget admits the functions, one under it does not
+                    assertTrue(call_function("dbg_jit_budget_check", sizes, level, e).admitted, "admitted at the "
+                        "effective size");
+                    if (e > 1) {
+                        assertFalse(call_function("dbg_jit_budget_check", sizes, level, e - 1).admitted,
+                            "not admitted under the effective size");
+                    }
+                }
+            }
+            # the limits of the cost: the largest budget, and a cost over that of every budget
+            hash<auto> h = call_function("dbg_jit_budget_check", (MaxBudget,), level, MaxBudget);
+            assertTrue(h.admitted, sprintf("level %d: a function of the largest size is admitted by the largest "
+                "budget", level));
+            assertEq(MaxBudget, h.effective, sprintf("level %d: its effective size", level));
+            h = call_function("dbg_jit_budget_check", (MaxBudget, 1), level, MaxBudget);
+            assertFalse(h.admitted, sprintf("level %d: more is not admitted", level));
+            assertEq(NOTHING, h.effective, sprintf("level %d: no budget admits it", level));
+            assertTrue(call_function("dbg_jit_budget_check", (MaxBudget, MaxBudget), level, 0).admitted,
+                sprintf("level %d: no limit", level));
+            # a sum over the range of the cost saturates (four functions of the largest size cost about 2^128): not
+            # admitted by the largest budget, which a sum that wrapped around would be
+            h = call_function("dbg_jit_budget_check", (MaxBudget, MaxBudget, MaxBudget, MaxBudget), level, MaxBudget);
+            assertFalse(h.admitted, sprintf("level %d: a saturated sum is not admitted", level));
+            assertEq(NOTHING, h.effective, sprintf("level %d: no budget admits a saturated sum", level));
+        }
+    }
+
+    #! a function of one LLVM function compiles at its size and one over it, not one under it, at each level; an exact
+    #! reported size is the budget that admits it, a lower bound ("at least") is not more than the size that does
     testBoundary() {
         string code = getCode(20, False);
         string ast = getAstOutput(code);
         for (int level = 0; level < 4; ++level) {
             string lenv = "QORE_JIT_OPT_LEVEL=" + level;
+            # the size reported with a budget of 1
+            hash<auto> r1 = run(code, lenv + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=1");
+            *list<int> first = skippedSizes(r1);
+            assertTrue(exists first, "level " + level + ": skipped with a budget of 1: " + r1.trace.join("\n"));
             int size = measuredSize(code, lenv);
+            if (first) {
+                if (skippedLowerBound(r1)) {
+                    assertTrue(first[0] <= size, "level " + level + ": a lower bound is not more than the size");
+                } else {
+                    assertEq(size, first[0], "level " + level + ": an exact size is the size");
+                }
+            }
             assertGt(0, size, "level " + level + ": the size is reported");
             if (!size) {
                 continue;
@@ -87,6 +181,7 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
             hash<auto> r = run(code, lenv + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + (size - 1));
             *list<int> skipped = skippedSizes(r);
             assertEq((size, size - 1), skipped, "level " + level + ": skipped one under its size");
+            assertFalse(skippedLowerBound(r), "level " + level + ": the size reported one under it is exact");
             assertEq(ast, r.stdout, "level " + level + ": results on the IR tier");
             r = run(code, lenv + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + size);
             assertTrue(compiledNatively(r), "level " + level + ": compiled at its size: " + r.trace.join("\n"));
@@ -147,9 +242,20 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
         foreach string line in (r.trace) {
             *list<*string> m = regex_extract(line, SkippedPattern);
             if (m) {
-                return (m[0].toInt(), m[1].toInt());
+                return (m[1].toInt(), m[2].toInt());
             }
         }
+    }
+
+    #! true if the skipped compilation of big() reports a lower bound of its size ("at least")
+    private static bool skippedLowerBound(hash<auto> r) {
+        foreach string line in (r.trace) {
+            *list<*string> m = regex_extract(line, SkippedPattern);
+            if (m) {
+                return exists m[0];
+            }
+        }
+        return False;
     }
 
     #! the size of the largest part of the split of big(), or 0

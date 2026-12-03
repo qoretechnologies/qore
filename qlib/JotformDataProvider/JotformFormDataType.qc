@@ -88,7 +88,7 @@ public class JotformFormDataType inherits HashDataType {
             },
             "type": {
                 "type": StringOrNothingType,
-                "display_name": "Form Type",
+                "display_name": "Form type",
                 "short_desc": "The type of form",
                 "desc": "The type of form (e.g., `LEGACY`, `CARD`)",
                 "example_value": "LEGACY",
@@ -109,14 +109,14 @@ public class JotformFormDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the form was created",
                 "desc": "The date and time when the form was created",
                 "example_value": "2025-01-01 09:00:00",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the form was last updated",
                 "desc": "The date and time when the form was last updated",
                 "example_value": "2025-01-15 14:30:00",
@@ -165,7 +165,7 @@ public class JotformReportDataType inherits HashDataType {
             },
             "list_type": {
                 "type": StringOrNothingType,
-                "display_name": "List Type",
+                "display_name": "List type",
                 "short_desc": "The type of report",
                 "desc": "The type of report (e.g., `csv`, `excel`, `pdf`)",
                 "example_value": "csv",
@@ -186,14 +186,14 @@ public class JotformReportDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the report was created",
                 "desc": "The date and time when the report was created",
                 "example_value": "2025-01-10 12:00:00",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the report was last updated",
                 "desc": "The date and time when the report was last updated",
                 "example_value": "2025-01-15 10:00:00",

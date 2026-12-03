@@ -1553,7 +1553,8 @@ end";
             if (opts.sequence_function)
                 sequence_function = opts.sequence_function;
 
-            seqds = new Datasource(ds.getConfigHash());
+            # keeps the code that chose the connection (qore#8320)
+            seqds = cast<Datasource>(ds.newDatasource());
         }
 
         #! Returns @ref True if the driver requires a scale to support decimal values in numeric or decimal columns
@@ -1656,7 +1657,8 @@ end";
             if (!AbstractDatabase::viewProbeSourceSafe(tmpl.src, True)) {
                 return False;
             }
-            Datasource pds(ds.getConfigHash());
+            # keeps the code that chose the connection (qore#8320)
+            Datasource pds = cast<Datasource>(ds.newDatasource());
             string probe = "qore_view_probe_" + get_random_string(12).lwr();
             # the probe is dropped also when making or reading it fails; a drop that fails then does not hide that
             # error, and a drop that fails otherwise is raised

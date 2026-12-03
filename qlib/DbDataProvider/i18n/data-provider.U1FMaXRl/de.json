@@ -8,7 +8,7 @@
           "message": "Die Zeichensatzkodierung für die Verbindung verwenden (z. B. utf8)"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "Zeichensatz"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Maximale Anzahl an Verbindungen im Pool"
         },
         "app.U1FMaXRl.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "Max. Poolgröße"
         },
         "app.U1FMaXRl.connection.option.bWF4.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Minimale Anzahl an Verbindungen im Pool"
         },
         "app.U1FMaXRl.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "Min. Poolgröße"
         },
         "app.U1FMaXRl.connection.option.bWlu.short_desc": {

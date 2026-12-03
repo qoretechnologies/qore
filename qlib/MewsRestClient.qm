@@ -317,7 +317,7 @@ public class MewsRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("MewsRestClient",
             "MewsRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Mews REST Connection",
+            "display_name": "Mews REST connection",
             "short_desc": "A connection to the Mews REST API",
             "desc": "A connection to the Mews REST API",
             "cls": Class::forName("MewsRestConnection"),
@@ -332,21 +332,21 @@ public class MewsRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options - MewsUnsupportedRestOptions + {
                 "access_token": <ConnectionOptionInfo>{
-                    "display_name": "Mews Account Token",
+                    "display_name": "Mews account token",
                     "short_desc": "The Mews account token for access to the given Mews instance",
                     "type": "string",
                     "desc": "The Mews account token for access to the given Mews instance",
                     "sensitive": True,
                 },
                 "client": <ConnectionOptionInfo>{
-                    "display_name": "Mews Client",
+                    "display_name": "Mews client",
                     "short_desc": "The Mews client value for requests",
                     "type": "string",
                     "desc": "The Mews client value for requests",
                     "default_value": MewsRestClientBase::DefaultClient,
                 },
                 "client_token": <ConnectionOptionInfo>{
-                    "display_name": "Mews Client Token",
+                    "display_name": "Mews client token",
                     "short_desc": "The Mews client token for access to the given Mews instance",
                     "type": "string",
                     "desc": "The Mews client token for access to the given Mews instance",

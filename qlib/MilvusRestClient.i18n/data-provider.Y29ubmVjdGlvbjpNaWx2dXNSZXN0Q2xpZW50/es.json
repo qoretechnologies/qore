@@ -8,7 +8,7 @@
           "message": "Una conexión a una base de datos vectorial [Milvus](https://milvus.io) o [Zilliz Cloud](https://zilliz.com) (Milvus gestionado) mediante la API REST v2.\n\nAutenticación: token Bearer (token de Milvus / Zilliz).\n\nLa conexión utiliza el esquema `milvus://` para HTTP sin cifrar y `milvuss://` para servidores detrás de TLS."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Milvus Vector DB Connection",
+          "source": "Milvus vector DB connection",
           "message": "Conexión a la base de datos vectorial Milvus"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Token Bearer. Para Milvus local, es la combinación de autenticación `<user>:<password>`; para Zilliz Cloud, es la clave de API del clúster."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

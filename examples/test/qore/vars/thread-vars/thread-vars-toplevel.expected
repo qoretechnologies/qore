@@ -1,0 +1,29 @@
+after call: z=5 w=6 c=7 t=8 nt=9 a=2
+loop: s=23 z=9
+var N::nt=thread_local:9 (*int)
+var a=local:2 (int)
+var c=closure:7 (int)
+var late=local:null (string) unassigned
+var s=local:23 (int)
+var t=thread_local:8 (int)
+var use_c=local:<closure> (code)
+var w=local:6 (int)
+var z=local:9 (int)
+set z="text": RUNTIME-TYPE-ERROR
+set z=2.0: RUNTIME-TYPE-ERROR
+set nosuch=1: UNKNOWN-VARIABLE
+set g=2: UNKNOWN-VARIABLE
+set N::nosuch=1: UNKNOWN-VARIABLE
+set t="x": RUNTIME-TYPE-ERROR
+z=9 g=1
+thread var N::nt=thread_local:null (*int)
+thread var a=local:null (int) unassigned
+thread var c=closure:null (int) unassigned
+thread var late=local:null (string) unassigned
+thread var s=local:null (int) unassigned
+thread var t=thread_local:null (int) unassigned
+thread var use_c=local:null (code) unassigned
+thread var w=local:null (int) unassigned
+thread var z=local:null (int) unassigned
+thread: z=100 t=101
+main: z=9 t=8

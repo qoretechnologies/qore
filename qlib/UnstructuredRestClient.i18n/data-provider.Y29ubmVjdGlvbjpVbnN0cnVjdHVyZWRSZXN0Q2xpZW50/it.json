@@ -8,7 +8,7 @@
           "message": "Una connessione a [Unstructured.io](https://unstructured.io), che trasforma documenti in dati utilizzabili da un'applicazione AI.\n\nUna sola connessione serve entrambe le API di Unstructured con la stessa chiave:\n- l'**API di Partizione**, che suddivide PDF, file Office, HTML, immagini ed email in un albero di elementi tipizzati\n- l'**API di Piattaforma**, che gestisce i connettori di origine e destinazione, i flussi di lavoro che li collegano e i processi che li eseguono\n\nFunziona con le distribuzioni ospitate e self-hosted di Unstructured — stesso modulo, URL diversi. Una chiave API è rilasciata per una sola distribuzione e rifiutata dalle altre; quando la distribuzione configurata rifiuta la chiave, la connessione prova le altre distribuzioni note nel prossimo ping e si sposta su quella che la accetta.\n\nAutenticazione: l'intestazione `unstructured-api-key`, verificata dal ping."
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unstructured.io Connection",
+          "source": "Unstructured.io connection",
           "message": "Connessione Unstructured.io"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "La chiave API di Unstructured.io — inviata come intestazione `unstructured-api-key`."
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.VW5zdHJ1Y3R1cmVkUmVzdENsaWVudA.scheme.VW5zdHJ1Y3R1cmVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

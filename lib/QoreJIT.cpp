@@ -37,11 +37,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <bit>
 #include <cstdio>
 #include <exception>
 #include <functional>
 #include <memory>
 #include <unistd.h>
+#include <array>
+#include <memory>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Support/Error.h>
@@ -51,6 +54,8 @@
 #include <llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h>
 #include <llvm/ExecutionEngine/Orc/TargetProcess/JITLoaderGDB.h>
 #include <llvm/Passes/PassBuilder.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/Metadata.h>
 #ifdef DEBUG
 // qore_jit_dbg_pipeline_uninitialized_level()
 #include <llvm/IR/IRBuilder.h>
@@ -415,54 +420,159 @@ static std::unordered_set<const void*> qore_ir_collect_local_keys(const QoreIRFu
     return keys;
 }
 
-//! Returns the locals assigned on entry to a block: the intersection of the assigned sets of its predecessors
-/** A predecessor not visited yet has the top element (every local assigned), the identity of the intersection, so
-    it is left out; with no predecessor visited, the result is \a universe.  A block without predecessors has none.
+namespace {
+//! a word of a set of locals: one bit per local, by the local's number in the analysis
+using QoreIRLocalWord = uint64_t;
+constexpr size_t qore_ir_local_word_bits = 64;
+
+//! The sets of locals that qore_ir_analyze_local_assignment() keeps for its blocks, one per row
+/** A row is a bitset (one bit per local of the function) or the sorted numbers of the locals in it (32 bits per local
+    in the set), whichever takes less memory for the set stored in it: a row of a set with fewer locals than twice its
+    number of words is a list.  The memory of a row is so at most that of a bitset, and at most what the locals in
+    its largest set take as a list; the rows of a function whose sets hold few of its locals take memory for those
+    locals, not for every local of the function in every block (qore#8329).  The storage can be forced to bitsets or
+    lists for tests.  The operations give a row to a working set, which is always a bitset, and return their work
+    units: the words of the working set, and the locals of a list.
 */
-static std::unordered_set<const void*> qore_ir_intersect_assigned(
-        const std::vector<std::unordered_set<const void*>>& out_sets, const std::vector<char>& visited,
-        const std::unordered_set<const void*>& universe, const std::vector<size_t>& preds,
-        bool* cancelled = nullptr) {
-    if (preds.empty()) {
-        return {};
+class QoreIRLocalSetRows {
+public:
+    QoreIRLocalSetRows(size_t rows, size_t words, QoreIRLocalSetStorage storage)
+            : rows(rows), words(words), storage(storage) {
     }
-    size_t first = 0;
-    while (first < preds.size() && !visited[preds[first]]) {
-        ++first;
-    }
-    if (first == preds.size()) {
-        return universe;
-    }
-    std::unordered_set<const void*> rv = out_sets[preds[first]];
-    for (size_t i = first + 1; i < preds.size(); ++i) {
-        if (i && !(i % 100)
-                && qore_check_cancel(nullptr, "IR native local predecessor intersection")) {
-            if (cancelled) {
-                *cancelled = true;
+
+    //! stores \a set in \a row
+    size_t store(size_t row, const QoreIRLocalWord* set) {
+        Row& r = rows[row];
+        size_t count = 0;
+        if (storage == QoreIRLocalSetStorage::Auto) {
+            for (size_t w = 0; w < words; ++w) {
+                count += std::popcount(set[w]);
             }
-            return rv;
         }
-        if (!visited[preds[i]]) {
-            continue;
-        }
-        const auto& pred_out = out_sets[preds[i]];
-        size_t local_count = 0;
-        for (auto it = rv.begin(); it != rv.end();) {
-            if (++local_count % 100 == 0
-                    && qore_check_cancel(nullptr, "IR native local assigned-set intersection")) {
-                if (cancelled) {
-                    *cancelled = true;
+        size_t before = r.bytes();
+        bool list = storage == QoreIRLocalSetStorage::Sparse
+            || (storage == QoreIRLocalSetStorage::Auto && count < 2 * words);
+        size_t work = words;
+        if (list) {
+            if (!r.list_row) {
+                std::vector<QoreIRLocalWord>().swap(r.bits);
+                r.list_row = true;
+            }
+            r.list.clear();
+            if (storage == QoreIRLocalSetStorage::Auto) {
+                // the list takes the memory of its largest set, which is less than that of a bitset
+                r.list.reserve(count);
+            }
+            for (size_t w = 0; w < words; ++w) {
+                for (QoreIRLocalWord b = set[w]; b; b &= b - 1) {
+                    r.list.push_back(static_cast<uint32_t>(w * qore_ir_local_word_bits + std::countr_zero(b)));
                 }
-                return rv;
             }
-            if (!pred_out.count(*it)) {
-                it = rv.erase(it);
-            } else {
-                ++it;
+            work += r.list.size();
+            ++list_stores;
+        } else {
+            if (r.list_row) {
+                std::vector<uint32_t>().swap(r.list);
+                r.list_row = false;
+            }
+            r.bits.assign(set, set + words);
+        }
+        bytes = bytes - before + r.bytes();
+        if (bytes > peak_bytes) {
+            peak_bytes = bytes;
+        }
+        return work;
+    }
+
+    //! sets \a set to \a row
+    size_t load(size_t row, QoreIRLocalWord* set) const {
+        const Row& r = rows[row];
+        if (!r.list_row) {
+            assert(r.bits.size() == words);
+            std::copy(r.bits.begin(), r.bits.end(), set);
+            return words;
+        }
+        std::fill(set, set + words, QoreIRLocalWord(0));
+        for (uint32_t bit : r.list) {
+            set[bit / qore_ir_local_word_bits] |= QoreIRLocalWord(1) << (bit % qore_ir_local_word_bits);
+        }
+        return words + r.list.size();
+    }
+
+    //! removes the locals that are not in \a row from \a set
+    size_t intersect(size_t row, QoreIRLocalWord* set) const {
+        const Row& r = rows[row];
+        if (!r.list_row) {
+            assert(r.bits.size() == words);
+            for (size_t w = 0; w < words; ++w) {
+                set[w] &= r.bits[w];
+            }
+            return words;
+        }
+        size_t k = 0;
+        for (size_t w = 0; w < words; ++w) {
+            set[w] &= wordOf(r.list, k, w);
+        }
+        return words + r.list.size();
+    }
+
+    //! returns true if \a set is \a row
+    bool equals(size_t row, const QoreIRLocalWord* set, size_t& work) const {
+        const Row& r = rows[row];
+        if (!r.list_row) {
+            assert(r.bits.size() == words);
+            work += words;
+            return std::equal(r.bits.begin(), r.bits.end(), set);
+        }
+        work += words + r.list.size();
+        size_t k = 0;
+        for (size_t w = 0; w < words; ++w) {
+            if (set[w] != wordOf(r.list, k, w)) {
+                return false;
             }
         }
+        return true;
     }
-    return rv;
+
+    //! the most memory that the sets of the rows took (the capacity of their storage)
+    size_t peakBytes() const {
+        return peak_bytes;
+    }
+
+    //! the number of sets stored as lists
+    size_t listStores() const {
+        return list_stores;
+    }
+
+private:
+    struct Row {
+        std::vector<QoreIRLocalWord> bits;
+        std::vector<uint32_t> list;
+        // a row that was never stored is an empty list
+        bool list_row = true;
+
+        size_t bytes() const {
+            return bits.capacity() * sizeof(QoreIRLocalWord) + list.capacity() * sizeof(uint32_t);
+        }
+    };
+
+    //! the bits of word \a w of a list, whose numbers before \a k are in the words before \a w
+    static QoreIRLocalWord wordOf(const std::vector<uint32_t>& list, size_t& k, size_t w) {
+        QoreIRLocalWord rv = 0;
+        while (k < list.size() && list[k] / qore_ir_local_word_bits == w) {
+            rv |= QoreIRLocalWord(1) << (list[k] % qore_ir_local_word_bits);
+            ++k;
+        }
+        return rv;
+    }
+
+    std::vector<Row> rows;
+    size_t words;
+    QoreIRLocalSetStorage storage;
+    size_t bytes = 0;
+    size_t peak_bytes = 0;
+    size_t list_stores = 0;
+};
 }
 
 std::unordered_set<const void*> qore_ir_get_native_unsafe_locals(
@@ -470,8 +580,8 @@ std::unordered_set<const void*> qore_ir_get_native_unsafe_locals(
     return qore_ir_analyze_local_assignment(ir_func, initially_assigned).unsafe_locals;
 }
 
-QoreIRLocalAssignment qore_ir_analyze_local_assignment(
-        const QoreIRFunction& ir_func, const std::unordered_set<const void*>& initially_assigned) {
+QoreIRLocalAssignment qore_ir_analyze_local_assignment(const QoreIRFunction& ir_func,
+        const std::unordered_set<const void*>& initially_assigned, QoreIRLocalSetStorage storage) {
     QoreIRLocalAssignment rv;
     bool cancelled = false;
     std::unordered_set<const void*> all_keys = qore_ir_collect_local_keys(ir_func, &cancelled);
@@ -489,21 +599,20 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
         return incomplete();
     }
 
+    const size_t block_count = ir_func.blocks.size();
     std::unordered_map<const QoreIRBasicBlock*, size_t> block_index;
-    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+    for (size_t i = 0; i < block_count; ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "IR native local block index setup")) {
             return incomplete();
         }
         block_index.emplace(ir_func.blocks[i].get(), i);
     }
 
-    std::vector<std::vector<size_t>> preds(ir_func.blocks.size());
-    std::vector<std::vector<size_t>> succs(ir_func.blocks.size());
+    std::vector<std::vector<size_t>> preds(block_count);
+    std::vector<std::vector<size_t>> succs(block_count);
     // the block of the step event of each block that a debugger's flow request enters
     std::unordered_map<size_t, size_t> flow_source;
-    // the assigned set at the step event of the flow request that enters each such block
-    std::unordered_map<size_t, std::unordered_set<const void*>> flow_in;
-    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+    for (size_t i = 0; i < block_count; ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "IR native local successor analysis")) {
             return incomplete();
         }
@@ -541,25 +650,116 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
         slot_to_key.emplace(entry.second, reinterpret_cast<const void*>(entry.first));
     }
 
-    std::unordered_set<const void*> assigned_universe = all_keys;
-    assigned_universe.insert(initially_assigned.begin(), initially_assigned.end());
-    std::vector<std::unordered_set<const void*>> in_sets(ir_func.blocks.size());
-    // the assigned sets at the ends of the blocks; a block not visited yet has the top element (every local
-    // assigned), which is not stored: see qore_ir_intersect_assigned()
-    std::vector<std::unordered_set<const void*>> out_sets(ir_func.blocks.size());
-    std::vector<char> visited(ir_func.blocks.size(), 0);
+    // The sets of locals are over a dense numbering of every local that a set can hold: the locals of the
+    // function's instructions (all_keys), the locals assigned on entry and the shared locals that outlined helpers
+    // write.  The working sets are bitsets, and the stored sets of the blocks are bitsets or sorted lists
+    // (QoreIRLocalSetRows); a hash set of the same locals cost an allocation per element (qore#8329).
+    std::unordered_map<const void*, size_t> key_index;
+    std::vector<const void*> index_key;
+    key_index.reserve(all_keys.size() + initially_assigned.size());
+    index_key.reserve(all_keys.size() + initially_assigned.size());
+    auto add_key = [&](const void* key) {
+        if (key_index.emplace(key, index_key.size()).second) {
+            index_key.push_back(key);
+        }
+    };
+    for (const void* key : all_keys) {
+        add_key(key);
+    }
+    for (const void* key : initially_assigned) {
+        add_key(key);
+    }
+    {
+        size_t inst_count = 0;
+        for (const auto& block : ir_func.blocks) {
+            for (const auto& inst_ptr : block->instructions) {
+                if (++inst_count % 1000 == 0
+                        && qore_check_cancel(nullptr, "IR native local numbering")) {
+                    return incomplete();
+                }
+                const QoreIRInstruction* inst = inst_ptr.get();
+                if (inst && inst->opcode == QoreIROpcode::CallAOTHelper) {
+                    for (const LocalVar* lv : static_cast<const QoreIRCallAOTHelperInstruction*>(inst)
+                            ->written_shared_locals) {
+                        add_key(reinterpret_cast<const void*>(lv));
+                    }
+                }
+            }
+        }
+    }
+
+    // a list holds the numbers of its locals as 32-bit integers
+    if (index_key.size() > UINT32_MAX) {
+        storage = QoreIRLocalSetStorage::Dense;
+    }
+    using Word = QoreIRLocalWord;
+    constexpr size_t word_bits = qore_ir_local_word_bits;
+    // the number of words of a set
+    const size_t words = (index_key.size() + word_bits - 1) / word_bits;
+    auto set_bit = [](Word* set, size_t bit) {
+        set[bit / word_bits] |= Word(1) << (bit % word_bits);
+    };
+    auto clear_bit = [](Word* set, size_t bit) {
+        set[bit / word_bits] &= ~(Word(1) << (bit % word_bits));
+    };
+    auto test_bit = [](const Word* set, size_t bit) -> bool {
+        return (set[bit / word_bits] >> (bit % word_bits)) & 1;
+    };
+    auto copy_set = [&](Word* dst, const Word* src) {
+        std::copy(src, src + words, dst);
+        rv.work_units += words;
+    };
+    // the number of a local that the analysis found: a key not numbered cannot occur, as the numbering covers each
+    // key that an instruction gives; if one did, the analysis is incomplete
+    auto find_bit = [&](const void* key, size_t& bit) -> bool {
+        auto it = key_index.find(key);
+        if (it == key_index.end()) {
+            assert(false);
+            return false;
+        }
+        bit = it->second;
+        return true;
+    };
+
+    // the locals assigned on entry, every local of the function (the top element of the assigned sets) and the
+    // locals of its instructions
+    std::vector<Word> entry_set(words), universe_set(words), all_keys_set(words);
+    for (const void* key : all_keys) {
+        size_t bit = key_index[key];
+        set_bit(universe_set.data(), bit);
+        set_bit(all_keys_set.data(), bit);
+    }
+    for (const void* key : initially_assigned) {
+        size_t bit = key_index[key];
+        set_bit(universe_set.data(), bit);
+        set_bit(entry_set.data(), bit);
+    }
+
+    // the row of the assigned set at the step event of the flow request that enters each block that one enters
+    std::unordered_map<size_t, size_t> flow_row;
+    for (const auto& entry : flow_source) {
+        flow_row.emplace(entry.first, flow_row.size());
+    }
+    // the assigned sets at the starts and ends of the blocks; a block not visited yet has the top element (every
+    // local assigned) as its end set, which is not stored
+    QoreIRLocalSetRows in_sets(block_count, words, storage);
+    QoreIRLocalSetRows out_sets(block_count, words, storage);
+    QoreIRLocalSetRows flow_in(flow_row.size(), words, storage);
+    // true for each row of flow_in that a flow request's step event stored
+    std::vector<char> flow_in_set(flow_row.size(), 0);
+    std::vector<char> visited(block_count, 0);
 
     // the blocks are visited in reverse postorder of the normal edges from the entry block, then from each block
     // that they do not reach (a landing pad, for example), so that a block comes after its predecessors except
     // across a loop's back edge; the result does not depend on the order, but the number of passes and of the
     // assigned sets computed from the top element of a predecessor not visited yet does
     std::vector<size_t> order;
-    order.reserve(ir_func.blocks.size());
+    order.reserve(block_count);
     {
-        std::vector<char> seen(ir_func.blocks.size(), 0);
+        std::vector<char> seen(block_count, 0);
         std::vector<std::pair<size_t, size_t>> stack;
         size_t steps = 0;
-        for (size_t root = 0; root < ir_func.blocks.size(); ++root) {
+        for (size_t root = 0; root < block_count; ++root) {
             if (seen[root]) {
                 continue;
             }
@@ -587,9 +787,40 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
         }
     }
 
-    auto transfer_block = [&](size_t block_id,
-            std::unordered_set<const void*>& assigned,
-            std::unordered_set<const void*>* unsafe) -> bool {
+    // sets \a assigned to the locals assigned on entry to a block: the intersection of the assigned sets of its
+    // predecessors; a predecessor not visited yet has the top element (every local assigned), the identity of the
+    // intersection, so it is left out; with no predecessor visited, the result is the top element.  A block without
+    // predecessors has none.
+    auto intersect_assigned = [&](Word* assigned, const std::vector<size_t>& block_preds) -> bool {
+        size_t first = 0;
+        while (first < block_preds.size() && !visited[block_preds[first]]) {
+            ++first;
+        }
+        if (block_preds.empty()) {
+            std::fill(assigned, assigned + words, Word(0));
+            rv.work_units += words;
+            return true;
+        }
+        if (first == block_preds.size()) {
+            copy_set(assigned, universe_set.data());
+            return true;
+        }
+        rv.work_units += out_sets.load(block_preds[first], assigned);
+        for (size_t i = first + 1; i < block_preds.size(); ++i) {
+            if (!(i % 100) && qore_check_cancel(nullptr, "IR native local predecessor intersection")) {
+                return false;
+            }
+            if (!visited[block_preds[i]]) {
+                continue;
+            }
+            rv.work_units += out_sets.intersect(block_preds[i], assigned);
+        }
+        return true;
+    };
+
+    // runs the instructions of a block on \a assigned; with \a classify, records the unassigned loads and adds the
+    // unsafe locals to \a unsafe (which has no storage if the function has no locals)
+    auto transfer_block = [&](size_t block_id, Word* assigned, bool classify, Word* unsafe) -> bool {
         size_t inst_count = 0;
         // the paths of the debugger's flow requests leave the block before an instruction
         QoreIRDebugFlowCursor flow_cursor;
@@ -598,83 +829,116 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
             if (!inst) {
                 continue;
             }
+            ++rv.work_units;
             if (++inst_count % 100 == 0
                     && qore_check_cancel(nullptr, "IR native local assigned-state transfer")) {
                 return false;
             }
             if (!flow_source.empty()) {
                 flow_cursor.visit(inst, [&](QoreIRBasicBlock* target) {
+                        // only the assigned set at the step event of a block in flow_source is read
                         auto it = target ? block_index.find(target) : block_index.end();
-                        if (it != block_index.end()) {
-                            flow_in[it->second] = assigned;
+                        auto row_it = it != block_index.end() ? flow_row.find(it->second) : flow_row.end();
+                        if (row_it != flow_row.end()) {
+                            rv.work_units += flow_in.store(row_it->second, assigned);
+                            flow_in_set[row_it->second] = 1;
                         }
                     });
             }
 
+            size_t bit = 0;
             if (inst->opcode == QoreIROpcode::LoadLocal) {
-                if (unsafe) {
+                if (classify) {
                     const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
                     const void* key = qore_ir_get_local_instruction_key(*linst, slot_to_key);
-                    // a load of a local that the analysis does not identify is not known to observe an assignment
-                    if (!key || !assigned.count(key)) {
-                        rv.unassigned_loads.insert(inst);
+                    if (key && !find_bit(key, bit)) {
+                        return false;
                     }
-                    if (key && !assigned.count(key)) {
-                        unsafe->insert(key);
+                    // a load of a local that the analysis does not identify is not known to observe an assignment
+                    if (!key || !test_bit(assigned, bit)) {
+                        rv.unassigned_loads.insert(inst);
+                        if (key) {
+                            set_bit(unsafe, bit);
+                        }
                     }
                 }
             } else if (inst->opcode == QoreIROpcode::StoreLocal) {
                 const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
                 if (const void* key = qore_ir_get_local_instruction_key(*linst, slot_to_key)) {
-                    assigned.insert(key);
+                    if (!find_bit(key, bit)) {
+                        return false;
+                    }
+                    set_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::UninstantiateLocal) {
                 const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
                 if (const void* key = qore_ir_get_local_instruction_key(*linst, slot_to_key)) {
-                    assigned.erase(key);
+                    if (!find_bit(key, bit)) {
+                        return false;
+                    }
+                    clear_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
                 const auto* fused = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst);
-                const void* source_key = reinterpret_cast<const void*>(fused->source);
-                if (unsafe && source_key && !assigned.count(source_key)) {
-                    unsafe->insert(source_key);
+                if (classify && fused->source) {
+                    if (!find_bit(reinterpret_cast<const void*>(fused->source), bit)) {
+                        return false;
+                    }
+                    if (!test_bit(assigned, bit)) {
+                        set_bit(unsafe, bit);
+                    }
                 }
                 if (fused->target) {
-                    assigned.insert(reinterpret_cast<const void*>(fused->target));
+                    if (!find_bit(reinterpret_cast<const void*>(fused->target), bit)) {
+                        return false;
+                    }
+                    set_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::IncrementLocalInt) {
                 const auto* fused = static_cast<const QoreIRIncrementLocalIntInstruction*>(inst);
                 if (fused->local) {
-                    assigned.insert(reinterpret_cast<const void*>(fused->local));
+                    if (!find_bit(reinterpret_cast<const void*>(fused->local), bit)) {
+                        return false;
+                    }
+                    set_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::BranchIfLtLocalInt) {
-                if (unsafe) {
+                if (classify) {
                     const auto* fused = static_cast<const QoreIRBranchIfLtLocalIntInstruction*>(inst);
-                    const void* lhs_key = reinterpret_cast<const void*>(fused->lhs);
-                    const void* rhs_key = reinterpret_cast<const void*>(fused->rhs);
-                    if (lhs_key && !assigned.count(lhs_key)) {
-                        unsafe->insert(lhs_key);
-                    }
-                    if (rhs_key && !assigned.count(rhs_key)) {
-                        unsafe->insert(rhs_key);
+                    for (const LocalVar* operand : {fused->lhs, fused->rhs}) {
+                        if (!operand) {
+                            continue;
+                        }
+                        if (!find_bit(reinterpret_cast<const void*>(operand), bit)) {
+                            return false;
+                        }
+                        if (!test_bit(assigned, bit)) {
+                            set_bit(unsafe, bit);
+                        }
                     }
                 }
             } else if (qore_ir_opcode_uses_expr_lvalue_mutation(inst->opcode)) {
-                if (unsafe) {
-                    unsafe->insert(all_keys.begin(), all_keys.end());
+                if (classify) {
+                    for (size_t w = 0; w < words; ++w) {
+                        unsafe[w] |= all_keys_set[w];
+                    }
+                    rv.work_units += words;
                 }
-                assigned.clear();
+                std::fill(assigned, assigned + words, Word(0));
+                rv.work_units += words;
             } else if (inst->opcode == QoreIROpcode::CallAOTHelper) {
                 // an outlined function-body helper can assign, remove or delete the locals that it shares with the
                 // coordinator and can write: a value of the local's type is no longer known after the call, as the
                 // function's own removal would show (qore#6653)
                 const auto* cah = static_cast<const QoreIRCallAOTHelperInstruction*>(inst);
                 for (const LocalVar* lv : cah->written_shared_locals) {
-                    const void* key = reinterpret_cast<const void*>(lv);
-                    if (unsafe) {
-                        unsafe->insert(key);
+                    if (!find_bit(reinterpret_cast<const void*>(lv), bit)) {
+                        return false;
                     }
-                    assigned.erase(key);
+                    if (classify) {
+                        set_bit(unsafe, bit);
+                    }
+                    clear_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::LValuePathAssign
                     || inst->opcode == QoreIROpcode::LValuePathCompound
@@ -683,10 +947,13 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     || inst->opcode == QoreIROpcode::LValuePathTernary) {
                 const auto* lvalue = static_cast<const QoreIRLValuePathInstruction*>(inst);
                 if (const void* key = qore_ir_get_lvalue_path_root_key(*lvalue, slot_to_key)) {
-                    if (unsafe) {
-                        unsafe->insert(key);
+                    if (!find_bit(key, bit)) {
+                        return false;
                     }
-                    assigned.erase(key);
+                    if (classify) {
+                        set_bit(unsafe, bit);
+                    }
+                    clear_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::StoreLValue
                     || inst->opcode == QoreIROpcode::PreIncLValue
@@ -708,10 +975,13 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     || inst->opcode == QoreIROpcode::SpliceLValue) {
                 const auto* lvalue = static_cast<const QoreIRLValueInstruction*>(inst);
                 if (const void* key = qore_ir_get_lvalue_instruction_key(*lvalue, slot_to_key)) {
-                    if (unsafe) {
-                        unsafe->insert(key);
+                    if (!find_bit(key, bit)) {
+                        return false;
                     }
-                    assigned.erase(key);
+                    if (classify) {
+                        set_bit(unsafe, bit);
+                    }
+                    clear_bit(assigned, bit);
                 }
             }
         }
@@ -722,6 +992,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
     // the top element and converge before inspecting reads; recording unsafe
     // reads during convergence would permanently reject locals on loop
     // backedges based on incomplete predecessor facts.
+    std::vector<Word> assigned(words);
     bool changed = true;
     size_t iterations = 0;
     while (changed) {
@@ -735,22 +1006,29 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                 return incomplete();
             }
             size_t i = order[oi];
-            bool intersect_cancelled = false;
-            auto flow_it = flow_source.find(i);
-            std::unordered_set<const void*> assigned = i == 0
-                ? initially_assigned
-                // the block that a debugger's flow request enters has the set at the request's step event
-                : flow_it != flow_source.end()
-                    ? (visited[flow_it->second] ? flow_in[i] : assigned_universe)
-                    : qore_ir_intersect_assigned(out_sets, visited, assigned_universe,
-                        preds[i], &intersect_cancelled);
-            if (intersect_cancelled) {
-                return incomplete();
+            if (!i) {
+                copy_set(assigned.data(), entry_set.data());
+            } else {
+                auto flow_it = flow_source.find(i);
+                if (flow_it != flow_source.end()) {
+                    // the block that a debugger's flow request enters has the set at the request's step event
+                    if (!visited[flow_it->second]) {
+                        copy_set(assigned.data(), universe_set.data());
+                    } else {
+                        size_t row = flow_row.find(i)->second;
+                        if (!flow_in_set[row]) {
+                            std::fill(assigned.begin(), assigned.end(), Word(0));
+                            rv.work_units += words;
+                        } else {
+                            rv.work_units += flow_in.load(row, assigned.data());
+                        }
+                    }
+                } else if (!intersect_assigned(assigned.data(), preds[i])) {
+                    return incomplete();
+                }
             }
-            if (in_sets[i] != assigned) {
-                in_sets[i] = assigned;
-            }
-            if (!transfer_block(i, assigned, nullptr)) {
+            rv.work_units += in_sets.store(i, assigned.data());
+            if (!transfer_block(i, assigned.data(), false, nullptr)) {
                 return incomplete();
             }
 
@@ -763,26 +1041,32 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                         break;
                     }
                 }
-                out_sets[i] = std::move(assigned);
-            } else if (out_sets[i] != assigned) {
-                out_sets[i] = std::move(assigned);
+                rv.work_units += out_sets.store(i, assigned.data());
+            } else if (!out_sets.equals(i, assigned.data(), rv.work_units)) {
+                rv.work_units += out_sets.store(i, assigned.data());
                 changed = true;
             }
         }
     }
 
-    std::unordered_set<const void*> unsafe;
-    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+    std::vector<Word> unsafe(words);
+    for (size_t i = 0; i < block_count; ++i) {
         if (i && !(i % 100)
                 && qore_check_cancel(nullptr, "IR native local unsafe-use classification")) {
             return incomplete();
         }
-        std::unordered_set<const void*> assigned = in_sets[i];
-        if (!transfer_block(i, assigned, &unsafe)) {
+        rv.work_units += in_sets.load(i, assigned.data());
+        if (!transfer_block(i, assigned.data(), true, unsafe.data())) {
             return incomplete();
         }
     }
-    rv.unsafe_locals = std::move(unsafe);
+    for (size_t w = 0; w < words; ++w) {
+        for (Word bits = unsafe[w]; bits; bits &= bits - 1) {
+            rv.unsafe_locals.insert(index_key[w * word_bits + std::countr_zero(bits)]);
+        }
+    }
+    rv.set_storage_bytes = in_sets.peakBytes() + out_sets.peakBytes() + flow_in.peakBytes();
+    rv.list_set_stores = in_sets.listStores() + out_sets.listStores() + flow_in.listStores();
     rv.complete = true;
     return rv;
 }
@@ -1080,6 +1364,43 @@ int QoreJIT::getEffectiveJITOptLevel(const QoreProgram* pgm) {
     return pgm ? pgm->getJitOptimizationLevel() : getJITOptLevel();
 }
 
+//! Returns true if the JIT emits debug information for debuggers (QORE_JIT_DEBUG_INFO, qore#8142)
+/** Off by default: the DWARF of the code and its registration with the GDB JIT interface cost compile time
+    (debug-value tracking in code generation) and memory, and only a debugger attached to the process uses them.
+    Read once, when the JIT is initialized.
+*/
+static bool qore_jit_emit_debug_info() {
+    static const bool emit = []() -> bool {
+        QoreEnvironmentValue env_holder("QORE_JIT_DEBUG_INFO");
+        const char* env = env_holder.c_str();
+        return env && *env && strcmp(env, "0");
+    }();
+    return emit;
+}
+
+//! the name of the module flag that holds the JIT optimization level of a module (see QoreFrameCheckCompiler)
+static constexpr const char* QORE_JIT_OPT_LEVEL_FLAG = "qore.jit.opt.level";
+
+//! Records the JIT optimization level of a module for its code generation (see QoreFrameCheckCompiler)
+static void qore_jit_set_module_opt_level(llvm::Module& module, int opt_level) {
+    if (opt_level < 0) {
+        opt_level = 0;
+    } else if (opt_level > 3) {
+        opt_level = 3;
+    }
+    module.setModuleFlag(llvm::Module::Warning, QORE_JIT_OPT_LEVEL_FLAG, static_cast<uint32_t>(opt_level));
+}
+
+//! Returns the JIT optimization level of a module, or 3 if it has none (see qore_jit_set_module_opt_level())
+static int qore_jit_get_module_opt_level(const llvm::Module& module) {
+    if (auto* level = llvm::mdconst::extract_or_null<llvm::ConstantInt>(
+            module.getModuleFlag(QORE_JIT_OPT_LEVEL_FLAG))) {
+        uint64_t v = level->getZExtValue();
+        return v > 3 ? 3 : static_cast<int>(v);
+    }
+    return 3;
+}
+
 //! Run LLVM optimization passes on a module before JIT compilation
 /** @param module the module to optimize
     @param opt_level the optimization level
@@ -1088,6 +1409,9 @@ int QoreJIT::getEffectiveJITOptLevel(const QoreProgram* pgm) {
     interrupted.
 */
 static void optimizeModule(llvm::Module& module, int opt_level, const std::atomic<bool>* detached) {
+    // the code generation of the module follows its optimization level (see QoreFrameCheckCompiler), also at level 0,
+    // where no IR pass runs (qore#8142)
+    qore_jit_set_module_opt_level(module, opt_level);
     if (opt_level <= 0) {
         return;
     }
@@ -1293,12 +1617,21 @@ namespace {
 //! thunk that checks the stack for its frame (see QoreIRFrameCheck, qore#6414)
 class QoreFrameCheckCompiler : public llvm::orc::IRCompileLayer::IRCompiler {
 public:
-    QoreFrameCheckCompiler(std::unique_ptr<llvm::TargetMachine> tm)
-            : llvm::orc::IRCompileLayer::IRCompiler(llvm::orc::irManglingOptionsFromTargetOptions(tm->Options)),
-            tm(std::move(tm)) {
+    //! the number of JIT optimization levels (0 - 3)
+    static constexpr int NUM_LEVELS = 4;
+
+    //! the target machines by JIT optimization level; levels with the same code generation level share one
+    using level_tms_t = std::array<std::shared_ptr<llvm::TargetMachine>, NUM_LEVELS>;
+
+    QoreFrameCheckCompiler(level_tms_t tms)
+            : llvm::orc::IRCompileLayer::IRCompiler(llvm::orc::irManglingOptionsFromTargetOptions(
+                tms[NUM_LEVELS - 1]->Options)),
+            tms(std::move(tms)) {
     }
 
     llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> operator()(llvm::Module& m) override {
+        // the code generation level follows the module's optimization level (qore#8142)
+        llvm::TargetMachine* tm = tms[qore_jit_get_module_opt_level(m)].get();
         llvm::SmallVector<char, 0> obj;
         std::string error;
         bool ok = QoreIRFrameCheck::emit(m, [&](llvm::Module& mod, std::string& err) {
@@ -1321,17 +1654,50 @@ public:
     }
 
 private:
-    std::unique_ptr<llvm::TargetMachine> tm;
+    level_tms_t tms;
 };
 
-//! creates the compiler of the JIT's modules (QoreFrameCheckCompiler)
+//! the code generation level of the JIT's target machine builder: the highest level that the JIT uses
+/** CodeGenOptLevel::Default, or None where the LLVM 20 workaround in QoreJIT::initialize() requires it
+*/
+static llvm::CodeGenOptLevel qore_jit_base_codegen_level = llvm::CodeGenOptLevel::Default;
+
+//! returns the code generation level of a JIT optimization level (qore#8142)
+/** Level 0 generates code without optimization (fast instruction selection and register allocation), level 1 with
+    less; levels 2 and 3 use the base level.  No level exceeds the base level.
+*/
+static llvm::CodeGenOptLevel qore_jit_codegen_level(int opt_level) {
+    llvm::CodeGenOptLevel level = opt_level <= 0 ? llvm::CodeGenOptLevel::None
+        : (opt_level == 1 ? llvm::CodeGenOptLevel::Less : qore_jit_base_codegen_level);
+    return static_cast<int>(level) < static_cast<int>(qore_jit_base_codegen_level) ? level
+        : qore_jit_base_codegen_level;
+}
+
+//! creates the compiler of the JIT's modules (QoreFrameCheckCompiler), with a target machine per code generation level
 static llvm::Expected<std::unique_ptr<llvm::orc::IRCompileLayer::IRCompiler>> qore_jit_create_compiler(
         llvm::orc::JITTargetMachineBuilder jtmb) {
-    auto tm = jtmb.createTargetMachine();
-    if (!tm) {
-        return tm.takeError();
+    QoreFrameCheckCompiler::level_tms_t tms;
+    for (int i = 0; i < QoreFrameCheckCompiler::NUM_LEVELS; ++i) {
+        llvm::CodeGenOptLevel cg = qore_jit_codegen_level(i);
+        // a level with the code generation level of a lower one shares its target machine
+        for (int j = 0; j < i; ++j) {
+            if (qore_jit_codegen_level(j) == cg) {
+                tms[i] = tms[j];
+                break;
+            }
+        }
+        if (tms[i]) {
+            continue;
+        }
+        llvm::orc::JITTargetMachineBuilder level_jtmb = jtmb;
+        level_jtmb.setCodeGenOptLevel(cg);
+        auto tm = level_jtmb.createTargetMachine();
+        if (!tm) {
+            return tm.takeError();
+        }
+        tms[i] = std::shared_ptr<llvm::TargetMachine>(std::move(*tm));
     }
-    return std::make_unique<QoreFrameCheckCompiler>(std::move(*tm));
+    return std::make_unique<QoreFrameCheckCompiler>(std::move(tms));
 }
 
 //! Deregisters the debug objects of removed JIT code from the GDB JIT interface (qore#5772)
@@ -1474,6 +1840,7 @@ bool QoreJIT::initialize(std::string& error) {
         return false;
     }
     jtmb->setCodeGenOptLevel(llvm::CodeGenOptLevel::None);
+    qore_jit_base_codegen_level = llvm::CodeGenOptLevel::None;
     auto jit_or_err = llvm::orc::LLJITBuilder()
         .setJITTargetMachineBuilder(std::move(*jtmb))
         .setCompileFunctionCreator(qore_jit_create_compiler)
@@ -1494,7 +1861,10 @@ bool QoreJIT::initialize(std::string& error) {
     // allowing debuggers to see symbols and source locations in JIT-compiled code.
     // Requires GDB 7.0+ or LLDB with jit-loader.gdb plugin enabled.
     // Thread-safe: compile_mutex serializes all JIT compilations.
-    if (auto err = llvm::orc::enableDebuggerSupport(*jit)) {
+    // only with QORE_JIT_DEBUG_INFO set (qore#8142)
+    if (!qore_jit_emit_debug_info()) {
+        // no debugger support: the code has no debug information
+    } else if (auto err = llvm::orc::enableDebuggerSupport(*jit)) {
         // Non-fatal: JIT works fine without debugger support
         printd(1, "QoreJIT::init() WARNING: failed to enable debugger support: %s\n",
             llvm::toString(std::move(err)).c_str());
@@ -1728,28 +2098,65 @@ static uint64_t qore_jit_cost_k(int opt_level) {
     }
 }
 
-//! The cost of a function of \a count LLVM instructions, in units of K*instructions (qore_jit_cost_k(); qore#8296)
-static uint64_t qore_jit_function_cost(uint64_t count, uint64_t k) {
-    // a count over this bound is over every budget; the product cannot overflow below it
-    constexpr uint64_t max_count = 1000000000;
-    if (count > max_count) {
-        count = max_count;
-    }
-    return k * count + count * count;
+//! A compile cost (qore#8296): K*I + I^2 of each function, summed; in 128 bits, so that every budget up to INT64_MAX
+//! instructions keeps its order with the sizes of functions, saturating at the largest value
+using qore_jit_cost_t = unsigned __int128;
+
+//! the largest cost, which a saturated sum takes
+static constexpr qore_jit_cost_t QORE_JIT_COST_MAX = ~static_cast<qore_jit_cost_t>(0);
+
+//! the largest budget, in LLVM instructions (QORE_JIT_MAX_LLVM_INSTRUCTIONS accepts at most INT64_MAX)
+static constexpr uint64_t QORE_JIT_MAX_BUDGET = static_cast<uint64_t>(INT64_MAX);
+
+//! returns \a a + \a b, or QORE_JIT_COST_MAX if the sum overflows
+static qore_jit_cost_t qore_jit_cost_add(qore_jit_cost_t a, qore_jit_cost_t b) {
+    return a > QORE_JIT_COST_MAX - b ? QORE_JIT_COST_MAX : a + b;
 }
 
-//! The cost of the defined functions of a module (qore#8296)
-/** \a extra instructions are added to its largest function: the cost is convex in the size of a function, so that is
-    the most that \a extra instructions anywhere in the module can cost.  \a added gives the instructions to add to
-    each function by name, exactly (QoreIRToLLVM::SizeReductions::slot_saved, qore#8317), if not null.  Sets
-    \a largest to the size of the largest function (with \a extra) and \a coordinator to that of the largest function
-    that is not a helper of a split function (named <function>_outline_<n>), if not null.
+//! The cost of a function of \a count LLVM instructions, in units of K*instructions (qore_jit_cost_k(); qore#8296)
+/** Exact for every count up to INT64_MAX (k*count < 2^80, count^2 < 2^126); a larger count saturates
 */
-static uint64_t qore_jit_module_cost(const llvm::Module& module, uint64_t k, uint64_t extra = 0,
-        size_t* largest_ptr = nullptr, size_t* coordinator_ptr = nullptr,
+static qore_jit_cost_t qore_jit_function_cost(uint64_t count, uint64_t k) {
+    const qore_jit_cost_t c = count;
+    if (count > QORE_JIT_MAX_BUDGET) {
+        return qore_jit_cost_add(c * c, static_cast<qore_jit_cost_t>(k) * c);
+    }
+    return static_cast<qore_jit_cost_t>(k) * c + c * c;
+}
+
+//! The cost of functions of the given sizes, with \a extra instructions added to the largest one (qore#8296)
+/** The cost is convex in the size of a function, so the largest function is where \a extra instructions anywhere in
+    the functions cost the most.  The sum saturates at QORE_JIT_COST_MAX.
+*/
+static qore_jit_cost_t qore_jit_sizes_cost(const std::vector<uint64_t>& sizes, uint64_t k, uint64_t extra = 0) {
+    qore_jit_cost_t cost = 0;
+    size_t largest = sizes.size();
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        if (largest == sizes.size() || sizes[i] > sizes[largest]) {
+            largest = i;
+        }
+    }
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        uint64_t count = sizes[i];
+        if (i == largest && extra) {
+            count = count > UINT64_MAX - extra ? UINT64_MAX : count + extra;
+        }
+        cost = qore_jit_cost_add(cost, qore_jit_function_cost(count, k));
+    }
+    if (largest == sizes.size() && extra) {
+        cost = qore_jit_function_cost(extra, k);
+    }
+    return cost;
+}
+
+//! The sizes of the defined functions of a module (qore#8296)
+/** \a added gives the instructions to add to each function by name, exactly
+    (QoreIRToLLVM::SizeReductions::slot_saved, qore#8317), if not null.  Sets \a coordinator to the size of the largest
+    function (with \a added) that is not a helper of a split function (named <function>_outline_<n>), if not null
+*/
+static std::vector<uint64_t> qore_jit_module_sizes(const llvm::Module& module, size_t* coordinator_ptr = nullptr,
         const std::map<std::string, size_t>* added = nullptr) {
-    uint64_t cost = 0;
-    uint64_t largest = 0;
+    std::vector<uint64_t> sizes;
     size_t coordinator = 0;
     for (const llvm::Function& f : module) {
         // not a cancellation point: bounded by the size of the module
@@ -1760,11 +2167,11 @@ static uint64_t qore_jit_module_cost(const llvm::Module& module, uint64_t k, uin
         if (added) {
             auto it = added->find(f.getName().str());
             if (it != added->end()) {
-                count += it->second;
+                // the instructions that a lowering removed from a function: not more than it made
+                count += static_cast<uint64_t>(it->second);
             }
         }
-        cost += qore_jit_function_cost(count, k);
-        largest = std::max(largest, count);
+        sizes.push_back(count);
         if (coordinator_ptr) {
             llvm::StringRef name = f.getName();
             size_t pos = name.rfind("_outline_");
@@ -1775,68 +2182,107 @@ static uint64_t qore_jit_module_cost(const llvm::Module& module, uint64_t k, uin
             }
         }
     }
-    // the extra instructions in the largest function
-    if (extra) {
-        cost += qore_jit_function_cost(largest + extra, k) - qore_jit_function_cost(largest, k);
-    }
-    if (largest_ptr) {
-        *largest_ptr = static_cast<size_t>(largest + extra);
-    }
     if (coordinator_ptr) {
         *coordinator_ptr = coordinator;
     }
-    return cost;
+    return sizes;
 }
 
-//! The effective size of a module of cost \a cost: the smallest size of one function whose cost is at least \a cost
+//! The cost of the defined functions of a module, with \a extra instructions in its largest function (qore#8296) and
+//! the instructions that \a added gives in each function (qore_jit_module_sizes(), qore#8317)
+static qore_jit_cost_t qore_jit_module_cost(const llvm::Module& module, uint64_t k, uint64_t extra = 0,
+        const std::map<std::string, size_t>* added = nullptr) {
+    return qore_jit_sizes_cost(qore_jit_module_sizes(module, nullptr, added), k, extra);
+}
+
+//! The effective size of functions of cost \a cost: the smallest size of one function whose cost is at least \a cost
 //! (qore#8296)
-/** A budget at the effective size of a module lets it compile, and one under it does not; for a module of one function,
-    it is the size of that function
+/** A budget at the effective size lets the functions compile, and one under it does not; for one function, it is its
+    size.  Returns false if no budget admits them (their cost is over that of one function of QORE_JIT_MAX_BUDGET
+    instructions); \a size is not set then.
 */
-static uint64_t qore_jit_effective_size(uint64_t cost, uint64_t k) {
-    long double d = sqrtl(static_cast<long double>(k) * k + 4.0L * cost);
-    uint64_t n = static_cast<uint64_t>((d - k) / 2);
-    while (n && qore_jit_function_cost(n - 1, k) >= cost) {
-        --n;
+static bool qore_jit_effective_size(qore_jit_cost_t cost, uint64_t k, uint64_t& size) {
+    if (cost > qore_jit_function_cost(QORE_JIT_MAX_BUDGET, k)) {
+        return false;
     }
-    while (qore_jit_function_cost(n, k) < cost) {
-        ++n;
+    // the cost of a function is increasing in its size: the smallest n in [0, QORE_JIT_MAX_BUDGET] with cost(n) >= cost
+    uint64_t lo = 0;
+    uint64_t hi = QORE_JIT_MAX_BUDGET;
+    while (lo < hi) {
+        uint64_t mid = lo + (hi - lo) / 2;
+        if (qore_jit_function_cost(mid, k) >= cost) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
     }
-    return n;
+    size = lo;
+    return true;
+}
+
+//! the effective size of a cost as text, for the diagnostics (qore#8296)
+static std::string qore_jit_effective_size_text(qore_jit_cost_t cost, uint64_t k) {
+    uint64_t size;
+    if (!qore_jit_effective_size(cost, k, size)) {
+        return "more than " + std::to_string(QORE_JIT_MAX_BUDGET);
+    }
+    return std::to_string(size);
+}
+
+bool qore_jit_budget_check_sizes(const std::vector<uint64_t>& sizes, int opt_level, uint64_t budget,
+        uint64_t& effective, bool& in_range) {
+    const uint64_t k = qore_jit_cost_k(opt_level);
+    const qore_jit_cost_t cost = qore_jit_sizes_cost(sizes, k);
+    in_range = qore_jit_effective_size(cost, k, effective);
+    return !budget || cost <= qore_jit_function_cost(budget, k);
 }
 
 //! Returns false when the compile cost of the lowered \a module is over QoreJIT::getMaxJITLLVMInstructions() of its
 //! optimization level (qore#7174, qore#6379, qore#8296)
 /** Checked before the module is optimized, which with the code generation takes nearly all the time of a
     compilation; the function stays on the IR tier.  The cost of the module is the sum of the costs of its functions
-    (qore_jit_module_cost()): a function of one LLVM function compiles natively up to the budget's size exactly, and
+    (qore_jit_sizes_cost()): a function of one LLVM function compiles natively up to the budget's size exactly, and
     the parts of a split function (\a helpers helpers) or the members of a batch are summed, as their times are.
     \a added gives the instructions to add to the functions of \a module by name (see qore_jit_budget_module()), if
     not null.
+
+    \a lower_bound is true if \a module is the code as lowered with reductions of its size that already decide that it
+    is over the budget (qore_jit_budget_module()): the code of the size reference mode, which a budget is compared
+    with, is at least as large, and the size that the diagnostics report is a lower bound ("at least")
 */
 static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Module& module, int opt_level,
-        size_t helpers, const std::map<std::string, size_t>* added, std::string& error) {
-    const uint64_t k = qore_jit_cost_k(opt_level);
-    size_t largest = 0;
+        size_t helpers, const std::map<std::string, size_t>* added, bool lower_bound, std::string& error) {
+    const bool timing = QORE_ENV_IS_SET("QORE_JIT_TIMING");
+    const uint64_t budget = QoreJIT::getMaxJITLLVMInstructions(opt_level);
+    if (!budget && !(helpers && timing)) {
+        return true;
+    }
     size_t coordinator = 0;
-    const uint64_t cost = qore_jit_module_cost(module, k, 0, &largest, &coordinator, added);
-    if (helpers && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[JIT] split '%s' into %zu functions (largest %zu LLVM instructions; coordinator %zu; module "
-            "%zu)\n", func_name.c_str(), helpers + 1, largest, coordinator,
+    const std::vector<uint64_t> sizes = qore_jit_module_sizes(module, &coordinator, added);
+    if (helpers && timing) {
+        const uint64_t largest = sizes.empty() ? 0 : *std::max_element(sizes.begin(), sizes.end());
+        fprintf(stderr, "[JIT] split '%s' into %zu functions (largest %llu LLVM instructions; coordinator %zu; module "
+            "%zu)\n", func_name.c_str(), helpers + 1, static_cast<unsigned long long>(largest), coordinator,
             static_cast<size_t>(module.getInstructionCount()));
     }
-    const uint64_t budget = QoreJIT::getMaxJITLLVMInstructions(opt_level);
-    if (!budget || cost <= qore_jit_function_cost(budget, k)) {
+    if (!budget) {
+        return true;
+    }
+    // the decision that the tests check (qore_jit_budget_check_sizes(), dbg_jit_budget_check())
+    uint64_t effective = 0;
+    bool in_range = false;
+    if (qore_jit_budget_check_sizes(sizes, opt_level, budget, effective, in_range)) {
         return true;
     }
     // the size of one function of the same cost: the size of the module's function if it has one
-    const uint64_t size = qore_jit_effective_size(cost, k);
-    error = "function '" + func_name + "' is too large for native compilation (" + std::to_string(size)
-        + " LLVM instructions" + (helpers ? " of compile cost in its split" : "") + "; limit "
-        + std::to_string(budget) + "); it remains on the IR tier";
-    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %llu LLVM instructions%s; "
-            "limit %llu)\n", func_name.c_str(), static_cast<unsigned long long>(size), helpers ? " in its split" : "",
+    const std::string size = (lower_bound ? "at least " : "")
+        + (in_range ? std::to_string(effective) : "more than " + std::to_string(QORE_JIT_MAX_BUDGET));
+    error = "function '" + func_name + "' is too large for native compilation (" + size + " LLVM instructions"
+        + (helpers ? " of compile cost in its split" : "") + "; limit " + std::to_string(budget)
+        + "); it remains on the IR tier";
+    if (timing) {
+        fprintf(stderr, "[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions%s; "
+            "limit %llu)\n", func_name.c_str(), size.c_str(), helpers ? " in its split" : "",
             static_cast<unsigned long long>(budget));
     }
     printd(2, "QoreJIT: %s\n", error.c_str());
@@ -1858,8 +2304,8 @@ struct QoreJITReferenceModule {
 using qore_jit_lower_t = std::function<bool(llvm::LLVMContext& ctx, llvm::Module& module, bool reference,
     QoreIRToLLVM::SizeReductions& reductions, std::string& error)>;
 
-//! Returns the size that the LLVM budget of a module is checked on: that of the module, or of its largest function
-//! for a split function (for the bounds of the step events and the reports of QORE_JIT_TIMING)
+#ifdef DEBUG
+//! Counts the instructions in the module or its largest split function to check the step-event savings.
 static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_helpers) {
     if (!split_helpers) {
         return static_cast<size_t>(module.getInstructionCount());
@@ -1873,6 +2319,7 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
     }
     return size;
 }
+#endif
 
 //! Returns the module that the LLVM budget of a compile is checked on (qore#8186)
 /** The budget (QoreJIT::getMaxJITLLVMInstructions()) bounds the size of the code that the lowering makes before any
@@ -1935,10 +2382,9 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     const bool bounded = exact && !split_helpers;
     if (bounded && !check_reference) {
         const uint64_t k = qore_jit_cost_k(opt_level);
-        const uint64_t limit = qore_jit_function_cost(budget, k);
-        if (qore_jit_module_cost(module, k, 0, nullptr, nullptr, slot_saved) > limit
-                || qore_jit_module_cost(module, k, reductions.step_saved_max, nullptr, nullptr, slot_saved)
-                    <= limit) {
+        const qore_jit_cost_t limit = qore_jit_function_cost(budget, k);
+        if (qore_jit_module_cost(module, k, 0, slot_saved) > limit
+                || qore_jit_module_cost(module, k, reductions.step_saved_max, slot_saved) <= limit) {
             added = slot_saved;
             return &module;
         }
@@ -2039,11 +2485,10 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                 slot_total += count;
             }
         }
-        fprintf(stderr, "[JIT] size reference lowering of '%s': %llu LLVM instructions, %llu as lowered (module: %zu, "
+        fprintf(stderr, "[JIT] size reference lowering of '%s': %s LLVM instructions, %s as lowered (module: %zu, "
             "%zu as lowered)\n", func_name.c_str(),
-            static_cast<unsigned long long>(qore_jit_effective_size(qore_jit_module_cost(*ref.module, k), k)),
-            static_cast<unsigned long long>(qore_jit_effective_size(qore_jit_module_cost(module, k, 0, nullptr,
-                nullptr, slot_saved), k)),
+            qore_jit_effective_size_text(qore_jit_module_cost(*ref.module, k), k).c_str(),
+            qore_jit_effective_size_text(qore_jit_module_cost(module, k, 0, slot_saved), k).c_str(),
             static_cast<size_t>(ref.module->getInstructionCount()),
             static_cast<size_t>(module.getInstructionCount()) + slot_total);
     }
@@ -2439,6 +2884,10 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     auto module = std::make_unique<llvm::Module>("qore_jit_" + func_name, *ctx);
     module->setDataLayout(jit->getDataLayout());
 
+    // debug information only with QORE_JIT_DEBUG_INFO set (qore#8142), the same in the size reference mode, so that
+    // the reference module differs from the module only by the reductions of its size
+    const bool emit_debug_info = qore_jit_emit_debug_info();
+
     // the lowering of the function into a module, also in the size reference mode (see qore_jit_budget_module())
     auto lower = [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool reference,
             QoreIRToLLVM::SizeReductions& reductions, std::string& lerror) -> bool {
@@ -2448,6 +2897,8 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
             // the lowering is destroyed before the module goes to the JIT, as for the coordinator below
             QoreIRToLLVM lowering(lctx);
             lowering.setSizeReferenceMode(reference);
+            // debug information only with QORE_JIT_DEBUG_INFO set, as for the coordinator (qore#8142, qore#8323)
+            lowering.setEmitDebugInfo(emit_debug_info);
             if (!lowering.lowerFunction(*helper, lmodule, lerror)) {
                 return false;
             }
@@ -2471,6 +2922,8 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
         if (symbol_name) {
             lowering.setSymbolName(*symbol_name);
         }
+        // debug information only with QORE_JIT_DEBUG_INFO set (qore#8142)
+        lowering.setEmitDebugInfo(emit_debug_info);
         if (!lowering.lowerFunction(func, lmodule, lerror)) {
             return false;
         }
@@ -2503,7 +2956,12 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     if (!budget_module) {
         return false;
     }
-    if (!jit_check_llvm_budget(func_name, *budget_module, opt_level, split_helper_count, budget_added, error)) {
+    // the code as lowered with reductions of its size, checked because it already decides the budget, is a lower bound
+    // of the code of the size reference mode (qore_jit_budget_module()) when the step events made it smaller; with the
+    // instructions that the slots lost (budget_added) and no step events, it has the size of that code exactly
+    // (qore#8317)
+    if (!jit_check_llvm_budget(func_name, *budget_module, opt_level, split_helper_count, budget_added,
+            budget_module == module.get() && reductions.step_events != 0, error)) {
         if (over_llvm_budget && !split_helper_count) {
             *over_llvm_budget = true;
         }
@@ -2743,6 +3201,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     for (const auto& callee : callees) {
         BatchCalleeInfo info;
         info.name = callee.ir_func->name;
+        info.pgm = callee.pgm;
         info.approach_b_eligible = callee.approach_b_eligible;
         info.num_params = callee.num_params;
         auto summary = effect_summaries.find(callee.variant);
@@ -2820,8 +3279,30 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     }
     if (rewrite_root
             && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_AGGREGATE_RETURN_PROJECTION")) {
+        // Only fuse aggregate-return projections for callees in the root function's own Program (qore#8246):
+        // a cross-Program callee that has approach_b_eligible for its own same-Program callers must still
+        // enter its Program when called from root_func.
+        const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>* root_proj_callees
+            = &batch_callee_map;
+        std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> filtered_root_callees;
+        bool has_cross_pgm_fast = false;
+        for (const auto& kv : batch_callee_map) {
+            if (kv.second.approach_b_eligible && (!root_func.pgm || kv.second.pgm != root_func.pgm)) {
+                has_cross_pgm_fast = true;
+                break;
+            }
+        }
+        if (has_cross_pgm_fast) {
+            filtered_root_callees = batch_callee_map;
+            for (auto& kv : filtered_root_callees) {
+                if (!root_func.pgm || kv.second.pgm != root_func.pgm) {
+                    kv.second.approach_b_eligible = false;
+                }
+            }
+            root_proj_callees = &filtered_root_callees;
+        }
         size_t projections = qore_ir_fuse_batch_aggregate_return_projections(
-            *rewrite_root, batch_callee_map);
+            *rewrite_root, *root_proj_callees);
         // the projected values can show that a local that a store was taken to give a reference is given none
         if (projections) {
             rewrite_root->refineReferenceLocalsFromFacts();
@@ -2901,6 +3382,10 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
         callee_names.push_back(callee.ir_func->name);
     }
 
+    // debug information only with QORE_JIT_DEBUG_INFO set (qore#8142), the same in the size reference mode, so that
+    // the reference module differs from the module only by the reductions of its size
+    const bool emit_debug_info = qore_jit_emit_debug_info();
+
     // the lowering of the batch into a module, also in the size reference mode (see qore_jit_budget_module()):
     // returns 1 when the batch was lowered, 0 when it failed, and -1 when a member failed to lower, and the root is
     // compiled alone instead; \a syms and \a abis receive the symbols and the fast entry ABIs that the module defines
@@ -2970,17 +3455,21 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
         llvm::Function::Create(fn_type, llvm::Function::ExternalLinkage,
                 root_func.name, lmodule);
 
-        // Create shared debug info for all functions in this batch module
+        // Create shared debug info for all functions in this batch module, if debug information is emitted
+        // (QORE_JIT_DEBUG_INFO, qore#8142); each lowered module has its own, also the size reference module
         llvm::DIBuilder di_builder(lmodule);
-        auto* di_file = di_builder.createFile("<jit-batch>", ".");
-        auto* di_cu = di_builder.createCompileUnit(
-            llvm::dwarf::DW_LANG_lo_user, di_file, "Qore JIT Batch", false, "", 0);
-        if (!lmodule.getModuleFlag("Dwarf Version")) {
-            lmodule.addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
-        }
-        if (!lmodule.getModuleFlag("Debug Info Version")) {
-            lmodule.addModuleFlag(llvm::Module::Warning, "Debug Info Version",
-                    llvm::DEBUG_METADATA_VERSION);
+        llvm::DICompileUnit* di_cu = nullptr;
+        if (emit_debug_info) {
+            auto* di_file = di_builder.createFile("<jit-batch>", ".");
+            di_cu = di_builder.createCompileUnit(
+                llvm::dwarf::DW_LANG_lo_user, di_file, "Qore JIT Batch", false, "", 0);
+            if (!lmodule.getModuleFlag("Dwarf Version")) {
+                lmodule.addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
+            }
+            if (!lmodule.getModuleFlag("Debug Info Version")) {
+                lmodule.addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                        llvm::DEBUG_METADATA_VERSION);
+            }
         }
 
         auto lower_fast_entry = [&](const BatchCallee& callee, const BatchCalleeInfo& callee_info,
@@ -3030,7 +3519,10 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                 fast_lowering.setDeoptCounter(callee.deopt_counter);
             }
             fast_lowering.setBatchCallees(&batch_callee_map);
-            fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
+            fast_lowering.setEmitDebugInfo(emit_debug_info);
+            if (emit_debug_info) {
+                fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
+            }
             fast_lowering.setFastEntryMode(fast_name, &param_map, &param_kind_map,
                 nullptr, callee_info.return_kind, sig->getReturnTypeInfo(), sig->getParseLocation());
             if (!fast_lowering.lowerFunction(*callee.ir_func, lmodule, lerror)) {
@@ -3051,7 +3543,10 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                 }
                 // Callees also get the batch map so they can call each other directly
                 lowering.setBatchCallees(&batch_callee_map);
-                lowering.setSharedDebugInfo(&di_builder, di_cu);
+                lowering.setEmitDebugInfo(emit_debug_info);
+                if (emit_debug_info) {
+                    lowering.setSharedDebugInfo(&di_builder, di_cu);
+                }
                 const bool lowered = lowering.lowerFunction(*callee.ir_func, lmodule, lerror);
                 if (lowered) {
                     reductions.add(lowering.getSizeReductions());
@@ -3119,7 +3614,10 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                 lowering.setDeoptCounter(root_deopt_counter);
             }
             lowering.setBatchCallees(&batch_callee_map);
-            lowering.setSharedDebugInfo(&di_builder, di_cu);
+            lowering.setEmitDebugInfo(emit_debug_info);
+            if (emit_debug_info) {
+                lowering.setSharedDebugInfo(&di_builder, di_cu);
+            }
             if (!lowering.lowerFunction(root_func, lmodule, lerror)) {
                 return 0;
             }
@@ -3237,7 +3735,9 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     if (!budget_module) {
         return false;
     }
-    if (!jit_check_llvm_budget(root_func_name, *budget_module, opt_level, 0, budget_added, error)) {
+    // a lower bound as in compileFunctionInternal()
+    if (!jit_check_llvm_budget(root_func_name, *budget_module, opt_level, 0, budget_added,
+            budget_module == module.get() && reductions.step_events != 0, error)) {
         if (over_llvm_budget) {
             *over_llvm_budget = true;
         }

@@ -8,7 +8,7 @@
           "message": "Підключення до REST API [Cohere](https://cohere.com) для чату, векторизації, переранжування та класифікації.\n\nВимагає ключ API для автентифікації Bearer. Отримайте свій ключ API на [панелі керування Cohere](https://dashboard.cohere.com/api-keys).\n\nМоделі, які використовуються при виборі цього підключення для чату, векторизації та переранжування, налаштовуються окремо за допомогою параметрів `chat-model`, `embedding-model` та `rerank-model`.\n\nТестові пінги перевіряють ключ API без генерації вмісту. Успішний пінг не означає, що пробний ключ має залишковий квоту для інференції."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Cohere REST Connection",
+          "source": "Cohere REST connection",
           "message": "Підключення до REST API Cohere"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Модель чату Cohere, яка використовується клієнтами LLM при виборі цього підключення для чату; надсилається як параметр `model` до кінцевої точки `/chat`.\n\nМоделі чату утворюють окрему родину порівняно з моделями векторизації та переранжування і не можуть використовуватися взаємозамінно.\n\nПриклади значень: `command-a-03-2025` (стандартна модель чату Cohere; за замовчуванням тут), `command-a-plus-05-2026` (найбільший контекст), `command-r-plus-08-2024` та `command-r-08-2024` (попередні покоління), `command-r7b-12-2024` (найменша, найнижча вартість)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Модель чату"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Версія API для запитів інференції. Дії додатка використовують `v2`."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -48,7 +48,7 @@
           "message": "Ключ API Cohere, який використовується для автентифікації Bearer."
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Модель векторного представлення Cohere, яка використовується клієнтами векторних представлень, коли це з'єднання вибрано для векторизації; надсилається як параметр `model` до кінцевої точки `/embed`.\n\nПриклади значень: `embed-multilingual-v3.0` (понад 100 мов; за замовчуванням), `embed-english-v3.0` (лише англійська), `embed-multilingual-light-v3.0` (менші за розміром, нижчі за вартість)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Модель векторного представлення"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Модель перерозподілу важливості Cohere, яка використовується клієнтами перерозподілу важливості, коли це з'єднання вибрано для перерозподілу; надсилається як параметр `model` до кінцевої точки `/rerank`.\n\nМоделі перерозподілу важливості — це окрема родина від моделей векторного представлення і не можуть використовуватися взаємозамінно.\n\nПриклади значень: `rerank-v3.5` (найновіший крос-енкодер; за замовчуванням), `rerank-multilingual-v3.0` (мультимовна v3)"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Модель переранжування"
         },
         "connection.Q29oZXJlUmVzdENsaWVudA.scheme.Q29oZXJlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {

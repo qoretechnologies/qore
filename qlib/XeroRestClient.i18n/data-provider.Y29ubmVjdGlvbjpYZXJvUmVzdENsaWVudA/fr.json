@@ -8,7 +8,7 @@
           "message": "Une connexion à [Xero](https://www.xero.com) pour les contacts, les factures, les paiements, les transactions bancaires, les devis, les projets et les employés du paie.\n\n**Authentification** est le flux d'autorisation OAuth2 avec `oauth2_client_id` et `oauth2_client_secret` provenant d'une application enregistrée dans le portail développeur Xero. La portée `offline_access` est demandée par défaut, sans laquelle la connexion cesse de fonctionner lorsque le jeton d'accès expire.\n\n**`tenant_id` nomme l'organisation.** Un identifiant Xero peut accéder à plusieurs organisations et chaque appel doit préciser laquelle est concernée, donc le locataire appartient ici plutôt qu'à chaque action – une connexion est une connexion à un ensemble de livres d'une organisation. Il est rempli automatiquement lors de l'autorisation de la connexion, à partir de `GET /connections` – qui liste ce que le credential peut atteindre et sert également de ping.\n\n**`payroll_region`** sélectionne l'API paie : l'Australie est servie via `payroll.xro/1.0` et la Nouvelle-Zélande ainsi que le Royaume-Uni via `payroll.xro/2.0`, qui sont des versions différentes de l'API plutôt que la même à des adresses différentes.\n\nXero est une marque déposée de Xero Limited."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Xero REST Connection",
+          "source": "Xero REST connection",
           "message": "Connexion REST Xero"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.allowed_values.c3RyaW5nOm56.desc": {
@@ -28,7 +28,7 @@
           "message": "Quel API régional de paie les actions des employés utilisent.\n\nXero n’a pas une seule API de paie : l’Australie est servie via `payroll.xro/1.0` et la Nouvelle-Zélande ainsi que le Royaume-Uni via `payroll.xro/2.0`, et les deux versions diffèrent dans ce qu’elles acceptent. Laissez ce champ vide pour une organisation qui n’utilise pas la paie Xero ; les actions des employés indiqueront alors qu’aucune région n’est définie au lieu de deviner une région."
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.display_name": {
-          "source": "Payroll Region",
+          "source": "Payroll region",
           "message": "Région de paie"
         },
         "connection.WGVyb1Jlc3RDbGllbnQ.scheme.WGVyb1Jlc3RDb25uZWN0aW9u.option.cGF5cm9sbF9yZWdpb24.short_desc": {

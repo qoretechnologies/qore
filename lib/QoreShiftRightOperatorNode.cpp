@@ -40,7 +40,7 @@ QoreValue QoreShiftRightOperatorNode::evalImpl(bool& needs_deref, ExceptionSink*
     QoreOperandEvalHolder rh(right, xsink);
     if (*xsink) return QoreValue();
 
-    return lh->getAsBigInt() >> rh->getAsBigInt();
+    return qore_int_shr(lh->getAsBigInt(), rh->getAsBigInt());
 }
 
 int QoreShiftRightOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {

@@ -665,7 +665,7 @@ sub typed_mongodb_provider(MongoDbDataProvider::MongoDbCollectionDataProvider pr
 
         # Test connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("mongodb");
-        assertEq("MongoDB Connection", scheme.display_name);
+        assertEq("MongoDB connection", scheme.display_name);
         assertTrue(scheme.schemes.mongodb);
     }
 
@@ -872,6 +872,8 @@ sub typed_mongodb_provider(MongoDbDataProvider::MongoDbCollectionDataProvider pr
         field they declared, so even a resolvable path would have produced an empty form.
     */
     actionPathResolutionTest() {
+        assertEq("Deleted count",
+            (new MongoDbBulkResponseDataType()).getFields(){"deleted_count"}.getDisplayName());
         if (!ensureConnection()) return;
 
         MongoDbDataProvider root(client);
@@ -910,7 +912,7 @@ sub typed_mongodb_provider(MongoDbDataProvider::MongoDbCollectionDataProvider pr
         # both schemes reach the same connection class
         foreach string scheme in (("mongodb", MongoDbConnection::SrvScheme)) {
             hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getScheme(scheme);
-            assertEq("MongoDB Connection", info.display_name, sprintf("%y is registered", scheme));
+            assertEq("MongoDB connection", info.display_name, sprintf("%y is registered", scheme));
         }
         assertEq("mongodb+srv", MongoDbConnection::SrvScheme);
 

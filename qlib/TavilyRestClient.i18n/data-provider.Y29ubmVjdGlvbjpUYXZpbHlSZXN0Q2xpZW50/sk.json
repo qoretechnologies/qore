@@ -8,7 +8,7 @@
           "message": "Pripojenie k [Tavily](https://www.tavily.com) — rozhraniu pre vyhľadávanie navrhnuté pre programy: sémantické prehľadávanie webu, extrakcia stránok, prehľadávanie a mapovanie webových stránok a výskumné agenty, ktoré vyhľadávajú, čítajú a uvažujú, kým dokážu odpovedať.\n\nVyžaduje kľúč API, odoslaný ako nosič Bearer. Získajte ho z [panelu Tavily](https://app.tavily.com/)."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Tavily Connection",
+          "source": "Tavily connection",
           "message": "Pripojenie Tavily"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Kľúč Tavily API, odoslaný ako nosič Bearer. Kľúče začínajú na `tvly-`; získajte ho z [panelu Tavily](https://app.tavily.com/).\n\nPripojenie testuje využitie kreditov účtu s týmto kľúčom, takže kľúč, ktorý Tavily neprijme, spôsobí zlyhanie pripojenia namiesto toho, aby sa pripojenie zdalo byť v poriadku."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -536,6 +536,11 @@ QoreValue QoreExternalFunction::evalFunction(const QoreExternalVariant* variant,
             }
         }
     }
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, nullptr,
+            getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return reinterpret_cast<const QoreFunction*>(this)->evalFunction(
         reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, pgm, rc, xsink
@@ -614,6 +619,11 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
     // a caller that the boundary applies to can be given a public variant whose arguments only another variant
     // accepts: the variant is then selected among the public variants as well
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, nullptr,
+            external.getName(), xsink)) {
+        return QoreValue();
+    }
     if constexpr (Lexical) {
         return f->evalFunction(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, pgm, rc, xsink,
             nullptr, QCEF_DEFER_DOMAIN_PO | (limited ? QRFV_EXPORTED_ONLY : 0), policy);
@@ -639,12 +649,34 @@ const QoreExternalVariant* QoreExternalFunction::getFirstVariant() const {
     return reinterpret_cast<const QoreExternalVariant*>(reinterpret_cast<const QoreFunction*>(this)->first());
 }
 
+static QoreParseOptions get_reflection_parse_options(const QoreFunction& f) {
+    if (const UserVariantBase* uvb = f.getProgramVariant()) {
+        if (uvb->pgm) {
+            return uvb->pgm->getParseOptions();
+        }
+    }
+    if (is_valid_qore_thread()) {
+        if (QoreProgram* pgm = getProgram()) {
+            return pgm->getParseOptions();
+        }
+    }
+    return QoreParseOptions();
+}
+
 int64 QoreExternalFunction::getDomain() const {
-    return reinterpret_cast<const QoreFunction*>(this)->parseGetUniqueFunctionality();
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    return f->getUniqueFunctionality(get_reflection_parse_options(*f));
 }
 
 int64 QoreExternalFunction::getCodeFlags() const {
-    return reinterpret_cast<const QoreFunction*>(this)->parseGetUniqueFlags();
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    return f->getUniqueFlags(get_reflection_parse_options(*f));
+}
+
+int64 QoreExternalFunction::getCodeFlags(const QoreProgram* pgm, const QoreReflectionCaller& caller) const {
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    unsigned filter = (!f->getClass() && caller.appliesModuleExports(pgm)) ? QRFV_EXPORTED_ONLY : 0;
+    return f->getUniqueFlags(pgm ? pgm->getParseOptions() : get_reflection_parse_options(*f), filter);
 }
 
 class qore_external_function_iterator_private {
@@ -802,6 +834,10 @@ int QoreExternalGlobalVar::setValue(const QoreValue val, ExceptionSink* xsink) c
             return lvh.assign(v, "<value arugment to GlobalVar::setValue()>");
         });
     return *xsink ? -1 : 0;
+}
+
+std::string qore_describe_functional_domains(int64 domain) {
+    return qore_describe_source_domains(domain);
 }
 
 bool qore_parse_options_allow_domain(const QoreParseOptions& po, int64 domain) {
@@ -1092,7 +1128,22 @@ bool QoreReflectionCaller::canUseObjectElementClass(const QoreObject& obj, const
     {
         ClassAccess access = Public;
         if (oc->getAccessClass(*decl, access)) {
-            return true;
+            // a class that the object's class inherits privately (private, not private:internal), directly or through
+            // a class that it inherits: for a caller that the language's rules govern, only from a class context in
+            // the object's hierarchy, as the language refuses its methods and members outside it
+            // (BASE-CLASS-IS-PRIVATE; qore#6613); other callers may use every class of the hierarchy
+            if (access == Public || !member_access) {
+                return true;
+            }
+            if (!oc->runtimeCheckPrivateClassAccess(caller_class)) {
+                return false;
+            }
+            // nor from the class context of a class that sandboxed code declared, when the object's class reaches the
+            // class only through the private inheritance of a class that trusted code declared: the language refuses
+            // the methods (qore_class_private::getMethodForEval(), parseCheckSandboxMethodAccess()) and members
+            // (sandboxDeniesPrivateAccess()) of such a class to that code; its own private inheritance of a trusted
+            // class is not affected (qore#6613, qore#6843)
+            return !(caller_class->sandbox_ctx && oc->sandboxPathAccess(*decl, false) == 1);
         }
     }
     if (!member_access) {

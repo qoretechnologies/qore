@@ -8,7 +8,7 @@
           "message": "[Pinecone Admin](https://docs.pinecone.io/guides/organizations/manage-service-accounts) に接続してプロジェクトをプロビジョニングし、アクセスを管理します。\n\n- サービスアカウントの **クライアントID** と **クライアントシークレット** を使用\n- OAuth2 ベアラー トークンを自動的に取得および更新\n- 可用プロジェクトの一覧を確認して資格情報を検証\n\nPinecone 組織内でサービスアカウントを作成し、ワークフローに必要なロールを付与してください。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Pinecone Admin Connection",
+          "source": "Pinecone Admin connection",
           "message": "Pinecone 管理者接続"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9pZA.desc": {
@@ -24,7 +24,7 @@
           "message": "サービスアカウントの作成またはローテーション時に発行されたシークレットです。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "クライアントシークレット"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -40,7 +40,7 @@
           "message": "[Pinecone](https://www.pinecone.io) への接続 — 意味検索、ハイブリッド検索、およびリトリーバー拡張生成のためのマネージドベクトルデータベース。\n\nAPI キーを `Api-Key` ヘッダー（`Authorization: Bearer` ではありません）として送信する必要があります。[Pinecone コンソール](https://app.pinecone.io/) で作成してください。キーは単一のプロジェクトにスコープされるため、この接続はそのプロジェクトのインデックスにのみアクセスできます。\n\nPinecone は **二重アーキテクチャ** を採用しており、この接続は両方のプレーンに対応しています。コントロールプレーンは `https://api.pinecone.io` にあり、インデックス、バックアップ、コレクションの作成と説明を行います。データプレーン — 検索、アップセット、取得など、つまり Pinecone の本質的な操作 — は **インデックスごとに別々のホスト** に存在し、コントロールプレーンだけがその情報を把握しています。これにアクセスする操作はインデックスをオプションとして受け取り、ホストは自動的に解決・キャッシュされるため、インデックスごとの設定は必要ありません。\n\nこのモジュールで固定された古くなった API バージョンがすべての呼び出しに送信されるため、サーバーサイドのデフォルトが変更されても、すでに実行中のフローの振る舞いは変わりません。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Pinecone Vector Database Connection",
+          "source": "Pinecone vector database connection",
           "message": "Pinecone ベクトルデータベース接続"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -48,7 +48,7 @@
           "message": "Pinecone API キー。`Api-Key` ヘッダー（`Authorization: Bearer` ではありません）として送信されます。\n\n[Pinecone コンソール](https://app.pinecone.io/) の **API キー** で作成してください。キーは1つのプロジェクトに属し、そのプロジェクトの権限を持ちます。読み取りが可能なキーであっても、インデックスの作成や削除はできない場合があります。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

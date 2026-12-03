@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Kit per il marketing via email, inclusi iscritti, tag, campi personalizzati, trasmissioni, moduli, sequenze e acquisti"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Kit REST Connection",
+          "source": "Kit REST connection",
           "message": "Connessione REST di Kit"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "La chiave API di Kit utilizzata per l'autenticazione tramite l'intestazione `X-Kit-Api-Key`.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account Kit\n2. Vai su **Impostazioni** > **Sviluppatore**\n3. Crea una nuova chiave API V4\n\nLimite di velocità: 120 richieste ogni 60 secondi con autenticazione tramite chiave API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

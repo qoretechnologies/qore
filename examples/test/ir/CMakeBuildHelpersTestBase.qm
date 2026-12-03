@@ -36,6 +36,7 @@ module CMakeBuildHelpersTestBase {
 %requires Util
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../TestFileTime.qm
 
 /** The tests of the exported CMake build helpers build CMake projects with the cmake in the PATH and the Qore under
     test:
@@ -47,6 +48,10 @@ module CMakeBuildHelpersTestBase {
       built for it, so that no file comes near the time limit of a test and test shards run them side by side
 
     A test build runs @ref CMakeBuildHelpersTestBase::BuildJobsVar jobs when that is set, otherwise one per CPU.
+    Every build of a case runs through @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()", which,
+    with a build tool that compares whole seconds, then moves the times of the files of the case back, so that the
+    next change is seen (qore#8152); the cases compare the times of their files with
+    @ref CMakeBuildHelpersTestBase::CMakeBuildTest::mtime() "mtime()".
 
     @par Example:
     @code{.py}
@@ -61,7 +66,7 @@ class MyTest inherits CMakeBuildHelpersTestBase::GenericQccObjectTest {
     testScenario() {
         TmpDir tmp("qore-cmake-qcc-scenario-", NOTHING, cmakeTmpBase());
         hash<GenericQccProject> project = buildGenericBaseline(tmp.path);
-        string out = run(buildCommand(project.build_dir));
+        string out = runBuild(project.root, buildCommand(project.build_dir));
     }
 }
     @endcode
@@ -75,6 +80,27 @@ public const BuildJobsVar = "QORE_TEST_BUILD_JOBS";
     on a machine with one CPU still runs two jobs; an explicit @ref BuildJobsVar is used as given
 */
 public const MinDerivedBuildJobs = 2;
+
+#! How far @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()" moves the times of the files of a
+#! case back
+/** One second is enough for a build tool that compares whole seconds (GNU Make 3.81, the make of macOS): a file the
+    build wrote at \c t is moved to <tt>t - 1s</tt> (to the start of that second only with busybox touch(1)), whose
+    second is before the second of every time from \c t on; see
+    @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()"
+*/
+public const BuildTimeShift = 1s;
+
+#! The files whose time is a name rather than an order, which @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild()
+#! "runBuild()" leaves as they are, by file name
+/** The sidecar beside a group's batch stamp dates the group's last whole-group publication, and a frozen dependency
+    graph names that publication by the sidecar's time in microseconds (\c batchStampGeneration() in
+    \c tools/qore-qo-source-order): moving the sidecar back would rename the publication, and every frozen graph would
+    name one the group no longer reports.  It is only a byproduct of the batch bootstrap rule otherwise, so a sidecar
+    that is not moved back looks newer than it is to the build tool, which changes nothing.
+*/
+public const TimeIdentityFiles = {
+    ".qcc-batch-bootstrap.stamp.publication": True,
+};
 
 #! The base class of the tests of the exported CMake build helpers
 /** Finds the Qore under test and the cmake in the PATH, and provides the helpers the cases share
@@ -97,6 +123,16 @@ public class CMakeBuildTest inherits QUnit::Test {
         *string qore_package_error;
         #! True once the package configuration was checked against the Qore under test (see checkQorePackage())
         bool qore_package_checked;
+        #! how many times runBuild() moved the files of each case back, by the directory of the case
+        hash<string, int> time_shifts = {};
+        #! True if touch(1) sets the times of the files of the cases to the microsecond, once determined
+        *bool exact_file_times;
+        #! True if touch(1) moves the times of the files of the cases (BSD touch -A), once determined
+        *bool relative_file_times;
+        #! the oldest time below each case before its files were first moved back, by the directory of the case
+        hash<string, date> case_oldest = {};
+        #! why each build tool does not see a sub-second change, or an empty string, by generator and build tool
+        hash<string, string> sub_second_problems = {};
     }
 
     #! Finds the Qore under test, the package configuration (QoreConfig.cmake) that belongs to it, and the cmake in the
@@ -131,8 +167,10 @@ public class CMakeBuildTest inherits QUnit::Test {
             }
         } else {
             string prefix = dirname(bin_dir);
+            # the multiarch directories (lib/<multiarch>/cmake/Qore), if any: glob() returns nothing when no path
+            # matches, and the configuration is then looked for in lib and lib64 only
             list<string> dirs = (prefix + "/lib/cmake/Qore", prefix + "/lib64/cmake/Qore")
-                + (map $1, sort(glob(prefix + "/lib/*/cmake/Qore")));
+                + ((map $1, sort(glob(prefix + "/lib/*/cmake/Qore"))) ?? ());
             foreach string dir in (dirs) {
                 if (is_file(dir + "/QoreConfig.cmake")) {
                     qore_dir = dir;
@@ -233,6 +271,605 @@ public class CMakeBuildTest inherits QUnit::Test {
         return backquote("{ " + cmd + "; } 2>&1");
     }
 
+    #! Runs a build of a case; with a build tool that compares whole seconds, then moves the times of every file and
+    #! directory of the case back by @ref BuildTimeShift
+    /** A build tool decides what to rebuild by comparing the times of files, and one that compares whole seconds
+        (GNU Make 3.81, the make of macOS), or one on a file system with whole-second times, does not see a change made
+        within the second of the build before it: a file the change writes and a file the build wrote then have the
+        same time, and a target is current unless a prerequisite is newer (qore#8152).  So with such a build tool
+        (shiftNeeded(), which asks subSecondChangeProblem() once for each build tool and CMake generator of the build
+        trees of the case), every file and directory below \a root is moved back by the same @ref BuildTimeShift after
+        each build, exactly (to the nanosecond with BSD touch(1), to the microsecond with GNU touch(1), see
+        shiftFileTimes()):
+        - whatever the next edit or build writes is at least one whole second newer than everything already there
+        - the order of the files already there and their ties are kept, so a missing dependency edge is still
+          caught: a stamp that a build did not rewrite stays tied with the target that depends on it, and the target
+          is not rebuilt
+        - nothing is moved into the future, and no build tool reports a clock skew
+
+        A build tool that compares sub-second times sees every change already, and the files are not moved: the
+        cases run as they would without this, which keeps what moving the files would hide from them: Ninja compares
+        the inputs of a rule with restat (a custom command with byproducts) with the time of the output in its log,
+        which is not moved, and qcc records the times of the sources of a qmod in its fingerprints, which the module
+        loader and the check of the qmods of a build compare before the contents.
+
+        With a touch(1) that sets neither a relative nor a fractional time (busybox, see
+        @ref TestFileTime::exact_file_times()), the files are moved to the whole second (by
+        @ref TestFileTime::set_file_times()); a build tool that compares whole seconds, or one on a file system with
+        whole-second times, which are the only ones they are moved for, sees no difference.
+
+        The files are moved back only below \a root: a case falls behind the files outside it that its builds read
+        (qcc, the Qore library, the CMake helpers of the Qore under test and the other inputs of the configuration and
+        of the rules of its build trees, see outsideBuildInputs()) by @ref BuildTimeShift for each build, so those must
+        be older than the oldest file of the case by more than that, as they are when the Qore under test is neither
+        rebuilt nor changed (by a checkout, for example) while the test runs; checkOutsideInputs() fails the case
+        otherwise.  A newer one would make the next build run what depends on it: CMake would configure the build tree
+        again for a newer input of its configuration, with the environment of the build, and rebuild the outputs of
+        the rules whose commands that changes (qore#8152).
+
+        Symbolic links are not followed, and two kinds of files are left as they are (keepsTime()): the files of
+        @ref TimeIdentityFiles, and the files dated in the first @ref BuildTimeShift after the epoch, which qcc gives
+        stamps that must be older than everything (they cannot be moved back without going before the epoch, and
+        GNU Make 3.81 takes a time a few seconds before the epoch for one far in the future).  Compare the times of
+        the files of a case with mtime(), which adds back what the builds moved.
+
+        @param root the directory of the case (its @ref FsUtil::TmpDir "TmpDir"), which holds every file its builds
+        read and write: the sources, the build trees (as its subdirectories) and whatever else it writes
+        @param command the shell command that runs the build
+
+        @return what the command printed (stdout and stderr)
+
+        @throw TEST-FILE-TIME-ERROR the times of a file cannot be set
+        @throw SHIFT-FILE-TIMES-ERROR a file outside the case that its builds read is too new (checkOutsideInputs()),
+        or \a root has no build tree as a subdirectory
+        @throw SUB-SECOND-PROBE-ERROR the probe project cannot be configured or built (subSecondChangeProblem())
+    */
+    private string runBuild(string root, string command) {
+        string out = run(command);
+        if (shiftNeeded(root)) {
+            shiftFileTimes(root);
+            checkOutsideInputs(root);
+        }
+        return out;
+    }
+
+    #! Sets the times of \a path to the current time, to the nanosecond where the file system has them
+    /** A change that a build that follows sees with every build tool: with one that compares whole seconds, the
+        builds moved the files of the case back (runBuild())
+
+        @throw TOUCH-ERROR the file cannot be touched
+    */
+    private touchFile(string path) {
+        string out = run(sprintf("cmake -E touch %s", shellQuote(path)));
+        if (!is_file(path)) {
+            throw "TOUCH-ERROR", sprintf("cannot touch %y: %s", path, out);
+        }
+    }
+
+    #! Returns how many times runBuild() moved the files of the case in \a root back
+    private int timeShifts(string root) {
+        return time_shifts{root} ?? 0;
+    }
+
+    #! Returns True if a build tool of the build trees of the case in \a root does not see a sub-second change
+    /** The build trees are the subdirectories of \a root with a \c CMakeCache.txt
+
+        @throw SHIFT-FILE-TIMES-ERROR \a root has no build tree as a subdirectory
+        @throw SUB-SECOND-PROBE-ERROR the probe project cannot be configured or built
+    */
+    private:internal bool shiftNeeded(string root) {
+        list<string> caches = glob(root + "/*/CMakeCache.txt");
+        if (!caches) {
+            throw "SHIFT-FILE-TIMES-ERROR", sprintf("no CMake build tree (a subdirectory with a CMakeCache.txt) is in "
+                "the directory of the case %y, so the build tool of the build that ran cannot be told", root);
+        }
+        foreach string cache in (caches) {
+            string text = read(cache);
+            *string generator = (text =~ x/^CMAKE_GENERATOR:INTERNAL=(.*)$/m)[0];
+            *string make_program = (text =~ x/^CMAKE_MAKE_PROGRAM:[A-Z]+=(.*)$/m)[0];
+            if (subSecondChangeProblem(generator, make_program)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns why a build tool does not see a change made within the second of the build before it, or NOTHING
+    /** A small project copies an input to an output; the input is changed, and the output is dated to the start of
+        the input's new second: a build tool that sees the change copies the input again.  The answer is kept for each
+        build tool and generator, and printed to stderr once, with whether runBuild() moves the files of the cases
+        back.
+
+        @param generator the CMake generator, or NOTHING for CMake's default
+        @param make_program the build tool (\c CMAKE_MAKE_PROGRAM), or NOTHING for the one CMake finds
+
+        @return the reason, or NOTHING if the build tool sees the change
+
+        @throw SUB-SECOND-PROBE-ERROR the project cannot be configured or built
+    */
+    private *string subSecondChangeProblem(*string generator, *string make_program) {
+        string key = sprintf("%s\n%s", generator ?? "", make_program ?? "");
+        if (exists sub_second_problems{key}) {
+            return sub_second_problems{key} ?: NOTHING;
+        }
+        TmpDir tmp("qore-cmake-sub-second-probe-", NOTHING, cmakeTmpBase());
+        string src_dir = tmp.path + "/src";
+        string build_dir = tmp.path + "/build";
+        mkdir(src_dir);
+        write(src_dir + "/CMakeLists.txt",
+"cmake_minimum_required(VERSION 3.16)
+project(qore_sub_second_probe NONE)
+add_custom_command(OUTPUT \"${CMAKE_BINARY_DIR}/output.txt\"
+    COMMAND \"${CMAKE_COMMAND}\" -E copy \"${CMAKE_SOURCE_DIR}/input.txt\" \"${CMAKE_BINARY_DIR}/output.txt\"
+    DEPENDS \"${CMAKE_SOURCE_DIR}/input.txt\"
+    VERBATIM)
+add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\")
+");
+        string input = src_dir + "/input.txt";
+        string output = build_dir + "/output.txt";
+        write(input, "first\n");
+        string configure = run(sprintf("cmake%s%s -S %s -B %s",
+            generator ? " -G " + shellQuote(generator) : "",
+            make_program ? " -DCMAKE_MAKE_PROGRAM=" + shellQuote(make_program) : "",
+            shellQuote(src_dir), shellQuote(build_dir)));
+        string cache = build_dir + "/CMakeCache.txt";
+        if (!is_file(cache)) {
+            throw "SUB-SECOND-PROBE-ERROR", sprintf("cannot configure the probe project: %s", configure);
+        }
+        string cache_text = read(cache);
+        string found_make_program = (cache_text =~ x/^CMAKE_MAKE_PROGRAM:[A-Z]+=(.*)$/m)[0] ?? "<unknown>";
+        string found_generator = (cache_text =~ x/^CMAKE_GENERATOR:INTERNAL=(.*)$/m)[0] ?? "<unknown>";
+        # the answer for the build tool and generator that the configuration found, if it is known already
+        string found_key = sprintf("%s\n%s", found_generator, found_make_program);
+        if (exists sub_second_problems{found_key}) {
+            sub_second_problems{key} = sub_second_problems{found_key};
+            return sub_second_problems{key} ?: NOTHING;
+        }
+        string first = run(buildCommand(build_dir));
+        if (!is_file(output) || read(output) != "first\n") {
+            throw "SUB-SECOND-PROBE-ERROR", sprintf("the probe project does not build: %s", first);
+        }
+        write(input, "second\n");
+        date input_time = fileTime(input);
+        *string problem;
+        if (input_time == 1970-01-01Z + seconds(get_epoch_seconds(input_time))) {
+            problem = sprintf("the file system of %y dated a file at a whole second, so the test cannot give two "
+                "files times inside one second", tmp.path);
+        } else {
+            # the fraction of a second is dropped
+            TestFileTime::set_file_times(input_time, output);
+            string second = run(buildCommand(build_dir));
+            if (!is_file(output)) {
+                throw "SUB-SECOND-PROBE-ERROR", sprintf("the probe project's rebuild removed its output: %s", second);
+            }
+            if (read(output) != "second\n") {
+                problem = sprintf("the build tool of the test (%s, CMake generator %y) does not see a change made "
+                    "within the second of the build before it, as it compares whole seconds (GNU Make 3.81, the make "
+                    "of macOS, does, qore#8152)", found_make_program, found_generator);
+            }
+        }
+        sub_second_problems{key} = problem ?? "";
+        sub_second_problems{found_key} = problem ?? "";
+        stderr.printf("CMake test builds with %s (%s): %s\n", found_make_program, found_generator, problem
+            ? "the times of the files of a case are moved back after each build: " + problem
+            : "the build tool sees a sub-second change; the times of the files are not moved");
+        return problem;
+    }
+
+    #! Fails the case if a file outside it that its builds read is not older than the oldest file of the case, as it
+    #! was before its first shift, moved back by its shifts so far
+    /** The files of the case that its builds wrote (with the configuration, which a build tool compares with
+        \c QoreConfig.cmake) would then look older than that file to a build tool (see runBuild()); the files are the
+        qore binary, the qcc beside it, the package configuration of the Qore under test and the files outside the case
+        that its build trees name as inputs (outsideBuildInputs())
+
+        An input that its build trees name but that no longer exists fails the case too: the build tool takes a
+        missing input of the configuration for one that changed and configures the build tree again (CMake's check
+        of its build system), and one of a rule for one newer than the outputs of the rule (or stops for the lack of
+        a rule to make it), so the next build would run steps for that file rather than for the change of the case
+
+        @throw SHIFT-FILE-TIMES-ERROR one of the files is not older, or no longer exists
+    */
+    private:internal checkOutsideInputs(string root) {
+        date limit = case_oldest{root} - time_shifts{root} * BuildTimeShift;
+        list<string> inputs = (qore_bin,);
+        if (is_file(qore_build_dir + "/qcc")) {
+            inputs += qore_build_dir + "/qcc";
+        }
+        if (qore_dir && is_file(qore_dir + "/QoreConfig.cmake")) {
+            inputs += qore_dir + "/QoreConfig.cmake";
+        }
+        inputs += outsideBuildInputs(root);
+        foreach string path in (inputs) {
+            *hash<StatInfo> info = hstat(path);
+            if (!info) {
+                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y, which the builds of the case read, no longer exists: the "
+                    "build tool would take the missing file for a changed one (CMake would configure the build tree "
+                    "again for a missing input of its configuration), so the next build of the case would not run "
+                    "only what its own changes need; run the test when the Qore under test is neither being rebuilt "
+                    "nor changed (by a checkout, for example)", path);
+            }
+            if (info.mtime >= limit) {
+                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y, which the builds of the case read, was modified at %y, not "
+                    "before the oldest file of the case (%y) moved back by its %d shift(s) so far: the files of the case "
+                    "would look older than it to the build tool; run the test when the Qore under test is neither being "
+                    "rebuilt nor changed (by a checkout, for example)", path, info.mtime, case_oldest{root},
+                    time_shifts{root});
+            }
+        }
+    }
+
+    #! Returns the files outside the case in \a root that its build trees name as inputs, sorted
+    /** The build trees are the subdirectories of \a root with a \c CMakeCache.txt; their inputs are what the build
+        tool compares with their outputs: the inputs of the configuration (\c CMAKE_MAKEFILE_DEPENDS in
+        \c CMakeFiles/Makefile.cmake with the Makefile generators, the inputs of the edge that runs CMake again in
+        \c build.ninja with Ninja) and the prerequisites of the rules (the makefiles of the targets, with what the
+        depfiles added, and the edges of \c build.ninja).  Only the paths outside \a root (as named, and as its real
+        path) that are absolute and name a regular file or nothing (a file removed since the build trees named it)
+        are returned, as the build trees name them.
+
+        @param root the directory of the case
+
+        @throw SHIFT-FILE-TIMES-ERROR the \c CMAKE_MAKEFILE_DEPENDS list of a \c Makefile.cmake cannot be read (see
+        addConfigureInputs())
+    */
+    private static list<string> outsideBuildInputs(string root) {
+        list<string> inside = (root + "/",);
+        *string real_root = realpath(root);
+        if (real_root && real_root != root) {
+            inside += real_root + "/";
+        }
+        hash<string, bool> paths = {};
+        foreach string cache in (glob(root + "/*/CMakeCache.txt")) {
+            string tree = dirname(cache);
+            foreach string path in (findBuildFiles(tree)) {
+                string name = basename(path);
+                string text = ReadOnlyFile::readTextFile(path);
+                if (name == "Makefile.cmake") {
+                    addConfigureInputs(path, text, \paths);
+                } else if (name == "build.ninja") {
+                    addNinjaInputs(text, \paths);
+                } else {
+                    addMakeInputs(text, \paths);
+                }
+            }
+        }
+        list<string> rv = ();
+        foreach string path in (sort(keys paths)) {
+            if (!path.startsWith("/")) {
+                continue;
+            }
+            # a directory or another file that is not regular is not compared; a missing one is returned
+            *hash<StatInfo> info = hstat(path);
+            if (info && info.type != "REGULAR") {
+                continue;
+            }
+            bool in_case;
+            foreach string prefix in (inside) {
+                if (path.startsWith(prefix)) {
+                    in_case = True;
+                    break;
+                }
+            }
+            if (!in_case) {
+                rv += path;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the files of the build tree \a tree that name its inputs: \c build.ninja, and the makefiles of the
+    #! Makefile generators below \c CMakeFiles directories
+    private:internal static list<string> findBuildFiles(string tree) {
+        list<string> rv = ();
+        if (is_file(tree + "/build.ninja")) {
+            rv += tree + "/build.ninja";
+        }
+        Dir d();
+        if (!d.chdir(tree)) {
+            return rv;
+        }
+        foreach string name in (d.list()) {
+            string path = tree + "/" + name;
+            *hash<StatInfo> info = hlstat(path);
+            if (!info || info.type != "DIRECTORY") {
+                continue;
+            }
+            if (name == "CMakeFiles") {
+                rv += findMakefiles(path);
+            } else {
+                # the directory of a subdirectory of the project, which has CMakeFiles of its own
+                rv += findBuildFiles(path);
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the makefiles below \a dir (a \c CMakeFiles directory) that name inputs
+    private:internal static list<string> findMakefiles(string dir) {
+        list<string> rv = ();
+        Dir d();
+        if (!d.chdir(dir)) {
+            return rv;
+        }
+        foreach string name in (d.list()) {
+            string path = dir + "/" + name;
+            *hash<StatInfo> info = hlstat(path);
+            if (!info) {
+                continue;
+            }
+            if (info.type == "DIRECTORY") {
+                rv += findMakefiles(path);
+            } else if (info.type == "REGULAR" && (name == "Makefile.cmake" || name == "build.make"
+                    || name == "depend.make" || name == "compiler_depend.make")) {
+                rv += path;
+            }
+        }
+        return rv;
+    }
+
+    #! Adds the inputs of the configuration of a build tree that the \c Makefile.cmake in \a path names to \a paths
+    /** CMake writes the list as one quoted argument on each line, between the line <tt>set(CMAKE_MAKEFILE_DEPENDS</tt>
+        and a line with the closing parenthesis only, so the list is read line by line: a path may hold any character
+        a quoted argument holds, such as a parenthesis or \c #, and its escape sequences are decoded (\c "\\t",
+        \c "\\n" and \c "\\r", and a backslash before any other character that is not a letter, a digit or \c ;
+        for the character, as CMake writes \c "\\\\", \c "\\\"" and \c "\\$")
+
+        @param path the \c Makefile.cmake, for the message of an error
+        @param text the contents of \a path
+        @param paths the paths found so far, to which the inputs are added
+
+        @throw SHIFT-FILE-TIMES-ERROR the list has a line that is neither a quoted argument nor its end, or no end
+    */
+    private:internal static addConfigureInputs(string path, string text, reference<hash<string, bool>> paths) {
+        bool in_list;
+        foreach string line in (text.split("\n")) {
+            string item = trim(line);
+            if (!in_list) {
+                if (item == "set(CMAKE_MAKEFILE_DEPENDS") {
+                    in_list = True;
+                }
+                continue;
+            }
+            if (item == ")") {
+                return;
+            }
+            *string quoted = (item =~ x/^"((?:[^"\\]|\\.)*)"$/)[0];
+            if (!exists quoted) {
+                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%s:%d: the CMAKE_MAKEFILE_DEPENDS list has a line that is not "
+                    "one quoted path: %y", path, $# + 1, line);
+            }
+            paths{decodeCMakeQuoted(quoted)} = True;
+        }
+        if (in_list) {
+            throw "SHIFT-FILE-TIMES-ERROR", sprintf("%s: the CMAKE_MAKEFILE_DEPENDS list has no end (a line with \")\" "
+                "only)", path);
+        }
+    }
+
+    #! Returns the value of the contents \a str of a CMake quoted argument: its escape sequences decoded
+    private:internal static string decodeCMakeQuoted(string str) {
+        if (str !~ /\\/) {
+            return str;
+        }
+        string rv;
+        for (int i = 0; i < str.length(); ++i) {
+            string c = str[i];
+            if (c != "\\" || i + 1 == str.length()) {
+                rv += c;
+                continue;
+            }
+            string next = str[++i];
+            switch (next) {
+                case "t": rv += "\t"; break;
+                case "n": rv += "\n"; break;
+                case "r": rv += "\r"; break;
+                # a list separator that stays escaped in the value
+                case ";": rv += "\\;"; break;
+                default: rv += next; break;
+            }
+        }
+        return rv;
+    }
+
+    #! Adds the prerequisites of the rules of a makefile to \a paths: the words after the colon of each line that is
+    #! not a recipe, a comment or a variable assignment, with backslash-newline joined (see makeWords())
+    private:internal static addMakeInputs(string text, reference<hash<string, bool>> paths) {
+        text = replace(text, "\\\n", " ");
+        foreach string line in (text.split("\n")) {
+            if (!line || line =~ /^[\t#]/ || line =~ /^[^:]*=/) {
+                continue;
+            }
+            *string prerequisites = (line =~ x/^[^:]+:(?!=)(.*)$/)[0];
+            if (!prerequisites) {
+                continue;
+            }
+            foreach string word in (makeWords(prerequisites)) {
+                paths{word} = True;
+            }
+        }
+    }
+
+    #! Returns the words of the prerequisites \a str of a make rule as the paths they name
+    /** As CMake escapes the paths that it writes to a makefile: \c "\ " is a space and \c "\#" a \c # in a word (an
+        unescaped \c # starts a comment, which ends the words), \c $$ is a \c $ and \c $(EQUALS) (a variable that
+        CMake defines as \c =) is a \c =; any other backslash is part of the word.  CMake writes no other escape in a
+        path of a makefile (CMake 4.5.1 writes every other ASCII punctuation character as it is and a backslash as a
+        \c /).  \c $$ is decoded first, as make reads a \c $ and the character after it as one reference from left to
+        right: \c $$(EQUALS) is a \c $ followed by \c (EQUALS)
+    */
+    private:internal static list<string> makeWords(string str) {
+        # the escaped characters are replaced by control characters that a path written by CMake does not hold
+        str = replace(replace(replace(replace(str, "\\ ", "\x01"), "\\#", "\x02"), "$$", "\x03"), "$(EQUALS)",
+            "\x04");
+        # a comment
+        int comment = str.find("#");
+        if (comment >= 0) {
+            str = str.substr(0, comment);
+        }
+        list<string> rv = ();
+        foreach string word in (str.split(" ")) {
+            word = trim(word);
+            if (word) {
+                rv += replace(replace(replace(replace(word, "\x01", " "), "\x02", "#"), "\x03", "$"), "\x04", "=");
+            }
+        }
+        return rv;
+    }
+
+    #! Adds the inputs of the edges of a \c build.ninja to \a paths: the words after the rule name of each \c build
+    #! line, with \c $-newline joined and \c "$ ", \c "$:" and \c $$ unescaped
+    private:internal static addNinjaInputs(string text, reference<hash<string, bool>> paths) {
+        text = regex_subst(text, "\\$\n\\s*", "", RE_Global);
+        foreach string line in (text.split("\n")) {
+            if (!line.equalPartial("build ")) {
+                continue;
+            }
+            line = replace(replace(replace(line, "$$", "\x02"), "$ ", "\x01"), "$:", "\x03");
+            *string inputs = (line =~ x/^build [^:]*:\s*\S+(.*)$/)[0];
+            if (!inputs) {
+                continue;
+            }
+            foreach string word in (inputs.split(" ")) {
+                word = trim(word);
+                if (word && word != "|" && word != "||" && word != "|@") {
+                    paths{replace(replace(replace(word, "\x01", " "), "\x03", ":"), "\x02", "$")} = True;
+                }
+            }
+        }
+    }
+
+    #! Moves the times of every file and directory below \a root back by @ref BuildTimeShift, exactly
+    /** To the nanosecond with a touch(1) that moves times (BSD touch -A: one find(1) and few touch(1) processes),
+        otherwise to the microsecond with a touch(1) that sets a fraction of a second (GNU touch -d), and to the whole
+        second with one that does neither (busybox)
+    */
+    private:internal shiftFileTimes(string root) {
+        @assert(is_dir(root));
+        # touch -A takes at most 59 seconds
+        @assert(BuildTimeShift > 0s && BuildTimeShift < 60s);
+        if (!case_oldest{root}) {
+            case_oldest{root} = oldestFileTime(root);
+        }
+        if (!exists relative_file_times) {
+            relative_file_times = TestFileTime::relative_file_times(root);
+        }
+        if (relative_file_times) {
+            string cmd = sprintf("TZ=%s find %s -mindepth 1 ! -type l%s -newermt %s -exec touch -A -%02d {} +",
+                TestFileTime::TouchZone, TestFileTime::shell_quote(root),
+                (foldl $1 + $2, (map " ! -name " + TestFileTime::shell_quote($1), keys TimeIdentityFiles)) ?? "",
+                TestFileTime::shell_quote(format_date("YYYY-MM-DD HH:mm:SS", gmtime(1970-01-01Z + BuildTimeShift))),
+                get_epoch_seconds(1970-01-01Z + BuildTimeShift));
+            int rc;
+            string output = backquote("{ " + cmd + "; } 2>&1", \rc);
+            if (rc) {
+                throw "TEST-FILE-TIME-ERROR", sprintf("%s: exit code %d: %s", cmd, rc, trim(output));
+            }
+        } else {
+            if (!exists exact_file_times) {
+                exact_file_times = TestFileTime::exact_file_times(root);
+            }
+            # the files by their new time, in microseconds (or whole seconds) since the epoch, so that one touch(1)
+            # sets the times of all files of one time
+            hash<string, list<string>> by_time = {};
+            collectFileTimes(root, exact_file_times, \by_time);
+            if (exact_file_times) {
+                TestFileTime::set_exact_file_times(map <TestFileTime::FileTimes>{
+                    "when": 1970-01-01Z + microseconds($1.key.toInt()),
+                    "paths": $1.value,
+                }, by_time.pairIterator());
+            } else {
+                foreach hash<auto> i in (by_time.pairIterator()) {
+                    date when = 1970-01-01Z + seconds(i.key.toInt());
+                    list<string> paths = i.value;
+                    # bounded command lines
+                    for (int start = 0; start < paths.size(); start += 256) {
+                        TestFileTime::set_file_times(when, paths[start..(min(start + 256, paths.size()) - 1)],
+                            False);
+                    }
+                }
+            }
+        }
+        time_shifts{root} = (time_shifts{root} ?? 0) + 1;
+    }
+
+    #! Returns the oldest time of the files and directories below \a root that shiftFileTimes() moves
+    private:internal date oldestFileTime(string root) {
+        hash<string, list<string>> by_time = {};
+        collectFileTimes(root, True, \by_time);
+        # the keys are the times moved back
+        *int oldest = (foldl min($1, $2), (map $1.toInt(), keys by_time));
+        return exists oldest ? 1970-01-01Z + microseconds(oldest) + BuildTimeShift : now_us();
+    }
+
+    #! Adds the files and directories below \a dir to \a by_time, by their time moved back by @ref BuildTimeShift
+    /** @param dir the directory
+        @param exact if the key is the time in microseconds since the epoch, otherwise in whole seconds
+        @param by_time the paths, by the key of their new time
+    */
+    private:internal static collectFileTimes(string dir, bool exact, reference<hash<string, list<string>>> by_time) {
+        Dir d();
+        if (!d.chdir(dir)) {
+            throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y is not a directory that can be read", dir);
+        }
+        foreach string name in (d.list()) {
+            string path = dir + "/" + name;
+            *hash<StatInfo> info = hlstat(path);
+            # a file removed meanwhile, or a symbolic link, which is not followed
+            if (!info || info.type == "SYMBOLIC-LINK") {
+                continue;
+            }
+            if (!keepsTime(name, info.mtime)) {
+                date when = info.mtime - BuildTimeShift;
+                string key = string(exact ? when.getEpochMicroseconds() : get_epoch_seconds(when));
+                if (by_time{key}) {
+                    by_time{key} += path;
+                } else {
+                    by_time{key} = (path,);
+                }
+            }
+            if (info.type == "DIRECTORY") {
+                collectFileTimes(path, exact, \by_time);
+            }
+        }
+    }
+
+    #! Returns the time of \a path with the shifts of the builds of its case added back: comparable across them
+    /** runBuild() moves the files of a case back by @ref BuildTimeShift after each build of the case; this adds
+        @ref BuildTimeShift back for each of them, so that a file that no build rewrote keeps its value across builds,
+        and a file that a build wrote has a later value than every file that was there before that build.  The time of
+        a file outside every case, and of a file that runBuild() leaves as it is (keepsTime()), is the time of the
+        file.  Where runBuild() moves the files to the whole second (with busybox touch(1)), a value read before a
+        build from a file that a build has not moved yet has a fraction of a second that the build drops; with a build
+        tool that sees sub-second changes, the files are not moved, and this is the time of the file.
+
+        Use fileTime() for the time that a build tool sees, to set the time of another file from it, for example.
+    */
+    private date mtime(string path) {
+        date when = fileTime(path);
+        if (keepsTime(basename(path), when)) {
+            return when;
+        }
+        foreach hash<auto> i in (time_shifts.pairIterator()) {
+            if (path.startsWith(i.key + "/")) {
+                return when + i.value * BuildTimeShift;
+            }
+        }
+        return when;
+    }
+
+    #! Returns True if runBuild() leaves the time of a file as it is: a file of @ref TimeIdentityFiles, or one dated in
+    #! the first @ref BuildTimeShift after the epoch (or at its end)
+    private:internal static bool keepsTime(string name, date when) {
+        return TimeIdentityFiles{name} || when <= 1970-01-01Z + BuildTimeShift;
+    }
+
+    #! Returns the time of \a path, as a build tool sees it
+    private date fileTime(string path) {
+        hash<auto> info = hstat(path);
+        return info.mtime;
+    }
+
     #! Returns the directory for the temporary directories of the test cases, named as CMake names it
     /** The standard temporary location is a real path, but CMake names paths by its own translations (below
         realpath("/tmp") by their path below /tmp, as on macOS, where /tmp is a link to /private/tmp, and below the
@@ -288,11 +925,6 @@ public class CMakeBuildTest inherits QUnit::Test {
         return ReadOnlyFile::readTextFile(path) ?? "";
     }
 
-    private date mtime(string path) {
-        hash<auto> info = hstat(path);
-        return info.mtime;
-    }
-
     #! Counts non-overlapping occurrences of \a needle in \a text.
     private int occurrences(string text, string needle) {
         return text.split(needle).size() - 1;
@@ -310,6 +942,26 @@ public class CMakeBuildTest inherits QUnit::Test {
             build_jobs = determineBuildJobs();
         }
         return build_jobs;
+    }
+
+    #! Returns the number of times that \a output reports a compile of \c script-aggregate.qo by qcc (qore#8175)
+    private int scriptAggregateCompiles(string output) {
+        return (regex_extract(output, "^(qcc: script aggregate \\.qo .*/script-aggregate\\.qo)$",
+            RE_Global | RE_MultiLine) ?? ()).size();
+    }
+
+    #! Returns @ref True if \a build_dir was configured by the Ninja generator (the generator's build file is there)
+    /** The tests run with the generator that CMake chooses, which \c CMAKE_GENERATOR in the environment can set
+        (qore#8175)
+    */
+    private bool isNinjaBuild(string build_dir) {
+        return is_file(build_dir + "/build.ninja");
+    }
+
+    #! Returns @ref True if \a build_dir was configured: the build file of the Makefile or of the Ninja generator is
+    #! there (qore#8175)
+    private bool isConfigured(string build_dir) {
+        return is_file(build_dir + "/Makefile") || isNinjaBuild(build_dir);
     }
 
     #! The command that builds the project in \a build_dir with @ref buildJobs() jobs
@@ -370,6 +1022,8 @@ public class CMakeBuildTest inherits QUnit::Test {
 
 #! The generic qcc object helper project of @ref CMakeBuildHelpersTestBase::GenericQccObjectTest, once built
 public hashdecl GenericQccProject {
+    #! the directory of the case, which holds the source and the build directory (see CMakeBuildTest::runBuild())
+    string root;
     #! the source directory
     string src_dir;
     #! the build directory
@@ -415,7 +1069,7 @@ public class GenericQccObjectTest inherits CMakeBuildTest {
         still the ones the baseline's shared parse published.
     */
     private settleGenericBaseline(hash<GenericQccProject> project) {
-        string settled = run(buildCommand(project.build_dir));
+        string settled = runBuild(project.root, buildCommand(project.build_dir));
         assertEq(0, occurrences(settled, "qcc: script-context .qo"),
             "the first build after the baseline's reconfiguration compiles nothing: " + settled);
     }
@@ -426,7 +1080,7 @@ public class GenericQccObjectTest inherits CMakeBuildTest {
     */
     private publishProviderAlone(hash<GenericQccProject> project) {
         write(project.provider, read(project.provider) + "# published by a single-component compile\n");
-        string single = run(buildCommand(project.build_dir));
+        string single = runBuild(project.root, buildCommand(project.build_dir));
         assertTrue(single.find("compiling 1 stale component(s) incrementally") != -1,
             "a comment in the provider compiles its component alone: " + single);
         assertEq(1, occurrences(single, "qcc: script-context .qo"),
@@ -869,6 +1523,7 @@ add_custom_target(qo-link ALL DEPENDS ${QO_LINK_STAMP})
 qore_qcc_script_aggregate(QO_SCRIPT_AGG
     OUTPUT \"${QO_SCRIPT_AGG_OUTPUT}\"
     AGGREGATE QORE_CMAKE_SCRIPT_SMOKE
+    INCLUDE_DIR \"${QORE_INCLUDE_DIR}\"
     MODULE_DIR \"${QORE_QCC_MODULE_PATH}\"
     SOURCES ${QO_SOURCES}
     INPUT_AGGREGATE_CONTRACT_STAMPS ${QO_AGGREGATE_CONTRACT_STAMPS}
@@ -884,6 +1539,7 @@ add_custom_target(qo-script-aggregate ALL DEPENDS ${QO_SCRIPT_AGG_STAMP})
 qore_qcc_script_aggregate(QO_SCRIPT_AGG_INDEXED
     OUTPUT \"${CMAKE_BINARY_DIR}/script-aggregate-indexed.qo\"
     AGGREGATE QORE_CMAKE_SCRIPT_INDEXED_SMOKE
+    INCLUDE_DIR \"${QORE_INCLUDE_DIR}\"
     MODULE_DIR \"${QORE_QCC_MODULE_PATH}\"
     SOURCES ${QO_SOURCES}
     INPUT_AGGREGATE_CONTRACT_STAMPS ${QO_AGGREGATE_CONTRACT_STAMPS}
@@ -1033,7 +1689,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/qo-objects.txt\" \"${QO_OBJECTS}\")
             requireQccTestHooks();
             # qcc moves the source itself when it reaches its input validation (its test hook runs the command
             # there, synchronously), so the change happens exactly between the parse and the publication
-            build1 = run(sprintf(
+            build1 = runBuild(root, sprintf(
                 "QORE_QCC_TEST_INPUT_VALIDATION_MARKER=%s "
                 "QORE_QCC_TEST_INPUT_VALIDATION_SOURCE=%s "
                 "QORE_QCC_TEST_INPUT_VALIDATION_COMMAND=%s "
@@ -1053,7 +1709,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/qo-objects.txt\" \"${QO_OBJECTS}\")
             assertEq(-1, build1.find("retrying ("),
                 "input-change handling never enters a retry loop: " + build1);
         } else {
-            build1 = run(buildCommand(build_dir));
+            build1 = runBuild(root, buildCommand(build_dir));
             assertEq(-1, build1.find("moved during compilation"),
                 "the plain baseline's sources do not change during its first build: " + build1);
         }
@@ -1061,8 +1717,28 @@ file(WRITE \"${CMAKE_BINARY_DIR}/qo-objects.txt\" \"${QO_OBJECTS}\")
             "clean object-group build uses one shared-parse batch bootstrap: " + build1);
         assertTrue(build1.find("script aggregate .qo") != -1,
             "clean object-group build emits its script aggregate during bootstrap: " + build1);
-        assertEq(-1, build1.find("qcc --script-aggregate: QORE_CMAKE_SCRIPT_SMOKE"),
-            "standalone aggregate rule adopts the fused output without running: " + build1);
+        # the standalone aggregate rule adopts the fused output: it does not run with a Makefile generator, and it runs
+        # with Ninja, which has no record of the output that the bootstrap wrote, and finds its manifest current
+        # (qore#8175); its edge description is printed whenever it runs, so the check counts qcc's compiles: one by
+        # the bootstrap, and one more when a moved source makes the bootstrap rebuild the group once
+        assertEq(bootstrap_move ? 2 : 1, scriptAggregateCompiles(build1),
+            "standalone aggregate rule adopts the fused output without compiling it again: " + build1);
+        # the standalone aggregate rule run without its stamp, as Ninja runs it in a clean build, finds the manifest
+        # that the bootstrap wrote for the fused output current and adopts the output with every generator (the
+        # bootstrap wrote a manifest that named its own depfile, and the rule compiled the aggregate again; qore#8175)
+        string agg_output = build_dir + "/script-aggregate.qo";
+        string agg_stamp = agg_output + ".stamp";
+        assertTrue(is_file(agg_stamp), "the bootstrap writes the stamp of the fused script aggregate: " + build1);
+        binary agg_before = ReadOnlyFile::readBinaryFile(agg_output);
+        unlink(agg_stamp);
+        string adopted = runBuild(root, buildCommand(build_dir));
+        assertTrue(adopted.find("qcc --script-aggregate: QORE_CMAKE_SCRIPT_SMOKE") != -1,
+            "the standalone aggregate rule runs without its stamp: " + adopted);
+        assertEq(0, scriptAggregateCompiles(adopted),
+            "the standalone aggregate rule adopts the fused output without compiling it: " + adopted);
+        assertEq(agg_before, ReadOnlyFile::readBinaryFile(agg_output),
+            "the adopted script aggregate is the bootstrap's: " + adopted);
+        assertTrue(is_file(agg_stamp), "the standalone aggregate rule writes its stamp: " + adopted);
         assertTrue(is_file(build_dir + "/linked.qo"), "linked .qo aggregate built: " + build1);
         assertTrue(is_file(build_dir + "/linked.qo.qolink.json"),
             "linked .qo map built: " + build1);
@@ -1125,6 +1801,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/qo-objects.txt\" \"${QO_OBJECTS}\")
         assertTrue(provider_object != "",
             "provider object is present in the generated object list");
         return <GenericQccProject>{
+            "root": root,
             "src_dir": src_dir,
             "build_dir": build_dir,
             "provider": provider,

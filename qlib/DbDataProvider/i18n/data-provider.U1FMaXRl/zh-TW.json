@@ -8,7 +8,7 @@
           "message": "用於連接的字元集（例如 utf8）"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "字元集"
         },
         "app.U1FMaXRl.connection.option.Y2hhcnNldA.short_desc": {
@@ -44,7 +44,7 @@
           "message": "連接池中的最大連接數"
         },
         "app.U1FMaXRl.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "最大連接池大小"
         },
         "app.U1FMaXRl.connection.option.bWF4.short_desc": {
@@ -56,7 +56,7 @@
           "message": "連接池中的最小連接數"
         },
         "app.U1FMaXRl.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "最小連接池大小"
         },
         "app.U1FMaXRl.connection.option.bWlu.short_desc": {

@@ -43,6 +43,8 @@
 
 #define _QORE_VECTOR_MAP_H
 
+#include <qore/common.h>
+
 #include <vector>
 #include <algorithm>
 #include <iterator>

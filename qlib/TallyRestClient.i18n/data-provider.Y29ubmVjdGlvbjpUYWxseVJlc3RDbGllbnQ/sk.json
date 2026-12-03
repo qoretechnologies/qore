@@ -8,7 +8,7 @@
           "message": "Pripojenie k REST API Tally.so pre tvorbu a správu formulárov.\n\nVyžaduje API kľúč (nastavený ako `apikey`) z nastavení vášho [účtu Tally](https://tally.so/settings/api). Pripojenie používa schému URL `tally://`"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Tally REST Connection",
+          "source": "Tally REST connection",
           "message": "Pripojenie k Tally REST"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "API kľúč Tally používaný na overenie; odosielaný ako hlavička `Authorization: Bearer`.\n\nZískajte svoj API kľúč z nastavení vášho [účtu Tally](https://tally.so/settings/api)"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

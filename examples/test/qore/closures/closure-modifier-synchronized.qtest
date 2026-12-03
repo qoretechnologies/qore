@@ -1,0 +1,133 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ClosureModifierSynchronizedTest
+
+#! Tests that closure modifiers other than 'synchronized' do not make closures synchronized (qore#8202)
+public class ClosureModifierSynchronizedTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ClosureModifierSynchronizedTest", "1.0", \ARGV) {
+        addTestCase("closure modifier synchronization table", \testClosureModifiers());
+        addTestCase("invalid and duplicate closure modifiers", \testInvalidClosureModifiers());
+        set_return_value(main());
+    }
+
+    #! Deterministically probes whether closure \a c holds a per-closure VRMutex without sleeps or timeouts.
+    private bool isClosureSynchronized(code c) {
+        Gate probe_gate();
+        Gate noop_gate();
+        Counter t2_locked(1);
+        Counter t1_inside(1);
+        Counter noop_inside(1);
+        Counter done(1);
+        bool deadlocked = False;
+
+        background sub () {
+            on_exit done.dec();
+            probe_gate.enter();
+            on_exit probe_gate.exit();
+            t2_locked.dec();
+            t1_inside.waitForZero();
+            try {
+                c(noop_gate, noop_inside);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "THREAD-DEADLOCK") {
+                    deadlocked = True;
+                } else {
+                    rethrow;
+                }
+            }
+        }();
+
+        t2_locked.waitForZero();
+        try {
+            c(probe_gate, t1_inside);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-DEADLOCK") {
+                deadlocked = True;
+            } else {
+                rethrow;
+            }
+        }
+        done.waitForZero();
+        return deadlocked;
+    }
+
+    testClosureModifiers() {
+        string untyped_body = "(Gate g, Counter inside) { inside.dec(); g.enter(); on_exit g.exit(); }";
+        string int_body = "(Gate g, Counter inside) { inside.dec(); g.enter(); on_exit g.exit(); return 1; }";
+        string returns_body = "(Gate g, Counter inside) returns int { inside.dec(); g.enter(); on_exit g.exit(); return 1; }";
+
+        list<hash<auto>> cases = (
+            # Untyped closures (rule: [method_modifiers] TOK_SUB '(' myexp ')' return_value block)
+            {"decl": "sub " + untyped_body, "synced": False},
+            {"decl": "deprecated sub " + untyped_body, "synced": False},
+            {"decl": "public sub " + untyped_body, "synced": False},
+            {"decl": "deprecated public sub " + untyped_body, "synced": False},
+            {"decl": "public deprecated sub " + untyped_body, "synced": False},
+            {"decl": "synchronized sub " + untyped_body, "synced": True},
+            {"decl": "deprecated synchronized sub " + untyped_body, "synced": True},
+            {"decl": "synchronized deprecated sub " + untyped_body, "synced": True},
+            {"decl": "public synchronized sub " + untyped_body, "synced": True},
+            {"decl": "public deprecated synchronized sub " + untyped_body, "synced": True},
+
+            # Typed closures (rule: [method_modifiers] uncqtypedef TOK_SUB '(' myexp ')' block)
+            {"decl": "int sub " + int_body, "synced": False},
+            {"decl": "deprecated int sub " + int_body, "synced": False},
+            {"decl": "public int sub " + int_body, "synced": False},
+            {"decl": "deprecated public int sub " + int_body, "synced": False},
+            {"decl": "public deprecated int sub " + int_body, "synced": False},
+            {"decl": "synchronized int sub " + int_body, "synced": True},
+            {"decl": "deprecated synchronized int sub " + int_body, "synced": True},
+            {"decl": "synchronized deprecated int sub " + int_body, "synced": True},
+            {"decl": "public synchronized int sub " + int_body, "synced": True},
+            {"decl": "public deprecated synchronized int sub " + int_body, "synced": True},
+
+            # Legacy 'returns' clause closures (rule: [method_modifiers] TOK_SUB '(' myexp ')' return_value block)
+            {"decl": "sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": False},
+            {"decl": "deprecated sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": False},
+            {"decl": "public sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": False},
+            {"decl": "synchronized sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": True},
+            {"decl": "deprecated synchronized sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": True},
+        );
+
+        foreach hash<auto> tc in (cases) {
+            Program p(tc.po ?? PO_MODERN);
+            p.parse("code sub make() { return " + tc.decl + "; }\n", "closure-8202");
+            assertEq(tc.synced, isClosureSynchronized(p.callFunction("make")), tc.decl);
+        }
+    }
+
+    testInvalidClosureModifiers() {
+        list<hash<auto>> bad_cases = (
+            {"mod": "private", "msg": "illegal 'private' modifier in function declaration"},
+            {"mod": "private:hierarchy", "msg": "illegal 'private' modifier in function declaration"},
+            {"mod": "private:internal", "msg": "illegal 'private' modifier in function declaration"},
+            {"mod": "static", "msg": "illegal 'static' modifier in function declaration"},
+            {"mod": "final", "msg": "illegal 'final' modifier in function declaration"},
+            {"mod": "abstract", "msg": "illegal 'abstract' modifier in function declaration"},
+            {"mod": "deprecated deprecated", "msg": "modifier given twice"},
+            {"mod": "synchronized synchronized", "msg": "modifier given twice"},
+            {"mod": "private private:hierarchy", "msg": "modifier given twice"},
+        );
+
+        foreach hash<auto> bc in (bad_cases) {
+            Program p1(PO_MODERN);
+            assertThrows("PARSE-EXCEPTION", bc.msg,
+                \p1.parse(), (sprintf("code sub bad1() { return %s sub () {}; }\n", bc.mod), "bad-untyped"),
+                "untyped: " + bc.mod);
+
+            Program p2(PO_MODERN);
+            assertThrows("PARSE-EXCEPTION", bc.msg,
+                \p2.parse(), (sprintf("code sub bad2() { return %s int sub () { return 1; }; }\n", bc.mod), "bad-typed"),
+                "typed: " + bc.mod);
+        }
+    }
+}

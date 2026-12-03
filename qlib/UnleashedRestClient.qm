@@ -280,7 +280,7 @@ public class UnleashedRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("UnleashedRestClient",
             "UnleashedRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Unleashed REST Connection",
+            "display_name": "Unleashed REST connection",
             "short_desc": "A connection to the Unleashed Software API",
             "desc": "A connection to the Unleashed Software REST API for inventory management.\n\n"
                 "Unleashed is a powerful cloud-based inventory management platform that enables you to manage "
@@ -319,7 +319,7 @@ public class UnleashedRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Unleashed API Key for HMAC signature",
                     "type": "string",
                     "desc": "Your Unleashed API Key used for computing HMAC-SHA256 signatures.\n\n"

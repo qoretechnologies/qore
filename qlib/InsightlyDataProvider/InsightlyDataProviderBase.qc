@@ -73,7 +73,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                 "desc": "If `True`, returns only a subset of fields for each record",
             },
             "count_total": <DataProviderOptionInfo>{
-                "display_name": "Count Total",
+                "display_name": "Count total",
                 "short_desc": "Include total count in response",
                 "type": AbstractDataProviderType::get(SoftBoolOrNothingType),
                 "desc": "If `True`, includes the total count of matching records in the "
@@ -88,7 +88,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                     "Format: ISO 8601, e.g. `2026-04-09T16:58:14Z`",
             },
             "field_name": <DataProviderOptionInfo>{
-                "display_name": "Field Name",
+                "display_name": "Field name",
                 "short_desc": "Filter by a standard or custom field name",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Standard field name (e.g. `LEAD_RATING`) or custom field name "
@@ -96,7 +96,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                     "Routes the request through Insightly's `/Search` endpoint.",
             },
             "field_value": <DataProviderOptionInfo>{
-                "display_name": "Field Value",
+                "display_name": "Field value",
                 "short_desc": "Value to match for the named field",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Value to match against `field_name`. Must be paired with `field_name`. "

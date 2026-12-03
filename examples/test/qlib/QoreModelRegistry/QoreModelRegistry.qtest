@@ -998,6 +998,8 @@ class ModelRegistryTest inherits QUnit::Test {
     }
 
     dataProviderFactoryTest() {
+        assertEq("REST client",
+            QoreModelRegistry::ModelRegistryDataProvider::ConstructorOptions{"rest_client"}.display_name);
         # Verify factory is registered
         *AbstractDataProviderFactory factory =
             DataProvider::getFactory("model-registry");

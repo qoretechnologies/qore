@@ -40,7 +40,7 @@ public class ZohoInventoryDeleteContactPersonDataProvider inherits ZohoInventory
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "contact_person_id": <DataProviderOptionInfo>{
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "short_desc": "The contact person to delete",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the contact person to delete",
@@ -52,7 +52,7 @@ public class ZohoInventoryDeleteContactPersonDataProvider inherits ZohoInventory
         const RequestType = new HashDataType("ZohoInventoryDeleteContactPersonRequest",
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "contact_person_id": {
-                "display_name": "Contact Person ID",
+                "display_name": "Contact person ID",
                 "type": SoftStringType,
                 "desc": "The ID of the contact person to delete",
             },

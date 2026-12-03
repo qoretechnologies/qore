@@ -368,7 +368,7 @@ public class ZohoInvoiceRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("ZohoInvoiceRestClient",
             "ZohoInvoiceRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Zoho Invoice REST Connection",
+            "display_name": "Zoho Invoice REST connection",
             "short_desc": "A connection to the Zoho Invoice REST API",
             "desc": "A connection to the Zoho Invoice REST API for invoicing and billing",
             "cls": Class::forName("ZohoInvoiceRestConnection"),
@@ -384,7 +384,7 @@ public class ZohoInvoiceRestConnection inherits RestClient::RestConnection {
                     "default_value": ZohoInvoiceRestClientBase::DefaultData,
                 }),
                 "subdomain": <ConnectionOptionInfo>{
-                    "display_name": "Sub Domain",
+                    "display_name": "Sub domain",
                     "short_desc": "Zoho subdomain",
                     "type": "string",
                     "desc": "Select the Zoho subdomain for your account.",

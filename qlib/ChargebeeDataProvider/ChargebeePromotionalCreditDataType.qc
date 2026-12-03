@@ -77,7 +77,7 @@ public class ChargebeePromotionalCreditDataType inherits HashDataType {
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Credit currency",
                 "desc": "The ISO 4217 currency code for the promotional credit",
             },
@@ -89,7 +89,7 @@ public class ChargebeePromotionalCreditDataType inherits HashDataType {
             },
             "credit_type": {
                 "type": StringOrNothingType,
-                "display_name": "Credit Type",
+                "display_name": "Credit type",
                 "short_desc": "Category of the credit",
                 "desc": "The category of the promotional credit",
                 "allowed_values": (
@@ -124,7 +124,7 @@ public class ChargebeePromotionalCreditDataType inherits HashDataType {
             },
             "created_at": {
                 "type": IntOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Unix timestamp (in seconds) when the promotional credit entry was created",
             },

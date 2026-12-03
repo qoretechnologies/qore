@@ -8,7 +8,7 @@
           "message": "[AssemblyAI](https://www.assemblyai.com)音声認識REST APIへの接続。\n\nAssemblyAIは録音およびリアルタイムの音声認識、短時間音声の音声入力、言語モデル、ボイスエージェント、音声分析（要約、感情分析、エンティティ検出、コンテンツセーフティ、トピック検出）を提供します。\n\n`Authorization`ヘッダー認証のためAPIキーが必要です（注：AssemblyAIは`Bearer` / `Token`プレフィックスなしでキーを送信します）。APIキーは[AssemblyAIダッシュボード](https://www.assemblyai.com/app)から取得できます。"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "AssemblyAI REST Connection",
+          "source": "AssemblyAI REST connection",
           "message": "AssemblyAI REST接続"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.Y3VzdG9tX3Rva2VuX21ldGhvZA.desc": {
@@ -32,7 +32,7 @@
           "message": "AssemblyAI APIキー — `Authorization` ヘッダー値として、`Bearer` / `Token` プレフィックスなしで送信されます。"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

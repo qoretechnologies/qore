@@ -489,7 +489,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
 
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("BedrockRestClient",
             "BedrockRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "AWS Bedrock Connection",
+            "display_name": "AWS Bedrock connection",
             "short_desc": "A connection to the AWS Bedrock runtime",
             "desc": "A connection to [AWS Bedrock](https://aws.amazon.com/bedrock/) "
                 "for chat, embeddings, and model-management actions through "
@@ -509,7 +509,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
                     "ping_method", "ping_path") + {
                 "aws_region": connection_option_override(
                     AwsRestClient::AwsRestConnection::ConnectionScheme.options.aws_region, {
-                            "display_name": "AWS Region",
+                            "display_name": "AWS region",
                             "short_desc": "AWS region hosting the Bedrock resources",
                             "desc": "AWS region used for Bedrock runtime and control-plane "
                                 "requests. The connection derives both service endpoints "
@@ -521,7 +521,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
                         }),
                 "aws_keyid": connection_option_override(
                     AwsRestClient::AwsRestConnection::ConnectionScheme.options.aws_keyid, {
-                            "display_name": "AWS Access Key ID",
+                            "display_name": "AWS access key ID",
                             "short_desc": "Optional access key ID for SigV4 authentication",
                             "desc": "AWS access key ID for explicit credentials. Leave this "
                                 "and `aws_secret` empty to use the AWS environment, ECS "
@@ -530,7 +530,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
                         }),
                 "aws_secret": connection_option_override(
                     AwsRestClient::AwsRestConnection::ConnectionScheme.options.aws_secret, {
-                            "display_name": "AWS Secret Access Key",
+                            "display_name": "AWS secret access key",
                             "short_desc": "Optional secret key for SigV4 authentication",
                             "desc": "AWS secret access key paired with `aws_keyid`. Leave "
                                 "both fields empty to use the standard AWS credential chain.",
@@ -538,28 +538,28 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
                         }),
                 "aws_token": connection_option_override(
                     AwsRestClient::AwsRestConnection::ConnectionScheme.options.aws_token, {
-                            "display_name": "AWS Session Token",
+                            "display_name": "AWS session token",
                             "short_desc": "Optional token for temporary AWS credentials",
                             "desc": "AWS session token supplied with temporary access-key "
                                 "credentials.",
                             "sensitive": True,
                         }),
                 "aws_role_arn": <ConnectionOptionInfo>{
-                    "display_name": "STS Role ARN",
+                    "display_name": "STS role ARN",
                     "short_desc": "Optional AWS role to assume",
                     "type": "string",
                     "desc": "AWS role ARN to assume after resolving the base credential. "
                         "The resulting temporary credential signs Bedrock requests.",
                 },
                 "aws_role_session_name": <ConnectionOptionInfo>{
-                    "display_name": "STS Role Session Name",
+                    "display_name": "STS role session name",
                     "short_desc": "Optional name for the assumed-role session",
                     "type": "string",
                     "desc": "Session name sent to AWS STS when `aws_role_arn` is set.",
                     "default_value": "qore-sdk-session",
                 },
                 "aws_external_id": <ConnectionOptionInfo>{
-                    "display_name": "STS External ID",
+                    "display_name": "STS external ID",
                     "short_desc": "Optional external ID required by the role",
                     "type": "string",
                     "desc": "External ID sent to AWS STS when the target role requires one.",

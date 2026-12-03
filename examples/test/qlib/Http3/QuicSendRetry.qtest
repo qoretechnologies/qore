@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - QUIC datagram sends that fail with ENOBUFS or EAGAIN, and the I/O controller's timer-only waits
 
 /*  QuicSendRetry.qtest Copyright 2026 Qore Technologies, s.r.o.
 

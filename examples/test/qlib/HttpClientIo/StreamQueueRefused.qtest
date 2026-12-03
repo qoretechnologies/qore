@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 client stream queues drained by the async I/O thread over TLS
 
 /*  StreamQueueRefused.qtest Copyright 2026 Qore Technologies, s.r.o.
 

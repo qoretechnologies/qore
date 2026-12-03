@@ -8,7 +8,7 @@
           "message": "З’єднання з REST API Customer.io для маркетингової автоматизації, повідомлень та взаємодії з клієнтами.\n\nCustomer.io допомагає надсилати цільові електронні листи, повідомлення, SMS-повідомлення та інше на основі поведінки та характеристик клієнтів.\n\n**API:**\n- API додатка (Bearer-токен): читання даних, запуск розсилок та транзакційних повідомлень\n- API відстеження (Basic auth): створення/оновлення клієнтів, відстеження подій\n\n**Обмеження швидкості:**\n- API додатка: 10 запитів/секунду (стандартне)\n- API відстеження: 100 запитів/секунду"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Customer.io REST Connection",
+          "source": "Customer.io REST connection",
           "message": "З’єднання REST Customer.io"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Ключ додатка Customer.io, що використовується для автентифікації Bearer-токеном у додатковому API.\n\n**Щоб отримати ключ додатка:**\n1. Увійдіть у [Customer.io](https://fly.customer.io)\n2. Перейдіть до [Налаштування > Удостовірність API](https://fly.customer.io/settings/api_credentials?keyType=app)\n3. Створіть або скопіюйте свій ключ додатка\n\n**Зауваження:** ключі додатків використовуються для читання даних та запуску повідомлень."
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.display_name": {
-          "source": "App API Key",
+          "source": "App API key",
           "message": "Ключ додатка"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Ключ трекінгового API Customer.io, який використовується як пароль для базової автентифікації Track API.\n\n**Щоб знайти свій ключ трекінгового API:**\n1. Увійдіть у [Customer.io](https://fly.customer.io)\n2. Перейдіть до [Налаштування > Удостовірність API](https://fly.customer.io/settings/api_credentials)\n3. Ваш ключ API вказано під розділом Ключі трекінгового API"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.display_name": {
-          "source": "Tracking API Key",
+          "source": "Tracking API key",
           "message": "Ключ трекінгового API"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.short_desc": {

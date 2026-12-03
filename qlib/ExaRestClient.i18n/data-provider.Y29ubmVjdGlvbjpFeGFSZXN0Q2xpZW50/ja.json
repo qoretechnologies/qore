@@ -8,7 +8,7 @@
           "message": "[Exa](https://exa.ai)（旧Metaphor）への接続 — 統合された意味的検索（埋め込みベース）とキーワード検索、出典付き回答、自律的な研究エージェント、Webセット（Web上で見つかった事柄の構造化・検証済みリスト）を提供するニューラルウェブ検索API。\n\nAPIキーを`x-api-key`ヘッダーとして送信する必要があります（`Authorization: Bearer` ではありません）。APIキーは[Exaダッシュボード](https://dashboard.exa.ai/)から取得できます。"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Exa Connection",
+          "source": "Exa connection",
           "message": "Exa接続"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Exa APIキー — `x-api-key` ヘッダーとして送信されます。"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.RXhhUmVzdENsaWVudA.scheme.RXhhUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

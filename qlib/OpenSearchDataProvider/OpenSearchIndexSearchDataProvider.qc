@@ -245,7 +245,7 @@ public class OpenSearchIndexSearchRequestDataType inherits DataProvider::HashDat
             },
             "from_query": {
                 "type": IntOrNothingType,
-                "display_name": "From Query",
+                "display_name": "From query",
                 "short_desc": "Starting document offset",
                 "desc": "Starting document offset. Needs to be non-negative and defaults to 0.\n\n"
                     "By default, you cannot page through more than 10,000 hits using the from and size parameters. "
@@ -368,7 +368,7 @@ public class OpenSearchIndexSearchRequestDataType inherits DataProvider::HashDat
             },
             "search_type": {
                 "type": StringOrNothingType,
-                "display_name": "Search Type",
+                "display_name": "Search type",
                 "short_desc": "Search type",
                 "desc": "How distributed term frequencies are calculated for relevance scoring.\n\n"
                     "Valid values for search_type:\n"
@@ -390,7 +390,7 @@ public class OpenSearchIndexSearchRequestDataType inherits DataProvider::HashDat
             },
             "size_query": {
                 "type": IntOrNothingType,
-                "display_name": "Size Query",
+                "display_name": "Size query",
                 "short_desc": "Number of hits",
                 "desc": "Defines the number of hits to return.\n\n"
                     "By default, you cannot page through more than 10,000 hits using the `from` and `size` "
@@ -406,7 +406,7 @@ public class OpenSearchIndexSearchRequestDataType inherits DataProvider::HashDat
             },
             "_source_query": {
                 "type": StringOrNothingType,
-                "display_name": "Source Query",
+                "display_name": "Source query",
                 "short_desc": "Source fields to return",
                 "desc": "Indicates which source fields are returned for matching documents. These fields are "
                     "returned in the `hits._source` property of the search response. Defaults to `true`.\n\n"

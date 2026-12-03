@@ -8,7 +8,7 @@
           "message": "Spojenie s rozhraním REST WooCommerce API v3 pre správu e-shopu.\n\nWooCommerce je najpopulárnejším open-source e-shopovým riešením postaveným na WordPress. Táto integrácia umožňuje spravovať objednávky, produkty, zákazníkov, kupóny, webhooky, správy, dopravu, dane a nastavenia obchodu.\n\n**Overenie identity:**\n- Používa HTTP Basic Auth s kľúčom spotrebiteľa a tajným kľúčom spotrebiteľa\n- Generujte prihlasovacie údaje v administrácii WordPress: WooCommerce > Nastavenia > Pokročilé > REST API\n\n**Stránkovanie:**\n- Stránkovanie na základe stránok s parametrami `page` a `per_page` (max. `100` na stránku)\n- Celkové počty sú dostupné v hlavičkách odpovede `X-WP-Total` a `X-WP-TotalPages`"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "WooCommerce REST Connection",
+          "source": "WooCommerce REST connection",
           "message": "Spojenie s REST rozhraním WooCommerce"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Kľúč spotrebiteľa rozhrania REST WooCommerce používaný ako užívateľské meno pri HTTP Basic Auth.\n\n**Ako získať svoje API údaje:**\n1. Prihláste sa do administrátorského panelu WordPress\n2. Prejdite na **WooCommerce > Nastavenia > Pokročilé > REST API**\n3. Kliknite na **Pridať kľúč**\n4. Zadajte popis, vyberte užívateľa a vyberte oprávnenia **Čítať/Zapisovať**\n5. Kliknite na **Vygenerovať API kľúč**\n6. Skopírujte **Kľúč spotrebiteľa** (začína na `ck_`)"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.display_name": {
-          "source": "Consumer Key",
+          "source": "Consumer key",
           "message": "Kľúč spotrebiteľa"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Tajný kľúč spotrebiteľa rozhrania REST WooCommerce používaný ako heslo pri HTTP Basic Auth.\n\n**Ako získať svoje API údaje:**\n1. Postupujte rovnako ako pri kľúči spotrebiteľa vyššie\n2. Skopírujte **Tajný kľúč spotrebiteľa** (začína na `cs_`)\n\n**Poznámka:** Tajný kľúč sa zobrazí len raz pri generovaní. Ak ho stratíte, budete musieť vygenerovať nové údaje."
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.display_name": {
-          "source": "Consumer Secret",
+          "source": "Consumer secret",
           "message": "Tajný kľúč spotrebiteľa"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.short_desc": {

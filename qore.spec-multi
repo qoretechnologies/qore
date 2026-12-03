@@ -190,7 +190,7 @@ Summary: Qore headers, native compiler and module development tools
 Requires: %{libname}%{?_isa} = %{version}-%{release}
 Requires: %{name}%{?_isa} = %{version}-%{release}
 Requires: gcc-c++
-Requires: pkgconfig(openssl)
+Requires: pkgconfig(openssl) >= 3.5
 %if 0%{?suse_version}
 Requires: llvm%{llvm_major}-devel%{?_isa}
 %else

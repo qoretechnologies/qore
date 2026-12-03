@@ -8,7 +8,7 @@
           "message": "連接至 Systeme.io REST API，用於管理聯絡人、標籤、課程、社群及訂閱。\n\nSysteme.io 是一個整合式線上行銷平台，可協助建立銷售漏斗、執行電子郵件行銷活動、管理課程與社群，以及處理加盟計畫。\n\n**取得 API 金鑰的方法：**\n1. 登入您的 Systeme.io 帳戶\n2. 前往 **個人設定**\n3. 導覽至 **公開 API 金鑰** 區段\n4. 點選 **建立** 以產生新金鑰\n5. 立刻複製金鑰（無法後續查詢）\n\n**注意：** 每個帳戶最多可擁有 3 個 API 金鑰。金鑰會在所有 API 整合中共享。"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Systeme.io REST 連接"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "用於透過 `X-API-Key` 標頭進行驗證的 Systeme.io API 金鑰。\n\n**取得 API 金鑰的方法：**\n1. 登入您的 Systeme.io 帳戶\n2. 前往 **個人設定**\n3. 導覽至 **公開 API 金鑰** 區段\n4. 點選 **建立** 以產生新金鑰\n5. 立刻複製金鑰（無法後續查詢）\n\n**重要：** API 金鑰僅在建立後立即可見。若遺失金鑰，必須刪除並建立新的金鑰。"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

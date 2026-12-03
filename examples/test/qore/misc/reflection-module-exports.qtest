@@ -28,8 +28,9 @@
     - what the module exports is used as before, and other callers see every declaration, as before
 
     Every caller kind runs in a child process in each execution mode, with the fixture module loaded from source and
-    compiled with qcc.  The restricted caller loads the module itself, so the module Program has the caller's
-    restrictions and only the export boundary refuses the access.
+    compiled with qcc.  The module Program of the restricted caller gets the caller's restriction from the module parse
+    option mask (a library module does not inherit the restrictions of the Program loading it, qore#6874), so only the
+    export boundary refuses the access.
 */
 class ReflectionModuleExportsTest inherits QUnit::Test {
     private {
@@ -511,7 +512,12 @@ auto sub run(string op) {
 }
 \";
 string kind = ARGV[0];
-# the restricted caller loads the module itself, so the module Program has its restrictions
+# the module Program gets the restricted caller's restriction from the module parse option mask: a library module does
+# not inherit the restrictions of the Program loading it (qore#6874), and a caller with fewer privileges than the
+# module Program is refused reflection into it altogether, which would hide the export boundary
+if (kind == \"restricted\") {
+    set_module_parse_option_mask(0, PO_NO_PROCESS_CONTROL);
+}
 Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (kind == \"restricted\" ? PO_NO_PROCESS_CONTROL : 0), True);
 p.parse(CallerSource, \"caller\");
 if (kind == \"sandbox\") {

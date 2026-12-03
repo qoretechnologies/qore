@@ -39,21 +39,21 @@ public class KeapCreateContactRequestDataType inherits HashDataType {
             },
             "given_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The given (first) name of the contact",
                 "example_value": "John",
             },
             "family_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The family (last) name of the contact",
                 "example_value": "Doe",
             },
             "phone_number": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The contact's phone number",
                 "desc": "The contact's phone number. Converted to the API's `phone_numbers` "
                     "array format automatically",
@@ -61,7 +61,7 @@ public class KeapCreateContactRequestDataType inherits HashDataType {
             },
             "middle_name": {
                 "type": StringOrNothingType,
-                "display_name": "Middle Name",
+                "display_name": "Middle name",
                 "short_desc": "The contact's middle name",
                 "desc": "The middle name of the contact",
             },
@@ -74,7 +74,7 @@ public class KeapCreateContactRequestDataType inherits HashDataType {
             },
             "job_title": {
                 "type": StringOrNothingType,
-                "display_name": "Job Title",
+                "display_name": "Job title",
                 "short_desc": "The contact's job title",
                 "desc": "The job title of the contact",
                 "example_value": "Software Engineer",
@@ -102,7 +102,7 @@ public class KeapCreateContactRequestDataType inherits HashDataType {
             },
             "source_type": {
                 "type": StringOrNothingType,
-                "display_name": "Source Type",
+                "display_name": "Source type",
                 "short_desc": "How the contact was created",
                 "desc": "The source type indicating how the contact was created",
                 "allowed_values": (
@@ -152,7 +152,7 @@ public class KeapCreateContactRequestDataType inherits HashDataType {
             },
             "time_zone": {
                 "type": StringOrNothingType,
-                "display_name": "Time Zone",
+                "display_name": "Time zone",
                 "short_desc": "The contact's time zone",
                 "desc": "The time zone of the contact (e.g., `US/Eastern`)",
                 "example_value": "US/Eastern",
@@ -166,7 +166,7 @@ public class KeapCreateContactRequestDataType inherits HashDataType {
             },
             "contact_type": {
                 "type": StringOrNothingType,
-                "display_name": "Contact Type",
+                "display_name": "Contact type",
                 "short_desc": "The type of contact",
                 "desc": "The type of the contact",
             },

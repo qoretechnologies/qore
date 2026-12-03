@@ -8,7 +8,7 @@
           "message": "Une connexion à l'API REST Bitly pour la réduction d'URL, les liens personnalisés, les codes QR, les campagnes et l'analyse des clics"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Bitly REST Connection",
+          "source": "Bitly REST connection",
           "message": "Connexion REST Bitly"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "Le jeton d'accès API Bitly utilisé pour l'authentification par jeton Bearer.\n\n**Pour obtenir votre jeton d'accès :**\n1. Connectez-vous à votre compte Bitly\n2. Allez dans **Paramètres** > **Paramètres développeur** > **API**\n3. Générez un nouveau jeton d'accès\n\nLimite de débit : 5 connexions simultanées, limites horaires et mensuelles selon le forfait"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Access Token",
+          "source": "API access token",
           "message": "Jeton d'accès API"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

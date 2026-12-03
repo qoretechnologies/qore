@@ -8,7 +8,7 @@
           "message": "用於讀取和管理郵件的 IMAP4rev1 伺服器連接。\n\nIMAP 將訊息保留在伺服器上，因此可以在不下載和刪除的情況下搜尋、取得、標記和移動郵件。這是與未公開自有 API 的郵件服務提供商整合的標準方式"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "IMAP 連接"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {
@@ -16,7 +16,7 @@
           "message": "連線逾時（毫秒）"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "連線逾時"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -60,7 +60,7 @@
           "message": "強制使用特定的 SASL 認證機制，而非從伺服器在 `CAPABILITY` 回應中宣告的機制中選擇。\n\n除非伺服器宣告了一個無法完成的機制，否則請保持為 `auto`；自動選擇會使用在 `STARTTLS` 後以及登入後再次讀取的能力清單，這才是反映連接實際支援功能的清單"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "認證機制"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "I/O 超時（毫秒）"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "I/O 逾時"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.short_desc": {
@@ -84,7 +84,7 @@
           "message": "單一 IMAP 回應的最大接受大小（位元組）。\n\n此設定可限制與錯誤或惡意伺服器通訊時的記憶體使用；在取得非常大的訊息或附件時可提高此值"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
-          "source": "Maximum Response Size",
+          "source": "Maximum response size",
           "message": "最大回應大小"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
@@ -108,7 +108,7 @@
           "message": "用於驗證的 OAuth2 持有者權杖。\n\n設定後，連接會使用持有者權杖 SASL 機制（`XOAUTH2` 或 `OAUTHBEARER`）進行驗證，而非密碼，這正是已停用密碼登入的服務提供者所要求的。\n\n**需要 `username` 選項**，並與 `password` 選項衝突。存取權杖會過期；請在連接上重新取得，而非依賴一次性捕獲的權杖"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "授權權杖"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

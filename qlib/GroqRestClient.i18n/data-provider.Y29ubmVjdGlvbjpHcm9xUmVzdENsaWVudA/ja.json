@@ -8,7 +8,7 @@
           "message": "[Groq](https://groq.com) LPU推論REST APIへの接続。\n\nGroqは独自のLPUハードウェア上で、OpenAI互換のAPIインターフェースを介して、非常に高いスループットでオープンウェイトモデルを提供します。利用可能なモデルについては、[Groqモデルドキュメント](https://console.groq.com/docs/models)をご確認ください。\n\nBearer認証にはAPIキーが必要です。APIキーは[Groqコンソール](https://console.groq.com/keys)から取得できます。"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Groq REST Connection",
+          "source": "Groq REST connection",
           "message": "Groq REST接続"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "この接続を通じたチャット用のモデルID。アプリの`List Models`アクション、または[モデルカタログ](https://console.groq.com/docs/models)を使ってアクティブなチャットモデルを選択してください。音声モデルはチャットリクエストを処理できません。"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "チャットモデル"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -32,7 +32,7 @@
           "message": "サポートされているGroq APIバージョンです。"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Bearer認証に使用するGroq APIキーです。\n\nAPIキーは[Groqコンソール](https://console.groq.com/keys)から取得できます。"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.R3JvcVJlc3RDbGllbnQ.scheme.R3JvcVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

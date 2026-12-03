@@ -8,7 +8,7 @@
           "message": "e-commerce管理用のWooCommerce REST API v3への接続。\n\nWooCommerceはWordPress上で構築された最も人気のあるオープンソースe-commerceプラットフォームです。この統合により、注文、製品、顧客、クーポン、Webhook、レポート、配送、税金、ストア設定の管理が可能になります。\n\n**認証：**\n- Consumer KeyとConsumer Secretを使用したHTTP Basic認証\n- WordPress管理画面でAPI資格情報を生成：WooCommerce > 設定 > 高度 > REST API\n\n**ページネーション：**\n- ページベースで、`page` および `per_page` パラメータを使用（1ページあたり最大 `100` 件）\n- 総件数は `X-WP-Total` および `X-WP-TotalPages` 応答ヘッダーに含まれます"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "WooCommerce REST Connection",
+          "source": "WooCommerce REST connection",
           "message": "WooCommerce REST接続"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "HTTP Basic認証のユーザー名として使用されるWooCommerce REST APIのConsumer Key。\n\n**API資格情報を取得するには：**\n1. WordPress管理パネルにログイン\n2. **WooCommerce > 設定 > 高度 > REST API**に移動\n3. **キーの追加**をクリック\n4. 説明を入力し、ユーザーを選択し、**読み取り/書き込み**権限を設定\n5. **APIキーの生成**をクリック\n6. **Consumer key**（`ck_` で始まる）をコピー"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.display_name": {
-          "source": "Consumer Key",
+          "source": "Consumer key",
           "message": "コンシューマーキー"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.short_desc": {
@@ -36,8 +36,8 @@
           "message": "HTTP Basic認証のパスワードとして使用されるWooCommerce REST APIのConsumer Secret。\n\n**API資格情報を取得するには：**\n1. 上記のConsumer Keyと同様の手順を実行\n2. **Consumer secret**（`cs_` で始まる）をコピー\n\n**注意：** Consumer secretは生成時に一度だけ表示されます。紛失した場合、新しい資格情報を再生成する必要があります。"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.display_name": {
-          "source": "Consumer Secret",
-          "message": "Consumer Secret"
+          "source": "Consumer secret",
+          "message": "Consumer secret"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.short_desc": {
           "source": "WooCommerce consumer secret for authentication",

@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API Insightly CRM na správu kontaktov, organizácií, príležitostí, projektov, úloh, záujemcov a iných údajov CRM.\n\n**Na získanie vášho kľúča API:**\n1. Prihláste sa do svojho účtu Insightly\n2. Kliknite na ikonu svojho profilu v pravom hornom rohu\n3. Prejdite na **Nastavenia používateľa**\n4. Nájdite sekciu **API** a skopírujte si svoj kľúč API\n\n**Pod/Oblasť:**\nVáš pod určuje URL koncový bod API. Je viditeľný v URL vašej Insightly adresy (napr. `na1.insightly.com` znamená pod `na1`). Ak nie je zadaný, spojenie sa automaticky nastaví na `na1`.\n\n**Omezenie rýchlosti:** 10 požiadaviek/sekundu s dennými limitmi podľa vášho plánu. Informácie o omezení rýchlosti sú vrátené v hlavičkách `X-RateLimit-Limit` a `X-RateLimit-Remaining`."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Insightly CRM REST Connection",
+          "source": "Insightly CRM REST connection",
           "message": "Spojenie REST Insightly CRM"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "Kľúč API pre Insightly používaný na overenie pomocou HTTP Basic Auth.\n\nKľúč API sa odosiela ako používateľské meno s prázdnym heslom.\n\n**Na získanie vášho kľúča API:**\n1. Prihláste sa do svojho účtu Insightly\n2. Kliknite na ikonu svojho profilu v pravom hornom rohu\n3. Prejdite na **Nastavenia používateľa**\n4. Nájdite sekciu **API** a skopírujte si svoj kľúč API"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Pod/oblasť Insightly, ktorá určuje URL koncový bod API.\n\nDostupné pody:\n- `na1` - Severná Amerika (predvolené)\n- `eu1` - Európa\n- `au1` - Austrália\n\nVáš pod je viditeľný v URL adrese Insightly (napr. `na1.insightly.com` znamená pod `na1`). Ak nie je zadaný, použije sa `na1`."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.display_name": {
-          "source": "Pod/Region",
+          "source": "Pod/region",
           "message": "Pod/Oblasť"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.short_desc": {

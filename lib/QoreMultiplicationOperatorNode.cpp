@@ -84,7 +84,7 @@ QoreValue QoreMultiplicationOperatorNode::evalImpl(bool& needs_deref, ExceptionS
     }
 
     if (lt == NT_INT || rt == NT_INT || lt == NT_CHAR || rt == NT_CHAR) {
-        return lh->getAsBigInt() * rh->getAsBigInt();
+        return qore_int_mul(lh->getAsBigInt(), rh->getAsBigInt());
     }
 
     return QoreValue();

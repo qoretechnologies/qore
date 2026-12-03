@@ -69,6 +69,13 @@ public class LValueDeleteCycleScanTest inherits QUnit::Test {
         return h;
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! deleting an object member runs its destructor while the lvalue holds the holder's write lock
     /** The destructor releases the member's reference to the owner, which dereferences an object in
         the holder's own recursive set and starts a cycle scan that reaches the holder.  The scan needs
@@ -76,6 +83,7 @@ public class LValueDeleteCycleScanTest inherits QUnit::Test {
         fix the scan registered a notification against that lock and waited for itself forever.
     */
     objectMemberDelete() {
+        requireGc();
         Counted::dc = 0;
         {
             *Holder h = makeCycle();
@@ -90,6 +98,7 @@ public class LValueDeleteCycleScanTest inherits QUnit::Test {
 
     #! the same re-entry with a hash between the owner and the member
     hashMemberDelete() {
+        requireGc();
         Counted::dc = 0;
         {
             Holder h();
@@ -109,6 +118,7 @@ public class LValueDeleteCycleScanTest inherits QUnit::Test {
 
     #! the same re-entry through a list element of the owner
     listElementDelete() {
+        requireGc();
         Counted::dc = 0;
         {
             Holder h();
@@ -132,6 +142,7 @@ public class LValueDeleteCycleScanTest inherits QUnit::Test {
 
     #! a member slice delete drops both values while the lvalue holds the holder's write lock
     memberSliceDelete() {
+        requireGc();
         Counted::dc = 0;
         {
             Holder h();

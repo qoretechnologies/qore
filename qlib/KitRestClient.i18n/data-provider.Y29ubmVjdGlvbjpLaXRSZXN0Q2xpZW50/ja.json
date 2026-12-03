@@ -8,7 +8,7 @@
           "message": "メールマーケティング（購読者、タグ、カスタムフィールド、ブロードキャスト、フォーム、シーケンス、購入）向けKit REST APIへの接続"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Kit REST Connection",
+          "source": "Kit REST connection",
           "message": "Kit REST接続"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.desc": {
@@ -16,7 +16,7 @@
           "message": "`X-Kit-Api-Key`ヘッダーによるAPIキー認証で使用されるKit APIキー。\n\n**APIキーの取得手順：**\n1. Kitアカウントにログイン\n2. **設定** > **開発者** へ移動\n3. 新しいV4 APIキーを作成\n\nレート制限：APIキー認証で60秒間に120回のリクエスト"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

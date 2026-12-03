@@ -8,7 +8,7 @@
           "message": "Připojení k [Bitbucket Cloud](https://bitbucket.org) pro úložiště, příspěvky, výzvy k přijetí, nasazení a vyhledávání kódu.\n\n**Autentizace** je jedna z tří přihlašovacích údajů:\n- **přístupový token** v `token` – token pro přístup k úložišti, projektu nebo pracovnímu prostoru, vytvořený v **Nastavení > Přístupové tokeny**. Nejúzká možnost a ta, kterou doporučujeme;\n- **heslo aplikace** v `username` a `password`, odesílané jako základní autentizace. Uživatelské jméno je uživatelské jméno účtu Atlassian, **ne** e-mailová adresa;\n- **tok autorizace OAuth2**, s `oauth2_client_id` a `oauth2_client_secret` z konzumátora OAuth v nastavení pracovního prostoru.\n\nToto připojení směřuje k Bitbucket **Cloud**. Bitbucket Data Center je jiný produkt s jiným rozhraním API a není podporován.\n\nBitbucket je ochranná známka společnosti Atlassian Pty Ltd."
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Bitbucket REST Connection",
+          "source": "Bitbucket REST connection",
           "message": "REST připojení k Bitbucket"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.cGFzc3dvcmQ.desc": {
@@ -20,7 +20,7 @@
           "message": "Přístupový token pro Bitbucket, odesílaný jako nosný token.\n\n**Jak získat jeden:** otevřete úložiště, projekt nebo pracovní prostor **Nastavení > Přístupové tokeny**, vytvořte token a udělte mu pouze oprávnění, která integrace potřebuje.\n\nNechte prázdné, pokud se chcete přihlásit pomocí hesla aplikace nebo tokenu OAuth2."
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Přístupový token"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

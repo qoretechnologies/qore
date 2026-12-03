@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Insightly CRM per gestire contatti, organizzazioni, opportunità, progetti, attività, lead e altri dati CRM.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account Insightly\n2. Clicca sull'avatar del profilo nell'angolo in alto a destra\n3. Vai su **Impostazioni utente**\n4. Trova la sezione **API** e copia la tua chiave API\n\n**Pod/Regione:**\nIl tuo pod determina l'URL dell'endpoint API. È visibile nell'URL di Insightly (ad esempio, `na1.insightly.com` indica il pod `na1`). Se non specificato, la connessione utilizzerà per impostazione predefinita `na1`.\n\n**Limiti di velocità:** 10 richieste al secondo con limiti giornalieri in base al tuo piano. Le informazioni sui limiti sono restituite nei header di risposta `X-RateLimit-Limit` e `X-RateLimit-Remaining`."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Insightly CRM REST Connection",
+          "source": "Insightly CRM REST connection",
           "message": "Connessione REST Insightly CRM"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {
@@ -32,7 +32,7 @@
           "message": "La chiave API Insightly utilizzata per l'autenticazione con HTTP Basic Auth.\n\nLa chiave API viene inviata come nome utente con password vuota.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account Insightly\n2. Clicca sull'avatar del profilo nell'angolo in alto a destra\n3. Vai su **Impostazioni utente**\n4. Trova la sezione **API** e copia la tua chiave API"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Il pod/region di Insightly che determina l'URL dell'endpoint API.\n\nPod disponibili:\n- `na1` - Nord America (predefinito)\n- `eu1` - Europa\n- `au1` - Australia\n\nIl tuo pod è visibile nell'URL di Insightly (es. `na1.insightly.com` indica il pod `na1`). Se non specificato, viene impostato su `na1`."
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.display_name": {
-          "source": "Pod/Region",
+          "source": "Pod/region",
           "message": "Pod/Regione"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.short_desc": {

@@ -193,7 +193,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "desc": "An input stream for CSV data; conflicts with `path` and `data`",
             },
             "date_format": <DataProviderOptionInfo>{
-                "display_name": "Date Format",
+                "display_name": "Date format",
                 "short_desc": "The default mask for date value input parsing",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The default date format for parsing `date` fields; see "
@@ -353,7 +353,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "default_value": True,
             },
             "number_format": <DataProviderOptionInfo>{
-                "display_name": "Number Format",
+                "display_name": "Number format",
                 "short_desc": "The default number format for parsing int, float, and number fields",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The default format for `int`, `float`, and `number` fields as a string giving the thousands "

@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API Anthropic Claude.\n\nVyžaduje kľúč API (nastavený ako `apikey`) z [Anthropic Console](https://console.anthropic.com/). Spojeenie používa schému URL `anthropic://` a automaticky nastavuje požadovanú hlavičku `anthropic-version` pri všetkých požiadavkách na API"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Anthropic REST Connection",
+          "source": "Anthropic REST connection",
           "message": "Spojenie s REST API Anthropic"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.desc": {
@@ -16,7 +16,7 @@
           "message": "Chatovací model Anthropic používaný klientmi LLM, keď je toto spojenie vybrané pre chat.\n\nChatovacie modely tvoria samostatnú skupinu oproti modelom pre vloženie a nemôžu byť navzájom nahrádzané.\n\nPríklad hodnôt: `claude-opus-5` (predvolené), `claude-sonnet-5`, `claude-haiku-4-5`"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatovací model"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Hodnota hlavičky anthropic-version odoslaná so všetkými požiadavkami na API"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YW50aHJvcGljX3ZlcnNpb24.display_name": {
-          "source": "Anthropic Version",
+          "source": "Anthropic version",
           "message": "Verzia Anthropic"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YW50aHJvcGljX3ZlcnNpb24.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Verzia API na použitie"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verzia API"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Kľúč API Anthropic používaný na overenie; odosielaný ako hlavička `x-api-key`.\n\nZískajte svoj kľúč API z [Anthropic Console](https://console.anthropic.com/)"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.QW50aHJvcGljUmVzdENsaWVudA.scheme.QW50aHJvcGljUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

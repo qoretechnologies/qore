@@ -38,8 +38,9 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
         int pendingUid;
         #! the connection to the debug server
         WebSocketClient wsc;
-        #! the time that the session waits for an answer of the debug server
-        timeout responseTimeout;
+        #! the time that the session waits for an answer of the debug server; @ref nothing: until it arrives or the
+        #! connection ends
+        *timeout responseTimeout;
         #! True while the session connects
         bool connecting;
         #! True when the debug server closed the connection
@@ -58,7 +59,9 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
     /** @param url the URL of the debug server, such as \c ws://localhost:8001; \c ws:// is added if it has no scheme
         @param token the token of the debug server, sent as a bearer token, if any
         @param logger the logger of the session
-        @param response_timeout the time that the session waits for an answer of the debug server
+        @param response_timeout the time that the session waits for an answer of the debug server; the default is
+        @ref DefaultResponseTimeout; a negative value waits until the answer arrives or the connection ends.  The end
+        of the connection ends a wait at once, with an error, also without a time limit
     */
     constructor(string url, *string token, *Logger::LoggerInterface logger, *timeout response_timeout)
             : DebugMcpSession(logger) {
@@ -69,7 +72,12 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
             throw "DEBUG-MCP-ERROR", sprintf("the URL %y of the debug server must start with ws:// or wss://", url);
         }
         self.url = url;
-        responseTimeout = response_timeout ?? DefaultResponseTimeout;
+        # a negative response timeout waits for the answer until it arrives or the connection ends
+        if (!exists response_timeout) {
+            responseTimeout = DefaultResponseTimeout;
+        } else if (response_timeout >= 0) {
+            responseTimeout = response_timeout;
+        }
         if (token.val()) {
             headers.Authorization = "Bearer " + token;
         }
@@ -79,9 +87,10 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
     #! Connects to the debug server, and makes its first program, and its stopped thread, the current ones
     /** @return the report; see DebugMcpSession::makeReport()
 
-        @throw QORE-DEBUG the server is not a %Qore debug server, or did not answer
+        @throw QORE-DEBUG the server is not a %Qore debug server, did not answer, or closed the connection without
+        a welcome
     */
-    public hash<auto> connect() {
+    public hash<auto> connect() [dom=NETWORK] {
         connecting = True;
         on_exit connecting = False;
         sync.prepare();
@@ -103,6 +112,9 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
         }
         *hash<auto> resp = sync.waitForResponse(responseTimeout);
         if (!exists resp) {
+            if (sync.isClosed()) {
+                throw "QORE-DEBUG", sprintf("the debug server at %y closed the connection without a welcome", url);
+            }
             throw "QORE-DEBUG", sprintf("the debug server at %y did not answer", url);
         }
         serverName = resp.result ?? "";
@@ -179,6 +191,10 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
             ret = sync.waitForResponse(responseTimeout);
         }
         if (!exists ret) {
+            if (sync.isClosed()) {
+                throw "DEBUG-MCP-ERROR", sprintf("the debug server at %y closed the connection without an answer to "
+                    "the command %y", url, data.cmd);
+            }
             throw "DEBUG-MCP-ERROR", sprintf("the debug server at %y did not answer the command %y", url, data.cmd);
         }
         if (resumes) {
@@ -207,7 +223,9 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
     #! Processes a message of the debug server
     private wscEvent(*data msg) {
         if (!exists msg) {
-            # the debug server closed the connection; a command that waits for a thread to pause ends
+            # the debug server closed the connection: a wait for an answer ends at once, and so does every later one,
+            # and so does a command that waits for a thread to pause
+            sync.close();
             if (!connecting) {
                 closed = True;
                 writeJson({"type": "message", "text": sprintf("the debug server at %s closed the connection\n",

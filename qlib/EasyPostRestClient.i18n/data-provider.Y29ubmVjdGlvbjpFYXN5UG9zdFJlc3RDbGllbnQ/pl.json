@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST EasyPost do generowania etykiet przesyłek, śledzenia, weryfikacji adresów, porównywania cen i realizacji przesyłek wielokarierowych.\n\nEasyPost oferuje jednolity interfejs dla ponad 100 operatorów (USPS, UPS, FedEx, DHL i więcej).\n\n**Uwierzytelnianie:** Do uwierzytelniania HTTP Basic Auth używany jest pojedynczy klucz API (z pustym hasłem).\n\n**Klucze testowe vs. produkcyjne:**\n- Klucze testowe (z prefiksem `EZTK...`) zwracają tylko symulowane dane etykiet i śledzenia i są darmowe\n- Klucze produkcyjne (z prefiksem `EZAK...`) rozliczają koszty rzeczywistych przesyłek z portfela EasyPost"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "EasyPost REST Connection",
+          "source": "EasyPost REST connection",
           "message": "Połączenie REST EasyPost"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
@@ -24,7 +24,7 @@
           "message": "Twój klucz API EasyPost. Klucze testowe mają prefiks `EZTK...` i zwracają tylko symulowane dane etykiet/trackerów; klucze produkcyjne mają prefiks `EZAK...` i rozliczane są z portfela za rzeczywiste przesyłki. Uzyskaj klucz pod adresem https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

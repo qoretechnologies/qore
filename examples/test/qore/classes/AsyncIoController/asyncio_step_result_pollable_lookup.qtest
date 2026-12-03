@@ -1,0 +1,220 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8116: when the I/O thread processed the result of a step that ran on a callback worker and asked to wait
+    again (its ContinuePollResult command), it probed the object waited for with the raising private data lookup
+    for an EventNotifier, and looked it up again, raising, for its buffered data, before the lookup that registers the
+    wait: for every step on an object that is not an EventNotifier (a Socket), the probe raised OBJECT-INCOMPATIBLE,
+    which built an exception with a call stack and dropped it, and for a deleted object both lookups raised
+    OBJECT-ALREADY-DELETED.  The result is now processed with the one lookup that registers the wait, which never
+    raises for these objects.
+
+    The test counts the private data lookups that raised in the process (dbg_object_raised_private_data_lookups(),
+    library-debug builds only) while an operation runs; nothing else runs in the process meanwhile.  The EventNotifier
+    is deleted while the result of the step that asks to wait for it is held (dbg_async_io_hold_step_results()).  The
+    test synchronizes on the operation's result and on the hooks, never on time, and timeouts only bound a failing
+    run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoStepResultPollableLookupTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! The steps that the operation on a readable socket makes before it completes
+const SocketSteps = 20;
+
+#! Waits for its socket to become readable without reading it, so that every wait is ready at once and the
+#! operation steps again, until it has made the given number of steps
+/** Implemented in %Qore, so that its steps run on a callback worker, whose results the I/O thread processes as
+    commands
+*/
+class ReadableStepsOp inherits Qore::AbstractPollOperation {
+    public {
+        #! the number of steps made
+        int steps = 0;
+    }
+
+    private {
+        Socket sock;
+        int max_steps;
+    }
+
+    constructor(Socket sock, int max_steps) {
+        self.sock = sock;
+        self.max_steps = max_steps;
+    }
+
+    string getGoal() {
+        return "steps";
+    }
+
+    string getState() {
+        return goalReached() ? "done" : "stepping";
+    }
+
+    bool goalReached() {
+        return steps >= max_steps;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (++steps >= max_steps) {
+            return NOTHING;
+        }
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": sock};
+    }
+
+    abort() {
+    }
+}
+
+#! Waits for an EventNotifier
+class NotifierWaitOp inherits Qore::AbstractPollOperation {
+    private {
+        EventNotifier notifier;
+    }
+
+    constructor(EventNotifier notifier) {
+        self.notifier = notifier;
+    }
+
+    string getGoal() {
+        return "wait-deleted";
+    }
+
+    string getState() {
+        return "waiting";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier};
+    }
+
+    abort() {
+    }
+}
+
+class AsyncIoStepResultPollableLookupTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AsyncIoStepResultPollableLookupTest", "1.0", \ARGV) {
+        addTestCase("the steps of an operation on a socket make no lookup that raises", \socketStepsTest());
+        addTestCase("a step that waits for a deleted EventNotifier makes no lookup that raises",
+            \deletedNotifierTest());
+        set_return_value(main());
+    }
+
+    #! The step results of an operation that waits for a Socket are processed without a lookup that raises
+    socketStepsTest() {
+        checkDebug();
+        Socket server();
+        server.bind("localhost:0");
+        server.listen();
+        on_exit server.close();
+        Socket client();
+        client.connect("localhost:" + server.getSocketInfo().port, HangTimeout);
+        on_exit client.close();
+        Socket accepted = server.accept(HangTimeout);
+        on_exit accepted.close();
+        # the accepted socket stays readable, as the operation never reads
+        client.send("x");
+
+        ReadableStepsOp op(accepted, SocketSteps);
+        string owner = sprintf("asyncio-step-result-lookup-socket-%s", accepted.uniqueHash());
+        hash<auto> result = run(accepted, op, owner);
+        assertNothing(result.ex, "the operation completes without an error");
+        assertEq(SocketSteps, op.steps, "the operation made all of its steps");
+        assertEq(0, result.raised, "the step results were processed without a lookup that raises");
+    }
+
+    #! The result of a step that asks to wait for a deleted EventNotifier is processed without a lookup that raises
+    deletedNotifierTest() {
+        checkDebug();
+        EventNotifier notifier();
+        NotifierWaitOp op(notifier);
+        string owner = sprintf("asyncio-step-result-lookup-deleted-notifier-%s", notifier.uniqueHash());
+        # the result of the operation's step is held, so that the notifier is deleted before the I/O thread processes it
+        call_function("dbg_async_io_hold_step_results", True);
+        # the results are not held after the test, also if it fails
+        on_exit {
+            call_function("dbg_async_io_hold_step_results", False);
+            call_function("dbg_async_io_release_held_step_results");
+        }
+        hash<auto> result = run(notifier, op, owner, sub () {
+            assertTrue(call_function("dbg_async_io_wait_held_step_results", 1, HangTimeout),
+                "the step's result is held");
+            call_function("dbg_async_io_hold_step_results", False);
+            delete notifier;
+            assertEq(1, call_function("dbg_async_io_release_held_step_results"), "the step's result is released");
+        });
+        assertEq("SOCKET-CLOSED", result.ex.err, "the operation ends because its object was deleted");
+        assertEq(0, result.raised, "the step result was processed without a lookup that raises");
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_object_raised_private_data_lookups() is only registered in a library-debug build");
+        }
+    }
+
+    #! Runs \a op, waiting for \a obj, to its end
+    /** @param obj the object that the operation waits for
+        @param op the operation
+        @param owner the operation's key and owner
+        @param after_submit called after the operation is submitted, if any
+
+        @return a hash with \c ex: the operation's exception, if any, and \c raised: the private data lookups that
+        raised while the operation ran
+    */
+    private hash<auto> run(AbstractPollableIoObjectBase obj, AbstractPollOperation op, string owner,
+            *code after_submit) {
+        # an operation that a regression leaves registered is ended with the test
+        on_exit AsyncIoController::cancelByOwner(owner);
+
+        int raised = call_function("dbg_object_raised_private_data_lookups");
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": obj,
+            "spop": op,
+            "key": owner,
+            "owner": owner,
+            "to": -1,
+        });
+        assertEq(Type::Object, q.type(), "the operation is submitted");
+        if (after_submit) {
+            after_submit();
+        }
+        hash<auto> result = q.get(HangTimeout);
+        return {
+            "ex": result.ex,
+            "raised": call_function("dbg_object_raised_private_data_lookups") - raised,
+        };
+    }
+}
