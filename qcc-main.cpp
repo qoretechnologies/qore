@@ -5772,25 +5772,116 @@ static bool check_link_inputs_debugging(const std::vector<std::string>& paths, c
     return true;
 }
 
+//! Reads the module fragments of an object compiled for a module (qcc -c --context): the metadata of its
+//! `qore_aot_<module>_<file>_fragment_blob` symbols
+/** @return false with \a error set if the file is not an object file that can be read or if a fragment symbol does
+    not lie in its section's contents; an object without fragments returns true with none
+*/
+static bool read_object_module_fragments(const std::string& path, std::vector<std::vector<uint8_t>>& fragments,
+        std::string& error) {
+    auto binary_or = llvm::object::createBinary(path);
+    if (!binary_or) {
+        error = "it cannot be read as an object file: " + llvm::toString(binary_or.takeError());
+        return false;
+    }
+    auto* obj = llvm::dyn_cast<llvm::object::ObjectFile>(binary_or->getBinary());
+    if (!obj) {
+        error = "it is not an object file";
+        return false;
+    }
+    for (const auto& [sym, size] : llvm::object::computeSymbolSizes(*obj)) {
+        auto name_or = sym.getName();
+        if (!name_or) {
+            llvm::consumeError(name_or.takeError());
+            continue;
+        }
+        // Mach-O names have a leading underscore (as readQoFragmentBlobs() in libqore, which links them)
+        llvm::StringRef logical = *name_or;
+        logical.consume_front("_");
+        if (!logical.starts_with("qore_aot_") || !logical.ends_with("_fragment_blob")) {
+            continue;
+        }
+        const std::string name = name_or->str();
+        auto sec_or = sym.getSection();
+        if (!sec_or) {
+            error = "the section of its fragment symbol '" + name + "' cannot be read: "
+                + llvm::toString(sec_or.takeError());
+            return false;
+        }
+        llvm::object::section_iterator sec = *sec_or;
+        auto addr_or = sym.getAddress();
+        if (!addr_or) {
+            error = "the address of its fragment symbol '" + name + "' cannot be read: "
+                + llvm::toString(addr_or.takeError());
+            return false;
+        }
+        if (sec == obj->section_end()) {
+            error = "its fragment symbol '" + name + "' is not defined in a section";
+            return false;
+        }
+        auto contents_or = sec->getContents();
+        if (!contents_or) {
+            error = "the section of its fragment symbol '" + name + "' cannot be read: "
+                + llvm::toString(contents_or.takeError());
+            return false;
+        }
+        llvm::StringRef contents = *contents_or;
+        const uint64_t section_address = sec->getAddress();
+        const uint64_t contents_size = static_cast<uint64_t>(contents.size());
+        if (*addr_or < section_address || *addr_or - section_address > contents_size
+                || size > contents_size - (*addr_or - section_address)) {
+            error = "its fragment symbol '" + name + "' lies outside its section";
+            return false;
+        }
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(contents.data() + (*addr_or - section_address));
+        // the symbol's storage can be rounded up to its alignment; the metadata gives its exact length
+        size_t exact_size = 0;
+        const uint64_t blob_size = find_aot_metadata_length(p, static_cast<size_t>(size), exact_size)
+            && exact_size ? static_cast<uint64_t>(exact_size) : size;
+        fragments.emplace_back(p, p + blob_size);
+    }
+    return true;
+}
+
 //! Refuses module objects compiled by another qcc than this one (another AOT runtime identity)
 /** A module linked from objects (qcc -m --from-objects, or an archive from objects) takes its slot tables and
     descriptors from this qcc's walk of the module's sources and stamps this qcc's AOT runtime identity, so the native
     code of an object compiled by another qcc, whose slot numbering and runtime calls can differ, would load as if it
-    matched and run against the wrong slots; the runtime cannot detect it then
+    matched and run against the wrong slots; the runtime cannot detect it then.  Each object must therefore have at
+    least one module fragment, and each of its fragments must be metadata that this qcc reads with this qcc's AOT
+    runtime identity in its build information: an object without fragments, or with metadata of an unsupported format
+    or that does not match its checksum, is refused with the reader's error, as its identity cannot be known
 */
 static bool check_link_inputs_runtime_identity(const std::vector<std::string>& paths, const char* mode_label) {
     const std::string identity = qore_aot_get_compile_runtime_identity();
     for (const std::string& path : paths) {
-        std::vector<AOTDumpMetadataBlob> blobs;
-        std::set<std::string> seen;
-        collect_object_metadata_quiet(path.c_str(), blobs, seen);
-        for (const AOTDumpMetadataBlob& blob : blobs) {
-            if (blob.bytes.size() < 8 || read_u32_le(blob.bytes.data()) != QORE_AOT_BINARY_MAGIC) {
-                continue;
+        std::vector<std::vector<uint8_t>> fragments;
+        std::string error;
+        if (!read_object_module_fragments(path, fragments, error)) {
+            fprintf(stderr, "error: %s: '%s' is not a Qore module object: %s; compile it with qcc -c --context\n",
+                mode_label, path.c_str(), error.c_str());
+            return false;
+        }
+        if (fragments.empty()) {
+            fprintf(stderr, "error: %s: '%s' has no Qore module fragment metadata, so its AOT runtime identity "
+                "cannot be checked; compile it with this qcc (qcc -c --context)\n", mode_label, path.c_str());
+            return false;
+        }
+        for (const std::vector<uint8_t>& fragment : fragments) {
+            if (fragment.size() > UINT32_MAX) {
+                fprintf(stderr, "error: %s: the module fragment metadata of '%s' is too large (%zu bytes)\n",
+                    mode_label, path.c_str(), fragment.size());
+                return false;
+            }
+            const uint32_t size = static_cast<uint32_t>(fragment.size());
+            QoreAOTBinaryReader reader;
+            if (!reader.open(fragment.data(), size, error)) {
+                fprintf(stderr, "error: %s: the module fragment metadata of '%s' cannot be read: %s; recompile it "
+                    "with this qcc\n", mode_label, path.c_str(), error.c_str());
+                return false;
             }
             std::vector<std::pair<std::string, std::string>> info;
-            std::string error;
-            if (!readBuildInfo(blob.bytes.data(), static_cast<uint32_t>(blob.bytes.size()), info, error)) {
+            if (!readBuildInfo(fragment.data(), size, info, error)) {
                 fprintf(stderr, "error: %s: the build information of '%s' cannot be read: %s; recompile it with "
                     "this qcc\n", mode_label, path.c_str(), error.c_str());
                 return false;

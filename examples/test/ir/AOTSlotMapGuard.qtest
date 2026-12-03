@@ -23,7 +23,9 @@
       generated again without outlining (the error stays: the slot is in the map then); a debug build's test hook
       (\c QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT) assigns one, and a release build skips those cases
     - an object compiled by another qcc (another AOT runtime identity, given with
-      \c QORE_AOT_TEST_RUNTIME_IDENTITY) is refused, as its slots can differ from the walk's
+      \c QORE_AOT_TEST_RUNTIME_IDENTITY) is refused, as its slots can differ from the walk's; so is an object whose
+      identity cannot be known: one without module fragment metadata, one whose metadata has a format that this qcc
+      does not read, and a file that is not an object
 */
 class AOTSlotMapGuardTest inherits QUnit::Test {
     private {
@@ -47,6 +49,8 @@ class AOTSlotMapGuardTest inherits QUnit::Test {
         addTestCase("the guard's error stays when the code is generated again un-outlined", \outlinedRetryTest());
         addTestCase("--from-objects refuses an object of another qcc", \fromObjectsIdentityTest());
         addTestCase("an archive refuses an object of another qcc", \archiveIdentityTest());
+        addTestCase("--from-objects refuses an object without readable metadata", \fromObjectsMetadataTest());
+        addTestCase("an archive refuses an object without readable metadata", \archiveMetadataTest());
         set_return_value(main());
     }
 
@@ -145,6 +149,76 @@ class AOTSlotMapGuardTest inherits QUnit::Test {
         checkIdentity("-a", NOTHING, "GuardMod.qoa", "archive");
     }
 
+    fromObjectsMetadataTest() {
+        checkMetadata("-m", "--from-objects", "GuardMod.qmod", "--from-objects");
+    }
+
+    archiveMetadataTest() {
+        checkMetadata("-a", NOTHING, "GuardMod.qoa", "archive");
+    }
+
+    #! links objects of which one has no module fragment metadata, metadata of an unsupported format, or is not an
+    #! object: each is refused with an error that names it and says why
+    private checkMetadata(string mode, *string mode_opt, string output_name, string label) {
+        hash<string, string> cases = {
+            # the fragment symbol renamed: the object has the metadata's bytes, but no fragment
+            "absent": "error: " + label + ": '%s' has no Qore module fragment metadata, so its AOT runtime identity "
+                "cannot be checked; compile it with this qcc",
+            # the metadata's format version set to one that no qcc reads
+            "unsupported": "error: " + label + ": the module fragment metadata of '%s' cannot be read: unsupported "
+                "binary format version 65535",
+            "not an object": "error: " + label + ": '%s' is not a Qore module object: it cannot be read as an object "
+                "file",
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            TmpDir tmp("qore-aot-slot-guard-metadata-");
+            hash<auto> h = compileObjects(tmp.path, False);
+            string obj = h.objs[1];
+            binary bytes = ReadOnlyFile::readBinaryFile(obj);
+            switch (c.key) {
+                case "absent": {
+                    binary patched = replaceBytes(bytes, binary("_fragment_blob"), binary("_fragment_blub"));
+                    assertNeq(bytes, patched, "the object has a fragment symbol to rename");
+                    bytes = patched;
+                    break;
+                }
+                case "unsupported": {
+                    binary patched = replaceBytes(bytes, binary("QORD"), binary("QORD") + parse_hex_string("ffff"),
+                        2);
+                    assertNeq(bytes, patched, "the object has metadata to change");
+                    bytes = patched;
+                    break;
+                }
+                case "not an object":
+                    bytes = binary("this is not an object file\n");
+                    break;
+            }
+            writeBinary(obj, bytes);
+            string output = tmp.path + DirSep + output_name;
+            list<string> args = ("-O0", mode);
+            if (mode_opt) {
+                push args, mode_opt;
+            }
+            args += ("--context=" + h.ctx_dir, "-o", output) + h.objs;
+            hash<ExecModeHarness::ModeRunResult> r = runQcc("", args);
+            assertEq(1, r.rc, c.key + ": the object is refused: " + r.out);
+            assertRegex(quotemeta(sprintf(c.value, obj)), r.stderr, c.key + ": the error names the object: " + r.out);
+            assertFalse(is_file(output), c.key + ": no output is written");
+        }
+    }
+
+    #! returns \a bytes with each \a from replaced by \a to, which also replaces \a skip bytes after it
+    private static binary replaceBytes(binary bytes, binary from, binary to, int skip = 0) {
+        binary result;
+        int start = 0;
+        int i;
+        while ((i = bytes.find(from, start)) >= 0) {
+            result += bytes.substr(start, i - start) + to;
+            start = i + from.size() + skip;
+        }
+        return result + bytes.substr(start);
+    }
+
     #! links objects of this qcc (the control) and objects of which one is another qcc's (refused)
     private checkIdentity(string mode, *string mode_opt, string output_name, string label) {
         foreach bool other in ((False, True)) {
@@ -188,6 +262,13 @@ class AOTSlotMapGuardTest inherits QUnit::Test {
 
     private static string quotemeta(string value) {
         return regex_subst(value, "([\\\\^$.|?*+()\\[\\]{}])", "\\\\$1", Qore::RE_Global);
+    }
+
+    private static writeBinary(string path, binary bytes) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        on_exit f.close();
+        f.write(bytes);
     }
 
     private static writeFile(string path, string text) {

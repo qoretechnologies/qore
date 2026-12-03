@@ -87,7 +87,11 @@ a slot, for `examples/test/ir/AOTSlotMapGuard.qtest`.
 The walk's slots match the code's only if the walk and the code are the same qcc's, so the links that combine
 module objects (`qcc -m --from-objects` and an archive, `qcc -a`) refuse an object whose build information records
 another AOT runtime identity than the linking qcc's (`check_link_inputs_runtime_identity()` in `qcc-main.cpp`): the
-linked module records the linking qcc's identity, so the loader could not refuse it later.  A link of script
+linked module records the linking qcc's identity, so the loader could not refuse it later.  Each input must have at
+least one module fragment (a `qore_aot_<module>_<file>_fragment_blob` symbol), and each fragment must be metadata
+that the linking qcc reads, with its identity: an input that is not an object, has no fragment, or whose fragment
+has a format that this qcc does not read (or fails its checksum) is refused with the reader's error, as its identity
+cannot be known.  A link of script
 objects does not check it: each script object registers with its own identity, which the runtime checks
 (`AOT-RUNTIME-MISMATCH`).
 IR whose code only a compile that generates code walks (the separately lowered IR of a generic fast entry) is
