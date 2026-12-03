@@ -3425,6 +3425,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the \c INVALID-DATE message of a string that @ref Qore::date(string) "date(string)" or
+      @ref Qore::TimeZone::date(string) "TimeZone::date(string)" cannot read quotes an escaped prefix of at most 64
+      bytes and the length of the string, instead of the whole string unescaped
+      (<a href="https://github.com/qoretechnologies/qore/issues/8401">issue 8401</a>)
+
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
       raises the error of a copy whose connections cannot be opened without attaching the copy
