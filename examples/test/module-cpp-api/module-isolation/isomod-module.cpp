@@ -83,7 +83,9 @@ QoreValue f_isolated(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink*
 
 //! isolation_expected(): true if Qore isolates a module that declares it in this process
 /** That is with glibc, if the global scope has the C library's malloc() (no sanitizer or preloaded allocator).  To
-    be called in a module that is not isolated: glibc looks a symbol up with RTLD_DEFAULT in the scope of the caller
+    be called in a module that is not isolated: glibc looks a symbol up with RTLD_DEFAULT in the scope of the caller.
+    The executable is not checked (its copy relocations and canonical PLT entries): the cases of the host programs
+    (isohost.cpp) check the isolation itself
 */
 QoreValue f_isolation_expected(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
 #if defined(__linux__) && defined(__GLIBC__)

@@ -29,7 +29,10 @@
 
     isomodd is isomodb linked with libqore, as the modules built outside the tree are: it must see the data of libqore
     that the main program sees (QCS_DEFAULT), also when the executable has a copy of it (isohost: Qore then does not
-    isolate modules); isomode is isomodb with a note segment larger than a page.  The hostile-input cases load copies
+    isolate modules).  The other host programs (isohost-std, isohost-nopie, isohost-libfn; see isohost.cpp) check the
+    other properties of the executable that decide isolation: copy relocations of the C library's standard streams,
+    canonical PLT entries of the allocation functions, also with a preloaded allocator, and one of a function of
+    libqore.  isomode is isomodb with a note segment larger than a page.  The hostile-input cases load copies
     of isomodb with malformed module flags notes (written by isonote).
 */
 class ModuleIsolationTest inherits QUnit::Test {
@@ -40,14 +43,16 @@ class ModuleIsolationTest inherits QUnit::Test {
         string worker = get_script_dir() + DirSep + "module-isolation-worker.q";
         #! the allocator to preload, if any (Linux)
         *string isomalloc;
-        #! the host program with a copy relocation of QCS_DEFAULT, if any (Linux)
-        *string isohost;
+        #! the host programs by name, if built (Linux; see isohost.cpp)
+        hash<string, string> hosts;
         #! the tool that writes modules with malformed notes, if any (Linux)
         *string isonote;
         #! the file of the module isomodb
         string isomodb_file;
         #! whether the last host program run has a copy of QCS_DEFAULT
         *bool host_copy;
+        #! whether the global scope of the last host program run resolves free() to the executable
+        *bool host_plt;
         #! the default encoding of the last worker run
         string worker_encoding;
         #! true if the worker runs on Linux
@@ -66,6 +71,10 @@ class ModuleIsolationTest inherits QUnit::Test {
         addTestCase("no isolation with interposed memory allocation functions", \testInterposedAllocator());
         addTestCase("an isolated module linked with libqore sees its data", \testLinkedWithLibrary());
         addTestCase("no isolation in an executable with copy relocations", \testCopyRelocationHost());
+        addTestCase("isolation with copy relocations of the standard streams", \testStandardStreamsHost());
+        addTestCase("isolation with canonical PLT entries of the allocation functions", \testNonPieHost());
+        addTestCase("no isolation with canonical PLT entries of a preloaded allocator", \testNonPiePreloadHost());
+        addTestCase("no isolation with a canonical PLT entry of a function of libqore", \testLibqoreFunctionHost());
         addTestCase("a note segment larger than a page", \testLargeNoteSegment());
         addTestCase("malformed module flags notes", \testMalformedNotes());
         set_return_value(main());
@@ -88,8 +97,10 @@ class ModuleIsolationTest inherits QUnit::Test {
         if (is_file(tools + "libqoreisomalloc.so")) {
             isomalloc = tools + "libqoreisomalloc.so";
         }
-        if (is_executable(tools + "isohost")) {
-            isohost = tools + "isohost";
+        foreach string host in ("isohost", "isohost-std", "isohost-nopie", "isohost-libfn") {
+            if (is_executable(tools + host)) {
+                hosts{host} = tools + host;
+            }
         }
         if (is_executable(tools + "isonote")) {
             isonote = tools + "isonote";
@@ -119,11 +130,20 @@ class ModuleIsolationTest inherits QUnit::Test {
         assertEq(0, rc, out);
         hash<string, hash<auto>> rv;
         remove host_copy;
+        remove host_plt;
         remove worker_encoding;
         foreach string line in (out.split("\n")) {
             *list<*string> m = line =~ x/^isohost copy (True|False)$/;
             if (m) {
                 host_copy = m[0] == "True";
+                continue;
+            }
+            m = line =~ x/^isohost plt (True|False)$/;
+            if (m) {
+                host_plt = m[0] == "True";
+                continue;
+            }
+            if (line == "isohost libqore function taken") {
                 continue;
             }
             m = line =~ x/^default (.+)$/;
@@ -252,10 +272,7 @@ class ModuleIsolationTest inherits QUnit::Test {
         if (!linux) {
             testSkip("the host program is built on Linux");
         }
-        if (!isohost) {
-            testSkip("the host program was not built");
-        }
-        hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, isohost);
+        hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, host("isohost"));
         if (!host_copy) {
             testSkip("the host program has no copy of QCS_DEFAULT (the compiler reads it through the GOT)");
         }
@@ -265,6 +282,81 @@ class ModuleIsolationTest inherits QUnit::Test {
         assertFalse(res.isomodb.isolated, "a module is not isolated in an executable with copy relocations");
         # without isolation, as testNoIsolation()
         assertEq(11, res.isomodd.version);
+    }
+
+    #! Returns the host program with the given name; skips the case if it cannot run
+    private string host(string name) {
+        if (!linux) {
+            testSkip("the host programs are built on Linux");
+        }
+        *string rv = hosts{name};
+        if (!rv) {
+            testSkip(sprintf("the host program %s was not built", name));
+        }
+        return rv;
+    }
+
+    #! Skips the case if modules are not isolated in this process
+    private requireIsolation() {
+        if (!isolation(run(("isomoda", "isomodb")))) {
+            testSkip("modules are not isolated in this process");
+        }
+    }
+
+    #! Asserts that isomodb and isomodd are isolated in the host program and see its data
+    private assertIsolatedInHost(hash<string, hash<auto>> res, string what) {
+        # run() checks that the modules see the default encoding of the main program
+        assertEq("UTF-8", worker_encoding);
+        assertTrue(res.isomodb.isolated, what + ": isomodb is isolated");
+        assertTrue(res.isomodd.isolated, what + ": isomodd is isolated");
+        assertEq(22, res.isomodb.version, what + ": isomodb binds to its own library");
+        assertEq(22, res.isomodd.version, what + ": isomodd binds to its own library");
+    }
+
+    #! Asserts that isomodb and isomodd are not isolated in the host program and see its data
+    private assertNotIsolatedInHost(hash<string, hash<auto>> res, string what) {
+        assertEq("UTF-8", worker_encoding);
+        assertFalse(res.isomodb.isolated, what + ": isomodb is not isolated");
+        assertFalse(res.isomodd.isolated, what + ": isomodd is not isolated");
+        # without isolation, as testNoIsolation()
+        assertEq(11, res.isomodb.version);
+        assertEq(11, res.isomodd.version);
+    }
+
+    testStandardStreamsHost() {
+        string h = host("isohost-std");
+        requireIsolation();
+        hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, h);
+        assertFalse(host_copy);
+        assertIsolatedInHost(res, "an executable whose only copy relocations are the standard streams'");
+    }
+
+    testNonPieHost() {
+        string h = host("isohost-nopie");
+        requireIsolation();
+        hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, h);
+        assertTrue(host_plt, "the executable has a canonical PLT entry of free()");
+        assertIsolatedInHost(res, "an executable with canonical PLT entries of the C library's allocation functions");
+    }
+
+    testNonPiePreloadHost() {
+        string h = host("isohost-nopie");
+        if (!isomalloc) {
+            testSkip("the preloaded allocator was not built");
+        }
+        requireIsolation();
+        hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), isomalloc, h);
+        assertTrue(host_plt, "the executable has a canonical PLT entry of free()");
+        assertFalse(res.isomodb.expected, "isolation_expected() sees the preloaded allocator");
+        assertNotIsolatedInHost(res, "an executable with canonical PLT entries of a preloaded allocator");
+    }
+
+    testLibqoreFunctionHost() {
+        string h = host("isohost-libfn");
+        requireIsolation();
+        hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, h);
+        assertFalse(host_copy);
+        assertNotIsolatedInHost(res, "an executable with a canonical PLT entry of a function of libqore");
     }
 
     testLargeNoteSegment() {

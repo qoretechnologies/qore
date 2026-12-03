@@ -7804,9 +7804,12 @@ static_assert(sizeof(QoreModFileElf32Ehdr) == 52 && sizeof(QoreModFileElf32Phdr)
     flags note are read.  A note that does not fit in the segment, or that cannot be read, ends the scan of the segment;
     the notes of other owners are skipped, and the scan ends after QORE_MODFILE_MAX_NOTES notes, so that a hostile
     segment of empty notes cannot make it read the file a few bytes at a time.
+
+    @return true if a module flags note was found
 */
-static void qore_read_module_flags_notes(int fd, uint64_t seg_off, uint64_t len, uint64_t seg_align,
+static bool qore_read_module_flags_notes(int fd, uint64_t seg_off, uint64_t len, uint64_t seg_align,
         uint32_t& module_flags) {
+    bool found = false;
     static constexpr char note_name[] = "Qore";
     // the name and the description of a note in a segment aligned to 8 bytes start at offsets aligned to 8 bytes,
     // as for .note.gnu.property, and at offsets aligned to 4 bytes in all other segments (gABI)
@@ -7838,6 +7841,7 @@ static void qore_read_module_flags_notes(int fd, uint64_t seg_off, uint64_t len,
                     && !memcmp(name, note_name, sizeof(note_name))
                     && pread(fd, &flags, sizeof(flags), (off_t)(seg_off + desc_offset)) == (ssize_t)sizeof(flags)) {
                 module_flags |= flags;
+                found = true;
             }
         }
         uint64_t next = note_align(desc_offset + descsz);
@@ -7846,6 +7850,7 @@ static void qore_read_module_flags_notes(int fd, uint64_t seg_off, uint64_t len,
         }
         pos = next;
     }
+    return found;
 }
 
 //! Checks the program headers of an ELF file of the native class against the size of the file
@@ -7897,13 +7902,12 @@ static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err, uint32
         // the module flags notes (qore#8402): a note segment that cannot be read is no module flags note
         if (ph.p_type == QORE_MODFILE_PT_NOTE && ph.p_filesz && (uint64_t)ph.p_offset <= size
                 && (uint64_t)ph.p_filesz <= size - (uint64_t)ph.p_offset) {
-            qore_read_module_flags_notes(fd, (uint64_t)ph.p_offset, (uint64_t)ph.p_filesz, (uint64_t)ph.p_align,
-                module_flags);
             // a linker can merge notes aligned to 4 bytes into a segment aligned to 8 bytes with .note.gnu.property
-            // (gold does): the notes of such a segment are also read aligned to 4 bytes, which reads the 8-byte
-            // aligned GNU property notes before them the same way (their name ends at an offset aligned to 8 bytes
-            // and the size of their descriptions is a multiple of 8)
-            if (ph.p_align == 8) {
+            // (gold does): the notes of such a segment are read again aligned to 4 bytes if no module flags note was
+            // found, which reads the 8-byte aligned GNU property notes before them the same way (their name ends at
+            // an offset aligned to 8 bytes and the size of their descriptions is a multiple of 8)
+            if (!qore_read_module_flags_notes(fd, (uint64_t)ph.p_offset, (uint64_t)ph.p_filesz,
+                    (uint64_t)ph.p_align, module_flags) && ph.p_align == 8) {
                 qore_read_module_flags_notes(fd, (uint64_t)ph.p_offset, (uint64_t)ph.p_filesz, 4, module_flags);
             }
         }

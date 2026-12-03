@@ -684,6 +684,11 @@ QORE_MODULE_ISOLATED_DEPENDENCIES;
       \c -fPIC and has no such relocation; a program that embeds the %Qore library and loads modules that declare the
       isolation should be built with \c -fPIC as well.  %Qore reads the relocations of the executable once per
       process, and the debug log (level 1) names the reason why a module is not isolated.
+    - in a process whose executable takes the address of a function of the %Qore library through a PLT entry: an
+      executable that is not position-independent (not built with \c -fPIC or \c -fPIE) makes such an entry the
+      address of the function for the whole process, the %Qore library included, while an isolated module would see
+      the library's own address.  The allocation functions of the C library may have such entries: they are the C
+      library's functions if their PLT entries jump to the C library's definitions
     - when the file of the module is already mapped in the process (for example loaded by another library, or as
       another module file that is a link to it): the dynamic linker would return the existing handle, in the global
       scope

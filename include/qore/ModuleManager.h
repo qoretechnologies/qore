@@ -776,7 +776,9 @@ QORE_MODULE_ISOLATED_DEPENDENCIES;
     kin) are interposed (by a sanitizer or a preloaded allocator), as the module would allocate from the C library
     and free with the interposed allocator, in a process whose executable has copy relocations of the data of shared
     libraries (an executable not built with \c -fPIC that reads data of the Qore library, such as \c QCS_DEFAULT,
-    has a copy of it, which the module would not see), and when the module file is already mapped in the process.
+    has a copy of it, which the module would not see) or that takes the address of a function of the Qore library
+    through a PLT entry (an executable that is not position-independent), and when the module file is already mapped
+    in the process.
     See @ref module_isolated_dependencies for the details.  The module can find out with qore_module_dependencies_isolated(), and
     should refuse a conflict that it can detect (such as two versions of its library in the process) when it was not
     isolated.

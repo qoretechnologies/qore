@@ -79,6 +79,8 @@ bool qore_is_canonical_plt_entry(void* addr, const char* name) {
     return sym->st_shndx == SHN_UNDEF && !strcmp(info.dli_sname, name);
 }
 
+void* qore_canonical_plt_target(const char* name);
+
 //! Returns true if the global scope resolves each of the named functions to the definition in the library
 /** @param lib_handle the handle of the library (opened with RTLD_NOLOAD)
     @param names the names of the functions, ended with nullptr
@@ -87,8 +89,11 @@ bool qore_global_definitions_in(void* lib_handle, const char* const* names) {
     for (const char* const* p = names; *p; ++p) {
         void* global_def = dlsym(RTLD_DEFAULT, *p);
         void* lib_def = dlsym(lib_handle, *p);
-        // a function that the library does not have is not interposed in it
-        if (lib_def && global_def != lib_def && !qore_is_canonical_plt_entry(global_def, *p)) {
+        // a function that the library does not have is not interposed in it; a canonical PLT entry of the
+        // executable is the library's function only if its PLT entry jumps to the library's definition, which the
+        // dynamic linker resolved without the executable's symbol: a preloaded definition interposes there as well
+        if (lib_def && global_def != lib_def && (!qore_is_canonical_plt_entry(global_def, *p)
+                || qore_canonical_plt_target(*p) != lib_def)) {
             return false;
         }
     }
@@ -164,9 +169,11 @@ bool qore_allocation_functions_not_interposed() {
 #if __ELF_NATIVE_CLASS == 64
 #define QORE_ISO_R_SYM(i) ELF64_R_SYM(i)
 #define QORE_ISO_R_TYPE(i) ELF64_R_TYPE(i)
+#define QORE_ISO_ST_TYPE(i) ELF64_ST_TYPE(i)
 #else
 #define QORE_ISO_R_SYM(i) ELF32_R_SYM(i)
 #define QORE_ISO_R_TYPE(i) ELF32_R_TYPE(i)
+#define QORE_ISO_ST_TYPE(i) ELF32_ST_TYPE(i)
 #endif
 
 //! the result of the scan of the executable for copy relocations
@@ -179,6 +186,13 @@ struct qore_copy_reloc_scan {
     const char* reason = "the executable could not be scanned";
     //! the name of the symbol copied, if that is the reason
     const char* symbol = nullptr;
+    //! a canonical PLT entry of the executable: its symbol and the GOT slot that its PLT entry jumps through
+    struct plt_entry {
+        const char* name;
+        uintptr_t slot;
+    };
+    //! the canonical PLT entries of the executable (see qore_is_canonical_plt_entry())
+    std::vector<plt_entry> plt;
 };
 
 //! The executable's loaded segments, to check the addresses read from its dynamic section
@@ -216,7 +230,7 @@ struct qore_exe_image {
 */
 template <typename Rel>
 bool qore_scan_copy_relocs(const qore_exe_image& img, uintptr_t table, uintptr_t size, uintptr_t entsize,
-        uintptr_t symtab, uintptr_t strtab, uintptr_t strsz, qore_copy_reloc_scan& res) {
+        uintptr_t symtab, uintptr_t strtab, uintptr_t strsz, qore_copy_reloc_scan& res, bool jmprel = false) {
     if (!table || !size) {
         return true;
     }
@@ -226,12 +240,15 @@ bool qore_scan_copy_relocs(const qore_exe_image& img, uintptr_t table, uintptr_t
     }
     const Rel* rel = reinterpret_cast<const Rel*>(table);
     for (uintptr_t i = 0, e = size / sizeof(Rel); i < e; ++i) {
-        if (QORE_ISO_R_TYPE(rel[i].r_info) != QORE_ISO_R_COPY) {
+        const bool copy = QORE_ISO_R_TYPE(rel[i].r_info) == QORE_ISO_R_COPY;
+        // the relocations of the PLT entries with a symbol: the GOT slots that they jump through
+        if (!copy && (!jmprel || !QORE_ISO_R_SYM(rel[i].r_info))) {
             continue;
         }
         uintptr_t sym_addr = symtab + (uintptr_t)QORE_ISO_R_SYM(rel[i].r_info) * sizeof(ElfW(Sym));
         if (!symtab || !img.contains(sym_addr, sizeof(ElfW(Sym)))) {
-            res.reason = "the executable has a copy relocation of a symbol that cannot be read";
+            res.reason = copy ? "the executable has a copy relocation of a symbol that cannot be read"
+                : "the executable has a PLT entry of a symbol that cannot be read";
             return false;
         }
         const ElfW(Sym)* sym = reinterpret_cast<const ElfW(Sym)*>(sym_addr);
@@ -239,6 +256,20 @@ bool qore_scan_copy_relocs(const qore_exe_image& img, uintptr_t table, uintptr_t
         if (strtab && sym->st_name < strsz && img.contains(strtab, strsz)
                 && memchr(reinterpret_cast<const char*>(strtab) + sym->st_name, '\0', strsz - sym->st_name)) {
             name = reinterpret_cast<const char*>(strtab) + sym->st_name;
+        }
+        if (!copy) {
+            // a canonical PLT entry: an undefined function symbol with a value, the address of its PLT entry, which
+            // is the function's address in the whole process (see qore_is_canonical_plt_entry())
+            unsigned type = QORE_ISO_ST_TYPE(sym->st_info);
+            if (sym->st_shndx == SHN_UNDEF && sym->st_value && (type == STT_FUNC || type == STT_GNU_IFUNC)) {
+                uintptr_t slot = img.base + (uintptr_t)rel[i].r_offset;
+                if (!name || !img.contains(slot, sizeof(void*))) {
+                    res.reason = "the executable has a PLT entry of a symbol that cannot be read";
+                    return false;
+                }
+                res.plt.push_back({name, slot});
+            }
+            continue;
         }
         // the standard streams of the C library are pointers that the C library initializes statically and never
         // assigns (freopen() reuses the FILE that they point to), so its original and the executable's copy point to
@@ -309,15 +340,52 @@ int qore_find_executable(struct dl_phdr_info* info, size_t, void* data) {
     if (!qore_scan_copy_relocs<ElfW(Rela)>(img, rela, relasz, relaent, symtab, strtab, strsz, res)
             || !qore_scan_copy_relocs<ElfW(Rel)>(img, rel, relsz, relent, symtab, strtab, strsz, res)
             || (pltrel == DT_RELA && !qore_scan_copy_relocs<ElfW(Rela)>(img, jmprel, pltrelsz, sizeof(ElfW(Rela)),
-                symtab, strtab, strsz, res))
+                symtab, strtab, strsz, res, true))
             || (pltrel == DT_REL && !qore_scan_copy_relocs<ElfW(Rel)>(img, jmprel, pltrelsz, sizeof(ElfW(Rel)),
-                symtab, strtab, strsz, res))) {
+                symtab, strtab, strsz, res, true))) {
         return 1;
     }
     res.safe = true;
     res.reason = nullptr;
     return 1;
 #endif
+}
+
+//! Declines isolation if a canonical PLT entry of the executable is the address of a function of libqore
+/** The executable's PLT entry is then the address of the function for every object that binds it through the global
+    scope, libqore included, while an isolated module binds libqore's definition: the two would see different
+    addresses for the same function, as they would see different copies of copied data.  Only an executable whose code
+    is not position-independent (not built with -fPIC or -fPIE) has such entries, when it takes the address of a
+    function of a shared library.  Those of the functions of other libraries are not checked: Qore compares the
+    addresses of no function of another library with those that a module gives it, and the allocation functions are
+    checked to be the C library's (see qore_allocation_functions_not_interposed())
+*/
+void qore_check_library_plt_entries(qore_copy_reloc_scan& res) {
+    Dl_info self;
+    if (!dladdr(reinterpret_cast<void*>(&qore_check_library_plt_entries), &self) || !self.dli_fname
+            || !self.dli_fbase) {
+        res.safe = false;
+        res.reason = "libqore cannot be found";
+        return;
+    }
+    void* lib = dlopen(self.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
+    if (!lib) {
+        res.safe = false;
+        res.reason = "libqore cannot be found";
+        return;
+    }
+    for (const qore_copy_reloc_scan::plt_entry& e : res.plt) {
+        void* def = dlsym(lib, e.name);
+        Dl_info info;
+        // dlsym() searches the dependencies of libqore too
+        if (def && dladdr(def, &info) && info.dli_fbase == self.dli_fbase) {
+            res.safe = false;
+            res.reason = "the executable takes the address of a function of libqore through a PLT entry";
+            res.symbol = e.name;
+            break;
+        }
+    }
+    dlclose(lib);
 }
 
 //! Returns the result of the scan of the executable for copy relocations, made once per process
@@ -331,9 +399,23 @@ const qore_copy_reloc_scan& qore_executable_copy_relocs() {
     static const qore_copy_reloc_scan rv = []() -> qore_copy_reloc_scan {
         qore_copy_reloc_scan res;
         dl_iterate_phdr(qore_find_executable, &res);
+        if (res.safe && !res.plt.empty()) {
+            qore_check_library_plt_entries(res);
+        }
         return res;
     }();
     return rv;
+}
+
+void* qore_canonical_plt_target(const char* name) {
+    for (const qore_copy_reloc_scan::plt_entry& e : qore_executable_copy_relocs().plt) {
+        if (!strcmp(e.name, name)) {
+            // the dynamic linker writes the slot when it binds the entry: one that is not bound yet points into the
+            // executable, and is no library's definition
+            return *reinterpret_cast<void* const*>(e.slot);
+        }
+    }
+    return nullptr;
 }
 
 //! Returns the address that the object of a dlopen() handle is loaded at, or 0 if it cannot be told

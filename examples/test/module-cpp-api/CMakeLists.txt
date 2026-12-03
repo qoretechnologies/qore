@@ -499,19 +499,33 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(qoreisomalloc SHARED module-isolation/isomalloc.c)
     set_target_properties(qoreisomalloc PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
-    # a host program of libqore with a copy relocation of QCS_DEFAULT: position-independent, without -fPIC
-    add_executable(isohost module-isolation/isohost.cpp)
-    target_include_directories(isohost PRIVATE
-        ${CMAKE_BINARY_DIR}
-        ${CMAKE_BINARY_DIR}/include
-        ${CMAKE_SOURCE_DIR}/include)
-    target_compile_definitions(isohost PRIVATE HAVE_UNIX_CONFIG_H)
-    target_compile_options(isohost PRIVATE -fPIE)
-    target_link_options(isohost PRIVATE -pie)
-    target_link_libraries(isohost PRIVATE libqore ${CMAKE_DL_LIBS})
-    set_target_properties(isohost PROPERTIES
-        POSITION_INDEPENDENT_CODE OFF
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
+    # the host programs of libqore (see module-isolation/isohost.cpp): isohost, with a copy relocation of
+    # QCS_DEFAULT (position-independent, without -fPIC), isohost-std, whose only copy relocation is stdout's,
+    # isohost-nopie, position-dependent with canonical PLT entries of the allocation functions, and isohost-libfn,
+    # position-dependent with a canonical PLT entry of a function of libqore
+    foreach(_isohost isohost isohost-std isohost-nopie isohost-libfn)
+        add_executable(${_isohost} module-isolation/isohost.cpp)
+        target_include_directories(${_isohost} PRIVATE
+            ${CMAKE_BINARY_DIR}
+            ${CMAKE_BINARY_DIR}/include
+            ${CMAKE_SOURCE_DIR}/include)
+        target_compile_definitions(${_isohost} PRIVATE HAVE_UNIX_CONFIG_H)
+        target_link_libraries(${_isohost} PRIVATE libqore ${CMAKE_DL_LIBS})
+        set_target_properties(${_isohost} PROPERTIES
+            POSITION_INDEPENDENT_CODE OFF
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/isomalloc")
+    endforeach()
+    foreach(_isohost isohost isohost-std)
+        target_compile_options(${_isohost} PRIVATE -fPIE)
+        target_link_options(${_isohost} PRIVATE -pie)
+    endforeach()
+    foreach(_isohost isohost-nopie isohost-libfn)
+        target_compile_options(${_isohost} PRIVATE -fno-PIE)
+        target_link_options(${_isohost} PRIVATE -no-pie)
+    endforeach()
+    target_compile_definitions(isohost PRIVATE ISOHOST_COPY)
+    target_compile_definitions(isohost-nopie PRIVATE ISOHOST_ALLOC_PTRS)
+    target_compile_definitions(isohost-libfn PRIVATE ISOHOST_LIBQORE_PTR)
     # writes copies of a module with malformed module flags notes
     add_executable(isonote module-isolation/isonote.c)
     set_target_properties(isonote PROPERTIES
