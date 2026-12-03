@@ -277,6 +277,23 @@ class FetchTest(unittest.TestCase):
             with self.subTest(tail=tail), self.assertRaisesRegex(ValueError, "incomplete warning inventory"):
                 cbw.macos_trace_log(setup + tail, "failed")
 
+    def test_macos_failed_before_compile(self):
+        for name, output in (
+                ("brew", "=== Installing missing Homebrew package: eigen ===\nError: fetch failed\n"),
+                ("rust", "=== Installing Rust toolchain ===\ncurl: download failed\n"),
+                ("configure", "=== Building Qore on macOS ===\nCMake Error: missing package\n"
+                              "-- Configuring incomplete, errors occurred!\n")):
+            with self.subTest(name=name):
+                trace = ("section_start:123:step_script\n" + output + "section_end:124:step_script\n"
+                         "section_start:125:cleanup_file_variables\nsection_end:126:cleanup_file_variables\n"
+                         "ERROR: Job failed: exit status 1\n")
+                api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}], {(6, "trace"): trace})
+                self.addCleanup(api.close)
+                rc, report = self.run_fetch(api)
+                self.assertEqual(0, rc)
+                self.assertIn("failed before the compiler log was available", self.stdout.getvalue())
+                self.assertEqual({}, json.loads(report.with_suffix(".json").read_text()))
+
     def test_macos_incomplete_trace(self):
         build = ("=== Building Qore on macOS ===\n"
                  f"-- Build files have been written to: {MACOS_SRC}/build\n"
@@ -288,6 +305,11 @@ class FetchTest(unittest.TestCase):
                 ("cut off during compilation", build, "build-end marker"),
                 ("lost build start", "lib/thread.cpp:9:1: warning: missing case\n=== Running Tests ===\n",
                  "build-end marker"),
+                ("failed script after compilation started", "section_start:123:step_script\n" + build
+                 + "section_end:124:step_script\nERROR: Job failed: exit status 1\n", "build-end marker"),
+                ("compile output without configure directory", "section_start:123:step_script\n"
+                 "=== Building Qore on macOS ===\n[1/3] Building CXX object foo.o\n"
+                 "section_end:124:step_script\nERROR: Job failed: exit status 1\n", "build-end marker"),
                 ("runner log limit", build + notice + "=== Running Tests ===\n", "log limit"),
                 ("missing build directory", "=== Building Qore on macOS ===\n=== Running Tests ===\n",
                  "build directory")):

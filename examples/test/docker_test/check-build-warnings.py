@@ -300,8 +300,10 @@ def macos_trace_log(body, job_status):
     if not body.strip():
         raise ValueError(f"{incomplete}: empty job trace")
     building = False
-    in_setup = False
+    before_compile = True
+    active_section = None
     setup_exit = None
+    step_finished = False
     source = None
     warnings = []
     for line in body.decode(errors="replace").splitlines():
@@ -310,20 +312,27 @@ def macos_trace_log(body, job_status):
         line = re.sub(r"\x1b\[[0-9;]*[mK]", "", line)
         if line.startswith("Job's log exceeded limit of "):
             raise ValueError(f"{incomplete}: GitLab log limit reached before the build-end marker")
-        if not building and job_status == "failed":
-            # A failed checkout/preparation produced no compiler output. A later attempt invalidates
-            # that evidence; only artifact upload and cleanup can intervene before the final status.
+        if before_compile and job_status == "failed":
+            # Before CMake generates the build, checkout can fail or step_script can finish in
+            # dependency installation/configure. Require the runner's failure footer as well.
             section = re.fullmatch(r"section_(start|end):\d+:([\w-]+)(?:\[[^\]]*\])?", line)
             if section:
-                starting = section[1] == "start"
-                in_setup = starting and section[2] in ("prepare_executor", "prepare_script", "get_sources")
-                if starting and section[2] not in ("upload_artifacts_on_failure", "cleanup_file_variables"):
-                    setup_exit = None
-            elif in_setup and (failure := re.fullmatch(r"Process exited with status ([1-9]\d*)", line)):
-                setup_exit = failure[1]
-            elif setup_exit and line == f"ERROR: Job failed: exit status {setup_exit}":
-                print("macos-release: job failed before the compiler log was available")
-                return None
+                if section[1] == "start":
+                    active_section = section[2]
+                    if active_section not in ("upload_artifacts_on_failure", "cleanup_file_variables"):
+                        setup_exit = None
+                        step_finished = False
+                else:
+                    if active_section == section[2] == "step_script":
+                        step_finished = True
+                    active_section = None
+            elif active_section in ("prepare_executor", "prepare_script", "get_sources"):
+                if failure := re.fullmatch(r"Process exited with status ([1-9]\d*)", line):
+                    setup_exit = failure[1]
+            elif failure := re.fullmatch(r"ERROR: Job failed: exit (?:status|code) ([1-9]\d*)", line):
+                if step_finished or setup_exit == failure[1]:
+                    print("macos-release: job failed before the compiler log was available")
+                    return None
         reused = re.fullmatch(r"this tree already passed in pipeline (\d+) \(commit [^)]+\):", line)
         if reused and not building:
             print(f"macos-release: tree already passed in pipeline {reused[1]}")
@@ -331,6 +340,7 @@ def macos_trace_log(body, job_status):
         if line == "=== Building Qore on macOS ===":
             building = True
         elif building and source is None and line.startswith("-- Build files have been written to: "):
+            before_compile = False
             directory = Path(line.removeprefix("-- Build files have been written to: "))
             if directory.is_absolute() and directory.name == "build":
                 source = directory.parent
@@ -340,6 +350,10 @@ def macos_trace_log(body, job_status):
                 r"the build failed \(exit code [1-9]\d*\): .+", line):
             # ci-build-log.sh emits this after tee has drained the compiler output.
             break
+        elif (building and before_compile
+              and (WARNING_RE.match(line) or re.match(r"^\[\s*\d+(?:%|/\d+)\] Building ", line))):
+            # Even without CMake's directory line, compiler output rules out a pre-build skip.
+            before_compile = False
         elif source and WARNING_RE.match(line):
             warnings.append(line)
     else:
