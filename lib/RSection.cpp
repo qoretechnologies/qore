@@ -36,6 +36,45 @@
 std::atomic<void (*)(qore_rsection_priv* rs, QoreThreadLock& m, bool woken)> qore_rsection_wait_hook{nullptr};
 #endif
 
+// the stamp is in the padding after the base class, so that the lock does not grow: the members of qore_rsection_priv
+// after fork_gen, in the same order
+namespace {
+struct RSectionLayoutWithoutStamp : public qore_var_rwlock_priv {
+    std::atomic_int rs_tid{-1};
+    uint64_t rs_scan = 0;
+    int rsection_waiting = 0;
+    std::atomic_int rs_shared{0};
+    QoreCondition rsection_cond;
+    n_list_t list;
+};
+}
+#ifndef _MSC_VER
+static_assert(sizeof(qore_rsection_priv) == sizeof(RSectionLayoutWithoutStamp),
+    "qore_rsection_priv::fork_gen must fit in the padding after qore_var_rwlock_priv");
+#endif
+
+void qore_rsection_priv::repairForkIntern() noexcept {
+    assert(forkStale());
+    int shared = rs_shared.load(std::memory_order_relaxed);
+    printd(5, "qore_rsection_priv::repairForkIntern() this: %p generation %d -> %u: dropping %d shared hold(s), %d "
+        "waiter(s) and %d notification(s) of threads that do not exist in this process\n", this, (int)fork_gen,
+        qore_fork_vanished_generation, shared, rsection_waiting, (int)list.size());
+    if (shared) {
+        // each shared hold took a read lock as well (tryRSectionLockSharedNotifyWaitRead()); the read locks of other
+        // threads that do not exist are not known, and stay counted
+        assert(readers.load(std::memory_order_relaxed) >= shared);
+        readers.fetch_sub(shared, std::memory_order_seq_cst);
+        rs_shared.store(0, std::memory_order_relaxed);
+    }
+    if (rsection_waiting) {
+        rsection_waiting = 0;
+        qore_condition_ops(rsection_cond).reinitAfterFork();
+    }
+    // the notifications are on the stacks of the threads that registered them; they are not touched
+    list.clear();
+    fork_gen = static_cast<uint16_t>(qore_fork_vanished_generation);
+}
+
 void qore_rsection_priv::setVanishedConflictIntern(RNotifier* rn, int owner) {
     printd(5, "qore_rsection_priv::setVanishedConflictIntern() this: %p holder TID %d does not exist in this "
         "process\n", this, owner);
@@ -85,6 +124,12 @@ int qore_rsection_priv::tryRSectionLockNotifyWaitRead(RNotifier* rn, uint64_t sc
 
         if (!rs_shared.load(std::memory_order_relaxed)) {
             break;
+        }
+
+        // shared holders and waiters counted before fork() do not exist in this child; see repairForkIntern()
+        if (forkStale()) {
+            repairForkIntern();
+            continue;
         }
 
         // Shared holders are scans, and a scan never blocks: it releases every lock it holds before waiting,
@@ -138,6 +183,11 @@ int qore_rsection_priv::tryRSectionLockSharedNotifyWaitRead(RNotifier* rn, bool&
         rs_tid = tid;
         return 0;
     }
+
+    // this thread counts itself as a shared holder below, or waits for a holder: the counts of threads that do not
+    // exist in this child of fork() are dropped first (repairForkIntern()), so that a waiter of such a thread does not
+    // refuse the rsection; one load of a global and one of a member in a process that has never forked
+    checkForkIntern();
 
     // A shared holder excludes a writer and an exclusive rsection holder, so a thread already waiting for
     // the rsection must not be overtaken by an unbounded stream of scans: a dereference deciding whether a

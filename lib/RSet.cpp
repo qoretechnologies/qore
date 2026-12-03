@@ -770,8 +770,52 @@ int64 q_get_deref_locked_count() {
 }
 #endif
 
+// the stamp is in the padding after the weak reference count, so that RObject does not grow (64-bit builds)
+namespace {
+struct RObjectLayoutWithoutStamp {
+    virtual ~RObjectLayoutWithoutStamp() = default;
+    RSectionLock rml;
+    QoreReferenceCounter tRefs;
+    QoreThreadLock rlck;
+};
+struct RObjectLayoutWithStamp {
+    virtual ~RObjectLayoutWithStamp() = default;
+    RSectionLock rml;
+    QoreReferenceCounter tRefs;
+    uint32_t fork_gen;
+    QoreThreadLock rlck;
+};
+}
+static_assert(sizeof(void*) != 8 || sizeof(RObjectLayoutWithStamp) == sizeof(RObjectLayoutWithoutStamp),
+    "RObject::fork_gen must fit in the padding after RObject::tRefs");
+
+void RObject::repairForkIntern() noexcept {
+    assert(forkStale());
+    printd(5, "RObject::repairForkIntern() this: %p generation %u -> %u: dropping %d scan waiter(s), %d dereference "
+        "waiter(s), %d invalidation waiter(s) and %u invalidation(s) of threads that do not exist in this process\n",
+        this, fork_gen, qore_fork_vanished_generation, rwaiting, ref_waiting, rref_waiting, rref_wait);
+    if (rwaiting || ref_waiting || rref_waiting) {
+        rwaiting = 0;
+        ref_waiting = 0;
+        rref_waiting = 0;
+#ifdef DEBUG
+        dbg_del_waiting = 0;
+#endif
+        qore_condition_ops(rcond).reinitAfterFork();
+    }
+    rref_wait = 0;
+    fork_gen = qore_fork_vanished_generation;
+}
+
 RObject::~RObject() {
    assert(!rset.load(std::memory_order_relaxed));
+   // a condition destroyed with the waiters of threads that do not exist in this child of fork() waits for them for
+   // ever (glibc): a scan of such a thread can hold the scan lock that they wait for, and a deletion takes no scan
+   // lock; one load of a global in a process that has never forked.  No other thread uses the object now, so rlck,
+   // which such a thread can hold as well, is not taken
+   if (qore_fork_vanished_generation) {
+       checkForkIntern();
+   }
    // an object that is destroyed only removes edges, so its region stays current
    uintptr_t w = region_word.load(std::memory_order_acquire);
    assert(!(w & 1));
@@ -1229,6 +1273,11 @@ void RObject::derefRealIntern() {
     while (true) {
         assert(r > 0);
         if (r == 1 && rref_wait) {
+            // invalidations and waiters counted before fork() do not exist in this child; see repairForkIntern()
+            if (forkStale()) {
+                repairForkIntern();
+                continue;
+            }
             ++rref_waiting;
             rcond.wait(rlck);
             --rref_waiting;
@@ -1248,6 +1297,7 @@ std::atomic<RObject::dbg_scan_contended_t> RObject::dbg_scan_contended{nullptr};
 std::atomic<RObject::dbg_deref_decides_t> RObject::dbg_deref_decides{nullptr};
 std::atomic<RObject::dbg_before_fast_release_t> RObject::dbg_before_fast_release{nullptr};
 std::atomic<RObject::dbg_hazard_wait_t> RObject::dbg_hazard_wait{nullptr};
+std::atomic<RObject::dbg_scan_lock_wait_t> RObject::dbg_scan_lock_wait{nullptr};
 std::atomic<RSetHelper::dbg_root_locked_t> RSetHelper::dbg_root_locked{nullptr};
 std::atomic<RSetHelper::dbg_root_locked_t> RSetHelper::dbg_scan_walked{nullptr};
 #endif
@@ -1409,9 +1459,9 @@ void hazard_slots_fork_child(int fork_tid) noexcept {
     scans colliding with its scans start over at once instead of waiting for them to complete (and failed an assertion
     when its scan completed), and every change of its scan woke the waits of all scans for the waiters that do not
     exist.  The slots are only used by threads that registered a hazard slot (every thread with a TID registers one as
-    it starts), so only those below hazard_slot_limit are read.  The forking thread does not wait for a scan while it
-    calls fork(), and no thread of the child waits for its scan, so only its waiter count is reset; a scan that it is
-    running goes on in the child.  An r-section that a vanished thread's scan held stays held in the copy of its object;
+    it starts), so only those below hazard_slot_limit are read.  The forking thread is not in a scan while it calls
+    fork() (a scan runs no Qore code), and no thread of the child waits for its scan, so only its waiter count is
+    reset.  An r-section that a vanished thread's scan held stays held in the copy of its object;
     a scan colliding with it fails (qore_rsection_priv::setConflictIntern(), RSetHelper::failed()) instead of finding
     the vanished scan complete and starting over at each collision.
 */
@@ -1425,6 +1475,10 @@ void scan_slots_fork_child(int fork_tid) noexcept {
         }
         if (i == fork_tid) {
             assert(s.wait_tid == -1 && !s.wait_scan);
+            // the counts of shared rsection holds, rsection waiters and scan locks that the child drops include none
+            // of the forking thread's (qore_rsection_priv::repairForkIntern(), RObject::repairForkIntern()): it is not
+            // in a scan while it calls fork()
+            assert(!s.scan.load(std::memory_order_relaxed));
             continue;
         }
         if (s.scan.load(std::memory_order_relaxed)) {
@@ -1770,8 +1824,14 @@ void RObject::derefDone(bool del, bool wait_only) {
     // be the one it waits for: every waiting thread is woken to check.  Waking them only when the count reached zero
     // left a re-entrant waiter waiting for ever once the last dereference of another thread completed
     if (ref_waiting) {
-        // we have to use broadcast here because the condition variable is shared
-        rcond.broadcast();
+        // the waiters counted before fork() do not exist in this child, and a broadcast to them can wait for ever
+        // (glibc): the condition is initialized again instead
+        if (forkStale()) {
+            repairForkIntern();
+        } else {
+            // we have to use broadcast here because the condition variable is shared
+            rcond.broadcast();
+        }
         // a deleting dereference never completes while another deleting dereference waits for it; a dereference
         // that handed the deletion off and waits before releasing a weak reference (wait_only) can wait for the
         // deleting one, which holds its own reference to the object (qore_object_private::takeLastDeleteReference(),
@@ -1795,6 +1855,9 @@ void RObject::derefDone(bool del, bool wait_only) {
         }
 #endif
         while (ref_inprogress > own) {
+            // the waiters counted before fork() do not exist in this child; the dereferences in progress of threads
+            // that do not exist are not known, and are waited for (see design/fork-handlers.md)
+            checkForkIntern();
             ++ref_waiting;
 #ifdef DEBUG
             if (del) {
@@ -1837,7 +1900,8 @@ int RObject::checkDeferScan() {
             return -1;
         // otherwise we need to mark the rset stale and ensure that rrefs does not go to zero until this is done:
         // the dereference that releases the last real reference makes the deferred scan, which must find the
-        // mark in place
+        // mark in place; the invalidations counted before fork() are dropped first (repairForkIntern())
+        checkForkIntern();
         ++rref_wait;
     }
 
@@ -1851,6 +1915,8 @@ int RObject::checkDeferScan() {
     // last of them has finished
     assert(rref_wait);
     --rref_wait;
+    // made current before the count was raised above, by this thread, which does not call fork() in between
+    assert(!forkStale());
     if (!rref_wait && rref_waiting)
         rcond.broadcast();
 
@@ -3079,7 +3145,22 @@ public:
     DLLLOCAL void acquire() {
         AutoLocker al(obj.rlck);
         while (obj.rscan) {
+            // only when the scan lock is held: a scan of a thread that does not exist in this child of fork() never
+            // gives it up; its rsections are dropped (shared) or make this scan fail (exclusive), so the lock is taken
+            // over (qore#8349)
+            if (qore_tid_vanished(obj.rscan)) {
+                printd(QRO_LVL, "RScanHelper::acquire() obj %p '%s' scan lock held by TID %d, which does not exist "
+                    "in this process; taking it over\n", &obj, obj.getName(), obj.rscan);
+                break;
+            }
+            // the waiters counted before fork() do not exist in this child; see RObject::repairForkIntern()
+            obj.checkForkIntern();
             ++obj.rwaiting;
+#ifdef DEBUG
+            if (RObject::dbg_scan_lock_wait_t hook = RObject::dbg_scan_lock_wait.load(std::memory_order_acquire)) {
+                hook(&obj);
+            }
+#endif
             obj.rcond.wait(obj.rlck);
             --obj.rwaiting;
         }
@@ -3090,9 +3171,16 @@ public:
     DLLLOCAL void release() {
         AutoLocker al(obj.rlck);
         assert(obj.rscan == q_gettid());
-        // we have to use broadcast here because the condition variable is shared
-        if (obj.rwaiting)
-            obj.rcond.broadcast();
+        // we have to use broadcast here because the condition variable is shared; the waiters counted before fork()
+        // do not exist in this child, and a broadcast to them can wait for ever (glibc), so the condition is
+        // initialized again instead
+        if (obj.rwaiting) {
+            if (obj.forkStale()) {
+                obj.repairForkIntern();
+            } else {
+                obj.rcond.broadcast();
+            }
+        }
         obj.rscan = 0;
     }
 

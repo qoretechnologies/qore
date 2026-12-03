@@ -375,25 +375,66 @@ Besides the locks:
   foreign thread does not get the holder's TID, and that the child's own cycles are collected; a TID that was free at
   `fork()` is given out in the child.
 
+- **Counts of vanished threads** (qore#8349): the copy of an object also keeps what vanished threads counted in its
+  locks: the scans that held its r-section in shared mode (`rs_shared`, each with a read lock), the threads waiting
+  for its r-section (`rsection_waiting`) with their waits on `rsection_cond` and the notifications they registered
+  (`list`), and, under `RObject::rlck`, the scans waiting for its scan lock (`rwaiting`), the dereferences waiting for
+  dereferences or invalidations (`ref_waiting`, `rref_waiting`) with their waits on `rcond`, and the invalidations in
+  progress (`rref_wait`).  An exclusive scan, a dereference deciding the object's fate and a write to the object waited
+  for ever for the shared holds; a waiter made the child refuse every scan of the object in shared mode; and a
+  broadcast to a condition with vanished waiters, or its destruction, can wait for them for ever (glibc).
+  - The child handler of the thread list starts a new generation (`qore_fork_vanished_generation`; unlike the
+    registry's `qore_fork_generation`, it is read inline and advances only at a `fork()` that leaves threads behind)
+    when a thread other than the forking thread existed, the signal thread included.  `qore_rsection_priv` and
+    `RObject` record the generation in which a thread of the process last counted itself in the lock (`fork_gen`, in
+    existing padding, so that neither grows: static assertions in `lib/RSection.cpp` (all but MSVC builds) and
+    `lib/RSet.cpp` (64-bit builds) check it), and a thread makes that stamp current before it counts itself.  So a stamp from an earlier generation means that
+    everything counted was counted by a vanished thread, and the first thread of the child to count itself, to wait
+    or to wake the waiters drops it (`qore_rsection_priv::repairForkIntern()`, `RObject::repairForkIntern()`): the
+    shared holds and their read locks (shared scans only read the graph), the waiter counts, the notifications
+    (without touching them: they are on the vanished threads' stacks) and the invalidations; a condition with
+    vanished waiters is initialized again instead of being broadcast to.  The forking thread is in none of these
+    counts, as it is not in a scan while it calls `fork()` (asserted in `scan_slots_fork_child()`).
+  - The checks are made where a thread counts itself or waits, and where the waiters are woken; only the shared
+    acquisition of an r-section, made for each object that a scan in shared mode enters, and a deferred scan of an
+    object in a set (`RObject::checkDeferScan()`) check on a path without contention (a load of the global and one of
+    the stamp).  A writer that cannot take the lock repairs it before it
+    waits (`qore_var_rwlock_priv::repairVanishedReadersIntern()`), and the destructors of both repair a lock with a
+    stale stamp in a process that has forked (one load of the global otherwise): an object in no recursive set can be
+    deleted with a scan waiting for its scan lock without anything else waking or counting there, and a
+    closure-bound variable is deleted without its write lock.
+  - The scan lock (`RObject::rscan`) of a vanished scan is recognized by its TID (`qore_tid_vanished()`) where a scan
+    finds it held, and taken over; the vanished scan's exclusive r-sections still make the scan fail, as above.
+  - The stamp of an r-section has 16 bits, which fit in the padding after its base class: after 65536 nested
+    generations of `fork()` a stale stamp can be taken as current again, and the counts are then not dropped
+    (accepted).
+
+  `examples/test/qore/misc/fork-vanished-shared-rsection.qtest` forks while a scan holds an r-section in shared mode
+  and the scan lock of its root (`dbg_hold_scan()` with `dbg_rset_scan()` in shared mode), while a scan and while a
+  dereference wait for that r-section (`dbg_wait_rsection_waiters()`), and while a scan waits for a scan lock
+  (`dbg_wait_scan_lock_waiters()`), and checks in the child that scans, writes and the collection of the cycle are
+  made, that the counts are dropped (`dbg_rsection_state()`), and that an object in no cycle is deleted;
+  `fork-vanished-rsection.qtest` checks that a scan started at the root of a vanished exclusive scan takes over its
+  scan lock and fails.
+
   Still not handled, as other per-object state of vanished threads in the copies of objects (none of it is reached
   without contention on the object):
-  - the scans of a vanished thread that held an r-section in shared mode (`rs_shared`): an exclusive scan of the
-    child and a dereference deciding the object's verdict wait for them for ever;
-  - a vanished thread waiting for an r-section (`rsection_waiting`, and its waiter on `rsection_cond`): scans of the
-    child are refused the r-section in shared mode and wait for a release, and a broadcast on the condition can wait
-    for the vanished waiter (glibc);
-  - an object's scan lock (`RObject::rscan`) held by a vanished scan: scans started at that object wait for ever;
-  - dereferences in progress (`ref_inprogress`) and real-reference invalidations (`rref_wait`) of vanished threads: a
-    dereference that deletes the object, or that releases its last real reference, waits for ever;
-  - `RObject::rlck` held by a vanished thread, or `rcond` with its waiters: any dereference that takes the lock waits
-    for ever, and a broadcast on the condition can wait for the vanished waiters;
+  - an object's r-section or write lock held exclusively by a vanished thread: handled as in "Objects locked by
+    vanished threads" above, and the graph is not collectable;
+  - dereferences in progress (`ref_inprogress`) of vanished threads: a dereference that deletes the object waits for
+    ever (the forking thread can be in a dereference of the object, so the count cannot be dropped as a whole, and
+    stamping it would cost every dereference in the locking path);
+  - `RObject::rlck` or the lock's mutex (`qore_var_rwlock_priv::l`) held by a vanished thread (each for a few
+    instructions): anything that takes it waits for ever, as a plain mutex records no holder;
   - the lock bit of `RObject::region_word` set by a vanished thread (held for a few instructions): any change of the
     object's edges spins for ever;
   - a lock held by a signal handler when a `fork()` that did not stop the signal thread was made (one made by native
     code; Qore's `fork()` stops it): the signal thread has TID 0, which the child's signal thread gets again, so the
-    holder is not recognized as vanished;
-  - the read locks of vanished threads, including the one under an r-section: a write to the object waits for ever;
-    and a write lock of a vanished thread: any other read or write of the object waits for ever.
+    holder is not recognized as vanished (its counts are dropped, as above);
+  - the read locks of vanished threads that are not under a shared r-section (a plain read, a dereference holding the
+    read lock while it waits for the r-section): a write to the object waits for ever; and a write lock of a vanished
+    thread, or the writers and readers waiting for the lock (`write_waiting`, `read_waiting` and their conditions,
+    which every write lock counts): any other read or write of the object waits for ever.
 
   The counts that only change what scans do (`scan_awaiting`, `private_scan_tries`, `collect_pending`) make the child
   advance generations, rescan or take the locking path more often than needed, and nothing else.

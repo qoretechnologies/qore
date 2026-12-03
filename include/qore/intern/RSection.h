@@ -60,6 +60,16 @@ inline bool qore_tid_vanished(int tid) noexcept {
     return qore_tids_vanished && qore_tid_vanished_intern(tid);
 }
 
+//! The fork() generation of this process: the number of fork() calls in its ancestry that left threads behind
+/** Incremented by the child handler of fork() (QoreThreadList::forkChild()) when the parent had a thread other than
+    the forking thread, while no other thread runs; read without a lock.  The locks whose counts can include threads
+    that do not exist in a child (qore_rsection_priv, RObject) record the generation in which a thread of the process
+    last counted itself there (their fork_gen): a thread of this process makes the stamp current before it changes
+    such a count, so a count with a stamp from an earlier generation counts only threads that do not exist, and is
+    reset.  See design/fork-handlers.md, "Counts of vanished threads".
+*/
+DLLLOCAL extern unsigned qore_fork_vanished_generation;
+
 class RNotifier {
 public:
     bool setp = false;
@@ -116,9 +126,9 @@ private:
 typedef std::list<RNotifier*> n_list_t;
 
 #ifdef DEBUG
-//! Called by a thread waiting for the rsection in qore_rsection_priv::tryRSectionLockNotifyWaitRead(), with the
-//! rsection's mutex held, just before it waits (\a woken false) and just after its wait returned, before it checks
-//! the rsection again (\a woken true) (debug builds only)
+//! Called by a thread waiting for the rsection in qore_rsection_priv::tryRSectionLockNotifyWaitRead() or
+//! qore_rsection_priv::upgradeReadToRSection(), with the rsection's mutex held, just before it waits (\a woken false)
+//! and just after its wait returned, before it checks the rsection again (\a woken true) (debug builds only)
 /** Lets a unit test order another thread's acquisition of the lock between a waiter's wakeup and its check; the hook
     may release the mutex in the second call, and must hold it again when it returns.
 */
@@ -136,6 +146,13 @@ public:
 
     DLLLOCAL virtual ~qore_rsection_priv() {
         assert(rs_tid == -1);
+        // a condition destroyed with the waiters of threads that do not exist in this child of fork() waits for them
+        // for ever (glibc): a closure-bound variable can be deleted without taking its write lock, whose wait would
+        // drop them (repairVanishedReadersIntern()), and a waiter woken just before fork() is still counted; one load
+        // of a global in a process that has never forked.  No other thread uses the lock now, so l is not taken
+        if (qore_fork_vanished_generation) {
+            checkForkIntern();
+        }
         assert(list.empty());
     }
 
@@ -173,8 +190,23 @@ public:
             if (holder != -1 && qore_tid_vanished(holder)) {
                 return false;
             }
+            // shared holders and waiters counted before fork() do not exist in this child; see repairForkIntern()
+            if (forkStale()) {
+                repairForkIntern();
+                continue;
+            }
             ++rsection_waiting;
+#ifdef DEBUG
+            if (auto hook = qore_rsection_wait_hook.load()) {
+                hook(this, l, false);
+            }
+#endif
             rsection_cond.wait(l);
+#ifdef DEBUG
+            if (auto hook = qore_rsection_wait_hook.load()) {
+                hook(this, l, true);
+            }
+#endif
             --rsection_waiting;
         }
 
@@ -218,6 +250,8 @@ public:
         assert(rs_tid == -1);
         assert(rs_shared.load(std::memory_order_relaxed) > 0);
         assert(readers);
+        // the holder made the counts current when it took the rsection (tryRSectionLockSharedNotifyWaitRead())
+        assert(!forkStale());
 
         if (rs_shared.fetch_sub(1, std::memory_order_relaxed) == 1) {
             // the rsection is free now, so scans and threads waiting for it can take it
@@ -248,6 +282,17 @@ public:
         return rs_tid;
     }
 
+#ifdef DEBUG
+    //! Reads the counts that a child of fork() can inherit from threads that do not exist in it; for tests
+    DLLLOCAL void dbgForkState(int& shared, int& waiting, int& n_readers, bool& stale) {
+        AutoLocker al(l);
+        shared = rs_shared.load(std::memory_order_relaxed);
+        waiting = rsection_waiting;
+        n_readers = readers.load(std::memory_order_relaxed);
+        stale = forkStale();
+    }
+#endif
+
     //! Returns true if the rsection or the write lock is held by a thread that does not exist in this child of fork()
     /** Takes no lock: a holder recorded with such a TID is never replaced, as nothing releases it, and any other
         holder is not vanished.
@@ -262,6 +307,14 @@ public:
     }
 
 protected:
+    //! the generation (qore_fork_vanished_generation) in which a thread of this process last counted itself here
+    /** Written under l.  A stamp from an earlier generation means that rs_shared, rsection_waiting, rsection_cond's
+        waiters and list count only threads that do not exist in this child of fork() (forkStale(),
+        repairForkIntern()).  16 bits, in the padding after the base class, so that the lock does not grow; it wraps
+        after 65536 nested generations of fork(), when a stale stamp could be taken as current again (accepted).
+    */
+    uint16_t fork_gen = 0;
+
     // tid of thread holding the rsection lock
     // atomic because it is read without lock in hasRSectionLock() and checkRSectionExclusive()
     std::atomic_int rs_tid{-1};
@@ -298,7 +351,51 @@ protected:
     */
     DLLLOCAL void wakeRSectionWaitersIntern() {
         assert(rsection_waiting);
+        // the waiters counted before fork() do not exist in this child, and a broadcast to them can wait for ever
+        // (glibc): the condition is initialized again instead
+        if (forkStale()) {
+            repairForkIntern();
+            return;
+        }
         rsection_cond.broadcast();
+    }
+
+    //! Returns true if the counts of this lock can include threads that do not exist in this child of fork()
+    /** True when no thread of this process has counted itself in the lock since the fork() (see fork_gen); called with
+        l held, where a thread is about to count itself, to wait or to wake the waiters.  One load of a global and one
+        of a member in a process that has never forked.
+    */
+    DLLLOCAL bool forkStale() const {
+        return fork_gen != static_cast<uint16_t>(qore_fork_vanished_generation);
+    }
+
+    //! Makes the counts current if a thread of this process has not counted itself in the lock since fork()
+    DLLLOCAL void checkForkIntern() {
+        if (forkStale()) {
+            repairForkIntern();
+        }
+    }
+
+    //! Drops the shared holds, waiters and notifications of the threads that do not exist in this child of fork()
+    /** Called with l held when forkStale() is true: every thread of this process that counted itself in the lock made
+        the stamp current first, so everything counted was counted by a thread that does not exist (the forking thread
+        holds no rsection in shared mode, does not wait for one and has no notification registered while it calls
+        fork(): it is not in a scan; see scan_slots_fork_child()).  The shared holds were scans, which only read the
+        graph, so their read locks are released too.  The waiters' condition is initialized again rather than
+        broadcast to, and their notifications, on their own stacks, are dropped without being touched.  Out of line, as
+        it is only reached in a child of fork(); see design/fork-handlers.md, "Counts of vanished threads".
+    */
+    DLLLOCAL void repairForkIntern() noexcept;
+
+    //! Releases the read locks of shared holders that do not exist in this child of fork() before a writer waits
+    /** @return true if anything was repaired, so that the writer tries to take the lock again
+    */
+    DLLLOCAL virtual bool repairVanishedReadersIntern() noexcept override {
+        if (!forkStale()) {
+            return false;
+        }
+        repairForkIntern();
+        return true;
     }
 
     // list of ObjectRSetHelper objects for notifications for rsection management
@@ -306,6 +403,14 @@ protected:
 
     // notify rsection threads that the rsection lock has been released
     DLLLOCAL virtual void notifyIntern() {
+        if (list.empty()) {
+            return;
+        }
+        // the notifications of threads that do not exist in this child of fork() are dropped, not signalled
+        if (forkStale()) {
+            repairForkIntern();
+            return;
+        }
         for (n_list_t::iterator i = list.begin(), e = list.end(); i != e; ++i) {
             (*i)->done();
         }
@@ -314,6 +419,7 @@ protected:
 
     DLLLOCAL void setNotificationIntern(RNotifier* rn) {
         assert(write_tid != -1 || rs_tid != -1 || rs_shared.load(std::memory_order_relaxed) || rsection_waiting);
+        checkForkIntern();
         list.push_back(rn);
         rn->owner_tid = write_tid != -1 ? write_tid : rs_tid;
         rn->owner_scan = 0;
