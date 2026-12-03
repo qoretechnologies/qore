@@ -412,13 +412,168 @@ static std::unordered_set<const void*> qore_ir_collect_local_keys(const QoreIRFu
     return keys;
 }
 
+namespace {
+//! a word of a set of locals: one bit per local, by the local's number in the analysis
+using QoreIRLocalWord = uint64_t;
+constexpr size_t qore_ir_local_word_bits = 64;
+
+//! The sets of locals that qore_ir_analyze_local_assignment() keeps for its blocks, one per row
+/** A row is a bitset (one bit per local of the function) or the sorted numbers of the locals in it (32 bits per local
+    in the set), whichever takes less memory for the set stored in it: a row of a set with fewer locals than twice its
+    number of words is a list.  The memory of a row is so at most that of a bitset, and at most what the locals in
+    its largest set take as a list; the rows of a function whose sets hold few of its locals take memory for those
+    locals, not for every local of the function in every block (qore#8329).  The storage can be forced to bitsets or
+    lists for tests.  The operations give a row to a working set, which is always a bitset, and return their work
+    units: the words of the working set, and the locals of a list.
+*/
+class QoreIRLocalSetRows {
+public:
+    QoreIRLocalSetRows(size_t rows, size_t words, QoreIRLocalSetStorage storage)
+            : rows(rows), words(words), storage(storage) {
+    }
+
+    //! stores \a set in \a row
+    size_t store(size_t row, const QoreIRLocalWord* set) {
+        Row& r = rows[row];
+        size_t count = 0;
+        if (storage == QoreIRLocalSetStorage::Auto) {
+            for (size_t w = 0; w < words; ++w) {
+                count += std::popcount(set[w]);
+            }
+        }
+        size_t before = r.bytes();
+        bool list = storage == QoreIRLocalSetStorage::Sparse
+            || (storage == QoreIRLocalSetStorage::Auto && count < 2 * words);
+        size_t work = words;
+        if (list) {
+            if (!r.list_row) {
+                std::vector<QoreIRLocalWord>().swap(r.bits);
+                r.list_row = true;
+            }
+            r.list.clear();
+            if (storage == QoreIRLocalSetStorage::Auto) {
+                // the list takes the memory of its largest set, which is less than that of a bitset
+                r.list.reserve(count);
+            }
+            for (size_t w = 0; w < words; ++w) {
+                for (QoreIRLocalWord b = set[w]; b; b &= b - 1) {
+                    r.list.push_back(static_cast<uint32_t>(w * qore_ir_local_word_bits + std::countr_zero(b)));
+                }
+            }
+            work += r.list.size();
+            ++list_stores;
+        } else {
+            if (r.list_row) {
+                std::vector<uint32_t>().swap(r.list);
+                r.list_row = false;
+            }
+            r.bits.assign(set, set + words);
+        }
+        bytes = bytes - before + r.bytes();
+        if (bytes > peak_bytes) {
+            peak_bytes = bytes;
+        }
+        return work;
+    }
+
+    //! sets \a set to \a row
+    size_t load(size_t row, QoreIRLocalWord* set) const {
+        const Row& r = rows[row];
+        if (!r.list_row) {
+            assert(r.bits.size() == words);
+            std::copy(r.bits.begin(), r.bits.end(), set);
+            return words;
+        }
+        std::fill(set, set + words, QoreIRLocalWord(0));
+        for (uint32_t bit : r.list) {
+            set[bit / qore_ir_local_word_bits] |= QoreIRLocalWord(1) << (bit % qore_ir_local_word_bits);
+        }
+        return words + r.list.size();
+    }
+
+    //! removes the locals that are not in \a row from \a set
+    size_t intersect(size_t row, QoreIRLocalWord* set) const {
+        const Row& r = rows[row];
+        if (!r.list_row) {
+            assert(r.bits.size() == words);
+            for (size_t w = 0; w < words; ++w) {
+                set[w] &= r.bits[w];
+            }
+            return words;
+        }
+        size_t k = 0;
+        for (size_t w = 0; w < words; ++w) {
+            set[w] &= wordOf(r.list, k, w);
+        }
+        return words + r.list.size();
+    }
+
+    //! returns true if \a set is \a row
+    bool equals(size_t row, const QoreIRLocalWord* set, size_t& work) const {
+        const Row& r = rows[row];
+        if (!r.list_row) {
+            assert(r.bits.size() == words);
+            work += words;
+            return std::equal(r.bits.begin(), r.bits.end(), set);
+        }
+        work += words + r.list.size();
+        size_t k = 0;
+        for (size_t w = 0; w < words; ++w) {
+            if (set[w] != wordOf(r.list, k, w)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    //! the most memory that the sets of the rows took (the capacity of their storage)
+    size_t peakBytes() const {
+        return peak_bytes;
+    }
+
+    //! the number of sets stored as lists
+    size_t listStores() const {
+        return list_stores;
+    }
+
+private:
+    struct Row {
+        std::vector<QoreIRLocalWord> bits;
+        std::vector<uint32_t> list;
+        // a row that was never stored is an empty list
+        bool list_row = true;
+
+        size_t bytes() const {
+            return bits.capacity() * sizeof(QoreIRLocalWord) + list.capacity() * sizeof(uint32_t);
+        }
+    };
+
+    //! the bits of word \a w of a list, whose numbers before \a k are in the words before \a w
+    static QoreIRLocalWord wordOf(const std::vector<uint32_t>& list, size_t& k, size_t w) {
+        QoreIRLocalWord rv = 0;
+        while (k < list.size() && list[k] / qore_ir_local_word_bits == w) {
+            rv |= QoreIRLocalWord(1) << (list[k] % qore_ir_local_word_bits);
+            ++k;
+        }
+        return rv;
+    }
+
+    std::vector<Row> rows;
+    size_t words;
+    QoreIRLocalSetStorage storage;
+    size_t bytes = 0;
+    size_t peak_bytes = 0;
+    size_t list_stores = 0;
+};
+}
+
 std::unordered_set<const void*> qore_ir_get_native_unsafe_locals(
         const QoreIRFunction& ir_func, const std::unordered_set<const void*>& initially_assigned) {
     return qore_ir_analyze_local_assignment(ir_func, initially_assigned).unsafe_locals;
 }
 
-QoreIRLocalAssignment qore_ir_analyze_local_assignment(
-        const QoreIRFunction& ir_func, const std::unordered_set<const void*>& initially_assigned) {
+QoreIRLocalAssignment qore_ir_analyze_local_assignment(const QoreIRFunction& ir_func,
+        const std::unordered_set<const void*>& initially_assigned, QoreIRLocalSetStorage storage) {
     QoreIRLocalAssignment rv;
     bool cancelled = false;
     std::unordered_set<const void*> all_keys = qore_ir_collect_local_keys(ir_func, &cancelled);
@@ -487,10 +642,10 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
         slot_to_key.emplace(entry.second, reinterpret_cast<const void*>(entry.first));
     }
 
-    // The sets of locals are bitsets over a dense numbering of every local that a set can hold: the locals of the
+    // The sets of locals are over a dense numbering of every local that a set can hold: the locals of the
     // function's instructions (all_keys), the locals assigned on entry and the shared locals that outlined helpers
-    // write.  A set costs one bit per local and no allocation, where a hash set of the same locals cost an
-    // allocation per element; the sets of all blocks are still one per block (qore#8329).
+    // write.  The working sets are bitsets, and the stored sets of the blocks are bitsets or sorted lists
+    // (QoreIRLocalSetRows); a hash set of the same locals cost an allocation per element (qore#8329).
     std::unordered_map<const void*, size_t> key_index;
     std::vector<const void*> index_key;
     key_index.reserve(all_keys.size() + initially_assigned.size());
@@ -525,8 +680,12 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
         }
     }
 
-    using Word = uint64_t;
-    constexpr size_t word_bits = 64;
+    // a list holds the numbers of its locals as 32-bit integers
+    if (index_key.size() > UINT32_MAX) {
+        storage = QoreIRLocalSetStorage::Dense;
+    }
+    using Word = QoreIRLocalWord;
+    constexpr size_t word_bits = qore_ir_local_word_bits;
     // the number of words of a set
     const size_t words = (index_key.size() + word_bits - 1) / word_bits;
     auto set_bit = [](Word* set, size_t bit) {
@@ -541,10 +700,6 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
     auto copy_set = [&](Word* dst, const Word* src) {
         std::copy(src, src + words, dst);
         rv.work_units += words;
-    };
-    auto equal_sets = [&](const Word* a, const Word* b) -> bool {
-        rv.work_units += words;
-        return std::equal(a, a + words, b);
     };
     // the number of a local that the analysis found: a key not numbered cannot occur, as the numbering covers each
     // key that an instruction gives; if one did, the analysis is incomplete
@@ -572,13 +727,19 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
         set_bit(entry_set.data(), bit);
     }
 
-    // the assigned sets at the starts and ends of the blocks, set by set; a block not visited yet has the top
-    // element (every local assigned) as its end set, which is not stored
-    std::vector<Word> in_sets(block_count * words);
-    std::vector<Word> out_sets(block_count * words);
+    // the row of the assigned set at the step event of the flow request that enters each block that one enters
+    std::unordered_map<size_t, size_t> flow_row;
+    for (const auto& entry : flow_source) {
+        flow_row.emplace(entry.first, flow_row.size());
+    }
+    // the assigned sets at the starts and ends of the blocks; a block not visited yet has the top element (every
+    // local assigned) as its end set, which is not stored
+    QoreIRLocalSetRows in_sets(block_count, words, storage);
+    QoreIRLocalSetRows out_sets(block_count, words, storage);
+    QoreIRLocalSetRows flow_in(flow_row.size(), words, storage);
+    // true for each row of flow_in that a flow request's step event stored
+    std::vector<char> flow_in_set(flow_row.size(), 0);
     std::vector<char> visited(block_count, 0);
-    // the assigned set at the step event of the flow request that enters each block that one enters
-    std::unordered_map<size_t, std::vector<Word>> flow_in;
 
     // the blocks are visited in reverse postorder of the normal edges from the entry block, then from each block
     // that they do not reach (a landing pad, for example), so that a block comes after its predecessors except
@@ -636,7 +797,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
             copy_set(assigned, universe_set.data());
             return true;
         }
-        copy_set(assigned, out_sets.data() + block_preds[first] * words);
+        rv.work_units += out_sets.load(block_preds[first], assigned);
         for (size_t i = first + 1; i < block_preds.size(); ++i) {
             if (!(i % 100) && qore_check_cancel(nullptr, "IR native local predecessor intersection")) {
                 return false;
@@ -644,16 +805,14 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
             if (!visited[block_preds[i]]) {
                 continue;
             }
-            const Word* pred_out = out_sets.data() + block_preds[i] * words;
-            for (size_t w = 0; w < words; ++w) {
-                assigned[w] &= pred_out[w];
-            }
-            rv.work_units += words;
+            rv.work_units += out_sets.intersect(block_preds[i], assigned);
         }
         return true;
     };
 
-    auto transfer_block = [&](size_t block_id, Word* assigned, Word* unsafe) -> bool {
+    // runs the instructions of a block on \a assigned; with \a classify, records the unassigned loads and adds the
+    // unsafe locals to \a unsafe (which has no storage if the function has no locals)
+    auto transfer_block = [&](size_t block_id, Word* assigned, bool classify, Word* unsafe) -> bool {
         size_t inst_count = 0;
         // the paths of the debugger's flow requests leave the block before an instruction
         QoreIRDebugFlowCursor flow_cursor;
@@ -669,17 +828,19 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
             }
             if (!flow_source.empty()) {
                 flow_cursor.visit(inst, [&](QoreIRBasicBlock* target) {
+                        // only the assigned set at the step event of a block in flow_source is read
                         auto it = target ? block_index.find(target) : block_index.end();
-                        if (it != block_index.end()) {
-                            flow_in[it->second].assign(assigned, assigned + words);
-                            rv.work_units += words;
+                        auto row_it = it != block_index.end() ? flow_row.find(it->second) : flow_row.end();
+                        if (row_it != flow_row.end()) {
+                            rv.work_units += flow_in.store(row_it->second, assigned);
+                            flow_in_set[row_it->second] = 1;
                         }
                     });
             }
 
             size_t bit = 0;
             if (inst->opcode == QoreIROpcode::LoadLocal) {
-                if (unsafe) {
+                if (classify) {
                     const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
                     const void* key = qore_ir_get_local_instruction_key(*linst, slot_to_key);
                     if (key && !find_bit(key, bit)) {
@@ -711,7 +872,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                 }
             } else if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
                 const auto* fused = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst);
-                if (unsafe && fused->source) {
+                if (classify && fused->source) {
                     if (!find_bit(reinterpret_cast<const void*>(fused->source), bit)) {
                         return false;
                     }
@@ -734,7 +895,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     set_bit(assigned, bit);
                 }
             } else if (inst->opcode == QoreIROpcode::BranchIfLtLocalInt) {
-                if (unsafe) {
+                if (classify) {
                     const auto* fused = static_cast<const QoreIRBranchIfLtLocalIntInstruction*>(inst);
                     for (const LocalVar* operand : {fused->lhs, fused->rhs}) {
                         if (!operand) {
@@ -749,7 +910,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     }
                 }
             } else if (qore_ir_opcode_uses_expr_lvalue_mutation(inst->opcode)) {
-                if (unsafe) {
+                if (classify) {
                     for (size_t w = 0; w < words; ++w) {
                         unsafe[w] |= all_keys_set[w];
                     }
@@ -766,7 +927,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     if (!find_bit(reinterpret_cast<const void*>(lv), bit)) {
                         return false;
                     }
-                    if (unsafe) {
+                    if (classify) {
                         set_bit(unsafe, bit);
                     }
                     clear_bit(assigned, bit);
@@ -781,7 +942,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     if (!find_bit(key, bit)) {
                         return false;
                     }
-                    if (unsafe) {
+                    if (classify) {
                         set_bit(unsafe, bit);
                     }
                     clear_bit(assigned, bit);
@@ -809,7 +970,7 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     if (!find_bit(key, bit)) {
                         return false;
                     }
-                    if (unsafe) {
+                    if (classify) {
                         set_bit(unsafe, bit);
                     }
                     clear_bit(assigned, bit);
@@ -846,24 +1007,23 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                     if (!visited[flow_it->second]) {
                         copy_set(assigned.data(), universe_set.data());
                     } else {
-                        auto in_it = flow_in.find(i);
-                        if (in_it == flow_in.end()) {
+                        size_t row = flow_row.find(i)->second;
+                        if (!flow_in_set[row]) {
                             std::fill(assigned.begin(), assigned.end(), Word(0));
                             rv.work_units += words;
                         } else {
-                            copy_set(assigned.data(), in_it->second.data());
+                            rv.work_units += flow_in.load(row, assigned.data());
                         }
                     }
                 } else if (!intersect_assigned(assigned.data(), preds[i])) {
                     return incomplete();
                 }
             }
-            copy_set(in_sets.data() + i * words, assigned.data());
-            if (!transfer_block(i, assigned.data(), nullptr)) {
+            rv.work_units += in_sets.store(i, assigned.data());
+            if (!transfer_block(i, assigned.data(), false, nullptr)) {
                 return incomplete();
             }
 
-            Word* out = out_sets.data() + i * words;
             if (!visited[i]) {
                 // a successor visited before this block (across a back edge) took the top element for it
                 visited[i] = 1;
@@ -873,9 +1033,9 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                         break;
                     }
                 }
-                copy_set(out, assigned.data());
-            } else if (!equal_sets(out, assigned.data())) {
-                copy_set(out, assigned.data());
+                rv.work_units += out_sets.store(i, assigned.data());
+            } else if (!out_sets.equals(i, assigned.data(), rv.work_units)) {
+                rv.work_units += out_sets.store(i, assigned.data());
                 changed = true;
             }
         }
@@ -887,8 +1047,8 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
                 && qore_check_cancel(nullptr, "IR native local unsafe-use classification")) {
             return incomplete();
         }
-        copy_set(assigned.data(), in_sets.data() + i * words);
-        if (!transfer_block(i, assigned.data(), unsafe.data())) {
+        rv.work_units += in_sets.load(i, assigned.data());
+        if (!transfer_block(i, assigned.data(), true, unsafe.data())) {
             return incomplete();
         }
     }
@@ -897,6 +1057,8 @@ QoreIRLocalAssignment qore_ir_analyze_local_assignment(
             rv.unsafe_locals.insert(index_key[w * word_bits + std::countr_zero(bits)]);
         }
     }
+    rv.set_storage_bytes = in_sets.peakBytes() + out_sets.peakBytes() + flow_in.peakBytes();
+    rv.list_set_stores = in_sets.listStores() + out_sets.listStores() + flow_in.listStores();
     rv.complete = true;
     return rv;
 }

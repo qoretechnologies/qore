@@ -34848,25 +34848,101 @@ static QoreValue f_dbg_ir_returns_pass_through_without_thread_data(const QoreLis
     return rv;
 }
 
+//! sets \a storage to the set storage that the name in argument \a i selects for qore_ir_analyze_local_assignment();
+//! returns -1 with an exception raised for an unknown name, else 0
+static int dbg_ir_local_set_storage(const QoreListNode* params, size_t i, QoreIRLocalSetStorage& storage,
+        const char* func, ExceptionSink* xsink) {
+    // the value can be an inline short string
+    QoreStringDataHelper name(get_param_value(params, i));
+    if (!name || !strcmp(name.c_str(), "auto")) {
+        storage = QoreIRLocalSetStorage::Auto;
+    } else if (!strcmp(name.c_str(), "dense")) {
+        storage = QoreIRLocalSetStorage::Dense;
+    } else if (!strcmp(name.c_str(), "sparse")) {
+        storage = QoreIRLocalSetStorage::Sparse;
+    } else {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "%s(): the set storage must be \"auto\", \"dense\" or "
+            "\"sparse\"; got \"%s\"", func, name.c_str());
+        return -1;
+    }
+    return 0;
+}
+
+//! analyzes the definite assignment of the locals of \a ir with its parameters assigned on entry, as the IR's own
+//! analysis does, and returns the result as dbg_ir_local_assignment() describes it
+static QoreHashNode* dbg_ir_local_assignment_result(const QoreIRFunction& ir, QoreIRLocalSetStorage storage,
+        ExceptionSink* xsink) {
+    std::unordered_set<const void*> initially_assigned;
+    std::unordered_map<const void*, const char*> names;
+    for (const auto& param : ir.param_local_vars) {
+        if (param.second) {
+            initially_assigned.insert(reinterpret_cast<const void*>(param.second));
+            names.emplace(reinterpret_cast<const void*>(param.second), param.second->getName());
+        }
+    }
+    for (const auto& entry : ir.local_var_slots) {
+        if (entry.first) {
+            names.emplace(reinterpret_cast<const void*>(entry.first), entry.first->getName());
+        }
+    }
+    QoreIRLocalAssignment la = qore_ir_analyze_local_assignment(ir, initially_assigned, storage);
+
+    std::vector<std::string> unsafe;
+    unsafe.reserve(la.unsafe_locals.size());
+    for (const void* key : la.unsafe_locals) {
+        auto it = names.find(key);
+        unsafe.emplace_back(it == names.end() || !it->second ? "?" : it->second);
+    }
+    std::sort(unsafe.begin(), unsafe.end());
+    size_t instructions = 0;
+    for (const auto& block : ir.blocks) {
+        instructions += block->instructions.size();
+    }
+
+    ReferenceHolder<QoreListNode> unsafe_list(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& name : unsafe) {
+        unsafe_list->push(new QoreStringNode(name), xsink);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("unsafe", unsafe_list.release(), xsink);
+    rv->setKeyValue("unassigned_loads", static_cast<int64>(la.unassigned_loads.size()), xsink);
+    rv->setKeyValue("complete", la.complete, xsink);
+    rv->setKeyValue("work_units", static_cast<int64>(la.work_units), xsink);
+    rv->setKeyValue("list_set_stores", static_cast<int64>(la.list_set_stores), xsink);
+    rv->setKeyValue("set_storage_bytes", static_cast<int64>(la.set_storage_bytes), xsink);
+    rv->setKeyValue("blocks", static_cast<int64>(ir.blocks.size()), xsink);
+    rv->setKeyValue("instructions", static_cast<int64>(instructions), xsink);
+    rv->setKeyValue("locals", static_cast<int64>(ir.local_var_slots.size()), xsink);
+    return rv.release();
+}
+
 //! analyzes the definite assignment of the locals of a user function's IR (qore_ir_analyze_local_assignment()),
 //! for the tests of the analysis and of its scaling (qore#8329)
 /** @param code a call reference to a user function, method or closure with one variant, which is lowered to IR if it
     has not been (as a batch compilation lowers its callees)
+    @param sets how the analysis stores the sets of locals of the blocks: \c "auto" (the default), \c "dense" or
+    \c "sparse" (QoreIRLocalSetStorage)
 
     @return a hash with the keys:
     - \c unsafe: the sorted names of the native-unsafe locals (\c "?" for a local without a known name)
     - \c unassigned_loads: the number of loads that may observe a local that is not assigned
     - \c complete: False if the analysis was cancelled
     - \c work_units: the steps of the analysis (QoreIRLocalAssignment::work_units)
+    - \c list_set_stores: the number of sets of the blocks stored as sorted lists
+    - \c set_storage_bytes: the most memory that the stored sets took (QoreIRLocalAssignment::set_storage_bytes)
     - \c blocks: the number of blocks of the IR
     - \c instructions: the number of instructions of the IR
     - \c locals: the number of locals with slots in the IR
 
     @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function, method or closure with one variant
-    that can be lowered to IR
+    that can be lowered to IR, or \a sets is not a known storage
 */
 static QoreValue f_dbg_ir_local_assignment(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    QoreIRLocalSetStorage storage;
+    if (dbg_ir_local_set_storage(params, 1, storage, "dbg_ir_local_assignment", xsink)) {
+        return QoreValue();
+    }
     const QoreFunction* qf = code->getFunction();
     const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
@@ -34881,47 +34957,103 @@ static QoreValue f_dbg_ir_local_assignment(const QoreListNode* params, RuntimeCo
             "function, method or closure with one variant that can be lowered to IR");
         return QoreValue();
     }
-    // the parameters are assigned when the function is entered, as for the IR's own analysis
-    std::unordered_set<const void*> initially_assigned;
-    std::unordered_map<const void*, const char*> names;
-    for (const auto& param : ir->param_local_vars) {
-        if (param.second) {
-            initially_assigned.insert(reinterpret_cast<const void*>(param.second));
-            names.emplace(reinterpret_cast<const void*>(param.second), param.second->getName());
-        }
-    }
-    for (const auto& entry : ir->local_var_slots) {
-        if (entry.first) {
-            names.emplace(reinterpret_cast<const void*>(entry.first), entry.first->getName());
-        }
-    }
-    QoreIRLocalAssignment la = qore_ir_analyze_local_assignment(*ir, initially_assigned);
+    return dbg_ir_local_assignment_result(*ir, storage, xsink);
+}
 
-    std::vector<std::string> unsafe;
-    unsafe.reserve(la.unsafe_locals.size());
-    for (const void* key : la.unsafe_locals) {
-        auto it = names.find(key);
-        unsafe.emplace_back(it == names.end() || !it->second ? "?" : it->second);
-    }
-    std::sort(unsafe.begin(), unsafe.end());
-    size_t instructions = 0;
-    for (const auto& block : ir->blocks) {
-        instructions += block->instructions.size();
-    }
+//! analyzes the definite assignment of the locals of a function made of IR for one of a few cases, as
+//! dbg_ir_local_assignment() does (qore#8329)
+/** @param name the case:
+    - \c "unkeyed-load": a load that names no local and a slot that the function does not have, in a function
+      without locals (its sets of locals have no words): an unassigned load
+    - \c "unkeyed-load-with-local": the same load after a store and a load of a local \c a: one unassigned load
+    - \c "join-one-path": \c a stored on one of two paths and loaded where they join: \c a is unsafe
+    - \c "join-both-paths": \c a stored on both paths and loaded where they join: \c a is safe
+    - \c "loop": \c a stored in the body of a loop that may not run and loaded after it: \c a is unsafe
+    @param sets how the analysis stores the sets of locals of the blocks: \c "auto" (the default), \c "dense" or
+    \c "sparse" (QoreIRLocalSetStorage)
 
-    ReferenceHolder<QoreListNode> unsafe_list(new QoreListNode(stringTypeInfo), xsink);
-    for (const std::string& name : unsafe) {
-        unsafe_list->push(new QoreStringNode(name), xsink);
+    @return the hash that dbg_ir_local_assignment() returns
+
+    @throw DBG-ARGUMENT-ERROR an unknown case, or \a sets is not a known storage
+*/
+static QoreValue f_dbg_ir_local_assignment_synthetic(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the value can be an inline short string
+    QoreStringDataHelper name_helper(get_param_value(params, 0));
+    const char* name = name_helper.c_str();
+    QoreIRLocalSetStorage storage;
+    if (dbg_ir_local_set_storage(params, 1, storage, "dbg_ir_local_assignment_synthetic", xsink)) {
+        return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
-    rv->setKeyValue("unsafe", unsafe_list.release(), xsink);
-    rv->setKeyValue("unassigned_loads", static_cast<int64>(la.unassigned_loads.size()), xsink);
-    rv->setKeyValue("complete", la.complete, xsink);
-    rv->setKeyValue("work_units", static_cast<int64>(la.work_units), xsink);
-    rv->setKeyValue("blocks", static_cast<int64>(ir->blocks.size()), xsink);
-    rv->setKeyValue("instructions", static_cast<int64>(instructions), xsink);
-    rv->setKeyValue("locals", static_cast<int64>(ir->local_var_slots.size()), xsink);
-    return rv.release();
+    LocalVar local("a", bigIntTypeInfo);
+    QoreIRFunction func("dbg_ir_local_assignment_synthetic");
+    auto add_block = [&func](const char* block_name) -> QoreIRBasicBlock* {
+        func.blocks.push_back(std::make_unique<QoreIRBasicBlock>(block_name));
+        return func.blocks.back().get();
+    };
+    auto local_inst = [&local](QoreIRBasicBlock* block, QoreIROpcode op) {
+        auto inst = std::make_unique<QoreIRLocalInstruction>(op, &local);
+        inst->slot_id = 0;
+        block->instructions.push_back(std::move(inst));
+    };
+    auto br = [](QoreIRBasicBlock* block, QoreIRBasicBlock* target) {
+        auto inst = std::make_unique<QoreIRBranchInstruction>();
+        inst->target = target;
+        block->instructions.push_back(std::move(inst));
+    };
+    auto br_if = [](QoreIRBasicBlock* block, QoreIRBasicBlock* true_target, QoreIRBasicBlock* false_target) {
+        auto inst = std::make_unique<QoreIRBranchIfInstruction>();
+        inst->true_target = true_target;
+        inst->false_target = false_target;
+        block->instructions.push_back(std::move(inst));
+    };
+    auto ret = [](QoreIRBasicBlock* block) {
+        block->instructions.push_back(std::make_unique<QoreIRInstruction>(QoreIROpcode::Return));
+    };
+
+    QoreIRBasicBlock* entry = add_block("entry");
+    if (!strcmp(name, "unkeyed-load") || !strcmp(name, "unkeyed-load-with-local")) {
+        if (!strcmp(name, "unkeyed-load-with-local")) {
+            func.local_var_slots.emplace(&local, 0);
+            local_inst(entry, QoreIROpcode::StoreLocal);
+            local_inst(entry, QoreIROpcode::LoadLocal);
+        }
+        // a load that names no local and a slot that the function does not have
+        auto load = std::make_unique<QoreIRLocalInstruction>(QoreIROpcode::LoadLocal, nullptr);
+        load->slot_id = 7;
+        entry->instructions.push_back(std::move(load));
+        ret(entry);
+    } else if (!strcmp(name, "join-one-path") || !strcmp(name, "join-both-paths")) {
+        func.local_var_slots.emplace(&local, 0);
+        QoreIRBasicBlock* then_block = add_block("then");
+        QoreIRBasicBlock* else_block = add_block("else");
+        QoreIRBasicBlock* merge = add_block("merge");
+        br_if(entry, then_block, else_block);
+        local_inst(then_block, QoreIROpcode::StoreLocal);
+        br(then_block, merge);
+        if (!strcmp(name, "join-both-paths")) {
+            local_inst(else_block, QoreIROpcode::StoreLocal);
+        }
+        br(else_block, merge);
+        local_inst(merge, QoreIROpcode::LoadLocal);
+        ret(merge);
+    } else if (!strcmp(name, "loop")) {
+        func.local_var_slots.emplace(&local, 0);
+        QoreIRBasicBlock* header = add_block("header");
+        QoreIRBasicBlock* body = add_block("body");
+        QoreIRBasicBlock* exit = add_block("exit");
+        br(entry, header);
+        br_if(header, body, exit);
+        local_inst(body, QoreIROpcode::StoreLocal);
+        br(body, header);
+        local_inst(exit, QoreIROpcode::LoadLocal);
+        ret(exit);
+    } else {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_local_assignment_synthetic(): unknown case \"%s\"",
+            name);
+        return QoreValue();
+    }
+    return dbg_ir_local_assignment_result(func, storage, xsink);
 }
 
 //! removes the installed native code of a user function without recompiling it, as a recompilation does while it
@@ -42970,7 +43102,11 @@ void init_debug_functions(QoreNamespace& qns) {
         f_dbg_ir_returns_pass_through_without_thread_data, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
         codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_ir_local_assignment", f_dbg_ir_local_assignment, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        hashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+        hashTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo,
+        QoreValue(new QoreStringNode("auto")), "sets");
+    qns.addBuiltinVariant("dbg_ir_local_assignment_synthetic", f_dbg_ir_local_assignment_synthetic, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", stringTypeInfo,
+        QoreValue(new QoreStringNode("auto")), "sets");
     qns.addBuiltinVariant("dbg_jit_drop_native_code", f_dbg_jit_drop_native_code, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_recompile_native_code", f_dbg_jit_recompile_native_code, QCF_NO_FLAGS,
