@@ -2092,9 +2092,10 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
                 module_po_override.set(qore_get_module_call_runtime_po_override(owner, caller_po, caller_pgm));
             }
             const QoreParseOptions owner_po = runtime_get_effective_parse_options_for(owner);
+            // no library relief: the owner's options are those of its own code, which the access enters, as a
+            // method call enters it (the relief is for the library's own code only)
             denied = qore_denied_domains(domain, owner_po)
-                | qore_builtin_member_uncontrolled_api_denied(domain, cls, owner_po,
-                    code_pgm ? code_pgm : getProgram());
+                | qore_builtin_member_uncontrolled_api_denied(domain, cls, owner_po, nullptr);
         } else {
             // a Program that is not a module's keeps its own restrictions of the options that module code takes from
             // its own Program, as when a method call of the class enters it from module code
@@ -2104,9 +2105,10 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
             // does for a Class object that names it), and the replacement only ever lifts restrictions of the owner
             RuntimeModuleOwnAccessSuspendHelper own_access;
             const QoreParseOptions owner_po = runtime_get_effective_parse_options_for(owner);
+            // no library relief: the owner's options are those of its own code, which the access enters, as a
+            // method call enters it (the relief is for the library's own code only)
             denied = qore_denied_domains(domain, owner_po)
-                | qore_builtin_member_uncontrolled_api_denied(domain, cls, owner_po,
-                    code_pgm ? code_pgm : getProgram());
+                | qore_builtin_member_uncontrolled_api_denied(domain, cls, owner_po, nullptr);
         }
         pgm = owner;
     } else {

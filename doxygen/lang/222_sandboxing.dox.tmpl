@@ -3335,8 +3335,8 @@ socket) and connects to the checked addresses only
     command that a compiled program records under such a sandbox records the classes that the sandbox restricts as
     \c PO_NO_FILESYSTEM and \c PO_NO_NETWORK in its restrictions, so its replay is refused as well and the module
     sees those classes as parse options then (and \c PO_NO_UNCONTROLLED_APIS, if the sandbox refuses uncontrolled
-    APIs), while a command that is issued in the sandbox sees only \c PO_NO_UNCONTROLLED_APIS (a compiled program records only options; only unsandboxed code compiles a program,
-    so no recorded command has them now).  A module that runs a foreign runtime checks the sandbox of the code
+    APIs), while a command that is issued in the sandbox sees only \c PO_NO_UNCONTROLLED_APIS (a compiled program
+    records only options; only unsandboxed code compiles a program, so no recorded command has them now).  A module that runs a foreign runtime checks the sandbox of the code
     that calls it with \c qore_sandbox_refuses_uncontrolled_api_classes() (feature macro
     \c QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES), which refuses on a thread that %Qore does not know.
 

@@ -594,8 +594,10 @@ object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "mem
             d.setExecMode(mode);
             d.parse("auto sub desc(object o) { try { return o.field; } catch (hash<ExceptionInfo> ex) { "
                 "return ex.desc; } }", "member-accessor-domains-restriction-class-desc");
-            assertRegex("does not enforce the restriction of the calling code",
-                sprintf("%y", d.callFunction("desc", newFieldProbe())), i.key + ": the description");
+            string desc = sprintf("%y", d.callFunction("desc", newFieldProbe()));
+            assertRegex("does not enforce the restriction of the calling code", desc, i.key + ": the description");
+            assertRegex("\\(" + i.key + "\\) \\(qore#7832\\)", desc,
+                i.key + ": the description names the class");
         }
         # sandboxes that allow uncontrolled APIs and restrict the file system or the network: a new sandbox
         # restricts both

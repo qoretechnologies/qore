@@ -3247,6 +3247,12 @@ static QoreParseOptions qore_augment_uncontrolled_api_restrictions(const QorePar
 */
 static int64 qore_command_sandbox_classes() {
     int64 rv = qore_thread_sandbox_uncontrolled_api_restricted_classes(true);
+    // the policy of a Program that a policy governs cannot be resolved: fail closed as
+    // qore_sandbox_allows_uncontrolled_apis() does (issue #6942), with every class that a sandbox restricts
+    if (qore_thread_sandbox_allows_uncontrolled_apis(true)
+            && !qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)) {
+        rv |= QDOM_FILESYSTEM | QDOM_NETWORK;
+    }
     // a command that a handler issues while it handles a command keeps the classes of the outer command's issuer,
     // whatever the thread's walk finds in the handler's context (the target Program)
     if (const QoreModuleCommandContext* outer = qore_module_command_context) {
