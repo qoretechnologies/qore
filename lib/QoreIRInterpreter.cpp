@@ -6196,7 +6196,16 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
         if (param_type_info && !exactPrimitiveTypeAcceptsValue(param_type_info, val)
                 && (QoreTypeInfo::hasType(param_type_info)
                 || QoreTypeInfo::mayRequireFilter(param_type_info, val))) {
-            QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
+            // memory that the conversion cannot allocate (the copy of a container without its complex types) raises
+            // MEMORY-ALLOCATION-ERROR as any other error of the binding; the conversion leaves the value with its
+            // reference, which is released with the arguments bound before it (qore#8015)
+            bool alloc_failed = false;
+            try {
+                QoreTypeInfo::acceptInputParam(param_type_info, i, sig->getName(i), val, xsink);
+            } catch (const std::bad_alloc&) {
+                qore_raise_allocation_failure(xsink, "the binding of a parameter");
+                alloc_failed = true;
+            }
             if (xsink && *xsink) {
                 // the type error is set aside while the arguments are released, so that an exception raised by a
                 // destructor then is kept
@@ -6209,7 +6218,8 @@ static int instantiateInterpreterFastCallParams(const UserSignature* sig, unsign
                 bool released_ok = !*xsink;
                 type_error.assimilate(*xsink);
                 xsink->assimilate(type_error);
-                return released_ok ? QORE_IR_FAST_CALL_PARAM_MISMATCH : -1;
+                // a failed allocation is not a mismatch of the argument, which the generic path would raise for
+                return released_ok && !alloc_failed ? QORE_IR_FAST_CALL_PARAM_MISMATCH : -1;
             }
         }
 
@@ -8734,10 +8744,10 @@ static bool interpreterInlineClosureNeedsFrame(const QoreClosureBase* cb) {
 /** Out of line: calling QoreTypeInfo::acceptAssignment() in QoreIRInterpreter::execute() instead made every execution
     mode +16 instructions per call in callgrind (the strip was inlined into the interpreter)
 */
-static __attribute__((noinline, cold)) void interpreterStripAnyReturn(QoreValue& return_value) {
+static __attribute__((noinline, cold)) void interpreterStripAnyReturn(QoreValue& return_value, ExceptionSink* xsink) {
     const qore_type_t rt = return_value.getType();
     if (rt == NT_LIST || rt == NT_HASH) {
-        return_value = fromBits(qore_rt_strip_any_param(toBits(return_value)));
+        return_value = fromBits(qore_rt_strip_any_param(toBits(return_value), xsink));
     }
 }
 
@@ -13337,11 +13347,22 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                         const QoreTypeInfo* paramTypeInfo = lv->getTypeInfo();
                         if (!exactPrimitiveTypeAcceptsValue(paramTypeInfo, val)
                                 && (val.isEnum() || QoreTypeInfo::mayRequireFilter(paramTypeInfo, val))) {
-                            QoreTypeInfo::acceptInputParam(paramTypeInfo, i, lv->getName(), val, xsink);
+                            // memory that the conversion cannot allocate raises MEMORY-ALLOCATION-ERROR; the conversion
+                            // leaves the value with its reference (qore#8015)
+                            bool alloc_failed = false;
+                            try {
+                                QoreTypeInfo::acceptInputParam(paramTypeInfo, i, lv->getName(), val, xsink);
+                            } catch (const std::bad_alloc&) {
+                                qore_raise_allocation_failure(xsink, "the binding of a parameter");
+                                alloc_failed = true;
+                            }
                             if (*xsink) {
                                 val.discard(xsink);
                                 // Error in type filtering - cleanup already-instantiated locals
                                 cleanupDirectParamSlots(i - 1);
+                                if (alloc_failed) {
+                                    return false;
+                                }
                                 // the error of the AST interpreter when no variant matches the arguments (issue
                                 // #5686)
                                 qore_ir_fast_call_param_mismatch(func.source_qf, nullptr,
@@ -25237,7 +25258,7 @@ load_local_done:
                     // The flag is set once per return by the function's analysis; the strip is out of line and the
                     // test is marked unlikely, so that the code of this function stays as it is for other returns
                     if (ret->interpreter_strips_any) [[unlikely]] {
-                        interpreterStripAnyReturn(return_value);
+                        interpreterStripAnyReturn(return_value, xsink);
                     }
                 } else {
                     return_value = QoreValue();

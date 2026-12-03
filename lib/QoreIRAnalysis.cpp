@@ -1891,6 +1891,178 @@ static bool qore_ir_is_read_only_aggregate_use(const QoreIRInstruction& inst,
         || qore_ir_is_read_only_collection_pseudo_use(inst, value);
 }
 
+//! Returns true if \a inst uses the value \a id, which it visits \a visits times, only as the container of a read that
+//! cannot tell a complex type from a plain one (see qore_ir_collect_insensitive_read_params())
+static bool qore_ir_is_insensitive_read_use(const QoreIRInstruction& inst, uint32_t id, size_t visits) {
+    if (visits != 1) {
+        return false;
+    }
+    const bool first_operand = !inst.operands.empty() && inst.operands[0].id == id;
+    if (!first_operand) {
+        // a foreach source is the dedicated field 'iterable', not an operand
+        if (inst.opcode != QoreIROpcode::IteratorCreate && inst.opcode != QoreIROpcode::IteratorCreateIterate) {
+            return false;
+        }
+        for (const QoreIRValue& operand : inst.operands) {
+            if (operand.id == id) {
+                return false;
+            }
+        }
+        return static_cast<const QoreIRIteratorCreateInstruction&>(inst).iterable.id == id;
+    }
+    switch (inst.opcode) {
+        case QoreIROpcode::ListSize:
+        case QoreIROpcode::ListGetValue:
+        case QoreIROpcode::ListGetValueNoRef:
+        case QoreIROpcode::ListIndexDynamic:
+        case QoreIROpcode::HashKeyAccess:
+        case QoreIROpcode::HashKeyAccessHash:
+        case QoreIROpcode::HashKeyAccessHashGuarded:
+        case QoreIROpcode::KeysAny:
+        case QoreIROpcode::KeysList:
+        case QoreIROpcode::KeysHash:
+        case QoreIROpcode::ElementsAny:
+        case QoreIROpcode::ElementsInt:
+        case QoreIROpcode::ExistsAny:
+        case QoreIROpcode::ExistsBool:
+        case QoreIROpcode::ToBool:
+        case QoreIROpcode::Not:
+        case QoreIROpcode::IsNullOrNothing:
+        case QoreIROpcode::ReleaseOwnedTemp:
+        case QoreIROpcode::ReleasePlainLocalRead:
+            return true;
+        case QoreIROpcode::Invoke: {
+            const auto invoke_opcode = static_cast<const QoreIRInvokeInstruction&>(inst).invoke_opcode;
+            return invoke_opcode == QoreIROpcode::HashKeyAccess || invoke_opcode == QoreIROpcode::HashKeyAccessHash
+                || invoke_opcode == QoreIROpcode::HashKeyAccessHashGuarded;
+        }
+        case QoreIROpcode::DotEvalMethodDirect:
+        case QoreIROpcode::InvokeDotEvalMethodDirect: {
+            bool pseudo = false;
+            bool has_ref_args = true;
+            const QoreClass* qc = nullptr;
+            QoreIRIntrinsic intrinsic = QoreIRIntrinsic::None;
+            if (inst.opcode == QoreIROpcode::DotEvalMethodDirect) {
+                const auto& direct = static_cast<const QoreIRDotEvalMethodDirectInstruction&>(inst);
+                pseudo = direct.pseudo;
+                has_ref_args = direct.has_ref_args;
+                qc = direct.qc;
+                intrinsic = direct.intrinsic;
+            } else {
+                const auto& invoke = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction&>(inst);
+                pseudo = invoke.pseudo;
+                has_ref_args = invoke.has_ref_args;
+                qc = invoke.qc;
+                intrinsic = invoke.intrinsic;
+            }
+            if (!pseudo || has_ref_args || !qc || !qc->getName()) {
+                return false;
+            }
+            const bool list = !strcmp(qc->getName(), "<list>");
+            const bool hash = !strcmp(qc->getName(), "<hash>");
+            if (!list && !hash) {
+                return false;
+            }
+            return intrinsic == QoreIRIntrinsic::Size || intrinsic == QoreIRIntrinsic::Empty
+                || (list && (intrinsic == QoreIRIntrinsic::ListFirst || intrinsic == QoreIRIntrinsic::ListLast));
+        }
+        default:
+            return false;
+    }
+}
+
+bool qore_ir_collect_insensitive_read_params(const QoreIRFunction& func, std::unordered_set<const void*>& params) {
+    if (params.empty()) {
+        return true;
+    }
+    size_t check_count = 0;
+    // the values loaded from a parameter
+    std::unordered_map<uint32_t, const void*> origins;
+    for (const auto& block : func.blocks) {
+        for (const auto& inst_ptr : block->instructions) {
+            if (qore_ir_analysis_cancelled(check_count, "IR insensitive read parameter analysis")) {
+                params.clear();
+                return false;
+            }
+            const QoreIRInstruction* inst = inst_ptr.get();
+            if (inst && inst->opcode == QoreIROpcode::LoadLocal && inst->result.isValid()) {
+                const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
+                const void* key = reinterpret_cast<const void*>(load->local);
+                if (params.count(key)) {
+                    origins[inst->result.id] = key;
+                }
+            }
+        }
+    }
+    if (origins.empty()) {
+        return true;
+    }
+    std::unordered_set<const void*> denied;
+    auto deny = [&](uint32_t id) {
+        auto it = origins.find(id);
+        if (it != origins.end()) {
+            denied.insert(it->second);
+        }
+    };
+    for (const auto& block : func.blocks) {
+        for (const auto& inst_ptr : block->instructions) {
+            if (qore_ir_analysis_cancelled(check_count, "IR insensitive read parameter analysis")) {
+                params.clear();
+                return false;
+            }
+            const QoreIRInstruction* inst = inst_ptr.get();
+            if (!inst) {
+                continue;
+            }
+            // the incoming values of a Phi, which the operand walk does not visit
+            if (inst->opcode == QoreIROpcode::Phi) {
+                for (const QoreIRPhiIncoming& incoming : static_cast<const QoreIRPhiInstruction&>(*inst).incoming) {
+                    deny(incoming.value.id);
+                }
+            }
+            // the values that an exit releases, which are not operands
+            if (inst->opcode == QoreIROpcode::IteratorCreate || inst->opcode == QoreIROpcode::IteratorCreateIterate
+                    || inst->opcode == QoreIROpcode::IteratorCreateSelectors
+                    || inst->opcode == QoreIROpcode::IteratorCreateSource) {
+                for (const QoreIRValue& value : static_cast<const QoreIRIteratorCreateInstruction&>(*inst)
+                        .exit_release_values) {
+                    deny(value.id);
+                }
+            } else if (inst->opcode == QoreIROpcode::IteratorNext || inst->opcode == QoreIROpcode::IteratorNextSelectors) {
+                for (const QoreIRValue& value : static_cast<const QoreIRIteratorNextInstruction&>(*inst)
+                        .release_values) {
+                    deny(value.id);
+                }
+            } else if (inst->opcode == QoreIROpcode::DotEvalMethodDirect) {
+                deny(static_cast<const QoreIRDotEvalMethodDirectInstruction&>(*inst)
+                    .aot_object_scalar_projection_source.id);
+            }
+            std::vector<uint32_t> visited;
+            if (!qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
+                    if (origins.count(operand.id)) {
+                        visited.push_back(operand.id);
+                    }
+                }, &check_count, "IR insensitive read parameter analysis")) {
+                params.clear();
+                return false;
+            }
+            for (uint32_t id : visited) {
+                size_t visits = 0;
+                for (uint32_t other : visited) {
+                    visits += other == id;
+                }
+                if (!qore_ir_is_insensitive_read_use(*inst, id, visits)) {
+                    deny(id);
+                }
+            }
+        }
+    }
+    for (const void* key : denied) {
+        params.erase(key);
+    }
+    return true;
+}
+
 bool qore_ir_compute_function_effect_summaries(
         const std::vector<std::pair<const AbstractQoreFunctionVariant*, const QoreIRFunction*>>& functions,
         std::unordered_map<const AbstractQoreFunctionVariant*, QoreIRFunctionEffectSummary>& summaries) {

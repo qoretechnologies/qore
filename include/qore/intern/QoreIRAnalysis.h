@@ -32,6 +32,19 @@ using QoreIRBlockVisitor = std::function<void(QoreIRBasicBlock*)>;
 bool qore_ir_visit_value_operands(const QoreIRInstruction& inst, const QoreIRValueVisitor& visitor,
     size_t* check_count = nullptr, const char* operation = nullptr);
 
+//! Keeps in \a params (LocalVar*, as void*; the parameters that the caller of the function found fit) those whose every
+//! use is a read that cannot tell a container with a complex type from a plain one (qore#8015, step 2b)
+/** The values loaded from a parameter (LoadLocal) may be used only as the container of a list size or element read, a
+    hash key read, keys, elements, exists, a truth test, a size or empty test (and first or last of a list) by a pseudo
+    method with an intrinsic, a foreach source, or released without being read; a use in a Phi, a call, a return, a store,
+    a copy, a cast, a type test, a generic method call or any other instruction, or as another operand than the first,
+    removes the parameter.  Deny by default: the walk visits every operand of every instruction, the dedicated fields
+    (qore_ir_visit_value_operands()), the incoming values of a Phi and the lists of values that a fold's exit releases.
+    @return false when cancellation was requested (the parameters are then all removed)
+*/
+DLLLOCAL bool qore_ir_collect_insensitive_read_params(const QoreIRFunction& func,
+        std::unordered_set<const void*>& params);
+
 //! Marks a sole-consumer load, generic += and store back to the same auto local (qore#6279).
 DLLLOCAL void qore_ir_mark_auto_string_appends(QoreIRFunction& func);
 

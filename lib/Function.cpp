@@ -9064,7 +9064,16 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
             // (CodeEvaluationHelper::prepareDefaultArgsImpl(), qore#6032), and is accepted once per call (qore#7850)
             if (paramTypeInfo && (val_type == NT_HASH || val_type == NT_LIST) && !QoreTypeInfo::hasType(paramTypeInfo)
                     && QoreTypeInfo::mayRequireFilter(paramTypeInfo, val)) {
-                QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
+                // memory that the copy of a container without its complex types cannot allocate raises
+                // MEMORY-ALLOCATION-ERROR as any other error of the binding: the conversion leaves the value with its
+                // reference, which is released here (qore#8015)
+                try {
+                    QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
+                } catch (const std::bad_alloc&) {
+                    qore_raise_allocation_failure(xsink, "the binding of a parameter");
+                    val.discard(xsink);
+                    return -1;
+                }
                 if (*xsink) {
                     return -1;
                 }
