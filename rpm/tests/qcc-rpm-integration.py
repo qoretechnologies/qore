@@ -33,6 +33,7 @@ class QccRpmTest(unittest.TestCase):
         recipe = top / "SPECS/probe.spec"
         recipe.write_text(f'''%{{load:{ROOT}/macros.qore}}
 %global qore_rpm_helper {ROOT}/preserve-aot-metadata.py
+%global qore_aot_sources_helper {ROOT}/install-aot-sources.py
 %global _find_debuginfo_dwz_opts %{{nil}}
 %qore_enable_aot_post
 Name: qore-qcc-fixture
@@ -51,7 +52,7 @@ cp %{{SOURCE0}} Probe.qm
 cp Probe.qmod "$QORE_TEST_UNSTRIPPED"
 %install
 install -Dm755 Probe.qmod %{{buildroot}}%{{_libdir}}/qore-modules/Probe.qmod
-python3 {ROOT}/install-aot-sources.py "%{{buildroot}}" "%{{qore_debug_source_dir}}" Probe.qm
+%qore_install_aot_sources Probe.qm
 %files
 %{{_libdir}}/qore-modules/Probe.qmod
 %changelog
