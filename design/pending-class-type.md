@@ -109,40 +109,44 @@ decides it as any declaration of the Program:
   (`QoreTombstoneBuilder::tombType()`: the tombstone of the class bound, the class itself if it is a builtin, or the
   tombstone of the placeholder if it is not bound; one tombstone per path, interned), and it is freed by
   `qore_type_retirement_free()` once every thread has passed a quiescent point.
-- **The class bound.**  A scoped pending class accepts only a class of the same Program (created for it, `spgm`, or in
-  a namespace of it).  `checkBind()` records the class's key as a derived-type key, so that the class is retired, not
+- **The class bound.**  A scoped pending class accepts only a class of the same Program (created for it, `spgm`, or in a
+  namespace of it).  `checkBind()` records the class's key as a derived-type key, so that the class is retired, not
   freed, when it is released; `bind()` records the class's declaration in the pending class (`bound_owner`, compared,
   never read).  When the class is retired, `qore_purge_and_orphan_derived_types()` calls
   `qore_pending_class_collect_named_locked()`, which adds the types of the pending classes bound to it and the compound
   types that copied their specs (`copies`, kept after the binding) to the types that its retirement orphans to its
-  tombstone, before it is freed, and forgets the class.  It takes a reference to each placeholder found, released
-  once the orphaning (which runs without the locks) is complete (`qore_pending_class_release_held()`), so that a
-  retired placeholder, freed only when its retirement reference is its last one, is not freed meanwhile by another
-  thread's `qore_type_retirement_free()`.  The registry leads to a placeholder through its private data
-  (`placeholder_priv`), never through its class object, which `qore_class_private::derefLast()` frees before the
-  private data whose destructor removes the entry; the reference is taken only if the placeholder's count is not zero
-  (`optRef()`): a placeholder whose last reference is released is being freed by another thread, and is skipped, as
-  its types and the compound types that copied its specs are freed with it.  Compound types made after the binding
-  with copies of the bound specs are recorded as naming the class (`qore_type_note_named_locked()`).  A copy whose compound type is retired
-  (purged with another declaration that it names) is removed from its pending class
-  (`qore_pending_class_untrack_copied_types()`), so the copies of a global pending class do not accumulate with the
-  Programs that are deleted; a union that cannot be published removes its records before it is freed.  The private data of a pending class
-  stays in the registry while its placeholder lives (also after its references are released), so that a class bound to
-  a placeholder that survives its Program is still found; the placeholder's destructor removes it
-  (`qore_pending_placeholder_destroyed()`), and runs only after the quiescent point of its retirement.  The placeholder
-  holds no reference to the class, and the class none to the placeholder, so two classes of a Program whose signatures
-  use each other's pending types form no reference cycle.
+  tombstone, before it is freed, and forgets the class.  It takes a reference to each placeholder found, released once
+  the orphaning (which runs without the locks) is complete (`qore_pending_class_release_held()`), so that a retired
+  placeholder, freed only when its retirement reference is its last one, is not freed meanwhile by another thread's
+  `qore_type_retirement_free()`.  The registry leads to a placeholder through its private data (`placeholder_priv`),
+  never through its class object, which `qore_class_private::derefLast()` frees before the private data, whose
+  destructor removes the entry.  A placeholder whose count is zero is in one of two states, told apart under the complex
+  types lock that the collection holds: `qore_type_retirement_free()` is freeing it (`type_owner_freeing`), and it is
+  skipped, as its class object can be freed already and its types and the compound types that copied their specs are
+  freed with it; or its last reference was released and `qore_type_owner_released()` is retiring it, and it is
+  referenced as any other, as it lives on retired after the class bound is freed: the retirement keeps a placeholder
+  that has references when it takes the lock, and the release of a reference taken once it is retired leaves the
+  decision to the retiring thread.  Compound types made after the binding with copies of the bound specs are recorded as
+  naming the class (`qore_type_note_named_locked()`).  A copy whose compound type is retired (purged with another
+  declaration that it names) is removed from its pending class (`qore_pending_class_untrack_copied_types()`), so the
+  copies of a global pending class do not accumulate with the Programs that are deleted; a union that cannot be
+  published removes its records before it is freed.  The private data of a pending class stays in the registry while its
+  placeholder lives (also after its references are released), so that a class bound to a placeholder that survives its
+  Program is still found; the placeholder's destructor removes it (`qore_pending_placeholder_destroyed()`), and runs
+  only after the quiescent point of its retirement.  The placeholder holds no reference to the class, and the class none
+  to the placeholder, so two classes of a Program whose signatures use each other's pending types form no reference
+  cycle.
 
 ## Validation and the module's commit
 
 `checkBind()` runs in the module's staged phase, before the class is published, and `bind()` in its commit, after the
-class is added to its namespace (a scoped `bind()` requires the class published in the Program's namespace, which
-makes it a mortal declaration whose retirement orphans the types) (the jni module publishes a class in one section under its class map lock, in which
-nothing may fail).  Both check that the class is a builtin class whose types are plain class types, with the path and
-the name of the pending class spelled the same way, of the right scope, and that the pending class is not bound to
-another class (binding the same class again does nothing).  The scope: the same Program for a scoped pending class
-(a class created for the Program passes before its publication); no Program for a global one, which a class created
-for a Program has only once it is added to a namespace of no Program, so `checkBind(cls, xsink, true)`
+class is added to its namespace (a scoped `bind()` requires the class published in the Program's namespace, which makes
+it a mortal declaration whose retirement orphans the types) (the jni module publishes a class in one section under its
+class map lock, in which nothing may fail).  Both check that the class is a builtin class whose types are plain class
+types, with the path and the name of the pending class spelled the same way, of the right scope, and that the pending
+class is not bound to another class (binding the same class again does nothing).  The scope: the same Program for a
+scoped pending class (a class created for the Program passes before its publication); no Program for a global one, which
+a class created for a Program has only once it is added to a namespace of no Program, so `checkBind(cls, xsink, true)`
 (`will_be_global`) judges it as it will be then.  `bind()` checks the class as it is now; after a successful
 `checkBind()` with the class published as it was told, it cannot fail, allocates nothing (`checkBind()` made the
 derived-type key of a scoped binding) and takes only the complex types lock and then the registry lock, which no code
@@ -158,6 +162,7 @@ teardown), Program-scoped pending classes (binding, refusals across Programs and
 deleted before the binding, 1000 reloads with the same path and bounded placeholders, an import copy of a class that
 uses the types and outlives the class bound, whose retirement orphans the types to its tombstone), concurrent readers
 and union creation during the binding (ThreadSanitizer), the retirement of the class bound while its placeholder is
-being freed (deterministic with the debug hold `dbg_pending_placeholder_free_arm()`, which holds the thread that frees a
-placeholder after its class object is freed and before its entry is removed) and executables compiled by `qcc` against
-the unbound signatures.
+being freed or retired (deterministic with the debug holds of `dbg_pending_placeholder_hold()`, which hold the thread
+that frees a placeholder after its class object is freed and before its entry is removed, or the thread that retires
+it after its last reference is released and before its retirement takes its own) and executables compiled by `qcc`
+against the unbound signatures.
