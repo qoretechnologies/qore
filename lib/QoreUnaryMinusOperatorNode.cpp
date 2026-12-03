@@ -75,7 +75,7 @@ QoreValue QoreUnaryMinusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink*
         case NT_CHAR:
         case NT_INT: {
             // QoreValue(int64) may allocate a QoreBigIntNode for large integers
-            QoreValue result(-(v->getAsBigInt()));
+            QoreValue result(qore_int_neg(v->getAsBigInt()));
             // If a node was created (stored as pointer), set needs_deref = true
             needs_deref = result.isPointer();
             return result;

@@ -47628,6 +47628,11 @@ llvm::Value* QoreIRToLLVM::emitLValueCompoundAssignFastPath(
         builder->SetInsertPoint(fast_int_bb);
         llvm::Value* l_int = unboxInt(current);
         llvm::Value* r_int = unboxInt(val_boxed);
+        // a shift uses the low six bits of its count, as ShlInt and ShrInt do: LLVM gives poison for a count that is
+        // negative or not less than 64 (qore#8330)
+        if (int_op == llvm::Instruction::Shl || int_op == llvm::Instruction::AShr) {
+            r_int = builder->CreateAnd(r_int, llvm::ConstantInt::get(i64_type, 63));
+        }
         llvm::Value* native_result = builder->CreateBinOp(
                 static_cast<llvm::Instruction::BinaryOps>(int_op), l_int, r_int);
         llvm::Value* result_boxed = boxIntInline(native_result);
@@ -47740,6 +47745,11 @@ llvm::Value* QoreIRToLLVM::emitAnyBitwiseFastPath(llvm::Instruction::BinaryOps i
     builder->SetInsertPoint(fast_int_bb);
     llvm::Value* l_int = unboxInt(lhs);
     llvm::Value* r_int = unboxInt(rhs);
+    // a shift uses the low six bits of its count, as ShlInt and ShrInt do: LLVM gives poison for a count that is
+    // negative or not less than 64 (qore#8330)
+    if (int_op == llvm::Instruction::Shl || int_op == llvm::Instruction::AShr) {
+        r_int = builder->CreateAnd(r_int, llvm::ConstantInt::get(i64_type, 63));
+    }
     llvm::Value* int_result = builder->CreateBinOp(int_op, l_int, r_int);
     llvm::Value* int_boxed = boxIntInline(int_result);
     builder->CreateBr(merge_bb);

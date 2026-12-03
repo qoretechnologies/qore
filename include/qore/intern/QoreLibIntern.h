@@ -748,6 +748,47 @@ DLLLOCAL void inc_container_obj(const AbstractQoreNode* n, int dt);
 
 DLLLOCAL AbstractQoreNode* missing_openssl_feature(const char* f, ExceptionSink* xsink);
 
+//! Returns the sum of two integers
+/** Integer arithmetic wraps (64-bit two's complement), as in native code: the sum is computed as unsigned, where an
+    overflow is defined, instead of as signed, where C++ leaves it undefined (qore#8330)
+*/
+static inline int64 qore_int_add(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) + static_cast<uint64_t>(r));
+}
+
+//! Returns the difference of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_sub(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) - static_cast<uint64_t>(r));
+}
+
+//! Returns the product of two integers; integer arithmetic wraps (see qore_int_add())
+static inline int64 qore_int_mul(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) * static_cast<uint64_t>(r));
+}
+
+//! Returns the negation of an integer; integer arithmetic wraps: the negation of the smallest integer is itself
+static inline int64 qore_int_neg(int64 i) {
+    return static_cast<int64>(0 - static_cast<uint64_t>(i));
+}
+
+//! Returns the absolute value of an integer; integer arithmetic wraps: that of the smallest integer is itself
+static inline int64 qore_int_abs(int64 i) {
+    return i < 0 ? qore_int_neg(i) : i;
+}
+
+//! Returns an integer shifted left
+/** A shift uses the low six bits of its count, as in native code (the count modulo 64, also for a negative count):
+    C++ leaves a shift by a count that is negative or not less than 64 undefined (qore#8330)
+*/
+static inline int64 qore_int_shl(int64 l, int64 r) {
+    return static_cast<int64>(static_cast<uint64_t>(l) << (static_cast<uint64_t>(r) & 63));
+}
+
+//! Returns an integer shifted right arithmetically (the sign is kept); the count is used as by qore_int_shl()
+static inline int64 qore_int_shr(int64 l, int64 r) {
+    return l >> (static_cast<uint64_t>(r) & 63);
+}
+
 //! Returns the quotient of an integer division by a divisor that is not zero
 /** Integer arithmetic wraps: the quotient of the smallest integer and -1 is the smallest integer, where the CPU's
     division instruction traps (SIGFPE)

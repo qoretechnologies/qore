@@ -294,7 +294,7 @@ QoreValue QorePlusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink
     }
 
     if (lt == NT_INT || rt == NT_INT) {
-        return lh->getAsBigInt() + rh->getAsBigInt();
+        return qore_int_add(lh->getAsBigInt(), rh->getAsBigInt());
     }
 
     if (lt == NT_HASH) {
