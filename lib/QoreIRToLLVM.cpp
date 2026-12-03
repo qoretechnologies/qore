@@ -43842,6 +43842,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43860,6 +43862,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43877,6 +43881,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43893,6 +43899,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43912,6 +43920,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43930,6 +43940,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43948,6 +43960,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43966,6 +43980,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -48597,6 +48613,9 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
 
         values[inst->result.id] = result_phi;
         nanboxed_values.insert(inst->result.id);
+        // a boxed result outside the immediate int range (or a boxed float) is a heap node that the function owns
+        // (qore#8367)
+        trackResultForCleanup(result_phi, inst->result.id, llvm_func);
         return true;
     }
 
@@ -48706,6 +48725,9 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
 
         values[inst->result.id] = result_phi;
         nanboxed_values.insert(inst->result.id);
+        // a boxed result outside the immediate int range (or a boxed float) is a heap node that the function owns
+        // (qore#8367)
+        trackResultForCleanup(result_phi, inst->result.id, llvm_func);
     } else {
         // Diff: empty list returns 0/0.0 (raw typed value)
         llvm::Value* empty_result;
@@ -48951,5 +48973,8 @@ bool QoreIRToLLVM::emitFusedMapFoldLoop(const QoreIRInstruction* inst, llvm::Mod
     result_phi->addIncoming(boxed_result, box_end);
     values[inst->result.id] = result_phi;
     nanboxed_values.insert(inst->result.id);
+    // a boxed result outside the immediate int range (or a boxed float) is a heap node that the function owns
+    // (qore#8367)
+    trackResultForCleanup(result_phi, inst->result.id, llvm_func);
     return true;
 }
