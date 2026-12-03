@@ -37,6 +37,7 @@ class PendingClassScopedTest inherits QUnit::Test {
         addTestCase("a pending class used after its Program is deleted", \deletedProgramTest());
         addTestCase("binding a class that is not published", \unpublishedTest());
         addTestCase("an import copy of a class that names the types", \importTest());
+        addTestCase("an import copy that outlives the class bound", \importRetiredTest());
         set_return_value(main());
     }
 
@@ -235,6 +236,38 @@ class PendingClassScopedTest inherits QUnit::Test {
         assertTrue(b.callFunction("take", t));
         delete b;
         remove t;
+    }
+
+    #! an import copy of a class whose signatures use the types outlives the class bound: the class is retired and
+    #! freed, and the types (whose placeholder the import copy keeps) name its tombstone (valgrind)
+    importRetiredTest() {
+        Program a = PendingScopedTestUtil::newProgram();
+        a.callFunction("setup", False);
+        assertEq(0, a.callFunction("bind"));
+        object t = a.callFunction("make");
+        Program b(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+        a.callFunction("exportTo", b);
+        b.parse("class Other {} "
+            "bool sub take(object t) { return call_static_method(\"PendingLocal::Holder\", \"take\", t); } "
+            "bool sub takeOther() { return call_static_method(\"PendingLocal::Holder\", \"take\", new Other()); }",
+            "importer");
+        assertTrue(b.callFunction("take", t));
+        delete a;
+        # the last reference to the class bound: it is retired, and freed at the next quiescent point
+        remove t;
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_type_retirement_free");
+        }
+        # the types read the class's tombstone, not the freed class
+        *hash<ExceptionInfo> err;
+        try {
+            b.callFunction("takeOther");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("RUNTIME-TYPE-ERROR", err.err);
+        assertRegex("Target", err.desc);
+        delete b;
     }
 
     private checkBound(Program p) {
