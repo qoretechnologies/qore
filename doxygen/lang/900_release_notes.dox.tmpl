@@ -3428,6 +3428,13 @@
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
 
+    - \c "%n" and \c "%N" in @ref Qore::sprintf() "sprintf()" write a negative float NaN as \c "-nan.0" like the
+      other string conversions (it was \c "nan"), and its float conversions write a NaN with its sign on every platform
+      (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
+
+    - an HTTP header with a float NaN or infinity value is sent as one line; the \c ".0" of the value was sent
+      after the line end (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
+
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
       raises the error of a copy whose connections cannot be opened without attaching the copy

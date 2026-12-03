@@ -129,7 +129,7 @@ static bool qore_get_http_header_value(const QoreValue& v, std::string& out) {
             str.sprintf(QLLD, v.getAsBigInt());
             break;
         case NT_FLOAT:
-            str.sprintf("%f", v.getAsFloat());
+            q_concat_float_printf(str, "%f", v.getAsFloat());
             // issue 1556: external modules that call setlocale() can change the decimal point character
             q_fix_decimal(&str, 0);
             break;

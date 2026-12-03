@@ -787,7 +787,7 @@ void DBI_concat_numeric(QoreString* str, QoreValue v) {
     QoreStringValueHelper string_value(v);
     if (t == NT_FLOAT || (t == NT_STRING && strchr(string_value->c_str(), '.'))) {
         size_t offset = str->size();
-        str->sprintf("%g", v.getAsFloat());
+        q_concat_float_printf(*str, "%g", v.getAsFloat());
         // issue 1556: external modules that call setlocale() can change
         // the decimal point character used here from '.' to ','
         // only search the double added, QoreString::sprintf() concatenates
