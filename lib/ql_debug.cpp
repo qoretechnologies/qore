@@ -2820,9 +2820,12 @@ struct ForkHoldTest {
     std::mutex m;
     std::condition_variable cv;
     const char* target = nullptr;
+    const std::mutex* target_lock = nullptr;
     bool held = false;
     bool release = false;
     bool hook_saw_held = false;
+    bool wait_for_contention = false;
+    bool contended = false;
 };
 
 std::atomic<ForkHoldTest*> fork_hold_test{nullptr};
@@ -2834,6 +2837,19 @@ void fork_hold_hook(const char* name) {
         std::lock_guard<std::mutex> lg(t->m);
         // the holder still holds the lock: the prepare handler must wait for it
         t->hook_saw_held = t->held && !t->release;
+        if (!t->wait_for_contention) {
+            t->release = true;
+            t->cv.notify_all();
+        }
+    }
+}
+
+//! called by qore_fork_acquire_mutex() when try_lock() finds the target mutex contended in prepare()
+void fork_contended_hook(const std::mutex* m) {
+    ForkHoldTest* t = fork_hold_test.load();
+    if (t && t->target_lock == m) {
+        std::lock_guard<std::mutex> lg(t->m);
+        t->contended = true;
         t->release = true;
         t->cv.notify_all();
     }
@@ -30105,8 +30121,9 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     // with ThreadSanitizer, the striped leaf locks are not acquired before fork() (QFLM_STRIPED), so a stripe is not
     // held across it either: TSan reports a race between the holder's unlock and the child's placement-new reset
     bool hold_lock = !is_striped || QFLM_STRIPED == QFLM_ACQUIRE;
-    std::atomic<bool> unlocked{false};
-    std::thread holder([&t, lock, hold_lock, &unlocked]() {
+    t.target_lock = hold_lock ? lock : nullptr;
+    t.wait_for_contention = hold_lock;
+    std::thread holder([&t, lock, hold_lock]() {
         std::unique_lock<std::mutex> held(*lock, std::defer_lock);
         if (hold_lock) {
             held.lock();
@@ -30114,16 +30131,17 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
         std::unique_lock<std::mutex> ul(t.m);
         t.held = true;
         t.cv.notify_all();
-        t.cv.wait(ul, [&t] { return t.release; });
+        if (hold_lock) {
+            // wait deterministically until prepare()'s try_lock() observes contention on *lock (or parent aborts
+            // after fork() if prepare() failed to take the lock); bounded timeout prevents a hang on a broken handler
+            t.cv.wait_for(ul, std::chrono::seconds(5), [&t] { return t.release; });
+        } else {
+            t.cv.wait(ul, [&t] { return t.release; });
+        }
         ul.unlock();
         if (held.owns_lock()) {
-            // store before unlock so the release-acquire chain through *lock guarantees the parent sees true
-            // immediately after fork() iff the prepare handler actually acquired *lock
-            unlocked.store(true, std::memory_order_release);
             held.unlock();
         }
-        // the lock is released after the test state's mutex, which the prepare hook holds while it releases this
-        // thread
     });
     {
         std::unique_lock<std::mutex> ul(t.m);
@@ -30131,6 +30149,9 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     }
     fork_hold_test = &t;
     qore_fork_prepare_hook = fork_hold_hook;
+    if (hold_lock) {
+        qore_fork_contended_hook = fork_contended_hook;
+    }
     pid_t pid = fork();
     if (!pid) {
         // a lock inherited held would block the code below forever
@@ -30148,12 +30169,15 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
         _exit(status);
     }
     int fork_errno = errno;
-    bool saw_unlocked = unlocked.load(std::memory_order_acquire);
+    qore_fork_contended_hook = nullptr;
     qore_fork_prepare_hook = nullptr;
     fork_hold_test = nullptr;
+    bool was_contended = false;
     {
-        // releases the holder if the prepare handlers did not (no handler covers the lock, or fork() failed)
+        // releases the holder if the prepare handler did not contend on the lock (no handler covers the lock,
+        // prepare() skipped taking it, or fork() failed)
         std::lock_guard<std::mutex> lg(t.m);
+        was_contended = t.contended;
         t.release = true;
         t.cv.notify_all();
     }
@@ -30165,7 +30189,7 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     int status = ut_wait_child(pid);
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("status", status, xsink);
-    rv->setKeyValue("waited", t.hook_saw_held && hold_lock && saw_unlocked, xsink);
+    rv->setKeyValue("waited", t.hook_saw_held && hold_lock && was_contended, xsink);
     rv->setKeyValue("reached", t.hook_saw_held, xsink);
     rv->setKeyValue("striped_reset", is_striped && !hold_lock, xsink);
     return rv.release();
