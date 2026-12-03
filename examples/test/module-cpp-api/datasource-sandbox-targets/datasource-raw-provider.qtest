@@ -28,8 +28,9 @@
     with the provider modules of QORE_DATA_PROVIDERS, which gives the datasource to the SqlUtil driver module of the
     test driver (raw-provider/DbitargetprobeSqlUtil.qm), which opens it.
 
-    The snapshot is given only when the host chose the module (configured by its module name when the process started)
-    and it is library code, never for a string with a driver; otherwise the path fails closed as before.  The proof
+    The snapshot is given only when the host chose the module (configured by its module name when the process started),
+    it is library code, and it declares that its targets are the host's choice (get_mod_host_targets()), never for a
+    string with a driver, nor for code restricted from the DATABASE domain; otherwise the path fails closed as before.  The proof
     of the module is created in its initialization, which no sandbox governs, also when sandboxed code loads the
     module first.
 
@@ -51,6 +52,10 @@ public class DatasourceRawProviderTest inherits QUnit::Test {
         "trusted.dataprovider-open": "opened",
         "trusted.driver-snapshot": "none",
         "trusted.path-snapshot": "none",
+        "trusted.path-open": "opened",
+        "trusted.nohost-snapshot": "none",
+        "trusted.nohost-open": "opened",
+        "trusted.tenant-resolve": "DATASOURCE-ERROR",
         # the name is resolved for the sandboxed code; the datasource that it creates from the string does not open,
         # the one that the snapshot creates does (qore#8361)
         "denied.resolve": "resolved",
@@ -59,12 +64,28 @@ public class DatasourceRawProviderTest inherits QUnit::Test {
         "denied.library-open": "opened",
         "denied.dataprovider-open": "opened",
         "denied.driver-snapshot": "none",
+        # no snapshot for a module configured by its path, nor for a module that does not declare host targets: their
+        # datasources are the sandboxed code's choice (qore#8361)
+        "denied.path-snapshot": "none",
+        "denied.path-open": "DATASOURCE-ACCESS-DENIED",
+        "denied.nohost-snapshot": "none",
+        "denied.nohost-open": "DATASOURCE-ACCESS-DENIED",
+        "denied.tenant-resolve": "DATASOURCE-ERROR",
         "allowed.resolve": "resolved",
         "allowed.own-open": "opened",
         "allowed.bound-open": "opened",
         "allowed.library-open": "opened",
         "allowed.dataprovider-open": "opened",
         "allowed.driver-snapshot": "none",
+        "allowed.path-snapshot": "none",
+        "allowed.path-open": "opened",
+        "allowed.nohost-snapshot": "none",
+        "allowed.nohost-open": "opened",
+        "allowed.tenant-resolve": "DATASOURCE-ERROR",
+        # code restricted from the DATABASE domain gets no snapshot, and the datasource that library code creates for
+        # it is refused (qore#8320)
+        "nodb.snapshot": "none",
+        "nodb.dataprovider-open": "DATASOURCE-ACCESS-DENIED",
     };
 
     #! the workers and their expected results
@@ -93,8 +114,9 @@ public class DatasourceRawProviderTest inherits QUnit::Test {
         list<string> pass = (
             sprintf("QORE_MODULE_DIR=%s", quote(module_dir)),
             # PathDsProvider by its path: not the host's choice (qore#8361)
-            sprintf("QORE_DATASOURCE_PROVIDERS=%s", quote("RawPolicyDsProvider" + PathSep + dir + DirSep
-                + "PathDsProvider.qm")),
+            # NoHostDsProvider does not declare host targets; TenantDsProvider is not library code (qore#8361)
+            sprintf("QORE_DATASOURCE_PROVIDERS=%s", quote("RawPolicyDsProvider" + PathSep + "NoHostDsProvider"
+                + PathSep + "TenantDsProvider" + PathSep + dir + DirSep + "PathDsProvider.qm")),
             # the data provider of the name is looked up by DataProvider::checkSymbol() (any module of the variable)
             "QORE_DATA_PROVIDERS=RawPolicyDsProvider",
         );

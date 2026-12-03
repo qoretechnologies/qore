@@ -21,13 +21,22 @@ public namespace RawPolicyDsProvider {
     #! the datasource that the name resolves to
     public const DsString = "dbitargetprobe:u/p@db%127.0.0.1";
 
+    #! a datasource string with a driver that the module resolves, so that the test shows that such a string is never
+    #! bound, whatever a module returns for it
+    public const DriverAlias = "dbitargetprobe:provider-alias";
+
     #! declares that every datasource that the module returns is one that the calling code may use
     public bool sub get_mod_caller_scoped() {
         return True;
     }
 
+    #! declares that the targets of the module's datasources are the host's choice (qore#8361)
+    public bool sub get_mod_host_targets() {
+        return True;
+    }
+
     public string sub get_mod_ds_string(string str) {
-        if (str != "raw-provider-ds") {
+        if (str != "raw-provider-ds" && str != DriverAlias) {
             throw "RAW-PROVIDER-UNKNOWN", sprintf("unknown datasource %y", str);
         }
         return DsString;

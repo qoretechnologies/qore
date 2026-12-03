@@ -20,6 +20,12 @@ public namespace PathDsProvider {
         return True;
     }
 
+    #! declares that the targets of the module's datasources are the host's choice, so that only the module's
+    #! configuration decides (qore#8361)
+    public bool sub get_mod_host_targets() {
+        return True;
+    }
+
     public string sub get_mod_ds_string(string str) {
         if (str != "path-provider-ds") {
             throw "PATH-PROVIDER-UNKNOWN", sprintf("unknown datasource %y", str);

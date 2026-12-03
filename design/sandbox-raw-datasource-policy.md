@@ -171,17 +171,22 @@ Sites that create a **host-chosen** target for sandboxed code:
   (tested), so the proof is the library's own whoever loads it; what keeps the bound target the host's is the binding
   condition below, which sandboxed code cannot influence (the module list read at startup, the process-wide module
   path).  `get_ds_string_ex()` returns
-  `hash<DatasourceStringInfo>` (`ds`, `*object snapshot`): the snapshot is a `DatasourceCreatorSnapshot` that the proof
+  `hash<DatasourceStringInfo>` (`ds`, `*DatasourceCreatorSnapshot snapshot`): the snapshot is a `DatasourceCreatorSnapshot` that the proof
   makes with `DatasourceCreatorProof::newSnapshot()` (the snapshot gets the proof's record instead of the running
   code's), which creates datasources only for its configuration and shows none; it is given only for an identifier
   without a driver that a module resolved that `QORE_DATASOURCE_PROVIDERS` named by its module name at startup (the
-  trusted loader's `modules`) and that is library code (the trusted build refuses any other).
-  `DataProvider::checkSymbol()` creates its datasource with the snapshot.  A provider module whose targets are given
-  to sandboxed code must be authoritative for them (documented as a warning): the bound target is whatever the module
-  returns for the caller's identifier.  Tested with the real `checkSymbol()` path in
+  trusted loader's `modules`) and that is library code (the trusted build refuses any other), when the module
+  declares that its targets are the host's choice (`get_mod_host_targets()` returning `True`, checked fail-closed as
+  `get_mod_caller_scoped()`: being caller-scoped promises only that the caller may use and read a datasource, not that
+  the host chose its target, so it is a declaration of its own), and never for code restricted from the `DATABASE`
+  domain (`isCallerRestricted(DOM_DATABASE)`, as the #8320 rule for library code acting for such callers).
+  `DataProvider::checkSymbol()` creates its datasource with the snapshot.  A module that declares host targets must be
+  authoritative for them (documented as a warning): the bound target is whatever the module returns for the caller's
+  identifier.  Tested with the real `checkSymbol()` path in
   `examples/test/module-cpp-api/datasource-sandbox-targets/datasource-raw-provider.qtest`: a host-initialized module
-  (the snapshot opens under a denying sandbox, the string does not; no snapshot for a driver string or a module
-  configured by its path) and a module that sandboxed code loads first (the same results).
+  (the snapshot opens under a denying sandbox, the string does not; no snapshot for a driver string that a module
+  resolves, a module configured by its path, a caller-scoped module without the declaration, or a
+  `PO_NO_DATABASE` caller; a module configured by its name that is not library code is not used) and a module that sandboxed code loads first (the same results).
 
 Sites that take a target chosen by the sandboxed code are refused, as intended: `AbstractDatabase::getDatabase(string|
 hash)`, `AbstractTable::getTable(string|hash)`, `DbDataProviderBase::getDatasource(string)` (the DSN case).  SqlUtil's
