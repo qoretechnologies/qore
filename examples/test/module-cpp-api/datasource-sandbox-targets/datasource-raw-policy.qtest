@@ -375,7 +375,9 @@ bool sub creation_allowed() {
                 } catch (hash<ExceptionInfo> e) {
                     ex = e;
                 }
-                assertEq(True, ex.err =~ /^DATASOURCE-/, sprintf("%y: %y", conf, ex.err));
+                # the driver is looked up (and its module loaded) when the datasource is created: an unknown one is an
+                # error, not a crash
+                assertEq(True, ex.err =~ /^(DATASOURCE-|LOAD-MODULE-ERROR$)/, sprintf("%y: %y", conf, ex.err));
             }
         }
     }
