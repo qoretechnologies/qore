@@ -118,8 +118,12 @@ decides it as any declaration of the Program:
   tombstone, before it is freed, and forgets the class.  It takes a reference to each placeholder found, released
   once the orphaning (which runs without the locks) is complete (`qore_pending_class_release_held()`), so that a
   retired placeholder, freed only when its retirement reference is its last one, is not freed meanwhile by another
-  thread's `qore_type_retirement_free()`.  Compound types made after the binding with copies of the
-  bound specs are recorded as naming the class (`qore_type_note_named_locked()`).  A copy whose compound type is retired
+  thread's `qore_type_retirement_free()`.  The registry leads to a placeholder through its private data
+  (`placeholder_priv`), never through its class object, which `qore_class_private::derefLast()` frees before the
+  private data whose destructor removes the entry; the reference is taken only if the placeholder's count is not zero
+  (`optRef()`): a placeholder whose last reference is released is being freed by another thread, and is skipped, as
+  its types and the compound types that copied its specs are freed with it.  Compound types made after the binding
+  with copies of the bound specs are recorded as naming the class (`qore_type_note_named_locked()`).  A copy whose compound type is retired
   (purged with another declaration that it names) is removed from its pending class
   (`qore_pending_class_untrack_copied_types()`), so the copies of a global pending class do not accumulate with the
   Programs that are deleted; a union that cannot be published removes its records before it is freed.  The private data of a pending class
@@ -153,5 +157,7 @@ errors, a method call parsed while the class is not bound, a global pending clas
 teardown), Program-scoped pending classes (binding, refusals across Programs and with global classes, a Program
 deleted before the binding, 1000 reloads with the same path and bounded placeholders, an import copy of a class that
 uses the types and outlives the class bound, whose retirement orphans the types to its tombstone), concurrent readers
-and union creation during the binding (ThreadSanitizer) and executables compiled by `qcc` against the unbound
-signatures.
+and union creation during the binding (ThreadSanitizer), the retirement of the class bound while its placeholder is
+being freed (deterministic with the debug hold `dbg_pending_placeholder_free_arm()`, which holds the thread that frees a
+placeholder after its class object is freed and before its entry is removed) and executables compiled by `qcc` against
+the unbound signatures.
