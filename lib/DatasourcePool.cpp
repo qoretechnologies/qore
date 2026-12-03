@@ -286,7 +286,10 @@ void DatasourcePool::reserveStorage(unsigned n) {
     std::copy(tid_list.get(), tid_list.get() + cmax, new_tid_list.get());
     // a child process created with fork() while this thread replaces the arrays reads them in forkCheckUnlocked()
     // with the pool lock that it held: each array is filled before it replaces the old one with a single store, and
-    // the old ones are freed after both are replaced, so the child reads the first cmax entries of either
+    // the old ones are freed after both are replaced, so the child reads the first cmax entries of either.  Compiler
+    // fences are enough: fork() copies the address space at a point in each thread's program order (the kernel
+    // write-protects the parent's pages and flushes the TLB, which completes every store made before it, and a
+    // later store faults until the copy is done), so only the order in which the compiler emits the stores matters
     std::atomic_signal_fence(std::memory_order_seq_cst);
     pool.swap(new_pool);
     tid_list.swap(new_tid_list);
@@ -663,7 +666,11 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
                 qore_raise_allocation_failure(xsink, "a DatasourcePool connection");
                 return nullptr;
             }
-            tid_list[cmax++] = tid;
+            tid_list[cmax] = tid;
+            // the new entries are stored before the count that makes them visible, so that a child created with
+            // fork() never sees a count that includes an entry that is not stored yet (see reserveStorage())
+            std::atomic_signal_fence(std::memory_order_seq_cst);
+            ++cmax;
 
             // increase hit counter
             if (!iter)
