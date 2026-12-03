@@ -34525,37 +34525,44 @@ public:
         return session;
     }
 
-    static std::shared_ptr<QuicSession> makePeerServer(UnitTestCounters& c, const QuicPacketBatch& client_init,
+    struct PeerServerHolder {
+        // Declared before srv so srv is destroyed before sock (reverse member destruction order).
+        std::unique_ptr<qore_socket_private> sock;
+        std::shared_ptr<QuicSession> srv;
+    };
+
+    static PeerServerHolder makePeerServer(UnitTestCounters& c, const QuicPacketBatch& client_init,
             QoreSSLCertificate* cert, QoreSSLPrivateKey* pk,
             const sockaddr_in& server_local, const sockaddr_in& client_remote) {
+        PeerServerHolder holder;
         UT_ASSERT(c, !client_init.empty(), "QUIC peer server: client Initial packet available");
         if (client_init.empty()) {
-            return nullptr;
+            return holder;
         }
         ngtcp2_pkt_hd init_hdr;
         int arv = ngtcp2_accept(&init_hdr, client_init.packetData(0), client_init.packetLen(0));
         UT_ASSERT_EQ(c, 0, arv, "QUIC peer server: ngtcp2_accept decoded client Initial");
         if (arv != 0) {
-            return nullptr;
+            return holder;
         }
         ExceptionSink xsink;
-        qore_socket_private dummy_sock;
-        auto srv = QuicSession::createServer(&dummy_sock, &xsink, &init_hdr, cert, pk,
+        holder.sock = std::make_unique<qore_socket_private>();
+        holder.srv = QuicSession::createServer(holder.sock.get(), &xsink, &init_hdr, cert, pk,
             reinterpret_cast<const sockaddr*>(&server_local), sizeof(server_local),
             reinterpret_cast<const sockaddr*>(&client_remote), sizeof(client_remote));
-        UT_ASSERT(c, srv && !xsink, "QUIC peer server: server session created");
-        if (srv && !xsink) {
+        UT_ASSERT(c, holder.srv && !xsink, "QUIC peer server: server session created");
+        if (holder.srv && !xsink) {
             ngtcp2_path path;
             path.local.addr = reinterpret_cast<ngtcp2_sockaddr*>(const_cast<sockaddr_in*>(&server_local));
             path.local.addrlen = sizeof(server_local);
             path.remote.addr = reinterpret_cast<ngtcp2_sockaddr*>(const_cast<sockaddr_in*>(&client_remote));
             path.remote.addrlen = sizeof(client_remote);
             // Feed the client Initial so the server installs matching Initial keys
-            srv->readPacket(client_init.packetData(0), client_init.packetLen(0), path, &xsink);
+            holder.srv->readPacket(client_init.packetData(0), client_init.packetLen(0), path, &xsink);
             UT_ASSERT(c, !xsink, "QUIC peer server: accepted client Initial");
         }
         xsink.clear();
-        return srv;
+        return holder;
     }
 
     static void makeBatch(QuicReceivedPacket (&batch)[3], const sockaddr_in& local, const sockaddr_in& peer,
@@ -34855,7 +34862,8 @@ public:
                     sockaddr_in clocal = saddr, cpeer = raddr;
                     QuicPacketBatch init_pkts;
                     auto cli = makeSession(c, clocal, cpeer, false, &init_pkts);
-                    auto srv = makePeerServer(c, init_pkts, cert, pk, raddr, saddr);
+                    auto peer_srv = makePeerServer(c, init_pkts, cert, pk, raddr, saddr);
+                    auto& srv = peer_srv.srv;
                     if (!cli || !srv) {
                         return;
                     }
