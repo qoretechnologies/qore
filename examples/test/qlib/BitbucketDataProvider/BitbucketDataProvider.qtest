@@ -348,6 +348,8 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
     }
 
     private schemaRepairTest() {
+        assertEq("REST client",
+            (new BitbucketDataProviderFactory()).getProviderInfo().constructor_options{"restclient"}.display_name);
         # the artifact says how it differs from the document it came from
         hash<auto> doc = parse_json(File::readTextFile(BitbucketSchema::getSchemaPath()));
         list<auto> repairs = doc{RestSchemaImporter::NormalizationMarker};

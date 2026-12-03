@@ -193,6 +193,8 @@ class ElevenLabsDataProviderTest inherits QUnit::Test {
     }
 
     testDataTypes() {
+        assertEq("Page size",
+            (new ElevenLabsVoicesRequestType()).getFields(){"page_size"}.getDisplayName());
         # Test VoiceSettingsType
         auto vst = new ElevenLabsDataProvider::ElevenLabsVoiceSettingsType();
         *hash<string, AbstractDataField> vst_fields = vst.getFields();

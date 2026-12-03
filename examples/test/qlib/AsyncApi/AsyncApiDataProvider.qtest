@@ -125,6 +125,8 @@ public class AsyncApiDataProviderTest inherits QUnit::Test {
     }
 
     dataProviderCreationTest() {
+        assertEq("Schema location",
+            (new AsyncApiDataProviderFactory()).getProviderInfo().constructor_options{"schema_location"}.display_name);
         # Test creation from schema file path
         hash<auto> opts = {
             "schema": testDir + "/ChatApi.asyncapi.yaml",

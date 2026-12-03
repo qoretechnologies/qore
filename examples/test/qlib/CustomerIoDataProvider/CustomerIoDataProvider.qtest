@@ -270,6 +270,9 @@ public class CustomerIoDataProviderTest inherits QUnit::Test {
 
     #! Metadata tests
     metadataTests() {
+        assertEq("Page size",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("CustomerIo", "list-segments")
+                .options{"page_size"}.display_name);
         checkJson();
         *CustomerIoDataProvider::CustomerIoDataProvider provider = tryCreateProvider();
         if (!provider) {

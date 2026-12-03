@@ -444,7 +444,7 @@
           "message": "Si es `True`, se aplica una pasada de limpieza basada en LLM para eliminar la navegación, los anuncios y el texto estándar. El valor predeterminado es `False`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Incluir etiquetas"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.aW5jbHVkZVRhZ3M.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Si es `True`, se aplica un pase de limpieza basado en LLM a cada página para eliminar navegación, anuncios y contenido estándar. El valor predeterminado es `False`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Incluir etiquetas"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aW5jbHVkZVRhZ3M.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Encabezados HTTP personalizados para enviar con cada solicitud de extracción"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Incluir etiquetas"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "Encabezados HTTP personalizados para enviar con cada solicitud de extracción"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Incluir etiquetas"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -3552,7 +3552,7 @@
           "message": "Encabezados HTTP personalizados para enviar con cada solicitud de extracción"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Incluir etiquetas"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -4180,7 +4180,7 @@
           "message": "Si es `True`, solo se devuelve el contenido principal del documento, excluyendo encabezados, navegación, pies de página, etc. El valor predeterminado es `True`"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "Incluir etiquetas"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.aW5jbHVkZVRhZ3M.short_desc": {

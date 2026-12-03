@@ -364,7 +364,7 @@
           "message": "Необроблені байти документа. Підтримувані формати: PNG, JPEG, PDF, TIFF. Максимум 10 МБ для синхронних викликів. Взаємовиключно з полем `document_path` та полями `s3_*`."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Шлях до документа"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Необроблені байти документа. Див. `AwsTextractDetectDocumentTextRequestDataType.document_bytes` для правил вибору джерела."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Шлях до документа"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {

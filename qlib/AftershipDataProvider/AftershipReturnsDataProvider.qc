@@ -75,7 +75,7 @@ public const AftershipReturnsSearchOptions = {
         ),
     },
     "order_name": <DataProviderOptionInfo>{
-        "display_name": "Order Name",
+        "display_name": "Order name",
         "short_desc": "Filter by order name",
         "type": AbstractDataProviderTypeMap."*string",
         "desc": "Filter by order name (e.g., `#1001`)",

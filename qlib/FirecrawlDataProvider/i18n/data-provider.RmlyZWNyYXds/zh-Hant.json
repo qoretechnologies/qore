@@ -444,7 +444,7 @@
           "message": "若為 `True`，則套用基於 LLM 的清理階段以移除導覽列、廣告和樣板內容。預設為 `False`"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "包含標籤"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.aW5jbHVkZVRhZ3M.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "若為 `True`，將對每個頁面套用基於 LLM 的清理處理，以移除導覽、廣告和樣板內容。預設為 `False`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "包含標籤"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aW5jbHVkZVRhZ3M.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "隨每個抓取請求發送的自訂 HTTP 標頭"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "包含標籤"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "隨每個抓取請求發送的自訂 HTTP 標頭"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "包含標籤"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -3552,7 +3552,7 @@
           "message": "隨每個抓取請求發送的自訂 HTTP 標頭"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "包含標籤"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -4180,7 +4180,7 @@
           "message": "若為 `True`，則僅傳回文件的主體內容，不包括頁首、導覽列、頁尾等。預設為 `True`"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "包含標籤"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.aW5jbHVkZVRhZ3M.short_desc": {

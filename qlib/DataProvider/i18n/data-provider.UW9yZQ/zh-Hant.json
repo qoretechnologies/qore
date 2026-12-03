@@ -136,7 +136,7 @@
           "message": "對每筆記錄中的字串欄位執行搜尋與取代；支援逐字字串比對和正規表示式模式"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "欄位名稱"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "用於計算相互關聯的數值欄位名稱清單；至少需要 2 個欄位；支援巢狀欄位的點標記法（例如 `sensor.temperature`）"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "第二個數值欄位；正延遲表示此欄位相對於 `field_x` 有所延遲；支援巢狀欄位的點標記法"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "視窗大小"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {

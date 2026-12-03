@@ -16,7 +16,7 @@ public class BaseLinkerDeleteOrderProductRequestDataType inherits HashDataType {
                 "ref_data": "orders",
             },
             "order_product_id": {
-                "display_name": "Order Product ID",
+                "display_name": "Order product ID",
                 "short_desc": "Line-item identifier to delete",
                 "type": SoftIntType,
                 "required": True,

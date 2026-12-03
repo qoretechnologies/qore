@@ -444,7 +444,7 @@
           "message": "`True` の場合、LLM ベースのクリーンアップパスが適用され、ナビゲーション、広告、定型文が削除されます。デフォルトは `False` です"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "タグを含める"
         },
         "app.RmlyZWNyYXds.action.c2NyYXBl.option.aW5jbHVkZVRhZ3M.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "`True` の場合、各ページに LLM ベースのクリーンアップパスが適用され、ナビゲーション、広告、ボイラープレートが削除されます。デフォルトは `False`"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "タグを含める"
         },
         "app.RmlyZWNyYXds.action.YmF0Y2gtc2NyYXBl.option.aW5jbHVkZVRhZ3M.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "各スクレイプリクエストで送信するカスタム HTTP ヘッダー"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "タグを含める"
         },
         "app.RmlyZWNyYXds.action.Y3Jhd2w.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -3052,7 +3052,7 @@
           "message": "各スクレイプリクエストで送信するカスタム HTTP ヘッダー"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "タグを含める"
         },
         "app.RmlyZWNyYXds.action.c2VhcmNo.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -3552,7 +3552,7 @@
           "message": "各スクレイプリクエストで送信するカスタム HTTP ヘッダー"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "タグを含める"
         },
         "app.RmlyZWNyYXds.action.ZXh0cmFjdA.option.c2NyYXBlT3B0aW9ucw.field.aW5jbHVkZVRhZ3M.short_desc": {
@@ -4180,7 +4180,7 @@
           "message": "`True` の場合、ヘッダー、ナビゲーション、フッターなどを除いたドキュメントのメインコンテンツのみが返されます。デフォルトは `True` です"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.aW5jbHVkZVRhZ3M.display_name": {
-          "source": "Include Tags",
+          "source": "Include tags",
           "message": "タグを含める"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.aW5jbHVkZVRhZ3M.short_desc": {

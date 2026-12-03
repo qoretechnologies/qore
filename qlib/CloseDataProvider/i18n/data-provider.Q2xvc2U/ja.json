@@ -460,7 +460,7 @@
           "message": "連絡先の氏名"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.cGhvbmVz.display_name": {
-          "source": "Phone Numbers",
+          "source": "Phone numbers",
           "message": "電話番号"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.cGhvbmVz.short_desc": {
@@ -556,7 +556,7 @@
           "message": "リードの住所オブジェクトのリスト"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "住所 1"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.YWRkcmVzc18x.short_desc": {
@@ -568,7 +568,7 @@
           "message": "通り名の1行目"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "住所 2"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.YWRkcmVzc18y.short_desc": {
@@ -884,7 +884,7 @@
           "message": "メールアドレスのタイプ（例：`office`、`home`、`direct`）。"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVz.display_name": {
-          "source": "Phone Numbers",
+          "source": "Phone numbers",
           "message": "電話番号"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVz.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "メールアドレスのタイプ（例：`office`、`home`、`direct`）。"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVz.display_name": {
-          "source": "Phone Numbers",
+          "source": "Phone numbers",
           "message": "電話番号"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVz.short_desc": {
@@ -2832,7 +2832,7 @@
           "message": "Close CRMで新しいリードが作成されたときにトリガーされます。Event Log APIのポーリングを使用して新しいレコードを検出します。"
         },
         "app.Q2xvc2U.action.bGVhZC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Q2xvc2U.action.bGVhZC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "Close CRMでリードが更新されたときにトリガーされます。Event Log APIのポーリングを使用して変更を検出します。"
         },
         "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2880,7 +2880,7 @@
           "message": "Close CRMでリードが削除されたときにトリガーされます。Event Log APIのポーリングを使用して削除を検出します。"
         },
         "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2904,7 +2904,7 @@
           "message": "Close CRMで新しい連絡先が作成されたときにトリガーされます。新しいレコードを検出するためにEvent Log APIのポーリングを使用します。"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2928,7 +2928,7 @@
           "message": "Close CRMで連絡先が更新されたときにトリガーされます。変更を検出するためにEvent Log APIのポーリングを使用します。"
         },
         "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2952,7 +2952,7 @@
           "message": "Close CRMで連絡先が削除されたときにトリガーされます。削除を検出するためにEvent Log APIのポーリングを使用します。"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2976,7 +2976,7 @@
           "message": "Close CRMで新しい商談が作成されたときにトリガーされます。Event Log APIのポーリングを使用して新しいレコードを検出します。"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -3000,7 +3000,7 @@
           "message": "Close CRMで商談が更新されたときにトリガーされます。Event Log APIのポーリングを使用して変更を検出します。"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -3024,7 +3024,7 @@
           "message": "Close CRMで商談が削除されたときにトリガーされます。Event Log APIのポーリングを使用して削除を検出します。"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "ポーリング間隔"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

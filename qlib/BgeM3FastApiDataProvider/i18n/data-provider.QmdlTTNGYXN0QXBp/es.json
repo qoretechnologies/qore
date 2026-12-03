@@ -388,7 +388,7 @@
           "message": "Si es `True`, la respuesta incluye una matriz `sparse` de mapas de ponderación de términos adecuada para la recuperación híbrida (combinando la puntuación léxica de estilo BM25 con la similitud semántica densa). Predeterminado `True` en el sidecar; pase `False` si solo necesita vectores densos."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "Tamaño del lote"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

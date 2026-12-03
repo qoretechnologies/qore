@@ -404,7 +404,7 @@
           "message": "Die E-Mail-Adresse des Auftragnehmers oder Mitarbeiters"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -488,7 +488,7 @@
           "message": "Der ISO-3166-1-Alpha-2-Ländercode für den Standort der Arbeitskraft"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
+          "source": "Job title",
           "message": "Berufsbezeichnung"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.am9iX3RpdGxl.short_desc": {
@@ -500,7 +500,7 @@
           "message": "Die Berufsbezeichnung des Auftragnehmers oder Mitarbeiters"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "Enddatum"
         },
         "app.RGVlbA.action.Y3JlYXRlLWNvbnRyYWN0.option.ZW5kX2RhdGU.short_desc": {
@@ -772,7 +772,7 @@
           "message": "Aktualisierte Beschreibung der auszuführenden Arbeiten"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
+          "source": "Job title",
           "message": "Berufsbezeichnung"
         },
         "app.RGVlbA.action.dXBkYXRlLWNvbnRyYWN0.option.am9iX3RpdGxl.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "Das Datum für diesen Anpassungseintrag (Format JJJJ-MM-TT)"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.dHlwZQ.display_name": {
-          "source": "Adjustment Type",
+          "source": "Adjustment type",
           "message": "Anpassungstyp"
         },
         "app.RGVlbA.action.Y3JlYXRlLWludm9pY2UtYWRqdXN0bWVudA.option.dHlwZQ.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "Einen neuen Mitarbeiter- oder Personendatensatz in Deel erstellen"
         },
         "app.RGVlbA.action.Y3JlYXRlLXdvcmtlcg.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.RGVlbA.action.Y3JlYXRlLXdvcmtlcg.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1452,7 +1452,7 @@
           "message": "Der Vorname des Mitarbeiters"
         },
         "app.RGVlbA.action.Y3JlYXRlLXdvcmtlcg.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nachname"
         },
         "app.RGVlbA.action.Y3JlYXRlLXdvcmtlcg.option.bGFzdF9uYW1l.short_desc": {
@@ -1476,7 +1476,7 @@
           "message": "Die E-Mail-Adresse des Mitarbeiters"
         },
         "app.RGVlbA.action.Y3JlYXRlLXdvcmtlcg.option.Y291bnRyeV9jb2Rl.display_name": {
-          "source": "Country Code",
+          "source": "Country code",
           "message": "Ländercode"
         },
         "app.RGVlbA.action.Y3JlYXRlLXdvcmtlcg.option.Y291bnRyeV9jb2Rl.short_desc": {
@@ -1488,7 +1488,7 @@
           "message": "Der ISO-3166-1-Alpha-2-Ländercode für den Standort der Arbeitskraft"
         },
         "app.RGVlbA.action.Y3JlYXRlLXdvcmtlcg.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
+          "source": "Job title",
           "message": "Berufsbezeichnung"
         },
         "app.RGVlbA.action.Y3JlYXRlLXdvcmtlcg.option.am9iX3RpdGxl.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Die eindeutige Kennung des zu aktualisierenden Mitarbeiters"
         },
         "app.RGVlbA.action.dXBkYXRlLXdvcmtlcg.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.RGVlbA.action.dXBkYXRlLXdvcmtlcg.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Der aktualisierte Vorname des Mitarbeiters"
         },
         "app.RGVlbA.action.dXBkYXRlLXdvcmtlcg.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nachname"
         },
         "app.RGVlbA.action.dXBkYXRlLXdvcmtlcg.option.bGFzdF9uYW1l.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Der aktualisierte Nachname des Mitarbeiters"
         },
         "app.RGVlbA.action.dXBkYXRlLXdvcmtlcg.option.am9iX3RpdGxl.display_name": {
-          "source": "Job Title",
+          "source": "Job title",
           "message": "Berufsbezeichnung"
         },
         "app.RGVlbA.action.dXBkYXRlLXdvcmtlcg.option.am9iX3RpdGxl.short_desc": {
@@ -1652,7 +1652,7 @@
           "message": "Bestimmten Mitarbeiter anhand seiner ID abrufen"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.Y291bnRyeV9jb2Rl.display_name": {
-          "source": "Country Code",
+          "source": "Country code",
           "message": "Ländercode"
         },
         "app.RGVlbA.action.c2VhcmNoLXdvcmtlcnM.option.Y291bnRyeV9jb2Rl.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Die ID der Abwesenheitsart (Anspruch), die für diesen Antrag verwendet werden soll"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -1784,7 +1784,7 @@
           "message": "Der erste Tag des beantragten Abwesenheitszeitraums (Format: JJJJ-MM-TT)"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.ZW5kX2RhdGU.display_name": {
-          "source": "End Date",
+          "source": "End date",
           "message": "Enddatum"
         },
         "app.RGVlbA.action.Y3JlYXRlLXRpbWUtb2ZmLXJlcXVlc3Q.option.ZW5kX2RhdGU.short_desc": {
@@ -2084,7 +2084,7 @@
           "message": "Wird ausgelöst, wenn ein neuer Vertrag in Deel erstellt wird. Verwendet Polling, um neue Datensätze zu erkennen."
         },
         "app.RGVlbA.action.Y29udHJhY3QtY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.Y29udHJhY3QtY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2096,7 +2096,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.Y29udHJhY3QtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.Y29udHJhY3QtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2120,7 +2120,7 @@
           "message": "Wird ausgelöst, wenn der Status eines Vertrags in Deel aktualisiert wird. Verwendet Polling, um Änderungen zu erkennen."
         },
         "app.RGVlbA.action.Y29udHJhY3Qtc3RhdHVzLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.Y29udHJhY3Qtc3RhdHVzLXVwZGF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.Y29udHJhY3Qtc3RhdHVzLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.Y29udHJhY3Qtc3RhdHVzLXVwZGF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2156,7 +2156,7 @@
           "message": "Wird ausgelöst, wenn ein Vertrag in Deel gekündigt wird. Verwendet Polling, um gekündigte Verträge zu erkennen."
         },
         "app.RGVlbA.action.Y29udHJhY3QtdGVybWluYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.Y29udHJhY3QtdGVybWluYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2168,7 +2168,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.Y29udHJhY3QtdGVybWluYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.Y29udHJhY3QtdGVybWluYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "Wird ausgelöst, wenn eine neue Rechnungsanpassung in Deel erstellt wird. Verwendet Polling, um neue Datensätze zu erkennen."
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2228,7 +2228,7 @@
           "message": "Wird ausgelöst, wenn eine Rechnungsanpassung in Deel genehmigt oder abgelehnt wird. Verwendet Polling, um Änderungen zu erkennen."
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LXJldmlld2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LXJldmlld2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LXJldmlld2Vk.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.aW52b2ljZS1hZGp1c3RtZW50LXJldmlld2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "Wird ausgelöst, wenn ein neuer Zeiterfassungseintrag in Deel übermittelt wird. Verwendet Polling, um neue Datensätze zu erkennen."
         },
         "app.RGVlbA.action.dGltZXNoZWV0LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LWNyZWF0ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2276,7 +2276,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LWNyZWF0ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "Wird ausgelöst, wenn ein Zeiterfassungseintrag in Deel genehmigt oder abgelehnt wird. Verwendet Polling, um Änderungen zu erkennen."
         },
         "app.RGVlbA.action.dGltZXNoZWV0LXJldmlld2Vk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LXJldmlld2Vk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2312,7 +2312,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LXJldmlld2Vk.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.dGltZXNoZWV0LXJldmlld2Vk.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2336,7 +2336,7 @@
           "message": "Wird ausgelöst, wenn ein neuer Urlaubs-/Abwesenheitsantrag in Deel erstellt wird. Verwendet Polling, um neue Datensätze zu erkennen."
         },
         "app.RGVlbA.action.dGltZS1vZmYtY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.dGltZS1vZmYtY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2348,7 +2348,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.dGltZS1vZmYtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.dGltZS1vZmYtY3JlYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2372,7 +2372,7 @@
           "message": "Wird ausgelöst, wenn ein Urlaubs-/Abwesenheitsantrag in Deel aktualisiert wird. Verwendet Polling, um Änderungen zu erkennen."
         },
         "app.RGVlbA.action.dGltZS1vZmYtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.dGltZS1vZmYtdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2384,7 +2384,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.dGltZS1vZmYtdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.dGltZS1vZmYtdXBkYXRlZA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2408,7 +2408,7 @@
           "message": "Wird ausgelöst, wenn ein Urlaubs-/Abwesenheitsantrag in Deel genehmigt oder abgelehnt wird. Verwendet Polling, um Änderungen zu erkennen."
         },
         "app.RGVlbA.action.dGltZS1vZmYtcmV2aWV3ZWQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.RGVlbA.action.dGltZS1vZmYtcmV2aWV3ZWQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2420,7 +2420,7 @@
           "message": "Wie oft nach neuen Datensätzen gesucht werden soll (mindestens 30 Sekunden)"
         },
         "app.RGVlbA.action.dGltZS1vZmYtcmV2aWV3ZWQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.RGVlbA.action.dGltZS1vZmYtcmV2aWV3ZWQ.option.c3RhcnRfZGF0ZQ.short_desc": {

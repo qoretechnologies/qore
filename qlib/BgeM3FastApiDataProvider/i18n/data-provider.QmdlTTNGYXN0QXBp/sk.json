@@ -388,7 +388,7 @@
           "message": "Ak je nastavené `True`, odpoveď obsahuje pole `sparse` s mapami váh výrazov vhodnými pre hybridné vyhľadávanie (kombinujúce lexikálne skórovanie v štýle BM25 s hustou sémantickou podobnosťou). Predvolená hodnota na sidecare je `True`; zadajte `False`, ak potrebujete iba husté vektory."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "Veľkosť dávky"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

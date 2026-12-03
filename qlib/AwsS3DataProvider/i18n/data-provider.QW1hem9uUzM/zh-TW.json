@@ -508,7 +508,7 @@
           "message": "每頁傳回的最大 Key 數；Amazon S3 上限為 `1000`"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.display_name": {
-          "source": "Start After",
+          "source": "Start after",
           "message": "在此之後開始"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "要儲存在物件中的文字內容"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "內容類型"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.Y29udGVudF90eXBl.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "要定址的特定物件版本；僅對啟用了版本控制的儲存貯體有意義。若未設定，則使用目前版本"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF90eXBl.display_name": {
-          "source": "Response Content Type",
+          "source": "Response content type",
           "message": "回應內容類型"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF90eXBl.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "將共享前置詞直到第一次出現此字元為止的索引鍵分組；將其與 `prefix` 一起設定為 `/`，即可讀取索引鍵階層的一層，而不是其下的每個索引鍵"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.display_name": {
-          "source": "Start After",
+          "source": "Start after",
           "message": "在此之後開始"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "在此索引鍵之後開始讀取；Amazon S3 按字典順序傳回索引鍵，因此這會從先前的周遊停止之處繼續"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.cGFnZV9zaXpl.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "當帳戶中建立儲存貯體時觸發。\n\nAmazon S3 未提供變更摘要，因此會在每個輪詢間隔檢查帳戶的儲存貯體清單；在兩次輪詢之間建立並移除的儲存貯體不會被回報。\n\n一次請求涵蓋整個帳戶，因此無論帳戶中包含什麼內容，成本都相同。"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "檢查變更的頻率，以秒為單位（最小值 `30`，預設值 `60`）。\n\nAmazon S3 按請求收費，因此在大型儲存貯體上設定過短的間隔會耗費金錢與時間"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "要監控新增和更新物件的儲存貯體"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "檢查變更的頻率，以秒為單位（最小值 `30`，預設值 `60`）。\n\nAmazon S3 按請求收費，因此在大型儲存貯體上設定過短的間隔會耗費金錢與時間"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "開始日期"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.short_desc": {

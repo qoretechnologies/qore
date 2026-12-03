@@ -136,7 +136,7 @@
           "message": "各レコードの文字列フィールドに対して検索と置換を実行します。リテラル文字列の一致と正規表現パターンの両方をサポートします"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "フィールド名"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "相関を計算する数値フィールド名のリスト。少なくとも2つのフィールドが必要です。ネストされたフィールドのドット記法をサポートします（例: `sensor.temperature`）"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "2番目の数値フィールド。正のラグは、このフィールドが `field_x` に対して遅延していることを意味します。ネストされたフィールドのドット記法をサポートします"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "ウィンドウサイズ"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {

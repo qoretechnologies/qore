@@ -364,7 +364,7 @@
           "message": "Octets bruts du document. Formats pris en charge : PNG, JPEG, PDF, TIFF. Maximum 10 Mo pour les appels synchrones. Mutuellement exclusif avec `document_path` et les champs `s3_*`."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Chemin du document"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Octets bruts du document. Voir `AwsTextractDetectDocumentTextRequestDataType.document_bytes` pour les règles de sélection de la source."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Chemin du document"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {

@@ -524,8 +524,8 @@
           "message": "Whether to enable liking on the post. Default: `True`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
-          "message": "Published At"
+          "source": "Published at",
+          "message": "Published at"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.short_desc": {
           "source": "Publication date for scheduling",
@@ -668,8 +668,8 @@
           "message": "Whether to enable liking on the post"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
-          "message": "Published At"
+          "source": "Published at",
+          "message": "Published at"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.short_desc": {
           "source": "Publication date",
@@ -1072,8 +1072,8 @@
           "message": "Get a specific space"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.display_name": {
-          "source": "Sort Order",
-          "message": "Sort Order"
+          "source": "Sort order",
+          "message": "Sort order"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.short_desc": {
           "source": "Sort order for spaces",

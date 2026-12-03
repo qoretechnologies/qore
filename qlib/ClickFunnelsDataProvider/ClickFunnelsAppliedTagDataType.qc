@@ -54,13 +54,13 @@ public class ClickFunnelsAppliedTagDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the tag was applied",
                 "desc": "The timestamp when the tag was applied to the contact",
             },
             "updated_at": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the applied tag was last updated",
                 "desc": "The timestamp when the applied tag was last updated",
             },

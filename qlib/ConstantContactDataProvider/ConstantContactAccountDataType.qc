@@ -35,7 +35,7 @@ public class ConstantContactAccountDataType inherits HashDataType {
             },
             "organization_name": {
                 "type": StringOrNothingType,
-                "display_name": "Organization Name",
+                "display_name": "Organization name",
                 "short_desc": "The organization name",
                 "desc": "The name of the organization associated with the account",
             },
@@ -116,7 +116,7 @@ public class ConstantContactUpdateAccountRequestDataType inherits HashDataType {
         const Fields = {
             "organization_name": {
                 "type": StringOrNothingType,
-                "display_name": "Organization Name",
+                "display_name": "Organization name",
                 "short_desc": "The organization name",
                 "desc": "The name of the organization",
             },

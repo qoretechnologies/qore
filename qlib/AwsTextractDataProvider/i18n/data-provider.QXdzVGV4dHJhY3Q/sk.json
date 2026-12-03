@@ -364,7 +364,7 @@
           "message": "Surové bajty dokumentu. Podporované formáty: PNG, JPEG, PDF, TIFF. Maximálne 10 MB pre synchrónne volania. Vzájomne sa vylučuje s poľom `document_path` a poľami `s3_*`."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Cesta k dokumentu"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Surové bajty dokumentu. Pravidlá výberu zdroja nájdete v časti `AwsTextractDetectDocumentTextRequestDataType.document_bytes`."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Cesta k dokumentu"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {

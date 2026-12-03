@@ -807,6 +807,8 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
         action reaches is offered to nobody.
     */
     private recordTableTest() {
+        assertEq("REST client",
+            (new ConfluenceDataProviderFactory()).getProviderInfo().constructor_options{"restclient"}.display_name);
         FakeConfluenceRestClient rest();
         ConfluenceDataProvider::ConfluenceDataProvider dp(rest);
         AbstractDataProvider tables = dp.getChildProviderEx(ConfluenceDataProvider::ConfluenceDataProvider::TablesChildName);

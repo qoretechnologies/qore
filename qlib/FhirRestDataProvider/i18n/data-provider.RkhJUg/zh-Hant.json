@@ -376,7 +376,7 @@
           "message": "使用其 `resource_type` 及邏輯 `id` 讀取一個 FHIR 資源執行個體。"
         },
         "app.RkhJUg.action.cmVhZC1yZXNvdXJjZQ.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.RkhJUg.action.cmVhZC1yZXNvdXJjZQ.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -412,7 +412,7 @@
           "message": "搜尋 FHIR 資源類型。`params` 雜湊接受 FHIR 搜尋參數名稱，包括修飾詞、鏈結參數、`_include` 及 `_revinclude`。"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -448,7 +448,7 @@
           "message": "對映至 FHIR `_id` 搜尋參數的便捷欄位"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "最後更新時間"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -580,7 +580,7 @@
           "message": "搜尋 FHIR 資源類型並追蹤 Bundle `next` 分頁連結。`params` Hash 仍可用於進階搜尋參數。"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -616,7 +616,7 @@
           "message": "對映至 FHIR `_id` 搜尋參數的便捷欄位"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "最後更新時間"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -760,7 +760,7 @@
           "message": "建立 FHIR 資源，並可選擇搭配 `If-None-Exist` 條件式建立標頭以進行等冪寫入。"
         },
         "app.RkhJUg.action.Y3JlYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.RkhJUg.action.Y3JlYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "按類型及 ID 更新 FHIR 資源。提供 `etag` 以傳送 `If-Match` 標頭來進行樂觀並發控制。"
         },
         "app.RkhJUg.action.dXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.RkhJUg.action.dXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "根據類型與搜尋參數條件式更新 FHIR 資源。"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -940,7 +940,7 @@
           "message": "按類型及 ID 修補 FHIR 資源。提供 `etag` 以傳送 `If-Match` 標頭來進行樂觀並發控制。"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "FHIR 修補文件內文。請使用 `content_type` 選擇 JSON Patch、XML Patch 或 FHIRPath Patch 編碼。"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "內容型別"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.Y29udGVudF90eXBl.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "依類型和 ID 刪除 FHIR 資源。提供 `etag` 以傳送用於樂觀並行控制的 `If-Match` 標頭。"
         },
         "app.RkhJUg.action.ZGVsZXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.RkhJUg.action.ZGVsZXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "要驗證的 FHIR 資源內文。該雜湊必須包含 `resourceType`。\n\n**範例**：`{\"resourceType\": \"Patient\", \"id\": \"example\"}`"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "資源類型"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "對映至 FHIR `_id` 搜尋參數的便捷欄位"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "最後更新時間"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "對映至 FHIR `_id` 搜尋參數的便捷欄位"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "最後更新時間"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "FHIR 修補文件內文。請使用 `content_type` 選擇 JSON Patch、XML Patch 或 FHIRPath Patch 編碼。"
         },
         "app.RkhJUg.action.cGF0Y2gtYnVuZGxl.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "內容型別"
         },
         "app.RkhJUg.action.cGF0Y2gtYnVuZGxl.option.Y29udGVudF90eXBl.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "對映至 FHIR `_id` 搜尋參數的便捷欄位"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "最後更新時間"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -2648,7 +2648,7 @@
           "message": "對映至 FHIR `_id` 搜尋參數的便捷欄位"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "最後更新時間"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -4604,7 +4604,7 @@
           "message": "FHIR 修補文件內文。請使用 `content_type` 選擇 JSON Patch、XML Patch 或 FHIRPath Patch 編碼。"
         },
         "app.RkhJUg.action.cGF0Y2gtb2JzZXJ2YXRpb24.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "內容型別"
         },
         "app.RkhJUg.action.cGF0Y2gtb2JzZXJ2YXRpb24.option.Y29udGVudF90eXBl.short_desc": {
@@ -5316,7 +5316,7 @@
           "message": "對映至 FHIR `_id` 搜尋參數的便捷欄位"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "最後更新時間"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -5472,7 +5472,7 @@
           "message": "對映至 FHIR `_id` 搜尋參數的便捷欄位"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "最後更新時間"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -6744,7 +6744,7 @@
           "message": "FHIR 修補文件內文。請使用 `content_type` 選擇 JSON Patch、XML Patch 或 FHIRPath Patch 編碼。"
         },
         "app.RkhJUg.action.cGF0Y2gtcGF0aWVudA.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "內容型別"
         },
         "app.RkhJUg.action.cGF0Y2gtcGF0aWVudA.option.Y29udGVudF90eXBl.short_desc": {

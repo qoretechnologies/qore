@@ -136,8 +136,8 @@
           "message": "Perform search and replace on a string field in each record; supports both literal string matching and regular expression patterns"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.display_name": {
-          "source": "Field Name",
-          "message": "Field Name"
+          "source": "Field name",
+          "message": "Field name"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.short_desc": {
           "source": "Field to apply search and replace on",
@@ -544,8 +544,8 @@
           "message": "A list of numeric field names to compute correlations between; at least 2 fields are required; supports dot-notation for nested fields (e.g. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records per correlation window",
@@ -592,8 +592,8 @@
           "message": "The second numeric field; positive lag means this field is delayed relative to `field_x`; supports dot-notation for nested fields"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
-          "message": "Window Size"
+          "source": "Window size",
+          "message": "Window size"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
           "source": "Number of records per analysis window",

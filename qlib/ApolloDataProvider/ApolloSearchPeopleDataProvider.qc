@@ -67,7 +67,7 @@ public class ApolloSearchPeopleRequestDataType inherits HashDataType {
             },
             "per_page": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "desc": "Results per page (max 100)",
             },

@@ -71,7 +71,7 @@ public class DeepSeekChatToolCallDataType inherits HashDataType {
                 "example_value": "call_123",
             },
             "type": {
-                "display_name": "Tool Type",
+                "display_name": "Tool type",
                 "short_desc": "Tool type",
                 "desc": "Tool Type.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -227,7 +227,7 @@ public class DeepSeekChatMessageDataType inherits HashDataType {
                 "example_value": "Summarize this order.",
             },
             "name": {
-                "display_name": "Author Name",
+                "display_name": "Author name",
                 "short_desc": "Author name",
                 "desc": "Optional participant name.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -331,7 +331,7 @@ public class DeepSeekToolDefinitionDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Tool Type",
+                "display_name": "Tool type",
                 "short_desc": "Tool type",
                 "desc": "Tool Type.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -394,7 +394,7 @@ public class DeepSeekResponseFormatDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Output Format",
+                "display_name": "Output format",
                 "short_desc": "Output format",
                 "desc": "For JSON output, also instruct the model to produce JSON in a message.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -442,7 +442,7 @@ public class DeepSeekChatCompletionRequestDataType inherits HashDataType {
                 },),
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Max tokens",
                 "desc": "Maximum generated tokens, including reasoning. Check the selected model limits.",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -506,7 +506,7 @@ public class DeepSeekChatCompletionRequestDataType inherits HashDataType {
                 "example_value": "auto",
             },
             "response_format": {
-                "display_name": "Response Format",
+                "display_name": "Response format",
                 "short_desc": "Response format",
                 "desc": "Choose plain text or JSON output. JSON mode requires a JSON instruction.",
                 "type": new DeepSeekResponseFormatDataType(True),

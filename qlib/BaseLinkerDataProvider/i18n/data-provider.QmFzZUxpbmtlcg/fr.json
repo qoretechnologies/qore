@@ -384,7 +384,7 @@
           "message": "Créer une nouvelle commande dans BaseLinker via `addOrder`. Renvoie le nouvel `order_id` en cas de succès."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.b3JkZXJfc3RhdHVzX2lk.display_name": {
-          "source": "Order Status ID",
+          "source": "Order status ID",
           "message": "ID du statut de la commande"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.b3JkZXJfc3RhdHVzX2lk.short_desc": {
@@ -420,7 +420,7 @@
           "message": "Code devise ISO 4217, par ex. `PLN`, `EUR`, `USD`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cGF5bWVudF9tZXRob2Q.display_name": {
-          "source": "Payment Method",
+          "source": "Payment method",
           "message": "Mode de paiement"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cGF5bWVudF9tZXRob2Q.short_desc": {
@@ -492,7 +492,7 @@
           "message": "Identifiant du client (nom d'utilisateur marketplace)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfbWV0aG9k.display_name": {
-          "source": "Delivery Method",
+          "source": "Delivery method",
           "message": "Mode de diffusion"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfbWV0aG9k.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Frais d'expédition (TTC)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfZnVsbG5hbWU.display_name": {
-          "source": "Delivery Full Name",
+          "source": "Delivery full name",
           "message": "Nom complet de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfZnVsbG5hbWU.short_desc": {
@@ -524,7 +524,7 @@
           "message": "Nom de la société du destinataire"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfYWRkcmVzcw.display_name": {
-          "source": "Delivery Address",
+          "source": "Delivery address",
           "message": "Adresse de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfYWRkcmVzcw.short_desc": {
@@ -556,7 +556,7 @@
           "message": "État ou province"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY291bnRyeV9jb2Rl.display_name": {
-          "source": "Delivery Country Code",
+          "source": "Delivery country code",
           "message": "Code pays de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.ZGVsaXZlcnlfY291bnRyeV9jb2Rl.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Code pays ISO 3166-1 alpha-2 (par ex. `PL`, `DE`, `US`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9mdWxsbmFtZQ.display_name": {
-          "source": "Invoice Full Name",
+          "source": "Invoice full name",
           "message": "Nom complet de facturation"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9mdWxsbmFtZQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "NIP / TVA / identifiant fiscal"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9hZGRyZXNz.display_name": {
-          "source": "Invoice Address",
+          "source": "Invoice address",
           "message": "Adresse de facturation"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9hZGRyZXNz.short_desc": {
@@ -624,7 +624,7 @@
           "message": "État ou province de facturation"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jb3VudHJ5X2NvZGU.display_name": {
-          "source": "Invoice Country Code",
+          "source": "Invoice country code",
           "message": "Code pays de facturation"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.aW52b2ljZV9jb3VudHJ5X2NvZGU.short_desc": {
@@ -684,7 +684,7 @@
           "message": "Indique si le client a demandé une facture"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.Y3VzdG9tX3NvdXJjZV9pZA.display_name": {
-          "source": "Custom Source ID",
+          "source": "Custom source ID",
           "message": "ID de la source personnalisée"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.Y3VzdG9tX3NvdXJjZV9pZA.short_desc": {
@@ -772,7 +772,7 @@
           "message": "EAN du produit (code-barres)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.bG9jYXRpb24.display_name": {
-          "source": "Warehouse Location",
+          "source": "Warehouse location",
           "message": "Emplacement dans l'entrepôt"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.bG9jYXRpb24.short_desc": {
@@ -880,7 +880,7 @@
           "message": "Identifiant de stockage (ID d'inventaire pour `db`, ID de boutique pour `shop`, ID d'entrepôt pour `warehouse`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "Taux de taxe"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVy.option.cHJvZHVjdHM.field.dGF4X3JhdGU.short_desc": {
@@ -952,7 +952,7 @@
           "message": "Identifiant de la commande à mettre à jour."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGF5bWVudF9tZXRob2Q.display_name": {
-          "source": "Payment Method",
+          "source": "Payment method",
           "message": "Mode de paiement"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.cGF5bWVudF9tZXRob2Q.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Identifiant du client (nom d'utilisateur marketplace)"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfbWV0aG9k.display_name": {
-          "source": "Delivery Method",
+          "source": "Delivery method",
           "message": "Mode de diffusion"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfbWV0aG9k.short_desc": {
@@ -1028,7 +1028,7 @@
           "message": "Frais d'expédition (TTC)"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfZnVsbG5hbWU.display_name": {
-          "source": "Delivery Full Name",
+          "source": "Delivery full name",
           "message": "Nom complet de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfZnVsbG5hbWU.short_desc": {
@@ -1044,7 +1044,7 @@
           "message": "Nom de la société du destinataire"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfYWRkcmVzcw.display_name": {
-          "source": "Delivery Address",
+          "source": "Delivery address",
           "message": "Adresse de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfYWRkcmVzcw.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "État ou province"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY291bnRyeV9jb2Rl.display_name": {
-          "source": "Delivery Country Code",
+          "source": "Delivery country code",
           "message": "Code pays de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.ZGVsaXZlcnlfY291bnRyeV9jb2Rl.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Code pays ISO 3166-1 alpha-2 (par ex. `PL`, `DE`, `US`)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9mdWxsbmFtZQ.display_name": {
-          "source": "Invoice Full Name",
+          "source": "Invoice full name",
           "message": "Nom complet de facturation"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9mdWxsbmFtZQ.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "NIP / TVA / identifiant fiscal"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9hZGRyZXNz.display_name": {
-          "source": "Invoice Address",
+          "source": "Invoice address",
           "message": "Adresse de facturation"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9hZGRyZXNz.short_desc": {
@@ -1144,7 +1144,7 @@
           "message": "État ou province de facturation"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jb3VudHJ5X2NvZGU.display_name": {
-          "source": "Invoice Country Code",
+          "source": "Invoice country code",
           "message": "Code pays de facturation"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLWZpZWxkcw.option.aW52b2ljZV9jb3VudHJ5X2NvZGU.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "Montant cumulé payé jusqu'à présent dans la devise de la commande."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9kYXRl.display_name": {
-          "source": "Payment Date",
+          "source": "Payment date",
           "message": "Date du paiement"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.cGF5bWVudF9kYXRl.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "Note de paiement en texte libre"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.ZXh0ZXJuYWxfcGF5bWVudF9pZA.display_name": {
-          "source": "External Payment ID",
+          "source": "External payment ID",
           "message": "ID de paiement externe"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXBheW1lbnQ.option.ZXh0ZXJuYWxfcGF5bWVudF9pZA.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "EAN du produit (code-barres)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.bG9jYXRpb24.display_name": {
-          "source": "Warehouse Location",
+          "source": "Warehouse location",
           "message": "Emplacement dans l'entrepôt"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.bG9jYXRpb24.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "Prix unitaire (brut, taxes comprises)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "Taux de taxe"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXByb2R1Y3Q.option.dGF4X3JhdGU.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "Commande contenant l'article"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.b3JkZXJfcHJvZHVjdF9pZA.display_name": {
-          "source": "Order Product ID",
+          "source": "Order product ID",
           "message": "ID du produit de la commande"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.b3JkZXJfcHJvZHVjdF9pZA.short_desc": {
@@ -1760,7 +1760,7 @@
           "message": "EAN du produit (code-barres)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.bG9jYXRpb24.display_name": {
-          "source": "Warehouse Location",
+          "source": "Warehouse location",
           "message": "Emplacement dans l'entrepôt"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.bG9jYXRpb24.short_desc": {
@@ -1808,7 +1808,7 @@
           "message": "Prix unitaire (brut, taxes comprises)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "Taux de taxe"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXByb2R1Y3QtZmllbGRz.option.dGF4X3JhdGU.short_desc": {
@@ -1876,7 +1876,7 @@
           "message": "Commande contenant l'article"
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLW9yZGVyLXByb2R1Y3Q.option.b3JkZXJfcHJvZHVjdF9pZA.display_name": {
-          "source": "Order Product ID",
+          "source": "Order product ID",
           "message": "ID du produit de la commande"
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLW9yZGVyLXByb2R1Y3Q.option.b3JkZXJfcHJvZHVjdF9pZA.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Identifiant du statut de retour ; les valeurs proviennent du point de terminaison `getOrderReturnStatusList` de BaseLinker et sont transmises via les données de référence `order_return_statuses`."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.Y3VzdG9tX3NvdXJjZV9pZA.display_name": {
-          "source": "Custom Source ID",
+          "source": "Custom source ID",
           "message": "ID de la source personnalisée"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.Y3VzdG9tX3NvdXJjZV9pZA.short_desc": {
@@ -1964,7 +1964,7 @@
           "message": "Identifiant d'une source de commande personnelle personnalisée (voir `list-order-sources`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference Number",
+          "source": "Reference number",
           "message": "Numéro de référence"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
@@ -2048,7 +2048,7 @@
           "message": "Frais de port du retour"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfZnVsbG5hbWU.display_name": {
-          "source": "Delivery Full Name",
+          "source": "Delivery full name",
           "message": "Nom complet de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfZnVsbG5hbWU.short_desc": {
@@ -2064,7 +2064,7 @@
           "message": "Nom de l'entreprise de l'expéditeur"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfYWRkcmVzcw.display_name": {
-          "source": "Delivery Address",
+          "source": "Delivery address",
           "message": "Adresse de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfYWRkcmVzcw.short_desc": {
@@ -2096,7 +2096,7 @@
           "message": "État ou province"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY291bnRyeV9jb2Rl.display_name": {
-          "source": "Delivery Country Code",
+          "source": "Delivery country code",
           "message": "Code pays de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.ZGVsaXZlcnlfY291bnRyeV9jb2Rl.short_desc": {
@@ -2208,7 +2208,7 @@
           "message": "EAN du produit (code-barres)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.bG9jYXRpb24.display_name": {
-          "source": "Warehouse Location",
+          "source": "Warehouse location",
           "message": "Emplacement dans l'entrepôt"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.bG9jYXRpb24.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "Identifiant de stockage (ID d'inventaire pour `db`, ID de boutique pour `shop`, ID d'entrepôt pour `warehouse`)."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "Taux de taxe"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLW9yZGVyLXJldHVybg.option.cHJvZHVjdHM.field.dGF4X3JhdGU.short_desc": {
@@ -2424,7 +2424,7 @@
           "message": "Frais de port du retour"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfZnVsbG5hbWU.display_name": {
-          "source": "Delivery Full Name",
+          "source": "Delivery full name",
           "message": "Nom complet de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfZnVsbG5hbWU.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "Nom de l'entreprise de l'expéditeur"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfYWRkcmVzcw.display_name": {
-          "source": "Delivery Address",
+          "source": "Delivery address",
           "message": "Adresse de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfYWRkcmVzcw.short_desc": {
@@ -2472,7 +2472,7 @@
           "message": "État ou province"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY291bnRyeV9jb2Rl.display_name": {
-          "source": "Delivery Country Code",
+          "source": "Delivery country code",
           "message": "Code pays de livraison"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1maWVsZHM.option.ZGVsaXZlcnlfY291bnRyeV9jb2Rl.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "Montant cumulé remboursé dans la devise du retour. Remplace la valeur actuelle de remboursement (non additionné à celle-ci)."
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.cmVmdW5kX2RhdGU.display_name": {
-          "source": "Refund Date",
+          "source": "Refund date",
           "message": "Date de remboursement"
         },
         "app.QmFzZUxpbmtlcg.action.c2V0LW9yZGVyLXJldHVybi1yZWZ1bmQ.option.cmVmdW5kX2RhdGU.short_desc": {
@@ -2696,7 +2696,7 @@
           "message": "En cas d'omission, un nouveau produit est créé. S'il est fourni, le produit existant est mis à jour sur place."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Product ID",
+          "source": "Parent product ID",
           "message": "ID du produit parent"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.cGFyZW50X2lk.short_desc": {
@@ -2768,7 +2768,7 @@
           "message": "Unité de gestion des stocks (SKU)"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.dGF4X3JhdGU.display_name": {
-          "source": "Tax Rate",
+          "source": "Tax rate",
           "message": "Taux de taxe"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.dGF4X3JhdGU.short_desc": {
@@ -2944,7 +2944,7 @@
           "message": "Tableau associatif des liens de produits de systèmes externes. Les clés sont de la forme `<type>_<id>` (où `<type>` identifie le système externe, ex. `shop`, `amazon`, et `<id>` est l'identifiant côté BaseLinker de ce système). Chaque valeur est un hachage `{\"product_id\": \"<external-id>\", \"variant_id\": \"<external-variant-id>\"}` où `variant_id` est facultatif."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.YXZlcmFnZV9jb3N0.display_name": {
-          "source": "Average Cost",
+          "source": "Average cost",
           "message": "Coût moyen"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLWludmVudG9yeS1wcm9kdWN0.option.YXZlcmFnZV9jb3N0.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "Identifiant du champ transporteur ; voir `list-courier-fields` pour le catalogue des champs."
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.ZmllbGRz.field.dmFsdWU.display_name": {
-          "source": "Field Value",
+          "source": "Field value",
           "message": "Valeur du champ"
         },
         "app.QmFzZUxpbmtlcg.action.YWRkLXBhY2thZ2U.option.ZmllbGRz.field.dmFsdWU.short_desc": {
@@ -3304,7 +3304,7 @@
           "message": "ID de colis BaseLinker interne. Fournissez soit ceci, soit `package_number`."
         },
         "app.QmFzZUxpbmtlcg.action.Z2V0LWxhYmVs.option.cGFja2FnZV9udW1iZXI.display_name": {
-          "source": "Package Number",
+          "source": "Package number",
           "message": "Numéro de colis"
         },
         "app.QmFzZUxpbmtlcg.action.Z2V0LWxhYmVs.option.cGFja2FnZV9udW1iZXI.short_desc": {
@@ -3348,7 +3348,7 @@
           "message": "ID de colis BaseLinker interne. Fournissez soit ceci, soit `package_number`."
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.cGFja2FnZV9udW1iZXI.display_name": {
-          "source": "Package Number",
+          "source": "Package number",
           "message": "Numéro de colis"
         },
         "app.QmFzZUxpbmtlcg.action.ZGVsZXRlLWNvdXJpZXItcGFja2FnZQ.option.cGFja2FnZV9udW1iZXI.short_desc": {

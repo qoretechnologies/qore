@@ -48,7 +48,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "currency_code": {
                 "type": StringOrNothingType,
-                "display_name": "Currency Code",
+                "display_name": "Currency code",
                 "short_desc": "Subscription currency",
                 "desc": "The ISO 4217 currency code for the subscription",
             },
@@ -97,7 +97,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "start_date": {
                 "type": IntOrNothingType,
-                "display_name": "Start Date",
+                "display_name": "Start date",
                 "short_desc": "Subscription start timestamp",
                 "desc": "Unix timestamp (in seconds) when the subscription started",
             },
@@ -127,25 +127,25 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "next_billing_at": {
                 "type": IntOrNothingType,
-                "display_name": "Next Billing At",
+                "display_name": "Next billing at",
                 "short_desc": "Next billing timestamp",
                 "desc": "Unix timestamp (in seconds) when the next billing occurs",
             },
             "created_at": {
                 "type": IntOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Unix timestamp (in seconds) when the subscription was created",
             },
             "updated_at": {
                 "type": IntOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "Unix timestamp (in seconds) when the subscription was last updated",
             },
             "resource_version": {
                 "type": IntOrNothingType,
-                "display_name": "Resource Version",
+                "display_name": "Resource version",
                 "short_desc": "Version number for concurrency control",
                 "desc": "An incrementing version number used for concurrency control",
             },
@@ -163,7 +163,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "billing_period_unit": {
                 "type": StringOrNothingType,
-                "display_name": "Billing Period Unit",
+                "display_name": "Billing period unit",
                 "short_desc": "Unit of the billing period",
                 "desc": "The unit of the billing period",
                 "allowed_values": (
@@ -197,7 +197,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "po_number": {
                 "type": StringOrNothingType,
-                "display_name": "PO Number",
+                "display_name": "PO number",
                 "short_desc": "Purchase order number",
                 "desc": "The purchase order number associated with the subscription",
             },
@@ -215,7 +215,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "cancel_reason": {
                 "type": StringOrNothingType,
-                "display_name": "Cancel Reason",
+                "display_name": "Cancel reason",
                 "short_desc": "Reason for cancellation",
                 "desc": "The reason the subscription was cancelled, if applicable",
             },
@@ -233,7 +233,7 @@ public class ChargebeeSubscriptionDataType inherits HashDataType {
             },
             "shipping_address": {
                 "type": AutoHashOrNothingType,
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "Shipping address for the subscription",
                 "desc": "The shipping address associated with this subscription",
             },

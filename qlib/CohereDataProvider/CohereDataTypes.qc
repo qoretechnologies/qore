@@ -224,7 +224,7 @@ public class CohereEmbedRequestDataType inherits HashDataType {
                 "example_value": ("Hello, world!",),
             },
             "input_type": {
-                "display_name": "Input Type",
+                "display_name": "Input type",
                 "short_desc": "Task hint (required for v3 models)",
                 "desc": "Task hint required by Cohere v3 embedding models.  Choosing the "
                     "right input type improves retrieval relevance — query and document "

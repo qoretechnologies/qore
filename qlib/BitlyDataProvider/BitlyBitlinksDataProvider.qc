@@ -69,19 +69,19 @@ public class BitlyBitlinksDataProvider inherits BitlyDataProviderBase {
                 "desc": "Search bitlinks by hostname and path (case-insensitive)",
             },
             "created_after": <DataProviderOptionInfo>{
-                "display_name": "Created After",
+                "display_name": "Created after",
                 "short_desc": "Filter by creation date (after)",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter bitlinks created after this ISO 8601 timestamp",
             },
             "created_before": <DataProviderOptionInfo>{
-                "display_name": "Created Before",
+                "display_name": "Created before",
                 "short_desc": "Filter by creation date (before)",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter bitlinks created before this ISO 8601 timestamp",
             },
             "modified_after": <DataProviderOptionInfo>{
-                "display_name": "Modified After",
+                "display_name": "Modified after",
                 "short_desc": "Filter by modification date",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter bitlinks modified after this ISO 8601 timestamp",

@@ -364,7 +364,7 @@
           "message": "Roh-Bytes des Dokuments. Unterstützte Formate: PNG, JPEG, PDF, TIFF. Maximal 10 MB für synchrone Aufrufe. Schließt sich gegenseitig mit `document_path` und den Feldern `s3_*` aus."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Dokumentpfad"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Roh-Bytes des Dokuments. Siehe `AwsTextractDetectDocumentTextRequestDataType.document_bytes` für Regeln zur Quellenauswahl."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Dokumentpfad"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {

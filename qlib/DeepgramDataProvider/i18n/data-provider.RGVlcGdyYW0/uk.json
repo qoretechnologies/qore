@@ -596,7 +596,7 @@
           "message": "AAC"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.c2FtcGxlX3JhdGU.display_name": {
-          "source": "Sample Rate",
+          "source": "Sample rate",
           "message": "Частота дискретизації"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.c2FtcGxlX3JhdGU.short_desc": {
@@ -608,7 +608,7 @@
           "message": "Вихідна частота дискретизації в Гц. Допустимі значення залежать від вибраного кодування — наприклад, `8000`, `16000`, `24000`, `32000`, `48000` для linear16."
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.Yml0X3JhdGU.display_name": {
-          "source": "Bit Rate",
+          "source": "Bit rate",
           "message": "Бітрейт"
         },
         "app.RGVlcGdyYW0.action.c3ludGhlc2l6ZS1zcGVlY2g.option.Yml0X3JhdGU.short_desc": {

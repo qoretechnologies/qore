@@ -230,6 +230,8 @@ public class FirecrawlDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify response type field definitions
     dataTypeTests() {
+        assertEq("Expires at",
+            (new FirecrawlCrawlResponseDataType()).getFields(){"expiresAt"}.getDisplayName());
         checkJson();
 
         # Test scrape response type

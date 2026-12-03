@@ -38,13 +38,13 @@ public class ApolloUpdateContactRequestDataType inherits HashDataType {
             },
             "first_name": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "The contact's first name",
                 "desc": "The new first name of the contact",
             },
             "last_name": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "The contact's last name",
                 "desc": "The new last name of the contact",
             },
@@ -62,7 +62,7 @@ public class ApolloUpdateContactRequestDataType inherits HashDataType {
             },
             "organization_name": {
                 "type": StringOrNothingType,
-                "display_name": "Organization Name",
+                "display_name": "Organization name",
                 "short_desc": "The company name",
                 "desc": "The new company name for the contact",
             },
@@ -74,7 +74,7 @@ public class ApolloUpdateContactRequestDataType inherits HashDataType {
             },
             "phone_number": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The contact's phone number",
                 "desc": "The new phone number of the contact",
             },

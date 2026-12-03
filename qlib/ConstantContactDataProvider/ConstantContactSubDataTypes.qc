@@ -75,13 +75,13 @@ public class ConstantContactEmailAddressDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the email address was added",
                 "desc": "The timestamp when the email address was added (ISO-8601 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the email address was last updated",
                 "desc": "The timestamp when the email address was last updated (ISO-8601 format)",
             },
@@ -115,7 +115,7 @@ public class ConstantContactPhoneNumberDataType inherits HashDataType {
         const Fields = {
             "phone_number": {
                 "type": StringOrNothingType,
-                "display_name": "Phone Number",
+                "display_name": "Phone number",
                 "short_desc": "The phone number",
                 "desc": "The phone number string",
                 "example_value": "+1-555-555-1234",
@@ -219,7 +219,7 @@ public class ConstantContactCustomFieldValueDataType inherits HashDataType {
         const Fields = {
             "custom_field_id": {
                 "type": StringType,
-                "display_name": "Custom Field ID",
+                "display_name": "Custom field ID",
                 "short_desc": "The custom field identifier",
                 "desc": "The unique identifier of the custom field",
             },
@@ -304,7 +304,7 @@ public class ConstantContactEmailCampaignActivityDataType inherits HashDataType 
         const Fields = {
             "format_type": {
                 "type": IntOrNothingType,
-                "display_name": "Format Type",
+                "display_name": "Format type",
                 "short_desc": "The email format type code",
                 "desc": "The format type of the email",
                 "example_value": 5,
@@ -318,14 +318,14 @@ public class ConstantContactEmailCampaignActivityDataType inherits HashDataType 
             },
             "from_email": {
                 "type": EmailOrNothingType,
-                "display_name": "From Email",
+                "display_name": "From email",
                 "short_desc": "The sender email address",
                 "desc": "The email address used as the sender",
                 "example_value": "newsletter@example.com",
             },
             "from_name": {
                 "type": StringOrNothingType,
-                "display_name": "From Name",
+                "display_name": "From name",
                 "short_desc": "The sender display name",
                 "desc": "The display name of the sender",
                 "example_value": "My Company Newsletter",
@@ -474,7 +474,7 @@ public class ConstantContactFooterAddressDataType inherits HashDataType {
             },
             "state_name": {
                 "type": StringOrNothingType,
-                "display_name": "State Name",
+                "display_name": "State name",
                 "short_desc": "Full state or province name",
                 "desc": "The full state or province name",
             },
@@ -494,14 +494,14 @@ public class ConstantContactFooterAddressDataType inherits HashDataType {
             },
             "country_name": {
                 "type": StringOrNothingType,
-                "display_name": "Country Name",
+                "display_name": "Country name",
                 "short_desc": "Full country name",
                 "desc": "The full country name",
                 "example_value": "United States",
             },
             "organization_name": {
                 "type": StringOrNothingType,
-                "display_name": "Organization Name",
+                "display_name": "Organization name",
                 "short_desc": "Business or organization name",
                 "desc": "The business or organization name for the footer",
             },
@@ -536,7 +536,7 @@ public class ConstantContactNoteDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the note was created",
                 "desc": "The timestamp when the note was created (ISO-8601 format)",
             },
@@ -717,13 +717,13 @@ public class ConstantContactSmsConsentDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When consent was created",
                 "desc": "The timestamp when the consent was created (ISO-8601 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When consent was last updated",
                 "desc": "The timestamp when the consent was last updated (ISO-8601 format)",
             },
@@ -782,13 +782,13 @@ public class ConstantContactSmsChannelDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the SMS channel was created",
                 "desc": "The timestamp when the SMS channel was created (ISO-8601 format)",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the SMS channel was last updated",
                 "desc": "The timestamp when the SMS channel was last updated (ISO-8601 format)",
             },

@@ -132,6 +132,8 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
     }
 
     private inventoryTest() {
+        assertEq("REST client",
+            (new AssemblyAiDataProviderFactory()).getProviderInfo().constructor_options{"restclient"}.display_name);
         for (int i = 0; i < 2; ++i) {
             if (i) { AssemblyAiActions::registerActions(); }
             list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(AppName);

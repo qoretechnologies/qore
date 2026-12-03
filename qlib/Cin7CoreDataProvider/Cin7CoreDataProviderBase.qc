@@ -50,7 +50,7 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
                 "sensitive": True,
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Cin7Core API Key",
                 "type": AbstractDataProviderType::get(StringOrNothingType),
                 "desc": "The Cin7Core Application/API Key for authentication",

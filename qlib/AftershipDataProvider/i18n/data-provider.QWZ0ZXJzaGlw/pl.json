@@ -412,7 +412,7 @@
           "message": "Czytelny numer zamówienia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfaWRfcGF0aA.display_name": {
-          "source": "Order ID Path",
+          "source": "Order ID path",
           "message": "Ścieżka identyfikatora zamówienia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.b3JkZXJfaWRfcGF0aA.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Kod ISO Alpha-3 kraju docelowego"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fc3RhdGU.display_name": {
-          "source": "Destination State",
+          "source": "Destination state",
           "message": "Stan/prowincja docelowa"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fc3RhdGU.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Miasto docelowe"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fcG9zdGFsX2NvZGU.display_name": {
-          "source": "Destination Postal Code",
+          "source": "Destination postal code",
           "message": "Kod pocztowy miejsca docelowego"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fcG9zdGFsX2NvZGU.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Kod pocztowy miejsca docelowego"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.display_name": {
-          "source": "Delivery Type",
+          "source": "Delivery type",
           "message": "Typ dostawy"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Odbiór u kuriera"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcG1lbnRfdHlwZQ.display_name": {
-          "source": "Shipment Type",
+          "source": "Shipment type",
           "message": "Typ przesyłki"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcG1lbnRfdHlwZQ.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Opis typu usługi przewoźnika"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfYWNjb3VudF9udW1iZXI.display_name": {
-          "source": "Tracking Account Number",
+          "source": "Tracking account number",
           "message": "Numer konta śledzenia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfYWNjb3VudF9udW1iZXI.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Numer konta przewoźnika dla danych uwierzytelniających śledzenia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfa2V5.display_name": {
-          "source": "Tracking Key",
+          "source": "Tracking key",
           "message": "Klucz śledzenia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfa2V5.short_desc": {
@@ -724,7 +724,7 @@
           "message": "Instrukcje dotyczące odbioru paczki"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcG1lbnRfdGFncw.display_name": {
-          "source": "Shipment Tags",
+          "source": "Shipment tags",
           "message": "Tagi przesyłki"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXRyYWNraW5n.option.c2hpcG1lbnRfdGFncw.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Czytelny numer zamówienia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfaWRfcGF0aA.display_name": {
-          "source": "Order ID Path",
+          "source": "Order ID path",
           "message": "Ścieżka identyfikatora zamówienia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.b3JkZXJfaWRfcGF0aA.short_desc": {
@@ -1120,7 +1120,7 @@
           "message": "Oczekiwana data dostawy obiecana klientowi"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.display_name": {
-          "source": "Delivery Type",
+          "source": "Delivery type",
           "message": "Typ dostawy"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVsaXZlcnlfdHlwZQ.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "Zaktualizuj kod kuriera dla tego śledzenia (np. `fedex`, `ups`)"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2hpcG1lbnRfdHlwZQ.display_name": {
-          "source": "Shipment Type",
+          "source": "Shipment type",
           "message": "Typ przesyłki"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.c2hpcG1lbnRfdHlwZQ.short_desc": {
@@ -1192,7 +1192,7 @@
           "message": "Data wysyłki dla śledzenia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfYWNjb3VudF9udW1iZXI.display_name": {
-          "source": "Tracking Account Number",
+          "source": "Tracking account number",
           "message": "Numer konta śledzenia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfYWNjb3VudF9udW1iZXI.short_desc": {
@@ -1204,7 +1204,7 @@
           "message": "Numer konta przewoźnika dla danych uwierzytelniających śledzenia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfa2V5.display_name": {
-          "source": "Tracking Key",
+          "source": "Tracking key",
           "message": "Klucz śledzenia"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.dHJhY2tpbmdfa2V5.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Kod ISO Alpha-3 kraju docelowego"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fc3RhdGU.display_name": {
-          "source": "Destination State",
+          "source": "Destination state",
           "message": "Stan/prowincja docelowa"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fc3RhdGU.short_desc": {
@@ -1324,7 +1324,7 @@
           "message": "Miasto docelowe"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fcG9zdGFsX2NvZGU.display_name": {
-          "source": "Destination Postal Code",
+          "source": "Destination postal code",
           "message": "Kod pocztowy miejsca docelowego"
         },
         "app.QWZ0ZXJzaGlw.action.dXBkYXRlLXRyYWNraW5n.option.ZGVzdGluYXRpb25fcG9zdGFsX2NvZGU.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Numer śledzenia, dla którego ma zostać zidentyfikowany kurier"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfYWNjb3VudF9udW1iZXI.display_name": {
-          "source": "Tracking Account Number",
+          "source": "Tracking account number",
           "message": "Numer konta śledzenia"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfYWNjb3VudF9udW1iZXI.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Numer konta przewoźnika pomocny w zawężeniu wykrywania kuriera"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfa2V5.display_name": {
-          "source": "Tracking Key",
+          "source": "Tracking key",
           "message": "Klucz śledzenia"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.dHJhY2tpbmdfa2V5.short_desc": {
@@ -1600,7 +1600,7 @@
           "message": "Lista kodów kurierów w celu zawężenia wykrywania (np. `fedex`, `ups`)"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fcG9zdGFsX2NvZGU.display_name": {
-          "source": "Destination Postal Code",
+          "source": "Destination postal code",
           "message": "Kod pocztowy miejsca docelowego"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fcG9zdGFsX2NvZGU.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Kod pocztowy miejsca docelowego w celu poprawy dokładności wykrywania"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fc3RhdGU.display_name": {
-          "source": "Destination State",
+          "source": "Destination state",
           "message": "Stan/prowincja docelowa"
         },
         "app.QWZ0ZXJzaGlw.action.ZGV0ZWN0LWNvdXJpZXI.option.ZGVzdGluYXRpb25fc3RhdGU.short_desc": {
@@ -1836,7 +1836,7 @@
           "message": "Utwórz nowy wniosek o zwrot dla zamówienia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.ZXh0ZXJuYWxfb3JkZXJfaWQ.display_name": {
-          "source": "External Order ID",
+          "source": "External order ID",
           "message": "Zewnętrzny identyfikator zamówienia"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.ZXh0ZXJuYWxfb3JkZXJfaWQ.short_desc": {
@@ -1860,7 +1860,7 @@
           "message": "Lista zwracanych pozycji z ilościami, powodami i rozwiązaniami"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.ZXh0ZXJuYWxfb3JkZXJfaXRlbV9pZA.display_name": {
-          "source": "External Order Item ID",
+          "source": "External order item ID",
           "message": "Identyfikator pozycji zamówienia zewnętrznego"
         },
         "app.QWZ0ZXJzaGlw.action.Y3JlYXRlLXJldHVybg.option.cmV0dXJuX2l0ZW1z.field.ZXh0ZXJuYWxfb3JkZXJfaXRlbV9pZA.short_desc": {

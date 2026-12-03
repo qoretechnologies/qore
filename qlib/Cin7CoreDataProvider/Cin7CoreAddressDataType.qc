@@ -32,13 +32,13 @@ public class Cin7CoreAddressDataType inherits HashDataType {
         const Fields = {
             "Line1": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "First line of address",
                 "desc": "The first line of the address (street address)",
             },
             "Line2": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "Second line of address",
                 "desc": "The second line of the address (apt, suite, etc.)",
             },
@@ -56,7 +56,7 @@ public class Cin7CoreAddressDataType inherits HashDataType {
             },
             "Postcode": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Postal Code",
+                "display_name": "Postal code",
                 "short_desc": "Postal/ZIP code",
                 "desc": "The postal or ZIP code",
             },
@@ -93,7 +93,7 @@ public class Cin7CoreContactDataType inherits HashDataType {
             },
             "Name": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Contact Name",
+                "display_name": "Contact name",
                 "short_desc": "Full name",
                 "desc": "The full name of the contact",
             },
@@ -129,13 +129,13 @@ public class Cin7CoreContactDataType inherits HashDataType {
             },
             "Default": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Is Default",
+                "display_name": "Is default",
                 "short_desc": "Default contact flag",
                 "desc": "Whether this is the default contact",
             },
             "IncludeInEmail": {
                 "type": SoftBoolOrNothingType,
-                "display_name": "Include in Email",
+                "display_name": "Include in email",
                 "short_desc": "Email notification flag",
                 "desc": "Whether to include this contact in email notifications",
             },

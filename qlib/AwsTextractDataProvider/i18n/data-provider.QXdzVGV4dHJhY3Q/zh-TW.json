@@ -364,7 +364,7 @@
           "message": "文件的原始位元組。支援的格式：PNG、JPEG、PDF、TIFF。同步呼叫最大 10 MB。與 `document_path` 及 `s3_*` 欄位互斥。"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "文件路徑"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -516,7 +516,7 @@
           "message": "文件的原始位元組。有關來源選取規則，請參閱 `AwsTextractDetectDocumentTextRequestDataType.document_bytes`。"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "文件路徑"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {

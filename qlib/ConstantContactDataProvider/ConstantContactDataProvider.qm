@@ -107,7 +107,7 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
                 "job_title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "Contact job title",
                     "type": AbstractDataProviderTypeMap."*string",
                     "desc": "Job title of the contact",
@@ -167,7 +167,7 @@ module ConstantContactDataProvider {
                     "desc": "The anniversary date of the contact in `YYYY-MM-DD` format",
                 },
                 "phone_numbers": <ActionOptionInfo>{
-                    "display_name": "Phone Numbers",
+                    "display_name": "Phone numbers",
                     "short_desc": "Contact phone numbers",
                     "type": new ListDataType("PhoneNumberList",
                         new ConstantContactPhoneNumberDataType(), True),
@@ -232,7 +232,7 @@ module ConstantContactDataProvider {
                     "preselected": True,
                 },
                 "job_title": <ActionOptionInfo>{
-                    "display_name": "Job Title",
+                    "display_name": "Job title",
                     "short_desc": "Contact job title",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
@@ -290,7 +290,7 @@ module ConstantContactDataProvider {
                     "desc": "The anniversary date of the contact in `YYYY-MM-DD` format",
                 },
                 "phone_numbers": <ActionOptionInfo>{
-                    "display_name": "Phone Numbers",
+                    "display_name": "Phone numbers",
                     "short_desc": "Contact phone numbers",
                     "type": new ListDataType("PhoneNumberList",
                         new ConstantContactPhoneNumberDataType(), True),

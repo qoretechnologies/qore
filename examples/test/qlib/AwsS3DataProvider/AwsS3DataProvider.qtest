@@ -492,6 +492,7 @@ public class AwsS3DataProviderTest inherits QUnit::Test {
     }
 
     actionCatalogTest() {
+        assertEq("Object key", AwsS3ObjectResponseDataType.getFields().object_key.getDisplayName());
         hash<DataProviderAppInfo> app = DataProviderActionCatalog::getAppEx(App);
         assertEq("AmazonS3", app.name);
         # The connected storage service can be Amazon S3, MinIO or Ceph. URL signing uses local credentials.

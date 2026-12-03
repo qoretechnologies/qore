@@ -205,6 +205,8 @@ class AzureActionsTest inherits QUnit::Test {
         assertTrue(fake.path.startsWith("/openai/v1/files"));
     }
     private timestampTest() {
+        assertEq("Max tokens",
+            (new AzureOpenAiChatCompletionRequestDataType()).getFields(){"max_tokens"}.getDisplayName());
         auto file = AzureOpenAiSchema::getOperationEx("get-file").processResponse({"created_at": 0, "expires_at": 1});
         assertEq(1970-01-01Z, file.created_at);
         assertEq(1970-01-01T00:00:01Z, file.expires_at);

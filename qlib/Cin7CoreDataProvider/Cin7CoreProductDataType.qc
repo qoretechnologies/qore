@@ -101,13 +101,13 @@ public class Cin7CoreProductDataType inherits HashDataType {
             },
             "UOM": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Unit of Measure",
+                "display_name": "Unit of measure",
                 "short_desc": "UOM",
                 "desc": "The unit of measure",
             },
             "DefaultLocation": {
                 "type": SoftStringOrNothingType,
-                "display_name": "Default Location",
+                "display_name": "Default location",
                 "short_desc": "Default warehouse",
                 "desc": "The default warehouse location",
             },
@@ -241,7 +241,7 @@ public class Cin7CoreProductAvailabilityDataType inherits HashDataType {
             },
             "ExpiryDate": {
                 "type": SoftDateOrNothingType,
-                "display_name": "Expiry Date",
+                "display_name": "Expiry date",
                 "short_desc": "Expiration date",
                 "desc": "The product's expiry date",
             },

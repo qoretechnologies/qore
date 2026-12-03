@@ -126,6 +126,9 @@ public class BgeM3FastApiDataProviderTest inherits QUnit::Test {
     }
 
     testRootSanity() {
+        assertEq("Batch size",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("BgeM3FastApi", "create-embeddings")
+                .options{"batch_size"}.display_name);
         checkModule();
         installHandler({});
         BgeM3FastApiDataProvider::BgeM3FastApiDataProvider prov(makeRest());

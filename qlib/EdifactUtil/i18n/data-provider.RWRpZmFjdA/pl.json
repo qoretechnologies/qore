@@ -136,7 +136,7 @@
           "message": "Zapisz dane komunikatu EDIFACT w określonej lokalizacji pliku"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Ścieżka do pliku"
         },
         "app.RWRpZmFjdA.action.d3JpdGU.option.cGF0aA.short_desc": {

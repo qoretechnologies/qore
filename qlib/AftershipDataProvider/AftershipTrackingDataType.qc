@@ -41,13 +41,13 @@ public class AftershipTrackingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "ISO 8601 timestamp when the tracking was created",
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "updated_at": {
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Last update timestamp",
                 "desc": "ISO 8601 timestamp when the tracking was last updated",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -108,7 +108,7 @@ public class AftershipTrackingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "order_id_path": {
-                "display_name": "Order ID Path",
+                "display_name": "Order ID path",
                 "short_desc": "URL to order in merchant system",
                 "desc": "URL to the order in the merchant's system",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -162,7 +162,7 @@ public class AftershipTrackingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "destination_state": {
-                "display_name": "Destination State",
+                "display_name": "Destination state",
                 "short_desc": "Destination state or province",
                 "desc": "State or province of destination",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -174,7 +174,7 @@ public class AftershipTrackingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "destination_postal_code": {
-                "display_name": "Destination Postal Code",
+                "display_name": "Destination postal code",
                 "short_desc": "Destination postal code",
                 "desc": "Postal code of destination",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -222,7 +222,7 @@ public class AftershipTrackingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "shipment_type": {
-                "display_name": "Shipment Type",
+                "display_name": "Shipment type",
                 "short_desc": "Service type description",
                 "desc": "Carrier service type description",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -276,7 +276,7 @@ public class AftershipTrackingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "delivery_type": {
-                "display_name": "Delivery Type",
+                "display_name": "Delivery type",
                 "short_desc": "Delivery method",
                 "desc": "Delivery method: `pickup_at_store`, `door_to_door`, or `pickup_at_courier`",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -294,7 +294,7 @@ public class AftershipTrackingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "on_time_status": {
-                "display_name": "On Time Status",
+                "display_name": "On time status",
                 "short_desc": "Delivery timeliness indicator",
                 "desc": "Indicates if the delivery is `on-time` or delayed",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -343,7 +343,7 @@ public class AftershipTrackingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "shipment_tags": {
-                "display_name": "Shipment Tags",
+                "display_name": "Shipment tags",
                 "short_desc": "Tags assigned to the shipment",
                 "desc": "List of tags assigned to the shipment for categorization",
                 "type": AbstractDataProviderType::get(SoftAutoListOrNothingType),
@@ -361,7 +361,7 @@ public class AftershipTrackingDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*bool",
             },
             "delivery_location_type": {
-                "display_name": "Delivery Location Type",
+                "display_name": "Delivery location type",
                 "short_desc": "Type of delivery location",
                 "desc": "Type of delivery location (e.g., front door, mailbox)",
                 "type": AbstractDataProviderTypeMap."*string",
