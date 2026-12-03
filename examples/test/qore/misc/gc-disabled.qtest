@@ -43,8 +43,8 @@ class C {
         print(\"collected\\n\");
     }
 }
-printf(\"gc=%y opt=%y list=%y\\n\", HAVE_DETERMINISTIC_GC, get_qore_option_hash().HAVE_DETEMINISTIC_GC.value,
-    (select get_qore_option_list(), $1.constant == \"HAVE_DETEMINISTIC_GC\")[0].value);
+printf(\"gc=%y opt=%y list=%y\\n\", HAVE_DETERMINISTIC_GC, get_qore_option_hash().HAVE_DETERMINISTIC_GC.value,
+    (select get_qore_option_list(), $1.constant == \"HAVE_DETERMINISTIC_GC\")[0].value);
 {
     C a();
     C b();
@@ -94,7 +94,7 @@ printf(\"sig=%y opt=%y list=%y\\n\", HAVE_SIGNAL_HANDLING, get_qore_option_hash(
         }
         # with the collector both objects of the cycle are destroyed when it goes out of scope
         assertEq(HAVE_DETERMINISTIC_GC ? 2 : 0, GcCycle::destroyed);
-        assertEq(HAVE_DETERMINISTIC_GC, get_qore_option_hash().HAVE_DETEMINISTIC_GC.value);
+        assertEq(HAVE_DETERMINISTIC_GC, get_qore_option_hash().HAVE_DETERMINISTIC_GC.value);
         assertEq(HAVE_SIGNAL_HANDLING, get_qore_option_hash().HAVE_SIGNAL_HANDLING.value);
     }
 

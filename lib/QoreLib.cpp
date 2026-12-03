@@ -318,7 +318,7 @@ const qore_option_s qore_option_list_l[] = {
 #endif
    },
    { QORE_OPT_DETERMINISTIC_GC,
-     "HAVE_DETEMINISTIC_GC",
+     "HAVE_DETERMINISTIC_GC",
      QO_OPTION,
      true
    },

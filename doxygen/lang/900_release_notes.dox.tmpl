@@ -90,6 +90,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par The Garbage Collection Option Has the Name of Its Constant
+    The entry of @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" in @ref Qore::get_qore_option_hash()
+    "get_qore_option_hash()" and @ref Qore::get_qore_option_list() "get_qore_option_list()" has the constant's name; it
+    was misspelled \c HAVE_DETEMINISTIC_GC (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>).
+
     @par Reloading Modules During Process Shutdown Raises LOAD-MODULE-ERROR on Cycles
     Loading a module from a destructor during process teardown now tears down late-loaded modules in dependency order
     before their providers, and refuses reloading a module currently being unloaded or reloading an already-unloaded

@@ -346,7 +346,10 @@ const HAVE_FILE_LOCKING = bool(QORE_CONST_HAVE_STRUCT_FLOCK);
 /** @note This constant is @ref False if the qore library was initialized with garbage collection disabled (such as
     with <tt>qore -g</tt> or <tt>qore --disable-gc</tt>, or by an application that embeds the library that way); then
     objects in circular references are not collected when they become unreachable.  Code reads the value of the
-    process it runs in, including code compiled ahead of time with \c qcc.
+    process it runs in, including code compiled ahead of time with \c qcc.  The value is set when the library is
+    initialized: garbage collection must be disabled before then.  The \c HAVE_DETERMINISTIC_GC parse define, as in
+    <tt>%%ifdef HAVE_DETERMINISTIC_GC</tt>, is decided when the code is parsed; in code compiled ahead of time it is
+    always defined, since the compiler cannot know how the library the code will run with is initialized
 
     @see @ref garbage_collection
  */

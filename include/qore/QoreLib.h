@@ -928,6 +928,8 @@ DLLEXPORT void parse_set_time_zone(const char* zone);
 DLLEXPORT int qore_usleep(int64 usecs);
 
 //! this function will cause garbage collection to be disabled
+/** @note call it before qore_init(): Qore::Option::HAVE_DETERMINISTIC_GC is set when the library is initialized
+*/
 DLLEXPORT void qore_disable_gc();
 
 //! returns true if garbage collection is enabled, false if not

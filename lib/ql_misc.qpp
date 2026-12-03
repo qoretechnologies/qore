@@ -4355,7 +4355,9 @@ string encode_uri_request(string url) [flags=CONSTANT,NAMED_ARGS] {
     - \c option: The string description of the option
     - \c constant: A string giving the name of the constant that has the boolean value for this option
     - \c type: The type of option
-    - \c value: The boolean value of the option
+    - \c value: The boolean value of the option; for \c HAVE_DETERMINISTIC_GC and \c HAVE_SIGNAL_HANDLING, the value
+      in the running library, which is @ref False if it was initialized with the feature disabled (<tt>qore -g</tt>,
+      <tt>qore -b</tt>), as the constants are
 
     @par Example:
     @code{.py}
@@ -4384,7 +4386,9 @@ list<hash<auto>> get_qore_option_list() [flags=CONSTANT] {
     - \c option: The string description of the option
     - \c constant: A string giving the name of the constant that has the boolean value for this option (equal to the hash key name)
     - \c type: The type of option
-    - \c value: The boolean value of the option
+    - \c value: The boolean value of the option; for \c HAVE_DETERMINISTIC_GC and \c HAVE_SIGNAL_HANDLING, the value
+      in the running library, which is @ref False if it was initialized with the feature disabled (<tt>qore -g</tt>,
+      <tt>qore -b</tt>), as the constants are
 
     @par Example:
     @code{.py}
