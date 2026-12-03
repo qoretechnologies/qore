@@ -34,7 +34,7 @@
 #define _QORE_FUNCTIONREFERENCECALLNODE_H
 
 #include "qore/intern/QoreParseListNode.h"
-#include "qore/intern/QoreCallTargetCheckCache.h"
+#include "qore/intern/CallReferenceNode.h"
 
 class RuntimeConfig;
 
@@ -115,11 +115,11 @@ public:
     //! returns the names of the arguments of a named call, or nullptr for a call with positional arguments
     DLLLOCAL const name_vec_t* getRuntimeArgNames() const { return runtime_arg_names; }
 
-    //! the lookup that the check before the arguments makes for a reference to a method of an object by name, by the
-    //! class of the object and the class context of the lookup (qore#8371, see
-    //! RunTimeObjectMethodReferenceNode::checkCallBeforeArgs()): a call that gets a new reference each time it is
-    //! made (code c = \m(); c(f())) finds the method once
-    mutable QoreCallTargetCheckCache check_cache;
+    //! the method that the lookup made before the arguments for a reference to a method of an object by name found,
+    //! by the class of the object and the class context of the lookup (qore#8371, see
+    //! RunTimeObjectMethodReferenceNode::checkCallBeforeArgs()): a call that gets a new reference to the same method
+    //! each time it is made (code c = \m(); c(f())) finds the method once
+    QoreCallRefLookupCache check_cache;
 
     //! sets the names of the arguments of a named call (a copy of a call, AOT deserialization); \a names must be
     //! interned (see qore_intern_call_arg_names())

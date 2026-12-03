@@ -134,6 +134,37 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
                 "MrInternalChildPrivate::pin() is private and cannot be accessed externally", args));
             assertLine(out, sprintf("outside internal child private %s side effects: 0", args));
         }
+        # references to different methods through one call site, twice: a lookup that fails raises its error before
+        # the argument runs, also after a reference to another method of the same object class went through the site
+        for (int round = 0; round < 2; ++round) {
+            foreach string form in (("positional", "named")) {
+                foreach string kind in (("base", "private")) {
+                    foreach hash<auto> r in ({"ref": "pin", "pub ref": "pub", "prv ref": "prv"}.pairIterator()) {
+                        string label = sprintf("site %d %s %s %s", round, kind, r.key, form);
+                        assertLine(out, sprintf("%s: \"MrBase::%s 1\"", label, r.value));
+                        assertLine(out, label + " side effects: 1");
+                    }
+                }
+                foreach string kind in (("internal", "internal child")) {
+                    string cls = kind == "internal" ? "MrInternal" : "MrInternalChild";
+                    string label = sprintf("site %d %s ref %s", round, kind, form);
+                    assertLine(out, label + ": \"MrBase::pin 1\"");
+                    assertLine(out, label + " side effects: 1");
+                    foreach string m in (("pub", "prv")) {
+                        label = sprintf("site %d %s %s ref %s", round, kind, m, form);
+                        assertLine(out, sprintf("%s: METHOD-DOES-NOT-EXIST: no method %s::%s() has been defined%s",
+                            label, cls, m, form == "positional"
+                                ? sprintf(" and no pseudo-method <object>::%s() is available (class lang: Qore)", m)
+                                : ""));
+                        assertLine(out, label + " side effects: 0");
+                    }
+                }
+                string label = sprintf("site %d internal child private ref %s", round, form);
+                assertLine(out, label + ": METHOD-IS-PRIVATE: MrInternalChildPrivate::pin() is private and cannot be "
+                    "accessed externally");
+                assertLine(out, label + " side effects: 0");
+            }
+        }
         # negative: a private method of the name of a class that the code of the base class cannot access is found
         # by name, and its error is raised before the arguments, which would delete the object or raise an error
         foreach string name in (("pin", "pin args", "repeated", "pin named", "pin named args", "pin named boom",

@@ -115,6 +115,19 @@ class MrBase {
         return count;
     }
 
+    #! a private method, referenced in the code of this class
+    private string prv(int v) {
+        return sprintf("MrBase::prv %d", v);
+    }
+
+    code getPubRef() {
+        return \pub();
+    }
+
+    code getPrvRef() {
+        return \prv();
+    }
+
     #! returns a reference to the private:internal method, which code outside the class calls
     code getPinRef() {
         return \pin();
@@ -145,6 +158,8 @@ class MrBase {
             case "pub args": return refPubArgs();
             case "pub named args": return refPubNamedArgs();
             case "ref": return getPinRef();
+            case "pub ref": return getPubRef();
+            case "prv ref": return getPrvRef();
             case "hash": return refHash(v);
             case "hash args": return refHashArgs();
             case "weak hash args": return refWeakHashArgs();
@@ -178,6 +193,8 @@ class MrPrivate inherits private MrBase {
             case "pub args": return refPubArgs();
             case "pub named args": return refPubNamedArgs();
             case "ref": return getPinRef();
+            case "pub ref": return getPubRef();
+            case "prv ref": return getPrvRef();
             case "hash": return refHash(v);
             case "hash args": return refHashArgs();
             case "weak hash args": return refWeakHashArgs();
@@ -202,6 +219,8 @@ class MrInternal inherits private:internal MrBase {
             case "pub args": return refPubArgs();
             case "pub named args": return refPubNamedArgs();
             case "ref": return getPinRef();
+            case "pub ref": return getPubRef();
+            case "prv ref": return getPrvRef();
             case "hash": return refHash(v);
             case "hash args": return refHashArgs();
             case "weak hash args": return refWeakHashArgs();
@@ -260,4 +279,33 @@ foreach string kind in (("internal child", "internal child private")) {
     side_effects = 0;
     show("outside " + kind + " hash", auto sub () { return h.f(side_effect()); });
     show("outside " + kind + " hash side effects", auto sub () { return side_effects; });
+}
+
+# references to different methods called through one call site, on objects of every class: each lookup is made for
+# its own method, whose error is raised before the arguments, and those that find their method are not looked up again
+auto sub call_site(code c) {
+    return c(side_effect());
+}
+auto sub call_site_named(code c) {
+    return c(v: side_effect());
+}
+list<hash<auto>> site_objects = (
+    {"kind": "base", "obj": new MrBase(), "direct": True},
+    {"kind": "private", "obj": new MrPrivate()},
+    {"kind": "internal", "obj": new MrInternal()},
+    {"kind": "internal child", "obj": new MrInternalChild()},
+    {"kind": "internal child private", "obj": new MrInternalChildPrivate()},
+);
+for (int round = 0; round < 2; ++round) {
+    foreach hash<auto> so in (site_objects) {
+        foreach string ref in (("ref", "pub ref", "prv ref")) {
+            code c = so.direct ? so.obj.call(ref, 0) : so.obj.run(ref, 0);
+            foreach string form in (("positional", "named")) {
+                side_effects = 0;
+                string label = sprintf("site %d %s %s %s", round, so.kind, ref, form);
+                show(label, auto sub () { return form == "positional" ? call_site(c) : call_site_named(c); });
+                show(label + " side effects", auto sub () { return side_effects; });
+            }
+        }
+    }
 }
