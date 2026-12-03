@@ -216,10 +216,14 @@ public class FrameCheckStackBase inherits QUnit::Test {
         f.close();
         list<string> stacks = callStacks();
         # a literal grown for a larger minimum stack (see setup()) raises the JIT's limit of IR instructions in
-        # proportion, so that the function is still compiled to native code, as with Entries entries
+        # proportion, so that the function is still compiled to native code, as with Entries entries; it also lifts
+        # the compile cost budget of the lowered code (QORE_JIT_MAX_LLVM_INSTRUCTIONS, qore#8296), which grows with
+        # the square of the function's size and would keep the large frame on the IR tier, without a thunk (898
+        # entries under ThreadSanitizer lower to about 124000 LLVM instructions, and the 642 entries on aarch64 Linux
+        # are also over its default): this test is about the thunk, not about the budget
         string env = "QORE_JIT_SYNC_COMPILE=1 QORE_FRAME_CHECK_REPORT=1";
         if (entries > Entries) {
-            env += sprintf(" QORE_JIT_MAX_IR_INSTRUCTIONS=%d",
+            env += sprintf(" QORE_JIT_MAX_IR_INSTRUCTIONS=%d QORE_JIT_MAX_LLVM_INSTRUCTIONS=0",
                 (JitMaxIrInstructions * entries + Entries - 1) / Entries);
         }
         hash<ExecModeHarness::ModeRunResult> r = runFixture(env, (file, "jit", "call") + stacks);
