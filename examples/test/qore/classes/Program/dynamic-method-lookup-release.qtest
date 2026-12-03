@@ -168,7 +168,9 @@ public class DynamicMethodLookupReleaseTest inherits QUnit::Test {
         that adopts it) completes it and then releases the last reference to the Program (qore#8207)
     */
     private hash<auto> callDeletingAtLookup(Program p, code call, object o) {
-        hash<auto> rv;
+        # assigned here, as a release build has none of the code below (it calls this only in a debug build), and
+        # %strict-parse-errors rejects returning a variable that cannot have been assigned
+        hash<auto> rv = {};
 %ifdef QoreDebug
         dbg_delete_program_at_lookup_entry(p);
         on_exit dbg_take_lookup_entry_delete();
