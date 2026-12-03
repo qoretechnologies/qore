@@ -307,6 +307,16 @@ public:
         setEventQueueImpl(b, xsink, q, arg, with_data);
     }
 
+    //! Sets the event queue and its argument, which the caller marked for a registration of \a parent: returns 1
+    //! with nothing stored or taken over if \a parent was registered since (\a was_registered false), 0 if stored
+    //! (qore#7882)
+    DLLLOCAL static int setEventQueueMarkedImpl(QoreFile* b, ExceptionSink* xsink, Queue* q, QoreValue arg,
+            bool with_data, const QoreObject* parent, bool was_registered);
+    DLLLOCAL int setEventQueueMarked(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data,
+            const QoreObject* parent, bool was_registered) {
+        return setEventQueueMarkedImpl(b, xsink, q, arg, with_data, parent, was_registered);
+    }
+
 };
 
 //! The library-internal operations of QoreFtpClient (qore#4380)

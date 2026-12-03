@@ -54,7 +54,7 @@ hashdecl Qore::Krb5::Krb5KeytabEntryInfo {
 /** This class wraps a single keytab and provides service-key metadata access
     and deterministic entry-management helpers.
 */
-qclass Krb5Keytab [arg=QoreKrb5Keytab* keytab; ns=Qore::Krb5; dom=FILESYSTEM; flags=final];
+qclass Krb5Keytab [arg=QoreKrb5Keytab* keytab; ns=Qore::Krb5; dom=FILESYSTEM; flags=final,noQoreValues];
 
 //! Returns the full keytab specifier
 /** @throw KRB5-KEYTAB-ERROR if the keytab name cannot be read
