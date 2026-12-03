@@ -1531,6 +1531,16 @@ public:
         return flags;
     }
 
+    //! Returns true if the variant can be called now (see QCF_CONDITIONAL_ACCESS)
+    /** Called by the run-time variant search only for a variant with QCF_CONDITIONAL_ACCESS; the external builtin
+        variants of a class call the check that the class's module registered with
+        QoreClass::setVariantCallableCheck(); any other variant, and one of a class without a check, can always be
+        called (qore#8285)
+    */
+    DLLLOCAL virtual bool isCallableNow() const {
+        return true;
+    }
+
     DLLLOCAL virtual int64 getFunctionality() const = 0;
 
     // set flag to recheck params against committed variants in stage 2 parsing after type resolution (only for user
@@ -3655,14 +3665,45 @@ public:
             const QoreParseOptions* user_dom_po = nullptr, const QoreProgram* user_dom_code_pgm = nullptr) const;
 
     //! the variant search; LexicalInvocation: a legacy AST call; NAMED: a named call resolved by parameter name
-    //! (see runtimeFindVariantNamed())
-    template <bool LexicalInvocation, bool NAMED>
+    //! (see runtimeFindVariantNamed()); AnyAccess: a variant with QCF_CONDITIONAL_ACCESS is a candidate whether it
+    //! can be called now or not (see runtimeFindInaccessibleVariant())
+    template <bool LexicalInvocation, bool NAMED, bool AnyAccess = false>
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariantImpl(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy,
             const QoreParseOptions* user_dom_po = nullptr, const QoreProgram* user_dom_code_pgm = nullptr,
             const name_vec_t* arg_names = nullptr, QoreListNode** named_bound_args = nullptr) const;
+
+    //! returns true if a variant of the function or of an ancestor has QCF_CONDITIONAL_ACCESS (qore#8285)
+    /** Called only by the run-time variant search of a call that no variant matched
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD bool hasConditionalAccessVariant() const;
+
+    //! returns true if a run-time search of this function reported as content-dependent can have depended on whether
+    //! a variant with QCF_CONDITIONAL_ACCESS can be called now (qore#8285)
+    /** For the code that binds or folds a call from a search made at parse or load time with the values of the
+        arguments: such a result is not bound.  A search is content-dependent also when it checked the elements of a
+        container argument; that depends only on the values of the arguments, so it does not prevent binding when the
+        function has no variant with QCF_CONDITIONAL_ACCESS (the result is then the one bound before qore#8285)
+    */
+    DLLLOCAL bool searchDependsOnCallableCheck(bool content_dependent) const {
+        return content_dependent && hasConditionalAccessVariant();
+    }
+
+    //! the variant search of a call that no variant matched once the variants with QCF_CONDITIONAL_ACCESS that
+    //! cannot be called now were skipped: the search again, with them as candidates (qore#8285)
+    /** The best of them is then called, so that its module raises its own error for the call; if none matches the
+        call, the error of a call that no variant matches is raised
+    */
+    template <bool LexicalInvocation, bool NAMED>
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD const AbstractQoreFunctionVariant* runtimeFindInaccessibleVariant(
+            ExceptionSink* xsink, const QoreListNode* args, unsigned variant_filter,
+            const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
+            QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
+            bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
+            const QoreProgram* user_dom_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args)
+            const;
 
     // finds the best match with the given arg types
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const type_vec_t& args,

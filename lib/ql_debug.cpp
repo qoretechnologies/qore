@@ -34,6 +34,7 @@
 #include <qore/QoreFuture.h>
 #include <qore/AsyncCompletionAction.h>
 #include "qore/intern/QoreClosureNode.h"
+#include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
@@ -27946,6 +27947,193 @@ static QoreValue f_dbg_partial_args_class_sm(const QoreListNode* args, RuntimeCo
     return dbg_count_args_with_value(args);
 }
 
+//! Debug-only: whether the variants with QCF_CONDITIONAL_ACCESS of DbgConditionalAccess can be called now (qore#8285)
+static std::atomic<bool> dbg_conditional_access_callable{true};
+
+//! Debug-only: the number of calls of the check of DbgConditionalAccess (qore#8285)
+static std::atomic<int64> dbg_conditional_access_check_count{0};
+
+//! the module data of an external variant of DbgConditionalAccess and DbgConditionalAccessNoCheck (qore#8285)
+struct DbgConditionalAccessVariant {
+    //! what the variant returns: its parameter types
+    const char* name;
+    //! true if the variant has QCF_CONDITIONAL_ACCESS
+    bool conditional;
+    //! true if the variant's class has a check (DbgConditionalAccess)
+    bool checked;
+};
+
+//! the variants (int a) with QCF_CONDITIONAL_ACCESS, (auto a) without it, (string a, string b) with it, and (int a)
+//! and (auto a) of a method without it (dbg_ca_u()), of the class with the check and of the class without it
+static const DbgConditionalAccessVariant dbg_ca_int = {"int", true, true};
+static const DbgConditionalAccessVariant dbg_ca_auto = {"auto", false, true};
+static const DbgConditionalAccessVariant dbg_ca_str2 = {"string2", true, true};
+static const DbgConditionalAccessVariant dbg_ca_u_int = {"int", false, true};
+static const DbgConditionalAccessVariant dbg_ca_u_auto = {"auto", false, true};
+static const DbgConditionalAccessVariant dbg_ca_nc_int = {"int", true, false};
+static const DbgConditionalAccessVariant dbg_ca_nc_auto = {"auto", false, false};
+static const DbgConditionalAccessVariant dbg_ca_nc_str2 = {"string2", true, false};
+
+//! the check of DbgConditionalAccess: called by the run-time variant search for its variants with
+//! QCF_CONDITIONAL_ACCESS only, which the assertions verify; counts its calls (qore#8285)
+static bool dbg_conditional_access_check(const QoreClass& qc, const void* ptr) noexcept {
+    assert(ptr);
+    assert(static_cast<const DbgConditionalAccessVariant*>(ptr)->conditional);
+    assert(static_cast<const DbgConditionalAccessVariant*>(ptr)->checked);
+    assert(!strcmp(qc.getName(), "DbgConditionalAccess"));
+    dbg_conditional_access_check_count.fetch_add(1, std::memory_order_relaxed);
+    return dbg_conditional_access_callable.load(std::memory_order_relaxed);
+}
+
+//! the call of an external variant of DbgConditionalAccess or DbgConditionalAccessNoCheck: returns the name of the
+//! variant, or raises DBG-CONDITIONAL-ACCESS-ERROR, as a module raises its own error, if the variant has
+//! QCF_CONDITIONAL_ACCESS, its class has the check and the check does not accept it now (qore#8285)
+static QoreValue dbg_conditional_access_call(const void* ptr, const char* what, ExceptionSink* xsink) {
+    const DbgConditionalAccessVariant* v = static_cast<const DbgConditionalAccessVariant*>(ptr);
+    assert(v);
+    if (v->conditional && v->checked && !dbg_conditional_access_callable.load(std::memory_order_relaxed)) {
+        xsink->raiseException("DBG-CONDITIONAL-ACCESS-ERROR", "%s(%s) cannot be called now", what, v->name);
+        return QoreValue();
+    }
+    return new QoreStringNode(v->name);
+}
+
+//! the class IDs of DbgConditionalAccess and DbgConditionalAccessNoCheck, set when the classes are made
+static qore_classid_t dbg_conditional_access_class_id = 0;
+static qore_classid_t dbg_conditional_access_nc_class_id = 0;
+
+//! the private data of a DbgConditionalAccess or DbgConditionalAccessNoCheck object: the name of its constructor
+class DbgConditionalAccessPriv : public AbstractPrivateData {
+public:
+    DLLLOCAL DbgConditionalAccessPriv(const char* ctor) : ctor(ctor) {
+    }
+
+    //! the name of the constructor variant that made the object
+    const char* const ctor;
+};
+
+//! Debug-only: the constructor variants of DbgConditionalAccess and DbgConditionalAccessNoCheck (qore#8285)
+static void f_dbg_conditional_access_constructor(const QoreMethod& method, const void* ptr, QoreObject* self,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ValueHolder rv(dbg_conditional_access_call(ptr, "constructor", xsink), xsink);
+    if (*xsink) {
+        return;
+    }
+    const DbgConditionalAccessVariant* v = static_cast<const DbgConditionalAccessVariant*>(ptr);
+    self->setPrivate(v->checked ? dbg_conditional_access_class_id : dbg_conditional_access_nc_class_id,
+        new DbgConditionalAccessPriv(v->name));
+}
+
+//! Debug-only: the normal method variants of DbgConditionalAccess and DbgConditionalAccessNoCheck (qore#8285)
+static QoreValue f_dbg_conditional_access_m(const QoreMethod& method, const void* ptr, QoreObject* self,
+        AbstractPrivateData* private_data, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_conditional_access_call(ptr, method.getName(), xsink);
+}
+
+//! Debug-only: the static method variants of DbgConditionalAccess and DbgConditionalAccessNoCheck (qore#8285)
+static QoreValue f_dbg_conditional_access_sm(const QoreMethod& method, const void* ptr, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_conditional_access_call(ptr, method.getName(), xsink);
+}
+
+//! Debug-only: dbg_ca_ctor(): the name of the constructor variant that made the object
+static QoreValue f_dbg_conditional_access_ctor(QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return new QoreStringNode(static_cast<DbgConditionalAccessPriv*>(private_data)->ctor);
+}
+
+//! Debug-only: dbg_conditional_access_set_callable(bool callable): sets whether the variants with
+//! QCF_CONDITIONAL_ACCESS of DbgConditionalAccess can be called now; returns the previous setting (qore#8285)
+static QoreValue f_dbg_conditional_access_set_callable(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return dbg_conditional_access_callable.exchange(get_param_value(params, 0).getAsBool(),
+        std::memory_order_relaxed);
+}
+
+//! Debug-only: dbg_conditional_access_checks(): the number of calls of the check of DbgConditionalAccess so far
+static QoreValue f_dbg_conditional_access_checks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return dbg_conditional_access_check_count.load(std::memory_order_relaxed);
+}
+
+//! Debug-only: dbg_new_object_call_bound(string class_path, list<auto> args): true if the expression that
+//! QoreClass::getNewObjectExpression() makes for a call of the constructor of the class with the arguments has its
+//! constructor variant bound, so that the call does not search for it when it runs (qore#8285)
+/** A search whose result depends on more than the types of the arguments leaves the variant unbound only if it can
+    have depended on whether a variant with QCF_CONDITIONAL_ACCESS can be called now; one that only checked the
+    elements of a container argument binds it.
+*/
+static QoreValue f_dbg_new_object_call_bound(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    HARD_QORE_VALUE_PARAM(path, const QoreStringNode, params, 0);
+    const QoreListNode* args = HARD_QORE_VALUE_LIST(params, 1);
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    const QoreClass* qc = pgm->findClass(path->c_str(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (!qc) {
+        xsink->raiseException("DBG-NEW-OBJECT-CALL-BOUND-ERROR", "class '%s' cannot be found", path->c_str());
+        return QoreValue();
+    }
+    // the expression of a class without a constructor has no variant to bind (and the NewObjectCallNode constructor
+    // reports a call with arguments as a parse error, which is not raised at run time)
+    if (!qc->getConstructor()) {
+        xsink->raiseException("DBG-NEW-OBJECT-CALL-BOUND-ERROR", "class '%s' has no constructor", path->c_str());
+        return QoreValue();
+    }
+    ReferenceHolder<AbstractQoreNode> call(qc->getNewObjectExpression(args->copy()), xsink);
+    assert(call->getType() == NT_NEW_OBJECT);
+    return static_cast<const NewObjectCallNode*>(*call)->getVariant() != nullptr;
+}
+
+//! makes DbgConditionalAccess (with the check) or DbgConditionalAccessNoCheck (without it) (qore#8285)
+/** Its constructor, normal method dbg_ca_m() and static method dbg_ca_sm() have the variants (int a) with
+    QCF_CONDITIONAL_ACCESS, (auto a) without it and (string a, string b) with it, which return the name of the
+    variant; DbgConditionalAccess::dbg_ca_u() has (int a) and (auto a) without it, and dbg_ca_ctor() returns the name
+    of the constructor variant that made the object; \a dom is the functional domain of the methods (QDOM_DEBUG_HOOK,
+    defined with the registrations below)
+*/
+static QoreClass* dbg_make_conditional_access_class(bool checked, int64 dom) {
+    QoreClass* qc = checked
+        ? new QoreClass("DbgConditionalAccess", "::Qore::DbgConditionalAccess")
+        : new QoreClass("DbgConditionalAccessNoCheck", "::Qore::DbgConditionalAccessNoCheck");
+    (checked ? dbg_conditional_access_class_id : dbg_conditional_access_nc_class_id) = qc->getID();
+    const DbgConditionalAccessVariant* vint = checked ? &dbg_ca_int : &dbg_ca_nc_int;
+    const DbgConditionalAccessVariant* vauto = checked ? &dbg_ca_auto : &dbg_ca_nc_auto;
+    const DbgConditionalAccessVariant* vstr2 = checked ? &dbg_ca_str2 : &dbg_ca_nc_str2;
+    const int64 ca = QCF_CONDITIONAL_ACCESS | QCF_NAMED_ARGS;
+    qc->addConstructor(vint, f_dbg_conditional_access_constructor, Public, ca, dom, {bigIntTypeInfo},
+        {QoreValue()}, {"a"});
+    qc->addConstructor(vauto, f_dbg_conditional_access_constructor, Public, QCF_NAMED_ARGS, dom,
+        {autoTypeInfo}, {QoreValue()}, {"a"});
+    qc->addConstructor(vstr2, f_dbg_conditional_access_constructor, Public, ca, dom,
+        {stringTypeInfo, stringTypeInfo}, {QoreValue(), QoreValue()}, {"a", "b"});
+    qc->addMethod(vint, "dbg_ca_m", f_dbg_conditional_access_m, Public, ca, dom, stringTypeInfo,
+        {bigIntTypeInfo}, {QoreValue()}, {"a"});
+    qc->addMethod(vauto, "dbg_ca_m", f_dbg_conditional_access_m, Public, QCF_NAMED_ARGS, dom,
+        stringTypeInfo, {autoTypeInfo}, {QoreValue()}, {"a"});
+    qc->addMethod(vstr2, "dbg_ca_m", f_dbg_conditional_access_m, Public, ca, dom, stringTypeInfo,
+        {stringTypeInfo, stringTypeInfo}, {QoreValue(), QoreValue()}, {"a", "b"});
+    qc->addStaticMethod(vint, "dbg_ca_sm", f_dbg_conditional_access_sm, Public, ca, dom, stringTypeInfo,
+        {bigIntTypeInfo}, {QoreValue()}, {"a"});
+    qc->addStaticMethod(vauto, "dbg_ca_sm", f_dbg_conditional_access_sm, Public, QCF_NAMED_ARGS, dom,
+        stringTypeInfo, {autoTypeInfo}, {QoreValue()}, {"a"});
+    qc->addStaticMethod(vstr2, "dbg_ca_sm", f_dbg_conditional_access_sm, Public, ca, dom,
+        stringTypeInfo, {stringTypeInfo, stringTypeInfo}, {QoreValue(), QoreValue()}, {"a", "b"});
+    if (checked) {
+        qc->addMethod(&dbg_ca_u_int, "dbg_ca_u", f_dbg_conditional_access_m, Public, QCF_NAMED_ARGS,
+            dom, stringTypeInfo, {bigIntTypeInfo}, {QoreValue()}, {"a"});
+        qc->addMethod(&dbg_ca_u_auto, "dbg_ca_u", f_dbg_conditional_access_m, Public, QCF_NAMED_ARGS,
+            dom, stringTypeInfo, {autoTypeInfo}, {QoreValue()}, {"a"});
+        qc->setVariantCallableCheck(dbg_conditional_access_check);
+    }
+    qc->addMethod("dbg_ca_ctor", f_dbg_conditional_access_ctor, Public, QCF_NO_FLAGS, dom,
+        stringTypeInfo);
+    return qc;
+}
+
 //! Debug-only: holds the completed responses of HTTP/2 and HTTP/3 clients from now on (True), or not (False)
 /** While held, the responses accumulate; the read pass after the hold dispatches them all
 */
@@ -46044,6 +46232,17 @@ void init_debug_functions(QoreNamespace& qns) {
             QORE_PARAM_NO_ARG, "b");
         qns.addSystemClass(qc);
     }
+    // classes whose external variants with QCF_CONDITIONAL_ACCESS can be called or not, as the test sets it, and whose
+    // class has no check (qore#8285)
+    qns.addSystemClass(dbg_make_conditional_access_class(true, QDOM_DEBUG_HOOK));
+    qns.addSystemClass(dbg_make_conditional_access_class(false, QDOM_DEBUG_HOOK));
+    qns.addBuiltinVariant("dbg_conditional_access_set_callable", f_dbg_conditional_access_set_callable, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "callable");
+    qns.addBuiltinVariant("dbg_conditional_access_checks", f_dbg_conditional_access_checks, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_new_object_call_bound", f_dbg_new_object_call_bound, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "class_path", listTypeInfo,
+        QORE_PARAM_NO_ARG, "args");
     qns.addBuiltinVariant("dbg_http_client_hold_outputs", f_dbg_http_client_hold_outputs,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");

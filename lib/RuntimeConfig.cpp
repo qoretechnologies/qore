@@ -183,7 +183,7 @@ void RuntimeConfig::setReturnTypeInfo(const QoreTypeInfo* return_type_info) {
 static_assert(((QCF_NOOP | QCF_USES_EXTRA_ARGS | QCF_CONSTANT_INTERN | QCF_DEPRECATED | QCF_RET_VALUE_ONLY
     | QCF_RUNTIME_NOOP | QCF_ABSTRACT_OVERRIDE_ALL | QCF_NAMED_ARGS | QCF_NO_SIDE_EFFECTS | QCF_DETERMINISTIC
     | QCF_NO_DOMAIN_THROW | QCF_HOST_PORTABLE | QCF_OWN_PROGRAM_STATE | QCF_CURRENT_THREAD_ONLY | QCF_MODULE_OWNED
-    | QCF_NO_PARTIAL_ARGS)
+    | QCF_NO_PARTIAL_ARGS | QCF_CONDITIONAL_ACCESS)
     & LexicalSemanticPolicy::NativeMask) == 0);
 
 q_rt_flags_t RuntimeConfig::getRuntimeFlags() const {
