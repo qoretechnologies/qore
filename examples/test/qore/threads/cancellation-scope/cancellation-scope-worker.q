@@ -285,7 +285,8 @@ sub basic() {
         l += sprintf("id:%y", ex.arg.scope_id == s.getId());
         l += sprintf("tid:%y", ex.arg.tid == gettid() && s.getThreadId() == gettid());
         l += sprintf("desc:%y", ex.desc =~ /thread [0-9]+ cancelled by cancellation scope [0-9]+: own reason$/);
-        l += sprintf("decl:%y", ex.arg.fullType() == "hash<ThreadCancelInfo>");
+        # an untyped hash, so that handlers of any exception can read keys of other errors' arguments (qore#8313)
+        l += sprintf("untyped:%y", ex.arg.fullType() == "hash<auto>");
         # an error code that is an inline short string, and an exception without an argument
         hash<ExceptionInfo> short_ex = ex;
         short_ex.err = "E";
@@ -294,8 +295,8 @@ sub basic() {
         remove short_ex.arg;
         l += sprintf("no-arg:%y", s.isOwn(short_ex));
         # a hash that only names the scope is not the argument of its exceptions: here a modified copy of the real
-        # argument, which keeps its hashdecl and the scope's ID
-        hash<ThreadCancelInfo> forged = ex.arg;
+        # argument, which keeps the scope's ID
+        hash<auto> forged = ex.arg;
         forged.reason = "forged";
         short_ex.arg = forged;
         l += sprintf("forged:%y:%y", forged.scope_id == s.getId(), s.isOwn(short_ex));
@@ -315,6 +316,61 @@ sub basic() {
         l += sprintf("deadline:%y", s.getDeadline());
         return l.join(",");
     }));
+}
+
+#! what a handler of any exception sees for a cancellation, as handlers that read the HTTP status of an error do:
+#! "<err>:<status_code ?? -1>:<body>:<reason>:<keys of the argument>" (qore#8313: an unknown key of a hashdecl argument
+#! raised INVALID-MEMBER)
+string sub generic_handler(code c) {
+    try {
+        c();
+        return "none";
+    } catch (hash<ExceptionInfo> ex) {
+        int code = ex.arg.status_code ?? -1;
+        *string body = ex.arg.body;
+        return sprintf("%s:%d:%y:%s:%s", ex.err, code, body, ex.arg.reason ?? "-", ex.arg.keys().join("/"));
+    }
+}
+
+#! a cancellation exception reaches handlers of any exception as THREAD-CANCELLED with its reason (qore#8313)
+sub generic() {
+    Queue to_main();
+    Queue from_main();
+    Queue res();
+    int tid = background sub () {
+        list<string> l = ();
+        try {
+            # an external request that cancels a blocking wait, as it cancels a blocking read of a client
+            to_main.push(True);
+            l += "thread:" + generic_handler(sub () { from_main.get(Timeout); });
+            # the request is still pending, and thread_cancel_info() still returns a hash<ThreadCancelInfo>, with the
+            # keys of the argument
+            l += "info:" + thread_cancel_info().fullType() + ":" + sort(thread_cancel_info().keys()).join("/");
+            clear_thread_cancel();
+            # the request of a scope
+            {
+                CancellationScope s(NOTHING, "scope reason");
+                s.cancel();
+                l += "scope:" + generic_handler(\cp());
+                # the request is sticky: the next exception is the scope's own exception
+                l += sprintf("own:%y", s.isOwn(ex_at_cp()));
+                s.release();
+            }
+            l += "after:" + at_cp();
+            # an external request without a reason
+            to_main.push(True);
+            l += "noreason:" + generic_handler(sub () { from_main.get(Timeout); });
+            clear_thread_cancel();
+        } catch (hash<ExceptionInfo> ex) {
+            l += sprintf("EXCEPTION:%s: %s", ex.err, ex.desc);
+        }
+        res.push(l.join(","));
+    }();
+    to_main.get(Timeout);
+    cancel_thread(tid, "external reason");
+    to_main.get(Timeout);
+    cancel_thread(tid);
+    out("generic handler", res.get(Timeout));
 }
 
 #! a timeout of 0 or less is a scope requested at once by its deadline
@@ -1035,6 +1091,7 @@ sub fork_tid_release() {
 }
 
 basic();
+generic();
 at_once();
 deadline_fire();
 real_deadline();

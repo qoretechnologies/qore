@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in children with explicit modes and qcc
-# test-platform: macos - JIT and AOT (qcc) code generation and linking of remove through references
 
 # remove and delete through a reference to a member of self, from a function that has no object of its own
 # (qore#8094): the reference is resolved in its own context (its object and class), as its other uses resolve it; the

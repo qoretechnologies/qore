@@ -6,15 +6,18 @@
 #
 
 
-const LISTEN_PORT = 19876;
 const NUM_ITERATIONS = 10;
+# a debug build of the library can tell when a thread is blocked in a wait
+const WaitHook = Option::HAVE_LIBRARY_DEBUGGING;
 
 sub main() {
-    # Create a listener socket
+    # Create a listener socket on a free port: a fixed port can still be held by the connections of a previous run
     Socket listener();
-    listener.bind(sprintf("localhost:%d", LISTEN_PORT));
+    listener.bind("localhost:0");
     listener.listen();
-    printf("Listener bound to port %d\n", LISTEN_PORT);
+    hash<auto> info = listener.getSocketInfo(False);
+    int listen_port = info.port;
+    printf("Listener bound to port %d\n", listen_port);
 
     int success_count = 0;
     int slow_count = 0;
@@ -23,27 +26,30 @@ sub main() {
         printf("\n=== Iteration %d ===\n", i + 1);
 
         # Start a client connection in a background thread
-        Counter client_started(1);
-        Counter client_done(1);
-        background sub() {
-            client_started.dec();
+        Counter accepted(1);
+        int poll_tid = gettid();
+        int client_tid = background sub() {
             try {
                 Socket client();
-                # Small delay to ensure listener poll is waiting
-                usleep(10000);  # 10ms
+                # a debug build of the library reports when the listener's poll is waiting; with other builds the
+                # client connects at once, and the poll finds the connection pending instead
+                if (WaitHook && !call_function("dbg_wait_for_cancellable_wait", poll_tid, 5000)) {
+                    throw "TEST-ERROR", "the poll did not wait";
+                }
                 printf("Client connecting...\n");
-                client.connect(sprintf("localhost:%d", LISTEN_PORT), 5s);
+                client.connectINET(info.address, listen_port, 5s, info.family);
                 printf("Client connected\n");
-                # Keep connection open briefly
-                usleep(100000);  # 100ms
+                # Keep the connection open until the listener has tried to accept it
+                accepted.waitForZero();
                 client.close();
             } catch (hash<ExceptionInfo> ex) {
                 printf("Client error: %s: %s\n", ex.err, ex.desc);
             }
-            client_done.dec();
         }();
-
-        client_started.waitForZero();
+        on_exit {
+            accepted.dec();
+            thread_join(client_tid);
+        }
 
         # Poll for connection with a timeout
         date start = microseconds(clock_get_monotonic_us());
@@ -59,7 +65,6 @@ sub main() {
 
         if (!ready) {
             printf("ERROR: poll() timed out - no connection detected\n");
-            client_done.waitForZero();
             continue;
         }
 
@@ -75,7 +80,6 @@ sub main() {
 
         if (!listener_ready) {
             printf("Listener not in ready list\n");
-            client_done.waitForZero();
             continue;
         }
 
@@ -99,8 +103,6 @@ sub main() {
         } catch (hash<ExceptionInfo> ex) {
             printf("Accept error: %s: %s\n", ex.err, ex.desc);
         }
-
-        client_done.waitForZero();
     }
 
     printf("\n=== Summary ===\n");

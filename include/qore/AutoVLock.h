@@ -33,6 +33,15 @@
 
 #define _QORE_AUTOVLOCK_H
 
+#include <qore/QoreRWLock.h>
+
+#include <cassert>
+
+#include <qore/common.h>
+
+class QoreVarRWLock;
+class ExceptionSink;
+
 class AbstractSmartLock;
 
 struct QLckPtr {

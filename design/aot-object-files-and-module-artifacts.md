@@ -809,7 +809,19 @@ artifact.
 Preflight registers dependency providers without importing their declarations into
 the host Program. Non-reexported `%requires` imports belong to the module's own
 Program, just as with source loading; AOT initialization restores that surface from
-metadata. Only explicit reexports extend the host. The caller's search-path and
+metadata. Only explicit reexports extend the host.
+The surface (`IMPORT_DEPENDENCIES`) and the reexports are recorded from the parse,
+not from the text of the source: `QoreModuleManager::parseLoadModule()` appends each
+module that a `%requires`, `%try-module` or `%try-reexport-module` directive loaded
+into the Program to `qore_program_private::parse_module_imports`, in parse order,
+with its reexport flag, and each builtin feature that such a directive requested
+(`debug`, which a compiled program records as an explicit dependency). That includes directives in `%include`d files and in sources
+with CRLF line ends, which a text scan missed (qore#8195), and leaves out a failed
+`%try-module` request and a directive in a conditional block that was not parsed.
+An executable takes its relative-path module requests (`%requires ./Other.qm`),
+which it embeds, from the same list: each with the path that the module loader
+resolved against the script dir of the parse, not the file of the module that
+was loaded, which can be an AOT module in a module dir. The caller's search-path and
 sandbox context still governs provider resolution. Otherwise a private dependency
 can incorrectly collide with an unrelated host class (for example Qorus client
 classes already linked into `qctl`). `AOTDependencyNamespaces.qtest` verifies both

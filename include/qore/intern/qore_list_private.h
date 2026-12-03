@@ -950,7 +950,9 @@ struct qore_list_private {
         return rv;
     }
 
-    DLLLOCAL QoreValue& getEntryReference(size_t num) {
+    //! inlined explicitly: the IR interpreter's stores to list elements call it, and GCC's decision to inline it
+    //! there depended on the size of the libqore unit (qore#8024)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue& getEntryReference(size_t num) {
         if (num >= length) {
             resize(num + 1);
         }

@@ -1,0 +1,311 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - AOT modules loaded with dlopen() and their dependencies loaded by the module loader
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class AOTModuleIncludeCrlfRequestsTest
+
+#! An AOT module imports the modules that its source requires in an included file or in a source with CRLF line ends
+/** Each module requests its dependencies in one of these forms: \c %%requires, \c %%try-module (with its module
+    present and missing) and \c %%requires(reexport) in an included file, before or after the module header, and the
+    same in a source with CRLF line ends; two dependencies requested in order check that the order is kept.  Each is
+    loaded from source and as an AOT module (\c qcc \c -m), with its dependency from source and as an AOT module, by
+    an unrestricted and by a restricted Program, in every execution mode and from a qcc-compiled executable, in a new
+    process each time (a module is loaded once per process): the module's function that calls its dependency gives
+    its value, the dependency is visible in the loading Program only if the module reexports it, and the module's
+    direct requirements and reexports are those of its source.
+
+    Before qore#8195 the dependencies of an AOT module were taken from a scan of the text of its source, which did
+    not follow \c %%include and did not read a directive in CRLF text, so the AOT module did not import them and its
+    load failed with \c AOT-CONTEXT-ERROR.
+*/
+class AOTModuleIncludeCrlfRequestsTest inherits QUnit::Test {
+    public {
+        #! the module header
+        const Header = "module %s { version = \"1.0\"; desc = \"test\"; author = \"Qore\"; url = \"https://qore.org\"; "
+            "license = \"MIT\"; }\n";
+
+        #! the files that the modules include
+        const IncludeFiles = {
+            "IncReq.ql": "%requires Dep8195\n",
+            "IncTry.ql": "%try-module Dep8195\n%define NO_DEP_8195\n%endtry\n",
+            "IncRex.ql": "%requires(reexport) Dep8195\n",
+            "IncTryRex.ql": "%try-reexport-module Dep8195\n%define NO_DEP_8195\n%endtry\n",
+            "IncOrder.ql": "%requires Dep8195b\n",
+            "IncReqCrlf.ql": "%requires Dep8195\r\n",
+        };
+
+        #! the function body that calls the dependency, which a module whose %try-module request failed replaces
+        const TryBody = "%ifdef NO_DEP_8195\n        return -1;\n%else\n        return Dep8195::run();\n%endif\n";
+
+        #! the modules: the requests before and after the header, the function body, whether it has CRLF line ends,
+        #! and its expected result when its dependencies are present
+        const Modules = {
+            "IncReq": {"before": "%include IncReq.ql\n", "after": "", "expected": Plain},
+            "IncReqAfter": {"before": "", "after": "%include IncReq.ql\n", "expected": Plain},
+            "IncTry": {"before": "%include IncTry.ql\n", "after": "", "body": TryBody, "expected": Plain},
+            "IncRex": {"before": "%include IncRex.ql\n", "after": "", "expected": Reexport},
+            "IncTryRex": {"before": "", "after": "%include IncTryRex.ql\n", "body": TryBody, "expected": Reexport},
+            "IncOrder": {"before": "%include IncOrder.ql\n%requires Dep8195\n", "after": "",
+                "body": "        return Dep8195b::run() * 100 + Dep8195::run();\n", "expected": Order},
+            "CrlfReq": {"before": "%requires Dep8195\n", "after": "", "crlf": True, "expected": Plain},
+            "CrlfTry": {"before": "%try-module Dep8195\n%define NO_DEP_8195\n%endtry\n", "after": "",
+                "body": TryBody, "crlf": True, "expected": Plain},
+            "CrlfRex": {"before": "", "after": "%requires(reexport) Dep8195\n", "crlf": True, "expected": Reexport},
+            "CrlfTryRex": {"before": "%try-reexport-module Dep8195\n%define NO_DEP_8195\n%endtry\n", "after": "",
+                "body": TryBody, "crlf": True, "expected": Reexport},
+            "CrlfOrder": {"before": "%requires Dep8195b\n%requires Dep8195 >= 1.0\n", "after": "",
+                "body": "        return Dep8195b::run() * 100 + Dep8195::run();\n", "crlf": True, "expected": Order},
+            "CrlfInc": {"before": "%include IncReqCrlf.ql\n", "after": "", "crlf": True, "expected": Plain},
+        };
+
+        #! the modules with a %try-module request that are also loaded with the dependency missing
+        const TryModules = ("IncTry", "CrlfTry", "IncTryRex", "CrlfTryRex");
+
+        #! the result of a module that requires the dependency
+        const Plain = "value 42; visible no; required Dep8195; reexported -";
+        #! the result of a module that reexports the dependency
+        const Reexport = "value 42; visible yes; required Dep8195; reexported Dep8195";
+        #! the result of a module that requires both dependencies in order
+        const Order = "value 742; visible no; required Dep8195b,Dep8195; reexported -";
+        #! the result of a module whose %try-module request failed
+        const Missing = "value -1; visible no; required -; reexported -";
+
+        #! the execution modes
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the number of child processes run at a time
+        const Jobs = 8;
+    }
+
+    private {
+        TmpDir tmp("qore-aot-module-include-crlf-");
+        string qore_bin;
+        string qcc_bin;
+        string libdir;
+    }
+
+    constructor() : QUnit::Test("AOTModuleIncludeCrlfRequestsTest", "1.0", \ARGV) {
+        addTestCase("AOT modules import the modules required in included files and CRLF sources",
+            \includeCrlfTest());
+        addTestCase("an executable embeds a module required by a relative path in an included file",
+            \includedLocalModuleTest());
+        set_return_value(main());
+    }
+
+    #! the source of a dependency whose function returns \a value
+    static string depSource(string name, int value) {
+        return "%modern\n"
+            + sprintf(Header, name)
+            + sprintf("public namespace %s { public int sub run() { return %d; } }\n", name, value);
+    }
+
+    #! the source of a module
+    static string moduleSource(string name, hash<auto> m) {
+        string text = "%modern\n" + m.before + sprintf(Header, name) + m.after
+            + sprintf("public namespace %s {\n    public int sub run() {\n%s    }\n}\n", name,
+                m.body ?? "        return Dep8195::run();\n");
+        return m.crlf ? replace(text, "\n", "\r\n") : text;
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    #! runs a command and returns its exit status and its output (stdout followed by stderr, trimmed)
+    private hash<auto> exec(string cmd) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s", quote(libdir), quote(libdir), quote(libdir), cmd), NOTHING,
+            "QORE_JIT_TIMING=1");
+        return {"rc": r.rc, "out": trim(r.out)};
+    }
+
+    #! runs a command that must succeed
+    private run(string cmd) {
+        hash<auto> r = exec(cmd);
+        assertEq(0, r.rc, cmd + ": " + r.out);
+    }
+
+    includeCrlfTest() {
+        qore_bin = TestInterpreter::qore_interpreter();
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        qcc_bin = qcc;
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        string base = tmp.path;
+        string src_dir = base + "/src";
+        string dep_src_dir = base + "/dep-src";
+        string dep_aot_dir = base + "/dep-aot";
+        # AOT modules compiled with their dependencies available, and with them missing
+        string aot_dir = base + "/aot";
+        string aot_missing_dir = base + "/aot-missing";
+        string empty_dir = base + "/empty";
+        map mkdir($1), (src_dir, dep_src_dir, dep_aot_dir, aot_dir, aot_missing_dir, empty_dir);
+
+        writeFile(dep_src_dir + "/Dep8195.qm", depSource("Dep8195", 42));
+        writeFile(dep_src_dir + "/Dep8195b.qm", depSource("Dep8195b", 7));
+        foreach string dep in ("Dep8195", "Dep8195b") {
+            run(sprintf("QORE_MODULE_DIR=%s %s -m -o %s %s", quote(dep_src_dir), quote(qcc_bin),
+                quote(dep_aot_dir + "/" + dep + ".qmod"), quote(dep_src_dir + "/" + dep + ".qm")));
+        }
+        foreach hash<auto> i in (IncludeFiles.pairIterator()) {
+            writeFile(src_dir + "/" + i.key, i.value);
+        }
+        foreach hash<auto> i in (Modules.pairIterator()) {
+            writeFile(src_dir + "/" + i.key + ".qm", moduleSource(i.key, i.value));
+            run(sprintf("QORE_MODULE_DIR=%s %s -m -o %s %s", quote(dep_src_dir), quote(qcc_bin),
+                quote(aot_dir + "/" + i.key + ".qmod"), quote(src_dir + "/" + i.key + ".qm")));
+        }
+        foreach string name in (TryModules) {
+            run(sprintf("QORE_MODULE_DIR=%s %s -m -o %s %s", quote(empty_dir), quote(qcc_bin),
+                quote(aot_missing_dir + "/" + name + ".qmod"), quote(src_dir + "/" + name + ".qm")));
+        }
+
+        # the driver loads the module given and prints the value of its function, whether its dependency is visible
+        # in the loading Program, and the module's direct requirements and reexports; the restricted driver is the
+        # same with restrictions
+        string driver_src = "%modern\n"
+            "string mod = ARGV[0];\n"
+            "try {\n"
+            "    load_module(mod);\n"
+            "    int v = call_function(mod + \"::run\");\n"
+            "    string vis = \"no\";\n"
+            "    try { call_function(\"Dep8195::run\"); vis = \"yes\"; } catch () {}\n"
+            "    hash<auto> mh = get_module_hash(){mod};\n"
+            "    printf(\"value %d; visible %s; required %s; reexported %s\\n\", v, vis,\n"
+            "        mh.\"required-modules\" ? mh.\"required-modules\".join(\",\") : \"-\",\n"
+            "        mh.\"reexported-modules\" ? mh.\"reexported-modules\".join(\",\") : \"-\");\n"
+            "} catch (hash<ExceptionInfo> ex) {\n"
+            "    printf(\"error %s: %s\\n\", ex.err, ex.desc);\n"
+            "}\n";
+        hash<string, string> drivers = {
+            "unrestricted": base + "/driver.q",
+            "restricted": base + "/driver-restricted.q",
+        };
+        writeFile(drivers.unrestricted, driver_src);
+        writeFile(drivers.restricted, "%no-process-control\n%no-external-process\n" + driver_src);
+        hash<string, string> driver_exes;
+        foreach hash<auto> i in (drivers.pairIterator()) {
+            driver_exes{i.key} = base + "/" + i.key;
+            run(sprintf("%s -o %s %s", quote(qcc_bin), quote(driver_exes{i.key}), quote(i.value)));
+        }
+
+        # the loads: label -> command and expected result
+        hash<string, hash<auto>> loads;
+        foreach hash<auto> i in (Modules.pairIterator()) {
+            string name = i.key;
+            # the module path for each load: the module from source or as an AOT module, with its dependencies
+            # from source or as AOT modules, or missing for the %try-module forms
+            list<hash<auto>> cases;
+            foreach string mod_kind in (("source", "AOT")) {
+                string mod_dir = mod_kind == "source" ? src_dir : aot_dir;
+                foreach string dep_dir in ((dep_src_dir, dep_aot_dir)) {
+                    push cases, {
+                        "label": sprintf("%s module with its dependencies from %s", mod_kind, basename(dep_dir)),
+                        "path": mod_dir + ":" + dep_dir,
+                        "expected": i.value.expected,
+                    };
+                }
+                if (inlist(name, TryModules)) {
+                    push cases, {
+                        "label": sprintf("%s module with its dependency missing", mod_kind),
+                        "path": mod_kind == "source" ? src_dir : aot_missing_dir,
+                        "expected": Missing,
+                    };
+                }
+            }
+            foreach hash<auto> c in (cases) {
+                foreach string driver in (keys drivers) {
+                    foreach *string mode in (Modes + (NOTHING,)) {
+                        string label = sprintf("%s: %s, %s driver (%s)", name, c.label, driver,
+                            mode ?? "qcc executable");
+                        string cmd = mode
+                            ? sprintf("QORE_MODULE_DIR=%s %s --enable-debug --exec-mode=%s %s %s", quote(c.path),
+                                quote(qore_bin), mode, quote(drivers{driver}), name)
+                            : sprintf("QORE_MODULE_DIR=%s %s %s", quote(c.path), quote(driver_exes{driver}), name);
+                        loads{label} = {"cmd": cmd, "expected": c.expected};
+                    }
+                }
+            }
+        }
+
+        # run the loads, Jobs at a time
+        hash<string, hash<auto>> results;
+        Mutex m();
+        Queue q();
+        map q.push($1), keys loads;
+        map q.push(NOTHING), xrange(Jobs);
+        Counter done(Jobs);
+        for (int i = 0; i < Jobs; ++i) {
+            background sub () {
+                on_exit done.dec();
+                while (True) {
+                    *string label = q.get();
+                    if (!label) {
+                        break;
+                    }
+                    hash<auto> r = exec(loads{label}.cmd);
+                    AutoLock al(m);
+                    results{label} = r;
+                }
+            }();
+        }
+        done.waitForZero();
+
+        # every result that differs from the expected one, reported together
+        list<string> mismatches = ();
+        foreach string label in (keys loads) {
+            *hash<auto> r = results{label};
+            if (!r) {
+                push mismatches, sprintf("%s: no result", label);
+            } else if (r.rc || r.out != loads{label}.expected) {
+                push mismatches, sprintf("%s: rc %d: %y, expected %y", label, r.rc, r.out, loads{label}.expected);
+            }
+        }
+        assertEq((), mismatches);
+        assertEq(elements loads, elements results);
+    }
+
+    #! an executable embeds a module that an included file of its CRLF source requires by a relative path
+    includedLocalModuleTest() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        qcc_bin = qcc;
+        qore_bin = TestInterpreter::qore_interpreter();
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        string dir = tmp.path + "/exe";
+        string empty_dir = tmp.path + "/exe-empty";
+        map mkdir($1), (dir, dir + "/inc", empty_dir);
+        # the included file is in another directory: the request is resolved against the script dir of the parse
+        writeFile(dir + "/LocalDep8195.qm", depSource("LocalDep8195", 17));
+        writeFile(dir + "/inc/IncLocal.ql", "%requires ./LocalDep8195.qm\r\n");
+        writeFile(dir + "/main.q", "%modern\r\n%include inc/IncLocal.ql\r\nprintf(\"%d\\n\", LocalDep8195::run());\r\n");
+        run(sprintf("cd %s && %s -o main main.q", quote(dir), quote(qcc_bin)));
+        # the module's source is removed: the executable has the module embedded
+        unlink(dir + "/LocalDep8195.qm");
+        hash<auto> r = exec(sprintf("cd %s && QORE_MODULE_DIR=%s ./main", quote(dir), quote(empty_dir)));
+        assertEq({"rc": 0, "out": "17"}, r);
+    }
+}

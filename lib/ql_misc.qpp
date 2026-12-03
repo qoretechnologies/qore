@@ -1450,7 +1450,8 @@ bool b = exists_function("func_name");
     @endcode
 
     @since %Qore 0.8.12 as a replacement for deprecated camel-case existsFunction()
-
+    @since %Qore 3.0 a name with a namespace path (ex: \c "Qore::abs") is resolved as
+    @ref Qore::Program::callFunction() "Program::callFunction()" resolves it; it was looked up as a whole and not found
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL

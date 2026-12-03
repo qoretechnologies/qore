@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - happy-eyeballs connection attempts over two address families, a listener whose accept queue is full, and a close of a socket while its attempts are in progress
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

@@ -22,6 +22,20 @@
       (QoreClass::addBuiltinStaticVarWithAccessors()); <tt>SideEffect::fieldCalls()</tt> returns the number of calls
       of that code, of all of these classes; the builtin class \c FieldProbeChild inherits \c FieldProbe
       and so its member, write gate and domain
+    - a class handler of the namespace (QoreNamespace::setClassHandler(); set by the module command
+      \c class-handler) that creates a class whose name starts with
+      \c Handled when code names it (with the static method \c f() of the uncontrolled-API domain, which returns 1),
+      as the jni module creates a Java class, which runs the class's static initializers; it refuses the lookup as the
+      jni module does to a Program whose code may not use uncontrolled APIs, judged by the Program's parse options
+      and own sandbox, the sandbox of the code that created it or added code to it
+      (qore_program_get_creator_sandbox()) and the governing sandbox (qore_sandbox_allows_uncontrolled_apis());
+      <tt>SideEffect::handlerCreations()</tt> returns the number of classes it created and
+      <tt>SideEffect::handlerSeen()</tt> what the last lookup saw (\c HandlerSeen; -1 after
+      <tt>SideEffect::resetHandlerSeen()</tt> until a lookup is made; qore#8243)
+    - the function <tt>judge(Program p)</tt>, which returns what a lookup of the class handler in \c p would see in the
+      calling thread (\c HandlerSeen), and <tt>parseFile(Program p, string path)</tt>, which parses a file in \c p
+      with QoreProgram::parseFile(); <tt>setShared(*Program p)</tt> keeps a Program (or releases it with no
+      argument) that <tt>getShared()</tt> returns to code of any Program (qore#8243)
 
     Qore Programming Language
 
@@ -46,9 +60,12 @@
     DEALINGS IN THE SOFTWARE.
 */
 #include <qore/Qore.h>
+#include <qore/QoreSandboxManager.h>
 
 #include <atomic>
 #include <cassert>
+#include <cstring>
+#include <string>
 
 namespace {
 //! the number of SideEffect objects created
@@ -57,6 +74,25 @@ std::atomic<int64> side_effects{0};
 std::atomic<int64> probe_destructors{0};
 //! the number of calls of the member accessors, member write gates and static variable accessors of the field probes
 std::atomic<int64> field_calls{0};
+
+//! the number of classes that the class handler created
+std::atomic<int64> handler_creations{0};
+//! what the last lookup of the class handler saw: a combination of HandlerSeen values
+std::atomic<int64> handler_seen{0};
+
+//! what a lookup of the class handler saw
+enum HandlerSeen : int64 {
+    //! the sandbox of the code that created the Program or added code to it does not trust its code
+    //! (qore_program_get_creator_sandbox())
+    HS_CREATOR = 1,
+    //! the governing sandbox does not allow uncontrolled APIs
+    HS_GOVERNING = 2,
+    //! the Program has PO_NO_UNCONTROLLED_APIS or a sandbox of its own that does not trust its code
+    HS_PROGRAM = 4,
+    //! the policy manager of the sandbox of the code that created the Program or added code to it does not trust its
+    //! code (the policy manager that qore_program_get_creator_sandbox() returns)
+    HS_CREATOR_POLICY = 8,
+};
 
 qore_classid_t CID_SIDEEFFECT;
 qore_classid_t CID_PROBE;
@@ -173,6 +209,129 @@ QoreValue SideEffect_count(const QoreMethod& method, const void* ptr, const Qore
     return side_effects.load();
 }
 
+QoreValue SideEffect_handlerCreations(const QoreMethod& method, const void* ptr, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    return handler_creations.load();
+}
+
+QoreValue SideEffect_handlerSeen(const QoreMethod& method, const void* ptr, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    return handler_seen.load();
+}
+
+QoreValue SideEffect_resetHandlerSeen(const QoreMethod& method, const void* ptr, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    handler_seen = -1;
+    return QoreValue();
+}
+
+QoreValue Handled_f(const QoreMethod& method, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return 1;
+}
+
+//! true if the manager does not trust the code that it governs with uncontrolled APIs
+bool manager_refuses(const QoreSandboxManager* mgr) {
+    return mgr && !mgr->trustsUncontrolledApis();
+}
+
+//! what the code of the Program may not use uncontrolled APIs by, as the jni module judges it before it loads a class
+int64 handler_judge(QoreProgram* pgm) {
+    int64 seen = 0;
+    if (pgm->getParseOptions64() & PO_NO_UNCONTROLLED_APIS) {
+        seen |= HS_PROGRAM;
+    } else {
+        QoreSandboxManagerHelper own(pgm);
+        if (manager_refuses(own.get())) {
+            seen |= HS_PROGRAM;
+        }
+    }
+    QoreSandboxManager* policy = nullptr;
+    SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(pgm, &policy));
+    SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
+    if (manager_refuses(*creator)) {
+        seen |= HS_CREATOR;
+    }
+    if (manager_refuses(*creator_policy)) {
+        seen |= HS_CREATOR_POLICY;
+    }
+    if (!qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::All)) {
+        seen |= HS_GOVERNING;
+    }
+    return seen;
+}
+
+//! creates a class whose name starts with "Handled" when code names it, unless the code may not use uncontrolled APIs
+QoreClass* probe_class_handler(QoreNamespace* ns, const char* cname) {
+    if (strncmp(cname, "Handled", 7)) {
+        return nullptr;
+    }
+    QoreProgram* pgm = ns->getProgram();
+    assert(pgm);
+    int64 seen = handler_judge(pgm);
+    handler_seen = seen;
+    if (seen) {
+        return nullptr;
+    }
+    ++handler_creations;
+    std::string path = ns->getPath();
+    // deleted if the method cannot be added; the namespace takes it over unconditionally
+    QoreClassHolder qc(new QoreClass(cname, path.c_str(), QDOM_UNCONTROLLED_API));
+    static_cast<QoreClass*>(qc)->addStaticMethod(nullptr, "f", Handled_f, Public, QCF_NO_FLAGS,
+        QDOM_UNCONTROLLED_API, bigIntTypeInfo);
+    QoreClass* rv = qc.release();
+    ns->addSystemClass(rv);
+    return rv;
+}
+
+//! the Program object that setShared() keeps (referenced), or nullptr; set and read by the test's own thread
+QoreObject* shared_program = nullptr;
+
+QoreValue f_setShared(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(args, 0).get<QoreObject>();
+    if (obj) {
+        obj->ref();
+    }
+    QoreObject* old = shared_program;
+    shared_program = obj;
+    if (old) {
+        old->deref(xsink);
+    }
+    return QoreValue();
+}
+
+QoreValue f_getShared(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    if (!shared_program) {
+        return QoreValue();
+    }
+    shared_program->ref();
+    return shared_program;
+}
+
+//! returns the Program of a Program object argument (referenced), or nullptr with an exception
+QoreProgram* program_arg(const QoreListNode* args, ExceptionSink* xsink) {
+    QoreObject* obj = args->retrieveEntry(0).get<QoreObject>();
+    return reinterpret_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink));
+}
+
+QoreValue f_judge(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> pgm(program_arg(args, xsink), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    return handler_judge(*pgm);
+}
+
+QoreValue f_parseFile(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> pgm(program_arg(args, xsink), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    const QoreStringNode* path = args->retrieveEntry(1).get<const QoreStringNode>();
+    pgm->parseFile(path->c_str(), xsink);
+    return QoreValue();
+}
+
 QoreValue SideEffect_probeDestructors(const QoreMethod& method, const void* ptr, const QoreListNode* args,
         RuntimeConfig& rc, ExceptionSink* xsink) {
     return probe_destructors.load();
@@ -229,6 +388,12 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
         QDOM_DEFAULT, bigIntTypeInfo);
     side_effect->addStaticMethod(nullptr, "fieldCalls", SideEffect_fieldCalls, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
         bigIntTypeInfo);
+    side_effect->addStaticMethod(nullptr, "handlerCreations", SideEffect_handlerCreations, Public, QCF_NO_FLAGS,
+        QDOM_DEFAULT, bigIntTypeInfo);
+    side_effect->addStaticMethod(nullptr, "handlerSeen", SideEffect_handlerSeen, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo);
+    side_effect->addStaticMethod(nullptr, "resetHandlerSeen", SideEffect_resetHandlerSeen, Public, QCF_NO_FLAGS,
+        QDOM_DEFAULT, nothingTypeInfo);
     ns->addSystemClass(side_effect);
 
     QoreClass* field_probe = make_field_probe_class("FieldProbe", QDOM_UNCONTROLLED_API, uncontrolled_sfield);
@@ -262,10 +427,34 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     ns->addBuiltinVariant(nullptr, "call", f_call, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API, bigIntTypeInfo, 1,
         side_effect->getTypeInfo(), call_default, "s");
 
+    ns->addBuiltinVariant(nullptr, "judge", f_judge, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "p");
+    ns->addBuiltinVariant(nullptr, "setShared", f_setShared, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1,
+        objectOrNothingTypeInfo, QORE_PARAM_NO_ARG, "p");
+    ns->addBuiltinVariant(nullptr, "getShared", f_getShared, QCF_NO_FLAGS, QDOM_DEFAULT, objectOrNothingTypeInfo);
+    ns->addBuiltinVariant(nullptr, "parseFile", f_parseFile, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 2,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "p", stringTypeInfo, QORE_PARAM_NO_ARG, "path");
+
 }
 
 void uncontrolledprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
     qns->addNamespace(ProbeNs.copy());
+}
+
+//! the module command "class-handler" sets the class handler of the namespace of the current Program, as the jni
+//! module sets its handler when a package is imported; the namespace is attached to the root namespace then
+void uncontrolledprobe_module_parse_cmd(const QoreString& cmd, ExceptionSink* xsink) {
+    if (cmd != "class-handler") {
+        xsink->raiseException("UNCONTROLLEDPROBE-COMMAND-ERROR", "unknown command '%s'", cmd.c_str());
+        return;
+    }
+    QoreNamespace* qns = getProgram()->getQoreNS();
+    QoreNamespace* pns = qns ? qns->findLocalNamespace("UncontrolledProbe") : nullptr;
+    if (!pns) {
+        xsink->raiseException("UNCONTROLLEDPROBE-COMMAND-ERROR", "the UncontrolledProbe namespace is not attached");
+        return;
+    }
+    pns->setClassHandler(probe_class_handler);
 }
 
 void uncontrolledprobe_module_delete() {
@@ -282,6 +471,7 @@ extern "C" DLLEXPORT void uncontrolledprobe_qore_module_desc(QoreModuleInfo& mod
     mod_info.api_minor = QORE_MODULE_API_MINOR;
     mod_info.init = uncontrolledprobe_module_init;
     mod_info.ns_init = uncontrolledprobe_module_ns_init;
+    mod_info.parse_cmd = uncontrolledprobe_module_parse_cmd;
     mod_info.del = uncontrolledprobe_module_delete;
     mod_info.license = QL_MIT;
     mod_info.license_str = "MIT";

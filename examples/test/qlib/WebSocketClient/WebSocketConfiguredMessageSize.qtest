@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket data delivery via TLS, HTTP/2 and QUIC streams
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

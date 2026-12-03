@@ -57,7 +57,7 @@ const MaxInterpreterLineSize = 256;
     line, in its first 256 bytes, runs \c qore, as in \c "#!/usr/bin/env qore"; False for other files, AOT build
     artifacts, files that are not regular files, such as named pipes, and files that cannot be read
 */
-public bool sub is_valid_qore_file(string path) {
+public bool sub is_valid_qore_file(string path) [dom=FILESYSTEM] {
     *hash<StatInfo> info = hstat(path);
     if (!info) {
         # return False if we can't stat() the file
@@ -229,7 +229,7 @@ list<string> files = Files::find_qore_files("/src/project", <FileScanOptions>{
     @endcode
 */
 public list<string> sub find_qore_files(string path, hash<FileScanOptions> opts = <FileScanOptions>{},
-        *reference<list<string>> skippedFiles) {
+        *reference<list<string>> skippedFiles) [dom=FILESYSTEM] {
     hash<string, bool> visited = {};
     list<string> skipped = ();
     list<string> ret = find_qore_files_intern(path, opts, glob_list_to_regex(opts.excludeDirs), \visited,
@@ -332,9 +332,9 @@ public list<string> sub get_std_module_dirs(string module_file, *string user_mod
 
     @param opts the scan options
 
-    @return list of file paths
+    @return the matching paths, or an empty list if no standard module files were found or all were skipped
 */
-public list<string> sub find_std_modules(hash<FileScanOptions> opts = <FileScanOptions>{}) {
+public list<string> sub find_std_modules(hash<FileScanOptions> opts = <FileScanOptions>{}) [dom=FILESYSTEM] {
     # find module path
     Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
     p.disableParseOptions(PO_NO_TOP_LEVEL_STATEMENTS);

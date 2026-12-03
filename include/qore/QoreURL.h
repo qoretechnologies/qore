@@ -35,6 +35,8 @@
 
 #define _QORE_QOREURL_H
 
+#include <qore/common.h>
+
 #define QURL_KEEP_BRACKETS (1 << 0)
 #define QURL_DECODE        (1 << 1)
 #define QURL_DECODE_PATH   (1 << 2)

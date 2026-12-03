@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/3 (QUIC) client connections that fail or are closed before they connect
 
 /*  HttpClientH3SettledError.qtest Copyright 2026 Qore Technologies, s.r.o.
 

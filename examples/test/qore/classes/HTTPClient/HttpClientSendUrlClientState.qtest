@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # HttpClientSendUrlClientState.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# test-platform: macos - TLS connections of the HTTP client's connection manager to a server that advertises HTTP/3
 # HTTPClient::sendUrl() changes nothing on the client: a request to another target leaves the client's protocol state
 # as it was, and the HTTP/3 advertisement (Alt-Svc) of a target does not make the client replace its connection
 # manager under the requests of other threads that send on it at the same time (qoretechnologies/qore#7720)

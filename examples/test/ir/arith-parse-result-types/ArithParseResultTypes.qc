@@ -162,7 +162,9 @@ class ArithParseResultTypesBase inherits QUnit::Test {
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
             ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
-        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+        # the generated top-level fixtures are split functions whose compile cost is over the default budget, which
+        # would keep them on the IR tier (qore#8296): they test native code generation, so they have no budget
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_MAX_LLVM_INSTRUCTIONS=0", libqore_dir, libqore_dir);
 
         addPartCase(1, "matrix cases: AST semantics", \astTest(), (MatrixScript, MatrixCount, MatrixExpected));
         addPartCase(1, "matrix cases: IR", \modesTest(), (MatrixScript, ("ir",), False));

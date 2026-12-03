@@ -45,7 +45,8 @@ module EncodingCapability {
 
     Qore learns the character properties of an encoding that it has no built-in support for (its character widths,
     whether it is ASCII-compatible) by converting sample text to it; with an iconv that can only decode such an
-    encoding, Qore cannot learn them, so a test of the characters of such text needs encoding_cannot_encode() too.
+    encoding, the encodings above get the characters of their definitions without the encoder (issue #6812), so a
+    test of the characters of such text needs only encoding_cannot_decode().
 */
 public namespace EncodingCapability {
 #! returns why the iconv library cannot encode the text in the encoding, or nothing if it can
@@ -91,22 +92,21 @@ public *string sub encoding_cannot_decode(string enc, binary bytes, string expec
     }
 }
 
-#! returns why Qore does not know the characters of the text of the encoding, or nothing if it does
-/** Qore learns the character properties of an encoding that it has no built-in support for by encoding sample text
-    to it; if the iconv library can only decode the encoding (EUC-KR, GBK, GB18030 and Big5 with musl), Qore handles
-    its text as single-byte text (issue #6812), so a test of the characters of such text (their lengths, the
-    character boundaries that a parser or reader finds) cannot run.
+#! returns why lines of text in the encoding cannot be read with a marker, or nothing if they can
+/** The marker of a line reader is converted to the encoding of the text, which needs the encoder of the encoding;
+    the iconv library of some platforms can only decode the encoding (EUC-KR, GBK, GB18030 and Big5 with musl).  The
+    characters of such an encoding are known without the encoder (issue #6812), so only a test that converts text to
+    the encoding needs this.
 
     @param enc the encoding
     @param text a character of the encoding that the test uses
 
     @return the reason, or nothing if the iconv library can encode the text
 */
-public *string sub encoding_characters_unknown(string enc, string text) {
+public *string sub encoding_marker_unconvertible(string enc, string text) {
     *string reason = encoding_cannot_encode(enc, text);
     if (reason) {
-        return sprintf("%s; Qore learns the characters of an encoding by encoding sample text to it, so it handles "
-            "the text of %s as single-byte text (issue #6812)", reason, enc);
+        return sprintf("%s; the line marker is converted to the encoding of the text", reason);
     }
 }
 

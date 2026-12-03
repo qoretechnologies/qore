@@ -45,6 +45,8 @@
 #include <qore/QoreSandboxManager.h>
 
 #include <algorithm>
+#include <atomic>
+#include <new>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -148,6 +150,44 @@ private:
     DLLLOCAL QoreFilePrivateAccess() = delete;
 };
 
+//! The record of an open file description that File objects share after File::redirect() (qore#8338)
+/** File::redirect() is the only way that Qore code can make two File objects share an open file description; the
+    files then share this record, so that a mark of the record reaches every File of the description, also a File that
+    joined it before a standard stream did.  The mark tells that a standard stream (stdin, stdout, stderr) shares or
+    shared the description; it is never cleared (fails closed).  The pointer of a File to its record is read and
+    changed with the lock of the File held; the mark is atomic, as the Files of a description are locked independently
+*/
+class QoreFileDescriptionShare {
+public:
+    DLLLOCAL QoreFileDescriptionShare() = default;
+
+    //! marks the description as one that a standard stream shares
+    DLLLOCAL void setStandard() {
+        standard.store(true, std::memory_order_release);
+    }
+
+    //! returns true if a standard stream shares or shared the description
+    DLLLOCAL bool isStandard() const {
+        return standard.load(std::memory_order_acquire);
+    }
+
+    DLLLOCAL void ref() {
+        refs.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL void deref() {
+        if (refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete this;
+        }
+    }
+
+private:
+    std::atomic<bool> standard{false};
+    std::atomic<int> refs{1};
+
+    DLLLOCAL ~QoreFileDescriptionShare() = default;
+};
+
 struct qore_qf_private {
     int fd = -1;
     bool is_open = false;
@@ -156,6 +196,15 @@ struct qore_qf_private {
     //! a special file that owns its descriptor (the ends of File::getPipe()): it is closed by close() and with the
     //! object, while the descriptors of the standard streams are never closed
     bool owned_special = false;
+    //! the record of the open file description that the file shares with other File objects after
+    //! File::redirect(), or nullptr if it shares none (qore#8338); protected by the lock
+    QoreFileDescriptionShare* desc_share = nullptr;
+    //! an unnamed file opened with openUnnamed() that has not been linked to a name yet (qore#8259)
+    bool unnamed = false;
+    //! true if a sandbox filesystem policy governed the creation of the unnamed file (qore#8259)
+    bool unnamed_policy = false;
+    //! the canonical path of the directory of the unnamed file, if a policy governed its creation (qore#8259)
+    std::string unnamed_dir;
     const QoreEncoding* charset;
     //! what text read that is not valid in the encoding gives (the encoding_errors option; qore#6604)
     qore_encoding_errors_t encoding_errors = qore_encoding_errors_t::RAISE;
@@ -260,6 +309,8 @@ struct qore_qf_private {
 
     DLLLOCAL ~qore_qf_private() {
         close_intern();
+        // a standard stream is never closed, so it may still hold its record
+        dropDescriptionShare();
 
         // must be dereferenced and removed before deleting
         assert(!event_queue);
@@ -281,6 +332,9 @@ struct qore_qf_private {
     */
     DLLLOCAL int close_intern(bool detach = false) {
         filename.clear();
+        unnamed = false;
+        unnamed_policy = false;
+        unnamed_dir.clear();
         cwd_base.clear();
         decoder.reset();
         clearFifoEndRead();
@@ -294,12 +348,35 @@ struct qore_qf_private {
                 rc = detach ? 0 : ::close(fd);
                 is_open = false;
                 fd = -1;
+                dropDescriptionShare();
                 do_close_event_unlocked();
             }
         } else {
+            dropDescriptionShare();
             rc = 0;
         }
         return rc;
+    }
+
+    //! returns true if the file is one of the process-wide standard streams (stdin, stdout, stderr)
+    /** They are the special files that do not own their descriptors (the system constructor of File makes them)
+    */
+    DLLLOCAL bool isStandardStream() const {
+        return special_file && !owned_special;
+    }
+
+    //! returns true if the descriptor of the file shares the open file description of a standard stream (qore#8338);
+    //! call with the lock held
+    DLLLOCAL bool sharesStandardStream() const {
+        return desc_share && desc_share->isStandard();
+    }
+
+    //! gives up the record of the shared open file description, if any; call with the lock held
+    DLLLOCAL void dropDescriptionShare() {
+        if (desc_share) {
+            desc_share->deref();
+            desc_share = nullptr;
+        }
     }
 
     DLLLOCAL int redirect(qore_qf_private& file, ExceptionSink* xsink) {
@@ -332,6 +409,16 @@ struct qore_qf_private {
             fflush(stderr);
         }
 
+        // the record of the open file description that the file shares with the target after the redirect (qore#8338);
+        // made before the descriptor changes, so that a failed allocation changes nothing
+        if (!file.desc_share) {
+            file.desc_share = new (std::nothrow) QoreFileDescriptionShare;
+            if (!file.desc_share) {
+                xsink->outOfMemory();
+                return -1;
+            }
+        }
+
         // dup2() will close this file descriptor
         // the descriptor now refers to the other file
         clearFifoEndRead();
@@ -344,8 +431,23 @@ struct qore_qf_private {
         }
         filename = file.filename;
         cwd_base = file.cwd_base;
+        // the descriptor refers to the other file now, which is unnamed only if the other file is (qore#8259)
+        unnamed = file.unnamed;
+        unnamed_policy = file.unnamed_policy;
+        unnamed_dir = file.unnamed_dir;
         // text from the new target starts in the initial shift state
         decoder.reset();
+
+        // the file now shares the open file description of the target; when a standard stream is on either side, the
+        // description is a standard stream's for every File that shares it
+        if (isStandardStream() || file.isStandardStream()) {
+            file.desc_share->setStandard();
+        }
+        if (desc_share != file.desc_share) {
+            dropDescriptionShare();
+            desc_share = file.desc_share;
+            desc_share->ref();
+        }
 
         return 0;
     }
@@ -409,6 +511,64 @@ struct qore_qf_private {
     DLLLOCAL static int openPinned(QoreSandboxManager& sm, const char* fn, int oflags, int mode, int access_mode,
             ExceptionSink* xsink);
 #endif
+
+    //! opens an unnamed file in a directory (Linux O_TMPFILE; qore#8259)
+    /** The file has no name until linkUnnamed() gives it one; it disappears when it is closed without one.  The
+        sandbox filesystem policy must allow creating (and writing, with O_RDWR also reading) in the directory, which
+        is pinned against a concurrent change for the open
+
+        @param dir the directory of the file
+        @param flags O_WRONLY or O_RDWR
+        @param mode the mode of the file, to which the umask is applied
+        @param cs the encoding of the file, or nullptr to keep the current one
+        @param xsink for exceptions: FILE-OPEN2-ERROR, UNNAMED-FILE-UNSUPPORTED or a denial of the policy
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int openUnnamed(const char* dir, int flags, int mode, const QoreEncoding* cs, ExceptionSink* xsink);
+
+    //! gives the unnamed file opened with openUnnamed() a name, which must not exist (qore#8259)
+    /** The link is made atomically and never replaces an entry at the path (\c PATH-EXISTS-ERROR); the sandbox
+        filesystem policy must allow creating and writing the path, whose directory is pinned against a concurrent
+        change for the link
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int linkUnnamed(const char* path, ExceptionSink* xsink);
+
+    //! changes the mode of the open file (fchmod(); qore#8259)
+    /** Under a sandbox filesystem policy, the file must have a name that the policy allows writing, and the file that
+        the descriptor refers to must be one that the policy allows writing (q_check_opened_file_policy()), or it must
+        be an unnamed file that the code could link (checkUnnamedPolicy()); a file without either (a standard stream,
+        also one that another file was redirected to) is refused
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int chmod(int mode, ExceptionSink* xsink);
+
+    //! checks that the sandbox filesystem policy in force allows changing the attributes of the open file
+    /** For File::chmod() and File::chown(), which change the file that the descriptor refers to (qore#8259): the file
+        must have a name that the policy allows writing, and the file that the descriptor refers to must be one that
+        the policy allows writing (q_check_opened_file_policy()), or it must be an unnamed file without a name, also
+        none given through another object that shares its descriptor, that the code could link
+        (checkUnnamedPolicy()); a file without either (a standard stream, also one that another file was
+        redirected to) is refused.  Nothing is checked without a policy; must be called with the lock held
+
+        @param what the action, for the message (ex: \c "change the mode of")
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int checkAttributeChangePolicy(const char* what, ExceptionSink* xsink) const;
+
+    //! checks that code governed by a sandbox filesystem policy may act on the unnamed file (qore#8259)
+    /** The unnamed file must have been created by code that a policy governed, in a directory where the policy in
+        force now allows creating and writing files; must be called with the lock held
+
+        @param what the action, for the message (ex: \c "link the unnamed file to '/x'")
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int checkUnnamedPolicy(QoreSandboxManager& smgr, const char* what, ExceptionSink* xsink) const;
 
     DLLLOCAL int open(const char* fn, int flags, int mode, const QoreEncoding* cs, ExceptionSink* xsink = nullptr) {
         if (!fn || special_file)

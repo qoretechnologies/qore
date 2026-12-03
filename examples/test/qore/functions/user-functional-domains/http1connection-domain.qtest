@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - an outbound TCP connection of a builtin class and the network policy of a sandbox
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

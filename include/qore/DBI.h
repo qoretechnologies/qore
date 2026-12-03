@@ -32,6 +32,8 @@
 #ifndef _QORE_DBI_H
 #define _QORE_DBI_H
 
+#include <qore/QoreValue.h>
+
 #include <string>
 
 #ifndef _WIN32

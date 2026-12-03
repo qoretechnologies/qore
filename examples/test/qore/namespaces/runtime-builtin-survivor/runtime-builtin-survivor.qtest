@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - the checks run in child processes of the binary that end the process normally
-# test-platform: macos - native module compilation, loading and unloading at library cleanup
 
 %modern
 %no-child-restrictions

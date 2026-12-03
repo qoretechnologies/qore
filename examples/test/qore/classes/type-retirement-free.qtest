@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - quiescent waits in queues, conditions, counters, joins, sleep, socket and FIFO I/O
 
 %modern
 

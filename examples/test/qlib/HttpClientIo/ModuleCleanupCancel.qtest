@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - each case runs in a child process that sets its own --exec-mode
-# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 client connections canceled by the module cleanup at process exit
 
 /*  ModuleCleanupCancel.qtest Copyright 2026 Qore Technologies, s.r.o.
 

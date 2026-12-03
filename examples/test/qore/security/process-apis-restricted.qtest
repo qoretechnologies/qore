@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - external process restrictions of callers of library code that runs programs
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

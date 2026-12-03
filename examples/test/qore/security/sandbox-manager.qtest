@@ -647,6 +647,16 @@ sub runLoop(Counter started) {
         assertEq("PROGRAM-INTERRUPTED", exErr, "Correct exception from thread interrupt");
     }
 
+    private static bool waitBlocked(int tid) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return False;
+        }
+        if (!call_function("dbg_wait_for_cancellable_wait", tid, 30000)) {
+            throw "TEST-ERROR", sprintf("thread %d did not block", tid);
+        }
+        return True;
+    }
+
     testSleepInterrupt() {
         # Test that sleep() is interrupted when interrupt is pre-set
         SandboxManager sm();
@@ -688,7 +698,7 @@ sub doUsleep() {
         caught = False;
         string exErr;
 
-        background sub() {
+        int tid = background sub() {
             try {
                 p2.callFunction("doUsleep");
             } catch (hash<ExceptionInfo> ex) {
@@ -698,8 +708,8 @@ sub doUsleep() {
             done.dec();
         }();
 
-        # Give usleep time to start
-        usleep(50000);
+        # Wait for usleep() to block (see waitBlocked())
+        waitBlocked(tid);
 
         # Request interrupt
         sm2.requestInterrupt();
@@ -1126,14 +1136,14 @@ sub doSleepTest(Queue resultQueue) {
         ", "sleep_blocked_interrupt");
 
         # Start the test in background
-        background p.callFunction("doSleepTest", resultQueue);
+        int tid = background p.callFunction("doSleepTest", resultQueue);
 
         # Wait for the 'ready' signal
         auto ready = resultQueue.get(5s);
         assertEq("ready", ready, "Test setup completed");
 
-        # Give a little time for sleep() to start blocking
-        usleep(100ms);
+        # Wait for sleep() to block (see waitBlocked())
+        waitBlocked(tid);
 
         # Request interrupt while thread is blocked on sleep
         sm.requestInterrupt();
@@ -1173,14 +1183,14 @@ sub doQueueTest(Queue resultQueue) {
         ", "queue_blocked_interrupt");
 
         # Start the test in background
-        background p.callFunction("doQueueTest", resultQueue);
+        int tid = background p.callFunction("doQueueTest", resultQueue);
 
         # Wait for the 'ready' signal
         auto ready = resultQueue.get(5s);
         assertEq("ready", ready, "Test setup completed");
 
-        # Give a little time for the get() to block
-        usleep(100ms);
+        # Wait for the get() to block (see waitBlocked())
+        waitBlocked(tid);
 
         # Request interrupt while thread is blocked on queue
         sm.requestInterrupt();
@@ -1219,14 +1229,14 @@ sub doCounterTest(Queue resultQueue) {
         ", "counter_blocked_interrupt");
 
         # Start the test in background
-        background p.callFunction("doCounterTest", resultQueue);
+        int tid = background p.callFunction("doCounterTest", resultQueue);
 
         # Wait for the 'ready' signal
         auto ready = resultQueue.get(5s);
         assertEq("ready", ready, "Test setup completed");
 
-        # Give a little time for waitForZero() to block
-        usleep(100ms);
+        # Wait for waitForZero() to block (see waitBlocked())
+        waitBlocked(tid);
 
         # Request interrupt while thread is blocked
         sm.requestInterrupt();
@@ -1270,14 +1280,14 @@ sub doConditionTest(Queue resultQueue) {
         ", "condition_blocked_interrupt");
 
         # Start the test in background
-        background p.callFunction("doConditionTest", resultQueue);
+        int tid = background p.callFunction("doConditionTest", resultQueue);
 
         # Wait for the 'ready' signal
         auto ready = resultQueue.get(5s);
         assertEq("ready", ready, "Test setup completed");
 
-        # Give a little time for wait() to block
-        usleep(100ms);
+        # Wait for wait() to block (see waitBlocked())
+        waitBlocked(tid);
 
         # Request interrupt while thread is blocked
         sm.requestInterrupt();
@@ -1317,14 +1327,14 @@ sub blockingOperation(Queue q) {
         ", "cancel_callback_test");
 
         # Start blocking operation in background
-        background p.callFunction("blockingOperation", resultQueue);
+        int tid = background p.callFunction("blockingOperation", resultQueue);
 
         # Wait for the operation to start
         auto started = resultQueue.get(5s);
         assertEq("started", started, "Blocking operation started");
 
-        # Give time for the queue get to block
-        usleep(100ms);
+        # Wait for the queue get to block (see waitBlocked())
+        waitBlocked(tid);
 
         # Request interrupt - this should trigger the cancel callback mechanism
         # For database modules, this would call database-specific cancel functions
@@ -1351,10 +1361,11 @@ sub blockingOperation(Queue q) {
 
 sub multipleBlockers(Queue q, int count) {
     Counter ready(count);
+    list<int> tids = ();
 
     for (int i = 0; i < count; i++) {
         int threadId = i;
-        background sub() {
+        push tids, background sub() {
             Queue blockingQ();
             ready.dec();
             try {
@@ -1369,6 +1380,7 @@ sub multipleBlockers(Queue q, int count) {
     # Signal all threads are ready
     ready.waitForZero();
     q.push('all_started');
+    q.push(tids);
 }
         ", "multiple_cancel_test");
 
@@ -1379,8 +1391,10 @@ sub multipleBlockers(Queue q, int count) {
         auto started = resultQueue.get(5s);
         assertEq("all_started", started, "All blocking threads started");
 
-        # Give time for all gets to block
-        usleep(100ms);
+        # Wait for all gets to block (see waitBlocked())
+        list<int> tids = resultQueue.get(5s);
+        assertEq(threadCount, tids.size());
+        map waitBlocked($1), tids;
 
         # Request interrupt
         sm.requestInterrupt();
@@ -1419,7 +1433,8 @@ sub shortOperations(Queue q, int count) {
     for (int i = 0; i < count; i++) {
         # A short operation that completes normally
         # In database modules, this would be a quick query that registers
-        # a cancel callback on entry and unregisters on exit
+        # a cancel callback on entry and unregisters on exit; the sleep is that operation: it registers and
+        # unregisters an interruptible wait
         usleep(10ms);
     }
     q.push({'completed': count});
@@ -1451,12 +1466,13 @@ sub blockAfterManyOps(Queue q) {
 }
         ", "block_after_unregister");
 
-        background p2.callFunction("blockAfterManyOps", resultQueue);
+        int tid = background p2.callFunction("blockAfterManyOps", resultQueue);
 
         auto ready = resultQueue.get(5s);
         assertEq("ready", ready, "Ready to block after many operations");
 
-        usleep(100ms);
+        # Wait for the get() to block (see waitBlocked())
+        waitBlocked(tid);
         sm.requestInterrupt();
 
         result = resultQueue.get(2s);
@@ -1501,7 +1517,8 @@ sub quickBlockingOp(Queue q) {
             auto started = resultQueue.get(1s);
             assertEq("started", started);
 
-            # Small delay then interrupt - this races with the blocking op
+            # Small delay then interrupt - this races with the blocking op; the race between the interrupt and the
+            # registration and removal of the wait's cancel helper is what is tested, so this delay stays
             usleep(10ms);
             sm.requestInterrupt();
 

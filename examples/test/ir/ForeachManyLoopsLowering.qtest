@@ -1,0 +1,288 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs in child qore processes with explicit --exec-mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class ForeachManyLoopsLoweringTest
+
+#! Checks that IR lowering/optimization of a function with many foreach statements is linear (qore#8322)
+/** Previously, two passes in QoreIRAnalysis were quadratic in the number of foreach statements:
+    1. QoreIRControlFlowGraph computed dominators using a dense B x B bitset (O(B^2) time and space),
+       now replaced with Semi-NCA immediate dominators and dominator-tree DFS intervals (near-linear even when
+       thousands of blocks inside a try body have exception edges to a single catch entry).
+    2. qore_ir_refine_local_value_facts() (and its sibling forward must-dataflow passes) materialized Top as a
+       copy of the full local-variable universe for every basic block (O(B * |U|)), now represented symbolically
+       via per-block validity flags so sparse live sets remain O(1) per block.
+*/
+public class ForeachManyLoopsLoweringTest inherits QUnit::Test {
+    public {
+        #! Number of sequential foreach loops in the correctness/stats probe
+        const Loops = 400;
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("ForeachManyLoopsLoweringTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each foreach loop of many is optimized as a loop alone (plain and in try)",
+            \testEachLoopOptimized());
+        addTestCase("the results match the AST interpreter (plain, nested, try/catch, tricky joins)",
+            \testResults());
+        addTestCase("exception-only predecessor join preserves unassigned local", \testExceptionOnlyJoin());
+        addTestCase("lowering instruction count scales linearly (plain and inside try{})",
+            \testLinearInstructionScaling());
+
+        set_return_value(main());
+    }
+
+    private writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(contents);
+        f.close();
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runScript(string script_path, string mode, *hash<auto> env) {
+        string prefix = "";
+        foreach hash<auto> i in (env.pairIterator()) {
+            prefix += sprintf("%s=%s ", i.key, i.value);
+        }
+        return ExecModeHarness::run_command(sprintf("%sLD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+            prefix, libqore_dir, qore_bin, mode, script_path));
+    }
+
+    #! Returns one statistic of QORE_IR_OPT_STATS for each function
+    private hash<string, int> parseStat(string output, string stat) {
+        hash<string, int> rv = {};
+        foreach string line in (output.split("\n")) {
+            *list<*string> parts = regex_extract(line, sprintf("^IR-OPT: ([^ ]+): (?:.* )?%s=([0-9]+)", stat));
+            if (parts.size() == 2 && exists parts[0] && exists parts[1]) {
+                rv{parts[0]} = parts[1].toInt();
+            }
+        }
+        return rv;
+    }
+
+    private static string foreachLoop(int k) {
+        return sprintf("    foreach int v%d in (l) { sum += v%d + %d; }\n", k, k, k);
+    }
+
+    private static string probeCode() {
+        string code = "%modern\n\n"
+            "int sub one(list<int> l) {\n    int sum = 0;\n" + foreachLoop(0) + "    return sum;\n}\n\n"
+            "int sub many(list<int> l) {\n    int sum = 0;\n";
+        for (int k = 0; k < Loops; ++k) {
+            code += foreachLoop(k);
+        }
+        code += "    return sum;\n}\n\n"
+            "int sub many_in_try(list<int> l) {\n    int sum = 0;\n    try {\n";
+        for (int k = 0; k < Loops; ++k) {
+            code += "    " + foreachLoop(k);
+        }
+        code += "    } catch (hash<ExceptionInfo> ex) {\n        sum = -1;\n    }\n    return sum;\n}\n\n"
+            "int sub nested(list<int> l) {\n    int sum = 0;\n"
+            "    foreach int a in (l) {\n"
+            "        foreach int b in (l) {\n"
+            "            sum += a * 10 + b;\n"
+            "        }\n"
+            "    }\n"
+            "    return sum;\n}\n\n"
+            "int sub with_try(list<int> l, bool do_throw) {\n    int sum = 0;\n"
+            "    try {\n"
+            "        foreach int v in (l) {\n"
+            "            if (do_throw && v == 2) { throw \"TEST\", \"boom\"; }\n"
+            "            sum += v;\n"
+            "        }\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        sum += 100;\n"
+            "    }\n"
+            "    foreach int v2 in (l) { sum += v2; }\n"
+            "    return sum;\n}\n\n"
+            "# Multi-exit loop + switch + try/catch flowing into a join (exercises Semi-NCA + dominator tree)\n"
+            "int sub tricky_join(list<int> l, int sel) {\n"
+            "    int acc = 0;\n"
+            "    try {\n"
+            "        switch (sel) {\n"
+            "            case 0:\n"
+            "                foreach int x in (l) {\n"
+            "                    if (x == 2) { break; }\n"
+            "                    acc += x;\n"
+            "                }\n"
+            "                break;\n"
+            "            case 1:\n"
+            "                foreach int x in (l) {\n"
+            "                    if (x == 2) { throw \"E\", \"e\"; }\n"
+            "                    acc += x * 10;\n"
+            "                }\n"
+            "                break;\n"
+            "            default:\n"
+            "                foreach int x in (l) {\n"
+            "                    if (x == 2) { continue; }\n"
+            "                    acc += x * 100;\n"
+            "                }\n"
+            "                break;\n"
+            "        }\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        acc += 1000;\n"
+            "    }\n"
+            "    return acc;\n"
+            "}\n\n"
+            "list<int> xs = (1, 2, 3);\n"
+            "printf(\"one=%d\\n\", one(xs));\n"
+            "printf(\"many=%d\\n\", many(xs));\n"
+            "printf(\"many_in_try=%d\\n\", many_in_try(xs));\n"
+            "printf(\"nested=%d\\n\", nested(xs));\n"
+            "printf(\"try_ok=%d\\n\", with_try(xs, False));\n"
+            "printf(\"try_err=%d\\n\", with_try(xs, True));\n"
+            "printf(\"tricky=%d,%d,%d\\n\", tricky_join(xs, 0), tricky_join(xs, 1), tricky_join(xs, 2));\n";
+        return code;
+    }
+
+    private static string scalingCode(int n, bool in_try) {
+        string code = "%modern\n\nint sub f(list<int> l) {\n    int sum = 0;\n";
+        if (in_try) {
+            code += "    try {\n";
+        }
+        for (int k = 0; k < n; ++k) {
+            code += (in_try ? "    " : "") + foreachLoop(k);
+        }
+        if (in_try) {
+            code += "    } catch (hash<ExceptionInfo> ex) {\n        sum = -1;\n    }\n";
+        }
+        code += "    return sum;\n}\n";
+        return code;
+    }
+
+    private testEachLoopOptimized() {
+        TmpDir tmp("foreach-many-loops-opt-");
+        string script = tmp.path + "/probe.q";
+        writeFile(script, probeCode());
+
+        hash<ExecModeHarness::ModeRunResult> res = runScript(script, "ir", {"QORE_IR_OPT_STATS": "1"});
+        assertEq(0, res.rc, "ir stats rc");
+        hash<string, int> loops = parseStat(res.stderr, "loops");
+        hash<string, int> typed_foreach = parseStat(res.stderr, "typed-foreach");
+        hash<string, int> hoisted = parseStat(res.stderr, "hoisted");
+        assertEq(1, loops.one, "one() has one loop: " + res.stderr);
+        assertEq(Loops, loops.many, "many() analyzes every foreach loop");
+        assertEq(Loops, loops.many_in_try, "many_in_try() analyzes every foreach loop inside try");
+        assertEq(2, loops.nested, "nested() has two loops");
+        assertEq(3, loops.tricky_join, "tricky_join() analyzes all 3 switch-case loops");
+        assertEq(1, typed_foreach.one, "one() lowers to typed foreach");
+        assertEq(Loops, typed_foreach.many, "many() lowers all loops to typed foreach");
+        assertEq(Loops, typed_foreach.many_in_try, "many_in_try() lowers all loops to typed foreach");
+        assertEq(Loops * hoisted.one, hoisted.many, "each loop of many hoists what the loop alone does");
+    }
+
+    private testResults() {
+        TmpDir tmp("foreach-many-loops-res-");
+        string script = tmp.path + "/probe.q";
+        writeFile(script, probeCode());
+
+        int many_expected = Loops * 6 + 3 * (Loops * (Loops - 1) / 2);
+        string expected = sprintf("one=6\nmany=%d\nmany_in_try=%d\nnested=198\ntry_ok=12\ntry_err=107\n"
+            "tricky=1,1010,400\n", many_expected, many_expected);
+        hash<ExecModeHarness::ModeRunResult> ast = runScript(script, "ast");
+        assertEq(0, ast.rc, "ast rc");
+        assertEq(expected, ast.stdout, "ast");
+        hash<ExecModeHarness::ModeRunResult> ir = runScript(script, "ir");
+        assertEq(0, ir.rc, "ir rc");
+        assertEq(expected, ir.stdout, "ir");
+        hash<ExecModeHarness::ModeRunResult> jit = runScript(script, "jit", {"QORE_JIT_SYNC_COMPILE": "1"});
+        assertEq(0, jit.rc, "jit rc");
+        assertEq(expected, jit.stdout, "jit");
+    }
+
+    #! Verifies that an exception-only predecessor (catch block) flowing into a reachable join is not treated as Top
+    private testExceptionOnlyJoin() {
+        TmpDir tmp("foreach-many-loops-exc-join-");
+        string script = tmp.path + "/exc_join.q";
+        writeFile(script, "%modern\n"
+            "auto sub f(bool use_try, bool do_throw) {\n"
+            "    *int x;\n"
+            "    if (use_try) {\n"
+            "        try {\n"
+            "            if (do_throw) { throw \"ERR\", \"boom\"; }\n"
+            "            return 1;\n"
+            "        } catch () {\n"
+            "        }\n"
+            "    } else {\n"
+            "        x = 42;\n"
+            "    }\n"
+            "    return (exists x, x, x.type());\n"
+            "}\n"
+            "for (int i = 0; i < 200; ++i) { f(False, False); }\n"
+            "printf(\"%y %y\\n\", f(False, False), f(True, True));\n");
+
+        hash<ExecModeHarness::ModeRunResult> ast = runScript(script, "ast");
+        assertEq(0, ast.rc, "ast rc");
+        assertEq("[True, 42, \"integer\"] [False, null, \"nothing\"]\n", ast.stdout, "ast");
+        hash<ExecModeHarness::ModeRunResult> ir = runScript(script, "ir");
+        assertEq(0, ir.rc, "ir rc");
+        assertEq(ast.stdout, ir.stdout, "ir");
+        hash<ExecModeHarness::ModeRunResult> jit = runScript(script, "jit", {"QORE_JIT_SYNC_COMPILE": "1"});
+        assertEq(0, jit.rc, "jit rc");
+        assertEq(ast.stdout, jit.stdout, "jit");
+    }
+
+    #! Measures callgrind total instruction count (Ir) for N=150, 300, 600 and checks linear delta ratio
+    private int measureCallgrindIr(string script_path, string cg_out_path) {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+            sprintf("QORE_PCRE2_NO_JIT=1 LD_LIBRARY_PATH=%s valgrind --tool=callgrind "
+                "--callgrind-out-file=%s %s -b --exec-mode=ir %s",
+                libqore_dir, cg_out_path, qore_bin, script_path));
+        *list<*string> m = regex_extract(res.stderr, "I\\s+refs:\\s+([0-9,]+)");
+        if (!m || !exists m[0]) {
+            throw "CALLGRIND-ERROR", sprintf("could not parse callgrind I refs from stderr (rc=%d):\n%s",
+                res.rc, res.stderr);
+        }
+        string digits = m[0];
+        digits =~ s/,//g;
+        return digits.toInt();
+    }
+
+    private checkLinearScaling(string label, bool in_try) {
+        TmpDir tmp("foreach-many-loops-cg-");
+        hash<string, int> ir = {};
+        foreach int n in (150, 300, 600) {
+            string script = sprintf("%s/scale_%d.q", tmp.path, n);
+            string cg_out = sprintf("%s/cg_%d.out", tmp.path, n);
+            writeFile(script, scalingCode(n, in_try));
+            ir{string(n)} = measureCallgrindIr(script, cg_out);
+        }
+        int d1 = ir."300" - ir."150";
+        int d2 = ir."600" - ir."300";
+        assertGt(0, d1, sprintf("%s: delta 150->300 positive: ir150=%d ir300=%d", label, ir."150", ir."300"));
+        assertGt(0, d2, sprintf("%s: delta 300->600 positive: ir300=%d ir600=%d", label, ir."300", ir."600"));
+        float ratio = d2.toFloat() / d1.toFloat();
+        # Linear scaling yields ~2.0; quadratic scaling before qore#8322 (and under CHK in try{}) exceeded 3.2
+        assertLt(2.6, ratio, sprintf("%s: instruction-count delta ratio (600-300)/(300-150) must be linear (<2.6): "
+            "ratio=%.3f (ir150=%d, ir300=%d, ir600=%d, d1=%d, d2=%d)",
+            label, ratio, ir."150", ir."300", ir."600", d1, d2));
+    }
+
+    private testLinearInstructionScaling() {
+        if (ENV.VALGRIND_OPTS || ENV.TSAN_OPTIONS || ENV.ASAN_OPTIONS) {
+            testSkip("skipping nested callgrind under valgrind/sanitizer");
+        }
+        if (system("command -v valgrind >/dev/null 2>&1") != 0) {
+            testSkip("valgrind is not available");
+        }
+        checkLinearScaling("plain foreach", False);
+        checkLinearScaling("foreach inside try{}", True);
+    }
+}

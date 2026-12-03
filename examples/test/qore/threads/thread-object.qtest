@@ -24,12 +24,12 @@ sub threadObjectDump(int sig) {
 class TransparentObjectThreadTest {
     private:internal {
         Counter end(1);
+        # the service thread waits on it until the destructor tells it to stop
+        Counter wakeup(1);
         bool stop;
-        int sleep_us;
     }
 
-    constructor(int nsleep_us = 50000) {
-        sleep_us = nsleep_us;
+    constructor() {
         # we have to let the test method dereference the object before finishing the method
         # otherwise there is a race condition where the destructor is run in the background
         # thread and will wait on the end counter before it can be decremented
@@ -40,6 +40,7 @@ class TransparentObjectThreadTest {
 
     destructor() {
         stop = True;
+        wakeup.dec();
         end.waitForZero();
     }
 
@@ -54,7 +55,7 @@ class TransparentObjectThreadTest {
 
         # loop until we are signaled to stop
         while (!self.stop) {
-            usleep(self.sleep_us);
+            self.wakeup.waitForZero();
         }
     }
 }
@@ -160,7 +161,7 @@ class ThreadObjectTest inherits QUnit::Test {
 
     transparentObjectThreadJitCleanupTest() {
         for (int i = 0; i < 1000; ++i) {
-            TransparentObjectThreadTest t(1000);
+            TransparentObjectThreadTest t();
         }
         assertTrue(True);
     }

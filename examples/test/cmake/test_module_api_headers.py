@@ -12,7 +12,9 @@
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
+import concurrent.futures
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -226,6 +228,103 @@ class ModuleApiHeadersTest(unittest.TestCase):
         self.assertEqual(guard.normalize("unsigned\t\n  int x ( int y ) ;"), "unsigned int x(int y);")
         self.assertEqual(guard.normalize("return \"a  b\" ;"), 'return"a  b";')
         self.assertNotEqual(guard.normalize("a b"), guard.normalize("ab"))
+
+    @staticmethod
+    def _find_cxx():
+        cxx = os.environ.get("CXX")
+        if cxx:
+            return cxx
+        for name in ("c++", "g++", "clang++"):
+            path = shutil.which(name)
+            if path:
+                return path
+        return None
+
+    @staticmethod
+    def _find_llvm_include():
+        env_inc = os.environ.get("LLVM_INCLUDE_DIR")
+        if env_inc and Path(env_inc, "llvm/Config/llvm-config.h").is_file():
+            return env_inc
+        for tool in ("llvm-config", "llvm-config-21", "llvm-config-20", "llvm-config-19"):
+            exe = shutil.which(tool)
+            if exe:
+                r = subprocess.run([exe, "--includedir"], capture_output=True, text=True)
+                if r.returncode == 0:
+                    inc = r.stdout.strip()
+                    if Path(inc, "llvm/Config/llvm-config.h").is_file():
+                        return inc
+        for cand in sorted(Path("/usr/lib").glob("llvm-*/include"), reverse=True):
+            if (cand / "llvm/Config/llvm-config.h").is_file():
+                return str(cand)
+        return None
+
+    @staticmethod
+    def _extra_pkg_includes():
+        flags = []
+        pkg_config = shutil.which("pkg-config")
+        if pkg_config:
+            r = subprocess.run([pkg_config, "--cflags-only-I", "openssl"], capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout.strip():
+                flags.extend(r.stdout.split())
+        return flags
+
+    def test_public_headers_self_contained(self):
+        """Every installed public header in include/qore compiles standalone as C++20 (qore#8279)."""
+        cxx = self._find_cxx()
+        if not cxx:
+            self.skipTest("no C++ compiler found")
+
+        headers = [
+            h for h in guard.installed_headers(ROOT)
+            # non-C++ doc files and architecture-specific fragments included via macros.h
+            if not h.endswith(".htm") and not (h.startswith("macros-") and h.endswith(".h"))
+        ]
+        llvm_inc = self._find_llvm_include()
+        if not llvm_inc:
+            headers = [h for h in headers if h != "QorePluginLLVM.h"]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            include_flags = [f"-I{ROOT / 'include'}"]
+            build_inc = None
+            for cand_dir in (os.environ.get("QORE_BUILD_DIR"), ROOT / "build", ROOT / "build-debug",
+                             ROOT / "build-release", ROOT / "build-tsan"):
+                if cand_dir and (Path(cand_dir) / "include/qore/qore-version.h").is_file():
+                    build_inc = Path(cand_dir) / "include"
+                    break
+            if build_inc is not None:
+                include_flags.append(f"-I{build_inc}")
+            else:
+                # Source-only checkout without a configured build dir: provide minimal qore-version.h stub
+                stub_dir = Path(tmpdir) / "qore"
+                stub_dir.mkdir(parents=True)
+                (stub_dir / "qore-version.h").write_text(
+                    "#ifndef _QORE_VERSION_H\n#define _QORE_VERSION_H\n"
+                    "#define QORE_VERSION_MAJOR 3\n#define QORE_VERSION_MINOR 0\n"
+                    "#define QORE_VERSION_SUB 0\n#define QORE_VERSION_PATCH 0\n"
+                    "#define QORE_VERSION \"3.0.0\"\n#define QORE_VERSION_CODE 30000\n#endif\n",
+                    encoding="utf-8",
+                )
+                include_flags.append(f"-I{tmpdir}")
+            if llvm_inc:
+                include_flags.append(f"-I{llvm_inc}")
+            include_flags.extend(self._extra_pkg_includes())
+
+            def compile_one(rel):
+                cmd = [cxx, "-std=c++20", "-fsyntax-only", "-x", "c++", *include_flags, "-"]
+                r = subprocess.run(cmd, input=f"#include <qore/{rel}>\n", text=True, capture_output=True)
+                if r.returncode != 0:
+                    first_err = next((l for l in r.stderr.splitlines() if "error:" in l),
+                                     r.stderr.splitlines()[0] if r.stderr else "compile failed")
+                    return (rel, first_err)
+                return None
+
+            workers = min(8, os.cpu_count() or 4)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                failures = [res for res in pool.map(compile_one, headers) if res is not None]
+
+        if failures:
+            details = "\n".join(f"  include/qore/{rel}: {err}" for rel, err in sorted(failures))
+            self.fail(f"{len(failures)} public header(s) failed standalone compilation:\n{details}")
 
 
 if __name__ == "__main__":

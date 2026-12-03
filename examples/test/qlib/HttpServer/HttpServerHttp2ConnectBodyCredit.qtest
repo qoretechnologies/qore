@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 connections, extended CONNECT streams and their flow control
 
 /*  HttpServerHttp2ConnectBodyCredit.qtest Copyright 2026 Qore Technologies, s.r.o.
 
