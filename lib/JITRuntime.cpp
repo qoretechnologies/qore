@@ -8341,8 +8341,13 @@ static uint64_t qore_rt_list_push_impl(QoreValue list_val, QoreValue push_val,
             return toBits(QoreValue());
         }
         // Return same list with a new reference for the caller to own; an opaque value's reference takes a
-        // registration of its own (refSelf())
-        return toBits(list_val.refSelf());
+        // registration of its own (refSelf()), which an ordinary list, the push of every loop that builds a list,
+        // does not need: its reference is taken directly (#5578)
+        if (list_val.isOpaque()) {
+            return toBits(list_val.refSelf());
+        }
+        l->ref();
+        return toBits(list_val);
     }
 
     if (list_val.isNothing()) {
@@ -15468,6 +15473,16 @@ public:
 
     //! Pops the frame and restores the caller's runtime location, which the callee changed
     DLLLOCAL ~QoreNativeCallStackLocation() {
+        pop();
+    }
+
+    //! Pops the frame (see the destructor), for qore_rt_pop_native_call_frame()
+    /** Not virtual: QoreAOTNativeCallStackLocation, the only class derived from this one, adds no member, and the
+        destructors of both do nothing beyond the pop (their members and those of QoreStackLocation are pointers and a
+        reference), so the storage of either frame can be reused once it is popped; a virtual destructor call through
+        the base class was an out-of-line call for every native call frame (#5578)
+    */
+    DLLLOCAL __attribute__((always_inline)) void pop() {
         pop_native_call_stack_location(thread_data, prev, saved_stmt, runtime_loc);
     }
 
@@ -15677,17 +15692,28 @@ static const std::string* qore_rt_intern_native_call_name(const char* name) {
     return rv.get();
 }
 
+//! Interns the name of a named frame on the first call of its site, which caches it, and pushes the frame
+/** Out of line, so that the pushes with the cached name, every call after the first, save no registers for it
+    (#5578)
+*/
+static __attribute__((noinline)) void qore_rt_push_native_call_frame_aot_named_slow(void* storage,
+        void* thread_data, const char* call_name, std::atomic<const std::string*>* call_name_cache,
+        const QoreProgramLocation* call_loc, const QoreProgramLocation* callee_loc) {
+    const std::string* name = qore_rt_intern_native_call_name(call_name);
+    call_name_cache->store(name, std::memory_order_release);
+    new (storage) QoreAOTNativeCallStackLocation(thread_data, *name, nullptr, call_loc, callee_loc);
+}
+
 extern "C" DLLEXPORT void qore_rt_push_native_call_frame_aot_named(void* storage, void* thread_data,
         const char* call_name, std::atomic<const std::string*>* call_name_cache,
         const QoreProgramLocation* call_loc, const QoreProgramLocation* callee_loc) {
     assert(storage && thread_data && call_name && call_name_cache);
-    // the name is interned on the first call of the site, which caches it
-    const std::string* name = call_name_cache->load(std::memory_order_acquire);
-    if (!name) {
-        name = qore_rt_intern_native_call_name(call_name);
-        call_name_cache->store(name, std::memory_order_release);
+    if (const std::string* name = call_name_cache->load(std::memory_order_acquire)) {
+        new (storage) QoreAOTNativeCallStackLocation(thread_data, *name, nullptr, call_loc, callee_loc);
+        return;
     }
-    new (storage) QoreAOTNativeCallStackLocation(thread_data, *name, nullptr, call_loc, callee_loc);
+    qore_rt_push_native_call_frame_aot_named_slow(storage, thread_data, call_name, call_name_cache, call_loc,
+        callee_loc);
 }
 
 extern "C" DLLEXPORT void qore_rt_push_native_closure_call_frame(void* storage) {
@@ -15699,7 +15725,8 @@ extern "C" DLLEXPORT void qore_rt_push_native_closure_call_frame(void* storage) 
 
 extern "C" DLLEXPORT void qore_rt_pop_native_call_frame(void* storage) {
     assert(storage);
-    static_cast<QoreNativeCallStackLocation*>(storage)->~QoreNativeCallStackLocation();
+    // the frame's lifetime ends with the reuse of its storage (see QoreNativeCallStackLocation::pop())
+    static_cast<QoreNativeCallStackLocation*>(storage)->pop();
 }
 
 //! The object and class context of a plain function, which native code calling its fast entry directly switches to
@@ -27786,7 +27813,8 @@ static const QoreTypeParamInstantiation* qore_rt_get_dot_eval_explicit_type_inst
         return inst;
     }
     QoreValue expr = fromBits(ctx->exprs[slot]);
-    auto* dot_eval = dynamic_cast<const QoreDotEvalOperatorNode*>(expr.getInternalNode());
+    // without a dynamic_cast, which the calls through a method's native entries made on every call (#5578)
+    const QoreDotEvalOperatorNode* dot_eval = qore_get_dot_eval_operator_node(expr.getInternalNode());
     if (!dot_eval) {
         return nullptr;
     }
