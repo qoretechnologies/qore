@@ -42,7 +42,7 @@ OnnxRunOptions opts({"run_tag": "customer-scoring-batch"});
 hash<auto> out = model.runBound(binding, opts);
     @endcode
 */
-qclass OnnxRunOptions [arg=QoreOnnxRunOptions* options; ns=Qore::ML; flags=final];
+qclass OnnxRunOptions [arg=QoreOnnxRunOptions* options; ns=Qore::ML; flags=final,noQoreValues];
 
 //! Creates ONNX Runtime run options
 /** @param options optional options hash
@@ -340,7 +340,7 @@ printf("Output: %y\n", result);
     @endcode
 
 */
-qclass OnnxModel [arg=QoreOnnxModel* model; ns=Qore::ML; flags=final; dom=FILESYSTEM];
+qclass OnnxModel [arg=QoreOnnxModel* model; ns=Qore::ML; flags=final,noQoreValues; dom=FILESYSTEM];
 
 //! Creates an OnnxModel by loading the ONNX model from the given file path
 /** @param model_path the filesystem path to the .onnx model file

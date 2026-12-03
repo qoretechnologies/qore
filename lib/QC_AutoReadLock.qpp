@@ -57,7 +57,7 @@ sub check_error(error) {
 
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option
  */
-qclass AutoReadLock [dom=THREAD_CLASS; arg=QoreAutoReadLock* arwl; ns=Qore::Thread];
+qclass AutoReadLock [dom=THREAD_CLASS; arg=QoreAutoReadLock* arwl; ns=Qore::Thread; flags=noQoreValues];
 
 //! Creates the AutoReadLock object based on the RWLock argument passed and immediately calls RWLock::readLock()
 /** Creates the AutoReadLock object based on the RWLock argument passed. The AutoReadLock object immediately calls RWLock::readLock() on the RWLock object passed, and saves it so it can be released when the AutoReadLock object is destroyed.
