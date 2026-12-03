@@ -34,7 +34,7 @@
 /**
  */
 qclass AbstractQuantifiedIterator<T> [arg=AbstractQuantifiedIterator* i; ns=Qore;
-    vparent=AbstractIterator<T>; legacy_raw];
+    vparent=AbstractIterator<T>; legacy_raw; flags=noQoreValues];
 
 //! returns @ref True if the object to iterate is empty; @ref False if not
 /** @return @ref True if the object to iterate is empty; @ref False if not
