@@ -8,6 +8,7 @@
 %no-child-restrictions
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires QUnit
 %requires FsUtil
 %exec-class AOTBorrowedLocalLoadMutationTest
@@ -34,7 +35,8 @@ class AOTBorrowedLocalLoadMutationTest inherits QUnit::Test {
         addTestCase("compiled programs", \compiled());
         if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
             string var = PlatformOS == "Linux" ? "LD_LIBRARY_PATH" : "DYLD_LIBRARY_PATH";
-            setenv(var, libdir + (ENV{var} ? ":" + ENV{var} : ""));
+            *string old_paths = PlatformOS == "Linux" ? ENV.LD_LIBRARY_PATH : ENV.DYLD_LIBRARY_PATH;
+            setenv(var, libdir + (old_paths ? ":" + old_paths : ""));
         }
         set_return_value(main());
     }
@@ -43,13 +45,17 @@ class AOTBorrowedLocalLoadMutationTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
-    #! runs a command and returns its output; the command must succeed
-    private string run(list<string> args, string label, string prefix = "") {
-        int status;
-        string output = backquote(prefix + "TZ=UTC QORE_LIBDIR=" + quote(libdir) + " "
-            + (map AOTBorrowedLocalLoadMutationTest::quote($1), args).join(" ") + " 2>&1", \status);
-        assertEq(0, status, label + ": " + output);
-        return output;
+    #! runs a command and returns its output on stdout; the command must succeed, and a run of the program with
+    #! nothing else on stderr than warnings of the module loader (see ExecModeHarness::run_command())
+    private string run(list<string> args, string label, string prefix = "", bool program = True) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "TZ=UTC QORE_LIBDIR="
+            + quote(libdir) + " " + (map AOTBorrowedLocalLoadMutationTest::quote($1), args).join(" "), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": " + r.out);
+        if (program) {
+            assertEq("", r.stderr, label + ": " + r.out);
+        }
+        return r.stdout;
     }
 
     #! returns the output of AST execution, which the other modes are compared with
@@ -95,7 +101,7 @@ class AOTBorrowedLocalLoadMutationTest inherits QUnit::Test {
         TmpDir dir("qore-aot-borrowed-local-load-");
         foreach string level in (("-O0", "-O3")) {
             string executable = dir.path + "/fixture" + level;
-            run((qcc, level, "-o", executable, fixture), "compile " + level);
+            run((qcc, level, "-o", executable, fixture), "compile " + level, "", False);
             assertEq(ast, run((executable,), "run " + level), "AOT " + level);
         }
     }
