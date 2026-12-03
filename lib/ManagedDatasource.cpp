@@ -63,6 +63,12 @@ DatasourceActionHelper::~DatasourceActionHelper() {
     }
 }
 
+ManagedDatasource::ManagedDatasource(DBIDriver *ndsl, const std::shared_ptr<const qore_ds_option_setter>& source)
+        : Datasource(ndsl, this), tl_timeout_ms(DEFAULT_TL_TIMEOUT) {
+    qore_ds_private::setChooserSource(*this, source);
+    forkRegister();
+}
+
 int ManagedDatasource::forkCheckUnlocked(ExceptionSink* xsink, QoreDbiForkCheck mode, bool remove_resource) {
     qore_ds_private* priv = qore_ds_private::get(*this);
     const int owner = lockTid();

@@ -47,29 +47,41 @@ DLLLOCAL extern QoreClass* QC_SQLSTATEMENT;
 
 static const char* DSC_ERR = "DATASOURCE-CONSTRUCTOR-ERROR";
 
-// raises DATASOURCE-ACCESS-DENIED if the calling code may not choose the connection target of ds (qore#8320);
-// "what" names the value; "option" is the name of an option, which is refused only if it chooses the target as the
-// check when the datasource connects classifies it (qore_dbi_private::isDestinationOption() with the option table of
-// the datasource's own driver), so that the same options are refused at once and at the open
-static int ds_check_raw_setter(const ManagedDatasource& ds, const char* what, const char* option,
-        ExceptionSink* xsink) {
-    if (qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Policy)
-        && !qore_caller_restricts_domain(QDOM_DATABASE)) {
+// returns true if the calling code may choose the connection target of a datasource (qore#8320)
+static bool ds_raw_setter_allowed() {
+    return qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Policy)
+        && !qore_caller_restricts_domain(QDOM_DATABASE);
+}
+
+// raises DATASOURCE-ACCESS-DENIED if the calling code may not choose the connection target of a datasource, which
+// the value named by "what" (never null) chooses (qore#8320)
+static int ds_check_raw_field(const char* what, ExceptionSink* xsink) {
+    assert(what);
+    if (ds_raw_setter_allowed()) {
         return 0;
-    }
-    if (option) {
-        const DBIDriver* drv = ds.getDriver();
-        if (drv && !qore_dbi_private::get(*drv)->isDestinationOption(option)) {
-            return 0;
-        }
-        xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of "
-            "a datasource, so it may not set option '%s', which chooses the target; it may use only the datasources "
-            "and pools that trusted code lends it", option);
-        return -1;
     }
     xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
         "datasource, so it may not set its %s; it may use only the datasources and pools that trusted code lends it",
         what);
+    return -1;
+}
+
+// raises DATASOURCE-ACCESS-DENIED if the calling code may not choose the connection target of ds and the option
+// (never null) chooses it, as the check when the datasource connects classifies it
+// (qore_dbi_private::isDestinationOption() with the option table of the datasource's own driver), so that the same
+// options are refused at once and at the open (qore#8320)
+static int ds_check_raw_option(const ManagedDatasource& ds, const char* option, ExceptionSink* xsink) {
+    assert(option);
+    if (ds_raw_setter_allowed()) {
+        return 0;
+    }
+    const DBIDriver* drv = ds.getDriver();
+    if (drv && !qore_dbi_private::get(*drv)->isDestinationOption(option)) {
+        return 0;
+    }
+    xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+        "datasource, so it may not set option '%s', which chooses the target; it may use only the datasources and "
+        "pools that trusted code lends it", option);
     return -1;
 }
 
@@ -166,7 +178,7 @@ static ManagedDatasource* ds_create_from_hash(const QoreHashNode* opts, Queue* q
 
     // a value or option set later is the setting code's own
     if (source) {
-        ds->clearChooserSource();
+        qore_ds_private::clearChooserSource(**ds);
     }
 
     return ds.release();
@@ -1895,7 +1907,7 @@ db.setUserName(user);
 */
 nothing Datasource::setUserName(string username) [flags=NAMED_ARGS] {
     // the calling code chooses the target with the value (qore#8320)
-    if (ds_check_raw_setter(*ds, "user name", nullptr, xsink)) {
+    if (ds_check_raw_field("user name", xsink)) {
         return QoreValue();
     }
     // the value is kept in the default encoding
@@ -1934,7 +1946,7 @@ db.setPassword(pass);
 */
 nothing Datasource::setPassword(string password) [flags=NAMED_ARGS] {
     // the calling code chooses the target with the value (qore#8320)
-    if (ds_check_raw_setter(*ds, "password", nullptr, xsink)) {
+    if (ds_check_raw_field("password", xsink)) {
         return QoreValue();
     }
     // the value is kept in the default encoding
@@ -1972,7 +1984,7 @@ db.setDBName(db);
 */
 nothing Datasource::setDBName(string database) [flags=NAMED_ARGS] {
     // the calling code chooses the target with the value (qore#8320)
-    if (ds_check_raw_setter(*ds, "database name", nullptr, xsink)) {
+    if (ds_check_raw_field("database name", xsink)) {
         return QoreValue();
     }
     // the value is kept in the default encoding
@@ -2073,7 +2085,7 @@ db.setHostName(host);
 */
 nothing Datasource::setHostName(string host) [flags=NAMED_ARGS] {
     // the calling code chooses the target with the value (qore#8320)
-    if (ds_check_raw_setter(*ds, "host name", nullptr, xsink)) {
+    if (ds_check_raw_field("host name", xsink)) {
         return QoreValue();
     }
     // the value is kept in the default encoding
@@ -2106,7 +2118,7 @@ db.setPort(port);
 */
 nothing Datasource::setPort(softint port = 0) [flags=NAMED_ARGS] {
     // the calling code chooses the target with the value (qore#8320)
-    if (ds_check_raw_setter(*ds, "port", nullptr, xsink)) {
+    if (ds_check_raw_field("port", xsink)) {
         return QoreValue();
     }
     ds->setPendingPort((int)port);
@@ -2502,7 +2514,7 @@ Datasource::setOption(string option, auto value) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     // an option that chooses the target is refused at once to code that may not choose it (qore#8320)
-    if (ds_check_raw_setter(*ds, nullptr, option_v->c_str(), xsink)) {
+    if (ds_check_raw_option(*ds, option_v->c_str(), xsink)) {
         return QoreValue();
     }
     ds->setOption(option_v->c_str(), value, xsink);
@@ -2853,7 +2865,9 @@ Datasource DatasourceCreatorSnapshot::newDatasource() {
     QoreValue config = s->getConfig();
     ManagedDatasource* ds;
     if (config.getType() == NT_STRING) {
-        ds = ds_create_from_conf(*config.get<const QoreStringNode>(), nullptr, QoreValue(), xsink, &s->getCreator());
+        // a short string is stored inline in the value, with no string node
+        QoreStringValueHelper str(config);
+        ds = ds_create_from_conf(**str, nullptr, QoreValue(), xsink, &s->getCreator());
     } else {
         assert(config.getType() == NT_HASH);
         ds = ds_create_from_hash(config.get<const QoreHashNode>(), nullptr, QoreValue(), xsink, &s->getCreator());
