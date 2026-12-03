@@ -1628,6 +1628,18 @@ struct qore_ds_private : public QoreDbiForkObject {
     DLLLOCAL static Datasource* createPoolConnection(DBIDriver* driver, DatasourceStatementHelper* dsh,
             const qore_ds_pool_record& rec);
 
+    //! makes a new datasource one created for the choice of the code of \a source (qore#8320)
+    /** Called right after the datasource is constructed, before it is shared: the creator is recorded again with
+        \a source as its chooser source, as are the setters of the connection values and options until
+        clearChooserSource() is called; see qore_ds_option_setter(const qore_ds_option_setter*, bool)
+    */
+    DLLLOCAL static void setChooserSource(Datasource& ds, const std::shared_ptr<const qore_ds_option_setter>& source);
+
+    //! ends the creation for the choice of another code (qore#8320)
+    DLLLOCAL static void clearChooserSource(Datasource& ds) {
+        ds.priv->chooser_source.reset();
+    }
+
 private:
     //! the active SQLStatements of this datasource; protected by m
     /** A child process created with fork() gives up the inherited set without any operation on it; see
