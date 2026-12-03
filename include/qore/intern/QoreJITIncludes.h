@@ -63,6 +63,20 @@ DLLLOCAL uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method
 DLLLOCAL uint64_t dot_eval_fallback_with_args_consume(QoreValue base, const char* method_name,
     uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
     const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr);
+struct QoreMethodDispatchEntry;
+//! as dot_eval_fallback_with_args() for object \a self, with method \a method that the interpreter's inline call
+//! resolution found by the name \a method_name with \a entry, whose Program entry the call adopts (qore#8395)
+/** For a call that cannot be made inline after its lookup, which would otherwise look the method up, and enter its
+    Program, a second time; \a entry is released before the arguments if the call does not adopt it
+*/
+DLLLOCAL uint64_t dot_eval_resolved_method_with_args(QoreObject* self, const char* method_name,
+    const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+    int nargs, ExceptionSink* xsink);
+//! as dot_eval_resolved_method_with_args(), for a call that gives the references of its temporary arguments, as
+//! dot_eval_fallback_with_args_consume() (compiled in JITRuntimeTakeOver.cpp)
+DLLLOCAL uint64_t dot_eval_resolved_method_with_args_consume(QoreObject* self, const char* method_name,
+    const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+    uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink);
 //! the pseudo-method call of the JIT runtime (qore_rt_dot_eval_pseudo_method_direct()) for a call that gives the
 //! references of its temporary arguments (\a arg_cleanups), whose callee takes them over when the call is made by name
 //! (issue #5958)

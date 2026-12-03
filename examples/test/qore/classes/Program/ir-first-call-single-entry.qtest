@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%allow-debugger
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class IrFirstCallSingleEntryTest
+
+#! The first call of a call site by name into an object of another Program enters that Program once (qore#8395)
+/** The interpreter's inline call resolution looks the method up, which enters the method's Program; a method that
+    cannot run inline (the code of a Program that runs in AST mode, a method with overloaded variants) was then looked
+    up, and its Program entered, a second time by the generic call.  The calls are made from a caller Program in each
+    execution mode, into a target Program in AST mode (code that cannot run inline) and in IR and JIT mode (code that
+    runs inline), so that the checks do not depend on the mode of this test.
+*/
+public class IrFirstCallSingleEntryTest inherits QUnit::Test {
+    public {
+        const TargetCode = "
+public class Target {
+    int get() { return 1; }
+    int add(int a, int b) { return a + b; }
+    string cat(string s) { return s + \"!\"; }
+    static int st() { return 7; }
+    int ov(int i) { return i; }
+    int ov(string s) { return s.size(); }
+    int boom() { throw \"BOOM\", \"boom\"; }
+    int take(object t) { return t ? 1 : 0; }
+    int rec(code cb, int d) { return d ? cb(self, d - 1) + 1 : 0; }
+}
+public Target sub mk() { return new Target(); }
+";
+
+        const CallerCode = "
+class Tmp {
+    private { code n; }
+    constructor(code n) { self.n = n; }
+    destructor() { n(); }
+}
+
+list<hash<auto>> sub measure(code st, code c) {
+    list<hash<auto>> l = ();
+    for (int i = 0; i < 3; ++i) {
+        hash<auto> b = st();
+        auto rv = c();
+        hash<auto> e = st();
+        l += {
+            \"entries\": e.entries - b.entries,
+            \"exits\": e.exits - b.exits,
+            \"switches\": e.context_switches - b.context_switches,
+            \"rv\": rv,
+        };
+    }
+    return l;
+}
+
+int sub g(auto o) { return o.get(); }
+int sub a(auto o, int i) { return o.add(i, 2); }
+string sub c(auto o, string s) { return o.cat(s + \"x\"); }
+int sub s(auto o) { return o.st(); }
+int sub ov(auto o) { return o.ov(1) + o.ov(\"ab\"); }
+string sub th(auto o) { try { o.boom(); } catch (hash<ExceptionInfo> ex) { return ex.err; } return \"none\"; }
+int sub t(auto o, code n) { return o.take(new Tmp(n)); }
+int sub r(auto o, int d) { return o.rec(\\r(), d); }
+
+hash<string, list<hash<auto>>> sub run(code st, auto o, code n) {
+    return {
+        \"get\": measure(st, auto sub () { return g(o); }),
+        \"args\": measure(st, auto sub () { return a(o, 3); }),
+        \"given\": measure(st, auto sub () { return c(o, \"s\"); }),
+        \"static\": measure(st, auto sub () { return s(o); }),
+        \"overloaded\": measure(st, auto sub () { return ov(o); }),
+        \"throws\": measure(st, auto sub () { return th(o); }),
+        \"temp-object\": measure(st, auto sub () { return t(o, n); }),
+        \"recursive\": measure(st, auto sub () { return r(o, 2); }),
+    };
+}
+";
+
+        #! the return value of each call, its Program entries (and exits) and context switches, the same for each call
+        /** A call whose arguments can run code (an expression, a new object, a call reference) looks its method up
+            before it evaluates them, to check the call target, and again for the call, in each execution mode (see
+            qore_check_call_target(); an AST call releases the Program entry of its lookup before it evaluates them:
+            qore_eval_call_args(), qore#8207); the overloaded method is called twice by each call, and the recursive
+            call enters the target three times
+        */
+        const Expected = {
+            "get": {"rv": 1, "entries": 1, "switches": 1},
+            "args": {"rv": 5, "entries": 1, "switches": 1},
+            "given": {"rv": "sx!", "entries": 2, "switches": 1},
+            "static": {"rv": 7, "entries": 1, "switches": 1},
+            "overloaded": {"rv": 3, "entries": 2, "switches": 2},
+            "throws": {"rv": "BOOM", "entries": 1, "switches": 1},
+            "temp-object": {"rv": 1, "entries": 2, "switches": 1},
+            "recursive": {"rv": 2, "entries": 6, "switches": 3},
+        };
+
+        const TargetModes = (EM_AST, EM_IR, EM_JIT);
+        const CallerModes = (EM_AST, EM_IR, EM_JIT, EM_TIERED);
+    }
+
+    constructor() : Test("IrFirstCallSingleEntryTest", "1.0") {
+        addTestCase("first call by name into another Program enters it once", \firstCallTest());
+        set_return_value(main());
+    }
+
+    firstCallTest() {
+%ifndef QoreDebug
+        testSkip("Program entry statistics need a debug build");
+%endif
+        foreach ExecMode target_mode in (TargetModes) {
+            foreach ExecMode caller_mode in (CallerModes) {
+                checkModes(target_mode, caller_mode);
+            }
+        }
+    }
+
+    private checkModes(ExecMode target_mode, ExecMode caller_mode) {
+        string label = sprintf("target %s, caller %s", target_mode, caller_mode);
+        Program target(PO_MODERN);
+        target.setExecMode(target_mode);
+        target.parse(TargetCode, "target");
+        Program caller(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        caller.setExecMode(caller_mode);
+        caller.parse(CallerCode, "caller");
+        assertEq(caller_mode, caller.getExecMode(), label + ": the caller's mode");
+
+        ProgramControl pc = ProgramControl::resolveProgramId(target.getProgramId());
+        code st = hash<auto> sub () {
+%ifdef QoreDebug
+            return dbg_get_program_entry_stats(pc);
+%else
+            return {};
+%endif
+        };
+        int destroyed = 0;
+        code n = sub () { ++destroyed; };
+        hash<auto> before = st();
+        hash<string, list<hash<auto>>> results = caller.callFunction("run", st, target.callFunction("mk"), n);
+        hash<auto> after = st();
+
+        # every call, the first one included, as expected; compared as a whole for a complete diagnostic
+        hash<string, list<string>> actual;
+        hash<string, list<string>> expected;
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            hash<auto> exp = i.value;
+            expected{i.key} = map sprintf("rv=%y entries=%d exits=%d switches=%d", exp.rv, exp.entries, exp.entries,
+                exp.switches), xrange(3);
+            actual{i.key} = map sprintf("rv=%y entries=%d exits=%d switches=%d", $1.rv, $1.entries, $1.exits,
+                $1.switches), results{i.key};
+        }
+        assertEq(expected, actual, label);
+        # the temporary argument objects are destroyed, and no entry outlives the calls
+        assertEq(3, destroyed, label + ": temporary arguments destroyed");
+        assertEq(after.entries - before.entries, after.exits - before.exits, label + ": entries and exits");
+    }
+}

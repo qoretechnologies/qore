@@ -6935,6 +6935,12 @@ public:
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             QoreProgram* pgm_ctx = nullptr) const;
 
+    //! calls method \a w that a lookup by name found for \a self, as evalMethod() calls it
+    template <bool Lexical>
+    DLLLOCAL QoreValue evalFoundMethod(LexicalSemanticPolicy policy, QoreObject* self, const QoreMethod& w,
+            const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
+            const QoreTypeParamInstantiation* explicit_type_param_instantiation, QoreProgram* pgm_ctx) const;
+
     template <bool Lexical>
     DLLLOCAL QoreValue evalMethodImpl(LexicalSemanticPolicy policy, QoreObject* self, const char* nme, const QoreListNode* args,
             const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink,
@@ -6978,6 +6984,23 @@ public:
     //! (issue #5882)
     DLLLOCAL QoreValue evalMethodGivenArgs(QoreObject* self, const char* nme, QoreListNode* args,
             const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink, QoreProgram* pgm_ctx) const;
+
+    //! as evalMethod() by name, with method \a w that getMethodForEval() found with \a entry for the call (qore#8395)
+    /** The call adopts the Program entry of the lookup (see getMethodForEval()) instead of entering the method's
+        Program a second time; a deleted object, which the lookup does not check, is called by name after the entry is
+        released, so that the error is raised as by evalMethod().  The caller releases \a entry after the call, before
+        \a args, if the call did not adopt it.
+    */
+    DLLLOCAL QoreValue evalResolvedMethod(QoreObject* self, const char* nme, const QoreMethod& w,
+            struct QoreMethodDispatchEntry& entry, const QoreListNode* args, const qore_class_private* class_ctx,
+            RuntimeConfig& rc, ExceptionSink* xsink) const;
+
+    //! as evalMethodGivenArgs() by name, with method \a w that getMethodForEval() found with \a entry for the call
+    /** see evalResolvedMethod() (qore#8395)
+    */
+    DLLLOCAL QoreValue evalResolvedMethodGivenArgs(QoreObject* self, const char* nme, const QoreMethod& w,
+            struct QoreMethodDispatchEntry& entry, QoreListNode* args, const qore_class_private* class_ctx,
+            RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     DLLLOCAL QoreValue evalMethodGate(QoreObject* self, const char* nme, const QoreListNode* args, ExceptionSink* xsink) const;
 

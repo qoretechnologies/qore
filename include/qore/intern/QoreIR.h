@@ -3699,7 +3699,17 @@ public:
     }
 
     DLLLOCAL ~QoreIRInlineStateClaim() {
+        release();
+    }
+
+    //! Releases the claim before the end of the scope, if this object took it
+    /** For a call that the resolution makes itself, which can run any code, such as the call site again
+        (qore#8395); the caller may not write the payload afterwards
+    */
+    DLLLOCAL void release() {
         if (owned) {
+            owned = false;
+            held_flag = false;
             int8_t expected = QORE_IR_INLINE_CLAIMED;
             state.compare_exchange_strong(expected, QORE_IR_INLINE_UNCHECKED,
                 std::memory_order_release, std::memory_order_relaxed);

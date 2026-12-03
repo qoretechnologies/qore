@@ -8374,11 +8374,43 @@ static QORE_INTERN_ALWAYS_INLINE bool tryExecuteInterpreterInlineIRMethod(Direct
         inline_state, args, nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
 }
 
+//! Makes the call of a method by name whose inline resolution found \a method but cannot run it inline (qore#8395)
+/** The generic call (dot_eval_fallback_with_args()) would look the method up again and enter its Program a second
+    time; the call is made with the method found and the Program entry of the lookup instead, as the generic call
+    makes it
+*/
+template <bool GIVEN>
+static QORE_IR_COLD_NOINLINE bool irDotEvalResolvedMethod(QoreObject* self, const char* method_name,
+        const QoreMethod& method, QoreMethodDispatchEntry& entry, const qore_class_private* class_ctx, uint64_t* args,
+        int nargs, QoreValue& result, ExceptionSink* xsink, bool* may_invalidate_external_caches,
+        uint64_t** arg_cleanups) {
+    // as the generic call
+    if (may_invalidate_external_caches) {
+        *may_invalidate_external_caches = true;
+    }
+    if constexpr (GIVEN) {
+        // the method takes the arguments given to the call over (issue #5958)
+        result = fromBits(dot_eval_resolved_method_with_args_consume(self, method_name, method, entry, class_ctx,
+            args, arg_cleanups, nargs, xsink));
+    } else {
+        result = fromBits(dot_eval_resolved_method_with_args(self, method_name, method, entry, class_ctx, args,
+            nargs, xsink));
+    }
+    return true;
+}
+
+//! Runs a method call by name inline in the interpreter, if it can
+/** @param complete_resolved_call if true, a call by name (an instruction without a method) whose method was looked up
+    here but cannot run inline is made here as the generic call makes it, with the Program entry of the lookup
+    (irDotEvalResolvedMethod(), qore#8395); the caller's generic call is then a call by name
+    (dot_eval_fallback_with_args())
+*/
 template <bool GIVEN = false, typename DotEvalInst>
 static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreValue base,
         const char* method_name, const QoreTypeParamInstantiation* explicit_inst, QoreProgram* caller_pgm,
         uint64_t* args, int nargs, QoreValue& result, ExceptionSink* xsink,
-        bool* may_invalidate_external_caches = nullptr, uint64_t** arg_cleanups = nullptr) {
+        bool* may_invalidate_external_caches = nullptr, uint64_t** arg_cleanups = nullptr,
+        bool complete_resolved_call = false) {
     if (!caller_pgm || inst->pseudo || explicit_inst || !method_name) {
         return false;
     }
@@ -8506,29 +8538,34 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
             return false;
         }
         method = selected;
+        // a call by name that cannot run inline from here is made with the method found and the Program entry of its
+        // lookup (qore#8395)
+        complete_resolved_call &= !inst->method;
         const auto* function = qore_method_private::get(*method)->getFunction();
         const auto* selected_variant = function->getSinglePositionalMethodVariant(nargs);
         needs_class_ctx |= function->hasInheritedVariants();
         if (variant && selected_variant != variant) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-            return false;
+            goto resolved_call;
         }
         variant = selected_variant;
         if (!variant) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-            return false;
+            goto resolved_call;
         }
         // a variant that the class context cannot call is not cached: the generic call path raises the error of the
         // AST interpreter, whose variant search skips it (qore#6735)
         if (!qore_class_private::runtimeCheckMethodVariantAccess(*method, variant, class_ctx)) {
-            return false;
+            goto resolved_call;
         }
         // a variant with functional domains declared in Qore source is checked against the caller on each call
         // that resolves it at run time (see qore_get_variant_denied_domains()), so it is not cached here
         if (variant->isUser() && variant->getUserVariantBase()->getDeclaredDomain()) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
-            return false;
+            goto resolved_call;
         }
+    } else {
+        complete_resolved_call = false;
     }
 
     inst->cached_object_class = object_class;
@@ -8539,11 +8576,21 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
     inst->cached_method = method;
     state = ensureInterpreterResolvedInlineIRCallState(inst, method, variant, caller_pgm, nargs, true, true);
     if (state <= 0) {
-        return false;
+        goto resolved_call;
     }
 
     return executeInterpreterInlineIRMethodTarget<GIVEN>(inst, method, self, nullptr,
         state, args, nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
+
+resolved_call:
+    // a call by name that cannot run inline after its lookup (qore#8395)
+    if (!complete_resolved_call) {
+        return false;
+    }
+    // the call can run any code, such as this call site again, which then resolves it if it is still unchecked
+    claim.release();
+    return irDotEvalResolvedMethod<GIVEN>(self, method_name, *method, *dispatch_entry, class_ctx, args, nargs,
+        result, xsink, may_invalidate_external_caches, arg_cleanups);
 }
 
 #ifdef DEBUG
@@ -12035,7 +12082,7 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
         // (qore#7272: without the hint, GCC placed it out of line, with a jump back, after an unrelated change)
         if (mname && tryExecuteInterpreterInlineIRDotEvalMethod<GIVEN>(direct_inst, base, mname,
                 explicit_inst, pgm, nanboxed_args, nargs, res, xsink,
-                &inline_may_invalidate_external_caches, given.get())) [[likely]] {
+                &inline_may_invalidate_external_caches, given.get(), true)) [[likely]] {
             // Result produced by the inline IR path.
             called_external = inline_may_invalidate_external_caches;
         } else if (direct_inst->method && direct_inst->qc) {
@@ -12169,7 +12216,7 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
         bool inline_may_invalidate_external_caches = true;
         if (mname && tryExecuteInterpreterInlineIRDotEvalMethod<GIVEN>(de_invoke_inst, base, mname,
                 explicit_inst, pgm, nanboxed_args, nargs, res, xsink,
-                &inline_may_invalidate_external_caches, given.get())) {
+                &inline_may_invalidate_external_caches, given.get(), true)) {
             // Result produced by the inline IR path.
             called_external = inline_may_invalidate_external_caches;
         } else if (de_invoke_inst->method && de_invoke_inst->qc) {
