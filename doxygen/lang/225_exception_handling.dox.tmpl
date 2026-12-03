@@ -59,6 +59,9 @@
     - in the @ref exec_mode_ir "IR" execution mode, also any other operation, which fails the call of the function
       whose operation it is
 
+    If %Qore cannot allocate the startup parameters for a @ref background "background thread", the caller receives
+    \c MEMORY-ALLOCATION-ERROR and the reserved thread ID is released.
+
     The value that the operation was changing is left as it was.  Where memory that the code needs cannot be
     allocated outside of these operations (another operation of JIT or compiled code, such as the addition of a
     \c float to a list of floats, or code of the runtime that runs no %Qore code), the process ends with the message
