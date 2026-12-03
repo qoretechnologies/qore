@@ -1042,6 +1042,7 @@ static ngtcp2_tstamp quic_test_clock_step_back_ns() {
 // ===== Constructor / Destructor =====
 
 QuicSession::QuicSession() : session_id_(next_session_id_.fetch_add(1, std::memory_order_relaxed)) {
+    ngtcp2_ccerr_default(&local_ccerr_);
     // conn_ref_ is value-initialized (zero) by the brace initializer in the header
 }
 
@@ -2553,8 +2554,8 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
         xsink->raiseException("QUIC-ERROR", "QUIC connection not initialized");
         return -1;
     }
-    // a dropped connection must not process further packets (see dropped_)
-    if (dropped_.load(std::memory_order_acquire)) {
+    // a dropped or fatally-errored connection must not process further packets
+    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
         return 0;
     }
 
@@ -2569,7 +2570,18 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
     // raiseReadErrorLocked() can tell why it failed (the queue is per thread, and this thread drives other
     // connections too), and any errors left on early return or success are drained on exit
     QoreOpenSSLErrorClearer err_clearer;
-    int rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
+    int rv;
+#ifdef DEBUG
+    bool hook_handled = false;
+    if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
+        rv = hook(this, 0, hook_handled);
+    }
+    if (!hook_handled) {
+        rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
+    }
+#else
+    rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, data, len, last_rx_ts_);
+#endif
     if (rv != 0) {
         // Handle specific error codes
         if (rv == NGTCP2_ERR_DRAINING || rv == NGTCP2_ERR_CLOSING) {
@@ -2600,11 +2612,9 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
                 ngtcp2_strerror(rv));
             return -1;
         }
-        // Per ngtcp2 contract, fatal errors (ngtcp2_err_is_fatal) require immediate connection teardown
-        // without calling ngtcp2_conn_write_connection_close(); mark dropped_ so isClosed() is true
-        // immediately and no further packets are processed (qore#8355).
+        recordLocalCloseErrorLocked(rv);
         if (ngtcp2_err_is_fatal(rv)) {
-            dropped_.store(true, std::memory_order_release);
+            fatal_error_.store(true, std::memory_order_release);
         }
         wakeSettingsWaiters();
         notifyStreamDrain();
@@ -2630,6 +2640,19 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
 #endif
 
     return 0;
+}
+
+void QuicSession::recordLocalCloseErrorLocked(int rv) {
+    if (has_local_ccerr_) {
+        return;
+    }
+    if (rv == NGTCP2_ERR_CRYPTO) {
+        uint8_t alert = conn_ ? ngtcp2_conn_get_tls_alert2(conn_) : 0;
+        ngtcp2_ccerr_set_tls_alert(&local_ccerr_, alert, nullptr, 0);
+    } else {
+        ngtcp2_ccerr_set_liberr(&local_ccerr_, rv, nullptr, 0);
+    }
+    has_local_ccerr_ = true;
 }
 
 void QuicSession::raiseReadErrorLocked(int rv, ExceptionSink* xsink) {
@@ -2723,8 +2746,8 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
     for (int i = 0; i < count; ++i) {
         ngtcp2_pkt_info pi{};
 
-        if (dropped_.load(std::memory_order_acquire)) {
-            break;  // a dropped connection processes no further packets (see dropped_)
+        if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
+            break;  // a dropped or fatally-errored connection processes no further packets
         }
         last_rx_ts_ = nowLocked();
         // guard ngtcp2_conn_read_pkt() just like readPacketLocked() so failed packet reads
@@ -2763,12 +2786,13 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
                     ngtcp2_strerror(rv));
                 return -1;
             }
-            // Per ngtcp2 contract (ngtcp2_conn_read_pkt), recoverable packet drops already return 0;
+            // Per ngtcp2 contract (ngtcp2.h: ngtcp2_conn_read_pkt), recoverable packet drops already return 0;
             // every other negative error (NGTCP2_ERR_CRYPTO, transport/protocol errors, and fatal errors
-            // such as NGTCP2_ERR_CALLBACK_FAILURE / NGTCP2_ERR_NOMEM) requires stopping immediately and
-            // terminating the connection (qore#8355).
+            // where ngtcp2_err_is_fatal(rv) is true) requires stopping immediately, recording the local
+            // close error for writeConnectionClose(), and terminating the connection (qore#8355).
+            recordLocalCloseErrorLocked(rv);
             if (ngtcp2_err_is_fatal(rv)) {
-                dropped_.store(true, std::memory_order_release);
+                fatal_error_.store(true, std::memory_order_release);
             }
             wakeSettingsWaiters();
             notifyStreamDrain();
@@ -5816,8 +5840,8 @@ QuicSession::CloseReason QuicSession::getCloseReason() const {
     if (idle_closed_.load(std::memory_order_acquire)) {
         return peer_unresponsive_.load(std::memory_order_acquire) ? CloseReason::Unresponsive : CloseReason::Idle;
     }
-    // a server connection dropped without CONNECTION_CLOSE (see dropped_) is a local teardown
-    if (dropped_.load(std::memory_order_acquire)) {
+    // a server connection dropped without CONNECTION_CLOSE (see dropped_) or a fatal ngtcp2 error is a local teardown
+    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
         return CloseReason::LocalClose;
     }
     std::lock_guard<std::recursive_mutex> lock(mtx_);
@@ -5887,7 +5911,7 @@ void qore_quic_test_silent_server_close(bool silent) {
 
 ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
-    if (!conn_ || ngtcp2_conn_in_draining_period(conn_)) {
+    if (!conn_ || ngtcp2_conn_in_draining_period(conn_) || ngtcp2_conn_in_closing_period(conn_)) {
         return 0;
     }
 #ifdef DEBUG
@@ -5901,11 +5925,10 @@ ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
     ngtcp2_path_storage_zero(&ps);
     ngtcp2_pkt_info pi{};
 
-    // Use the connection's actual close error (set by ngtcp2 when
-    // a TLS alert is detected or by the application via set_tls_alert).
-    // This ensures the CONNECTION_CLOSE frame carries the correct error code
-    // (e.g., TLS certificate_required) rather than a generic NO_ERROR.
-    const ngtcp2_ccerr* ccerr = ngtcp2_conn_get_ccerr(conn_);
+    // Prefer the locally recorded terminal error (set by recordLocalCloseErrorLocked() on NGTCP2_ERR_CRYPTO
+    // or transport/fatal errors): ngtcp2_conn_get_ccerr2() returns only the *received* close error (NO_ERROR
+    // when no CONNECTION_CLOSE was received from the peer; qore#8355).
+    const ngtcp2_ccerr* ccerr = has_local_ccerr_ ? &local_ccerr_ : ngtcp2_conn_get_ccerr2(conn_);
     ngtcp2_ccerr default_ccerr;
     if (!ccerr) {
         ngtcp2_ccerr_default(&default_ccerr);
