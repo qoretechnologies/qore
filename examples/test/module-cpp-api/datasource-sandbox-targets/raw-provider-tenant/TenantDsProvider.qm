@@ -1,0 +1,37 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a datasource provider module for datasource-raw-provider.qtest (qore#8361) that the environment names by its module
+# name, but that is not in a directory of the module path: the worker loads it by its path first, so the module of the name is not
+# library code, and DatasourceProvider never uses it (its trusted build refuses it)
+
+%modern
+
+module TenantDsProvider {
+    version = "1.0";
+    desc = "a datasource provider module that is not library code for the raw datasource policy tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace TenantDsProvider {
+    public bool sub get_mod_caller_scoped() {
+        return True;
+    }
+
+    public bool sub get_mod_host_targets() {
+        return True;
+    }
+
+    public string sub get_mod_ds_string(string str) {
+        if (str != "tenant-provider-ds") {
+            throw "TENANT-PROVIDER-UNKNOWN", sprintf("unknown datasource %y", str);
+        }
+        return "dbitargetprobe:u/p@db%127.0.0.1";
+    }
+
+    public *hash<string, string> sub get_mod_ds_hash() {
+        return {"tenant-provider-ds": "dbitargetprobe:u/p@db%127.0.0.1"};
+    }
+}

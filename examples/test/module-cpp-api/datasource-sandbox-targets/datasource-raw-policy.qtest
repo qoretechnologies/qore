@@ -312,6 +312,13 @@ bool sub creation_allowed() {
         assertEq(1, ev.eventtype, "a warning event");
         assertEq("PROBE-CLOSE-WARNING", ev.warning, "the close error");
         assertEq("owner", ev.arg, "the owner's argument");
+        # as does a copy of the pool, whose constructor opens its first connection: the control of the pools
+        assertEq("PROBE-OPTION-ERROR", run(sub () { pool.copy(); }), "DatasourcePool::copy()");
+        assertEq(1, q.size(), "the event of a pool's copy");
+        ev = q.get();
+        assertEq(1, ev.eventtype, "a warning event of the pool's copy");
+        assertEq("PROBE-CLOSE-WARNING", ev.warning, "the close error of the pool's copy");
+        assertEq("owner", ev.arg, "the owner's argument of the pool's copy");
         assertEq("PROBE-CLOSE-WARNING", run(sub () { delete pool; }), "the source pool's close error");
     }
 

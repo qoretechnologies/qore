@@ -1017,10 +1017,17 @@ authenticate();
       ability, which the limits of the database bound (its connections per user, for example), not the sandbox
 
     A datasource name that a datasource provider module resolves for sandboxed code (a module of
-    \c QORE_DATASOURCE_PROVIDERS that resolves names for the calling code) gives a target that the sandboxed code
-    chose: the datasource that it creates from the resolved string, or that library code creates for it (such as a
-    data provider looked up by the name), is refused when it opens if the sandbox does not allow raw datasources.  A
-    host that wants such code to use its datasources lends it a datasource or pool.
+    \c QORE_DATASOURCE_PROVIDERS that resolves names for the calling code) gives a datasource string, and a
+    datasource that the sandboxed code creates from the string is its own choice: it is refused when it opens if the
+    sandbox does not allow raw datasources.  @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" also
+    gives a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" bound to the resolved string, made
+    with a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" of the host
+    (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()"), whose datasources
+    are the host's choice; a data provider looked up by the name creates its datasource with it.  The snapshot is given
+    only for a module that the host configured by its module name when the process started, that is library code, and
+    that declares that its targets are the host's choice, and not for code restricted from the \c DATABASE domain
+    (see the DatasourceProvider module); otherwise a host that wants such code to use its datasources lends it a
+    datasource or pool.
 
     @subsection sandbox_module_state Module State
 
