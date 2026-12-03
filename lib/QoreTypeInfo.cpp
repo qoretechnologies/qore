@@ -1980,6 +1980,11 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
             type_owner_mark_forever_names(owner);
         }
     }
+#ifdef DEBUG
+    // a test can hold the retirement of a placeholder class of a pending class here, while its count is zero
+    // (qore#7703)
+    qore_dbg_pending_placeholder_retiring(owner);
+#endif
     // the caches drop the entries built on the types; the derived types are retired, as their addresses are kept, and
     // orphaned: they name the declaration's tombstone from now on (issue #6419)
     qore_purge_and_orphan_derived_types(owner->getTypeOwnerKey(), owner->getTypeOwnerType(),

@@ -27,11 +27,15 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         const ChecksAfter = 100;
         const Unions = 60;
         const NotAvailable = "class '::PendingLocal::Target' is not available yet";
+        #! the hold points of dbg_pending_placeholder_hold(): freed, and retiring
+        const HoldFree = 0;
+        const HoldRetiring = 1;
     }
 
     constructor() : QUnit::Test("pending classes of a Program bound with concurrent readers", "1.0", \ARGV) {
         addTestCase("concurrent readers and unions", \concurrentTest());
         addTestCase("the class bound retired while its placeholder class is freed", \placeholderFreeTest());
+        addTestCase("the class bound retired while its placeholder class is retired", \placeholderRetiringTest());
         addTestCase("the class bound retired while the placeholders are freed", \retirementTest());
         set_return_value(main());
     }
@@ -91,11 +95,11 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         delete p;
         Counter done(1);
         Queue res();
-        call_function("dbg_pending_placeholder_free_arm");
-        background retireWhileHeld(box, done, res);
+        call_function("dbg_pending_placeholder_hold", HoldFree);
+        background retireWhileHeld(box, HoldFree, done, res);
         {
             # if no thread was held, the other thread is woken by the release
-            on_exit call_function("dbg_pending_placeholder_free_release");
+            on_exit call_function("dbg_pending_placeholder_release", HoldFree);
             # frees the placeholder; its thread is held once its class object is freed, until the other thread has
             # retired the class bound
             call_function("dbg_type_retirement_free");
@@ -103,6 +107,52 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         done.waitForZero();
         assertEq(True, res.get(), "the placeholder class was held while the class bound was retired");
         assertEq(NOTHING, box.t);
+        # the placeholder being freed was skipped: its types are freed with it
+        hash<auto> mid = call_function("dbg_pending_class_counts");
+        assertEq(before.skipped + 1, mid.skipped, "skipped");
+        assertEq(before.collected, mid.collected, "collected");
+        call_function("dbg_type_retirement_free");
+        hash<auto> after = call_function("dbg_pending_class_counts");
+        assertEq(before.placeholders, after.placeholders);
+        assertEq(before.scoped, after.scoped);
+    }
+
+    #! the class bound is retired by another thread while this thread retires the placeholder class bound to it,
+    #! between the release of its last reference and the reference that its retirement takes
+    /** Deterministic with the hold of dbg_pending_placeholder_hold(HoldRetiring): the placeholder lives on retired
+        after the class bound is freed, so the retirement of the class bound must orphan the types of the pending
+        class and the compound types that copied their specs from it (it collects the placeholder)
+    */
+    placeholderRetiringTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold of a placeholder class being retired is only available in debug builds");
+        }
+        call_function("dbg_type_retirement_free");
+        hash<auto> before = call_function("dbg_pending_class_counts");
+        Program p = PendingScopedTestUtil::newProgram();
+        p.callFunction("setup", False);
+        p.callFunction("unions", 2);
+        assertEq(0, p.callFunction("bind"));
+        PendingObjectBox box();
+        box.t = p.callFunction("make");
+        Counter done(1);
+        Queue res();
+        call_function("dbg_pending_placeholder_hold", HoldRetiring);
+        background retireWhileHeld(box, HoldRetiring, done, res);
+        {
+            # if no thread was held, the other thread is woken by the release
+            on_exit call_function("dbg_pending_placeholder_release", HoldRetiring);
+            # the Program releases the last reference to the placeholder, whose retirement is held until the other
+            # thread has retired the class bound
+            delete p;
+        }
+        done.waitForZero();
+        assertEq(True, res.get(), "the placeholder class was held while the class bound was retired");
+        assertEq(NOTHING, box.t);
+        # the placeholder being retired was collected: its types are orphaned from the class bound
+        hash<auto> mid = call_function("dbg_pending_class_counts");
+        assertEq(before.collected + 1, mid.collected, "collected");
+        assertEq(before.skipped, mid.skipped, "skipped");
         call_function("dbg_type_retirement_free");
         hash<auto> after = call_function("dbg_pending_class_counts");
         assertEq(before.placeholders, after.placeholders);
@@ -147,14 +197,17 @@ class PendingClassScopedConcurrentTest inherits QUnit::Test {
         assertEq(before.scoped, after.scoped);
     }
 
-    #! waits until a thread is held while it frees a placeholder class, then releases the last object of the class
-    #! bound, which retires the class, and releases the thread held
-    private static retireWhileHeld(PendingObjectBox box, Counter done, Queue res) {
+    #! waits until a thread is held at the point while it releases a placeholder class, then releases the last object
+    #! of the class bound, which retires the class, and releases the thread held
+    private static retireWhileHeld(PendingObjectBox box, int point, Counter done, Queue res) {
         on_exit done.dec();
-        bool held = call_function("dbg_pending_placeholder_free_wait_held");
+        bool held = call_function("dbg_pending_placeholder_wait_held", point);
+        # the thread held is released and the result given also if the release of the object fails
+        on_exit {
+            call_function("dbg_pending_placeholder_release", point);
+            res.push(held);
+        }
         remove box.t;
-        call_function("dbg_pending_placeholder_free_release");
-        res.push(held);
     }
 
     #! releases the last reference to \a t once \a go is zero

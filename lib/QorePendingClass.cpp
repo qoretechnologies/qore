@@ -78,6 +78,9 @@ struct QorePendingClassRegistry {
     //! the placeholder classes not freed and the Program-scoped pending classes, for the tests
     std::atomic<int64> placeholders{0};
     std::atomic<int64> scoped{0};
+    //! the placeholder classes that the retirements of the classes bound collected and skipped, for the tests
+    std::atomic<int64> collected{0};
+    std::atomic<int64> skipped{0};
     //! a child of fork() gets the lock free
     QoreForkStdMutex fork_handler{m, QFLR_PENDING_CLASSES, "pending_classes"};
 };
@@ -157,8 +160,8 @@ public:
     //! the placeholder class, whose types are the types of the pending class; valid while the pending class holds
     //! a reference to it (placeholder_ref)
     QoreClass* placeholder = nullptr;
-    //! the private data of the placeholder class; valid while the pending class is in the registry, also when its
-    //! reference count has reached zero and its class object is freed (see QorePendingClassRegistry::by_placeholder)
+    //! the private data of the placeholder class; valid while the pending class is in the registry, also once its
+    //! class object is freed (see QorePendingClassRegistry::by_placeholder)
     qore_class_private* placeholder_priv = nullptr;
     //! true while the pending class holds a reference to its placeholder class; guarded by the registry's lock
     bool placeholder_ref = false;
@@ -703,16 +706,29 @@ void qore_pending_class_collect_named_locked(QoreTypeOwner* retiring, std::set<c
         // the room is made first, so that a failure changes nothing
         held.reserve(held.size() + 1);
         // the placeholder class is kept while the types are orphaned without the locks: a retired placeholder is
-        // freed only when its retirement reference is its last one (qore_type_retirement_free()).  A placeholder
-        // whose last reference is released is being freed by another thread, which has freed its class object
-        // already (the key is not dereferenced) and removes the entry once this lock is released: its types and the
-        // compound types that copied their specs are freed with it, and no thread reads them any more
-        if (!p->placeholder_priv->refs.optRef()) {
-            p->bound_owner = nullptr;
-            continue;
+        // freed only when its retirement reference is its last one (qore_type_retirement_free())
+        qore_class_private* pp = p->placeholder_priv;
+        if (!pp->refs.optRef()) {
+            // its count is zero: the complex types lock, which the caller holds, tells the two cases apart
+            if (pp->type_owner.type_owner_freeing) {
+                // qore_type_retirement_free() is freeing it: its class object can be freed already (the key is not
+                // dereferenced), and the entry is removed once this lock is released; its types and the compound
+                // types that copied their specs are freed with it, and no thread reads them any more
+                p->bound_owner = nullptr;
+                ++r.skipped;
+                continue;
+            }
+            // its last reference was released, and it is being retired (or is about to be) by
+            // qore_type_owner_released(), which keeps it: its class object lives, it lives on retired after the
+            // class bound is freed, and its types and their copies must be orphaned from the class like those of a
+            // live placeholder.  The retirement handles a reference taken now: a placeholder that has references
+            // when its retirement takes the lock is kept by them, and the release of a reference taken once it is
+            // retired leaves the decision to the retiring thread
+            pp->refs.ROreference();
         }
         // the class object lives while the reference is held: released by the caller, also if this function throws
         held.push_back(p->placeholder_priv->cls);
+        ++r.collected;
         // the types of the pending class and their copies name the class retiring: they are orphaned from it with the
         // derived types that name it
         named.insert(p->placeholder_priv->getTypeInfo());
@@ -737,68 +753,103 @@ const char* qore_type_unbound_pending_class_path(const QoreTypeInfo* ti) {
 
 #ifdef DEBUG
 namespace {
-//! The hold of qore_dbg_pending_placeholder_free_arm(): a thread that destroys a placeholder class waits while its
-//! class object is freed and its entry is still in the registry
-struct QoreDbgPendingPlaceholderFreeHold {
+constexpr int QORE_DBG_PENDING_HOLD_POINTS = 2;
+
+//! The holds of qore_dbg_pending_placeholder_hold_arm(), by point (QoreDbgPendingHoldPoint)
+struct QoreDbgPendingPlaceholderHolds {
     std::mutex m;
     std::condition_variable cond;
-    bool armed = false;
-    bool held = false;
-    bool released = false;
+    //! the retiring point is armed: read without the lock by every retirement in a debug build
+    std::atomic<bool> retiring_armed{false};
+    bool armed[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
+    bool held[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
+    bool released[QORE_DBG_PENDING_HOLD_POINTS] = {false, false};
 };
 
-QoreDbgPendingPlaceholderFreeHold& qore_dbg_pending_placeholder_free_hold() {
-    static QoreDbgPendingPlaceholderFreeHold h;
+QoreDbgPendingPlaceholderHolds& qore_dbg_pending_placeholder_holds() {
+    static QoreDbgPendingPlaceholderHolds h;
     return h;
 }
 
-//! holds the calling thread, if armed, until qore_dbg_pending_placeholder_free_release()
-void qore_dbg_pending_placeholder_free_hold_point() {
-    QoreDbgPendingPlaceholderFreeHold& h = qore_dbg_pending_placeholder_free_hold();
+//! holds the calling thread at the point, if armed, until qore_dbg_pending_placeholder_release()
+void qore_dbg_pending_placeholder_hold_point(int point) {
+    QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
     std::unique_lock<std::mutex> lock(h.m);
-    if (!h.armed) {
+    if (!h.armed[point]) {
         return;
     }
     // one hold per arming
-    h.armed = false;
-    h.held = true;
+    h.armed[point] = false;
+    if (point == QORE_DBG_PENDING_HOLD_RETIRING) {
+        h.retiring_armed.store(false, std::memory_order_release);
+    }
+    h.held[point] = true;
     h.cond.notify_all();
-    h.cond.wait(lock, [&h] () { return h.released; });
-    h.held = false;
-    h.released = false;
+    h.cond.wait(lock, [&h, point] () { return h.released[point]; });
+    h.held[point] = false;
+    h.released[point] = false;
     h.cond.notify_all();
 }
 }
 
-void qore_dbg_pending_placeholder_free_arm() {
-    QoreDbgPendingPlaceholderFreeHold& h = qore_dbg_pending_placeholder_free_hold();
+void qore_dbg_pending_placeholder_hold_arm(int point) {
+    assert(point >= 0 && point < QORE_DBG_PENDING_HOLD_POINTS);
+    QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
     std::lock_guard<std::mutex> lock(h.m);
-    h.armed = true;
-    h.released = false;
+    h.armed[point] = true;
+    h.released[point] = false;
+    if (point == QORE_DBG_PENDING_HOLD_RETIRING) {
+        h.retiring_armed.store(true, std::memory_order_release);
+    }
 }
 
-bool qore_dbg_pending_placeholder_free_wait_held() {
-    QoreDbgPendingPlaceholderFreeHold& h = qore_dbg_pending_placeholder_free_hold();
+bool qore_dbg_pending_placeholder_wait_held(int point) {
+    assert(point >= 0 && point < QORE_DBG_PENDING_HOLD_POINTS);
+    QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
     std::unique_lock<std::mutex> lock(h.m);
-    h.cond.wait(lock, [&h] () { return h.held || !h.armed; });
-    return h.held;
+    h.cond.wait(lock, [&h, point] () { return h.held[point] || !h.armed[point]; });
+    return h.held[point];
 }
 
-void qore_dbg_pending_placeholder_free_release() {
-    QoreDbgPendingPlaceholderFreeHold& h = qore_dbg_pending_placeholder_free_hold();
+void qore_dbg_pending_placeholder_release(int point) {
+    assert(point >= 0 && point < QORE_DBG_PENDING_HOLD_POINTS);
+    QoreDbgPendingPlaceholderHolds& h = qore_dbg_pending_placeholder_holds();
     std::lock_guard<std::mutex> lock(h.m);
-    h.armed = false;
-    if (h.held) {
-        h.released = true;
+    h.armed[point] = false;
+    if (point == QORE_DBG_PENDING_HOLD_RETIRING) {
+        h.retiring_armed.store(false, std::memory_order_release);
+    }
+    if (h.held[point]) {
+        h.released[point] = true;
     }
     h.cond.notify_all();
+}
+
+void qore_dbg_pending_placeholder_retiring(const QoreTypeOwner* owner) {
+    if (!qore_dbg_pending_placeholder_holds().retiring_armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    bool placeholder = false;
+    {
+        QorePendingClassRegistry& r = pending_class_registry();
+        std::lock_guard<std::mutex> lock(r.m);
+        for (auto& i : r.by_placeholder) {
+            if (static_cast<const QoreTypeOwner*>(&i.second->placeholder_priv->type_owner) == owner) {
+                placeholder = true;
+                break;
+            }
+        }
+    }
+    if (placeholder) {
+        qore_dbg_pending_placeholder_hold_point(QORE_DBG_PENDING_HOLD_RETIRING);
+    }
 }
 #endif
 
 void qore_pending_placeholder_destroyed(const qore_class_private* p) {
 #ifdef DEBUG
     // its class object is freed, and its entry is still in the registry (see QorePendingClassRegistry::by_placeholder)
-    qore_dbg_pending_placeholder_free_hold_point();
+    qore_dbg_pending_placeholder_hold_point(QORE_DBG_PENDING_HOLD_FREE);
 #endif
     // the records that name the types, which are freed
     qore_type_unnote_named(p->getTypeInfo(), p->getOrNothingTypeInfo());
@@ -881,8 +932,10 @@ void qore_free_pending_classes() {
     }
 }
 
-void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped) {
+void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped, int64& collected, int64& skipped) {
     QorePendingClassRegistry& r = pending_class_registry();
     placeholders = r.placeholders.load();
     scoped = r.scoped.load();
+    collected = r.collected.load();
+    skipped = r.skipped.load();
 }

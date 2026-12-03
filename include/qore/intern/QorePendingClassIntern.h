@@ -73,8 +73,9 @@ DLLLOCAL void qore_pending_class_track_copied_specs(const QoreTypeInfo* ti);
 /** Called by qore_purge_and_orphan_derived_types() with the complex types lock held; takes the lock of the registry
     of the pending classes.  Takes a reference to the placeholder class of each pending class found (added to \a held),
     which the caller releases with qore_pending_class_release_held() once the types are orphaned, so that the
-    placeholder and its types are not freed meanwhile; a placeholder class whose last reference is released (being
-    freed by another thread) is skipped, as its types are freed with it
+    placeholder and its types are not freed meanwhile; a placeholder class that qore_type_retirement_free() is freeing
+    (its count is zero and type_owner_freeing is set) is skipped, as its types are freed with it, and one whose last
+    reference was released while it is being retired is referenced as any other
 */
 DLLLOCAL void qore_pending_class_collect_named_locked(QoreTypeOwner* retiring, std::set<const QoreTypeInfo*>& named,
         std::vector<const QoreClass*>& held);
@@ -103,18 +104,31 @@ DLLLOCAL void qore_program_release_pending_classes(qore_program_private* pp);
 //! Frees the global pending classes and their placeholder classes at library cleanup (delete_qore_types())
 DLLLOCAL void qore_free_pending_classes();
 
-//! Returns the number of placeholder classes that are not freed, and of Program-scoped pending classes (qore#7703)
-DLLLOCAL void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped);
+//! Returns the number of placeholder classes that are not freed, of Program-scoped pending classes, and of the
+//! placeholder classes that the retirements of the classes bound collected and skipped (qore#7703)
+DLLLOCAL void qore_dbg_pending_class_counts(int64& placeholders, int64& scoped, int64& collected, int64& skipped);
 
 #ifdef DEBUG
-//! Arms a hold of the next placeholder class destroyed: its thread waits in qore_pending_placeholder_destroyed(),
-//! after the class object is freed and before the entry of the registry is removed, until
-//! qore_dbg_pending_placeholder_free_release() (debug builds only, for the tests)
-DLLLOCAL void qore_dbg_pending_placeholder_free_arm();
-//! Waits until a thread is held, or the hold is released without one; returns true if a thread is held
-DLLLOCAL bool qore_dbg_pending_placeholder_free_wait_held();
-//! Releases the thread held, if any, and disarms the hold
-DLLLOCAL void qore_dbg_pending_placeholder_free_release();
+//! The points at which a test can hold the thread that releases a placeholder class (debug builds only)
+enum QoreDbgPendingHoldPoint : int {
+    //! in qore_pending_placeholder_destroyed(), called by qore_type_retirement_free() through the destructor of its
+    //! private data: its class object is freed, and its entry is still in the registry
+    QORE_DBG_PENDING_HOLD_FREE = 0,
+    //! in qore_type_owner_released(): its last reference is released and it is marked retired, before the
+    //! retirement takes its own reference (qore_dbg_pending_placeholder_retiring())
+    QORE_DBG_PENDING_HOLD_RETIRING = 1,
+};
+
+//! Arms a hold at the point: the next thread that reaches it for a placeholder class waits there until
+//! qore_dbg_pending_placeholder_release() (for the tests)
+DLLLOCAL void qore_dbg_pending_placeholder_hold_arm(int point);
+//! Waits until a thread is held at the point, or its hold is released without one; returns true if one is held
+DLLLOCAL bool qore_dbg_pending_placeholder_wait_held(int point);
+//! Releases the thread held at the point, if any, and disarms its hold
+DLLLOCAL void qore_dbg_pending_placeholder_release(int point);
+//! The retiring point (QORE_DBG_PENDING_HOLD_RETIRING) for the declaration \a owner: holds the calling thread if
+//! the point is armed and \a owner is the placeholder class of a pending class
+DLLLOCAL void qore_dbg_pending_placeholder_retiring(const QoreTypeOwner* owner);
 #endif
 
 // defined in lib/QoreTypeInfo.cpp
