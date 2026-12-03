@@ -9262,13 +9262,13 @@ size_t QoreIRToLLVM::simplifyLocalSlots(llvm::Function* llvm_func) {
                 return true;
             };
             auto push_successors = [&](unsigned b) {
-                for (llvm::BasicBlock* succ : llvm::successors(blocks[b])) {
+                qoreForEachSuccessor(blocks[b], [&](const llvm::BasicBlock* succ) {
                     unsigned sb = block_index[succ];
                     if (visited[sb] != epoch) {
                         visited[sb] = epoch;
                         work.push_back(sb);
                     }
-                }
+                });
             };
             for (auto& [b, list] : by_block) {
                 for (size_t i = 0; i < list.size(); ++i) {

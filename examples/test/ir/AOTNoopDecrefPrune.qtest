@@ -85,13 +85,21 @@ if (enabled_compile !~ /IR-OPT-AOT-LLVM: pruned-noop-decrefs=[1-9][0-9]*/
 
 # the qore run that the executables' output is compared with runs the same way
 string ast = run_executable(sprintf("%s %s %s", env, qore_bin, source_path));
+# the JIT's simplification of the slots removes the releases of values that can only be zero before the
+# optimization (qore#8317), which leaves the pruning nothing to remove in this code: it is disabled to test the pruning
 string jit = backquote(sprintf(
-    "%s QORE_IR_OPT_STATS=1 %s --exec-mode=jit %s 2>&1",
+    "%s QORE_IR_OPT_STATS=1 QORE_JIT_DISABLE_SLOT_SIMPLIFY=1 %s --exec-mode=jit %s 2>&1",
     env, qore_bin, source_path));
 string jit_disabled = backquote(sprintf(
-    "%s QORE_IR_OPT_STATS=1 QORE_DISABLE_IR_NOOP_DECREF_PRUNE=1"
+    "%s QORE_IR_OPT_STATS=1 QORE_JIT_DISABLE_SLOT_SIMPLIFY=1 QORE_DISABLE_IR_NOOP_DECREF_PRUNE=1"
         " %s --exec-mode=jit %s 2>&1",
     env, qore_bin, source_path));
+# with the simplification, the output is the same
+string jit_simplified = run_executable(sprintf("%s %s --exec-mode=jit %s", env, qore_bin, source_path));
+if (jit_simplified != ast) {
+    printf("unexpected JIT output with the slot simplification:\n%s", jit_simplified);
+    test_exit(2);
+}
 string enabled = run_executable(sprintf("%s %s", env, enabled_exe));
 string disabled = run_executable(sprintf("%s %s", env, disabled_exe));
 if (ast != "10000\n" || enabled != ast || disabled != ast) {
