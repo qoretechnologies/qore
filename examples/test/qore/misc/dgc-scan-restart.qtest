@@ -66,6 +66,13 @@ class DgcScanRestartTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! A scan with no other thread running can never lose a race for a lock, so it must never start over
     /** A pass is given up only when the r-section of an object the scan has to enter is held by another
         thread; the scan then registers a notification with that owner, releases everything it holds and
@@ -76,6 +83,7 @@ class DgcScanRestartTest inherits QUnit::Test {
         outside the process it is indistinguishable from a slow compile.
     */
     uncontendedScanNeverRestarts() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("recursive scan counts require a debug build");
         }
@@ -104,6 +112,7 @@ class DgcScanRestartTest inherits QUnit::Test {
         tears down, and it is where a scan that cannot converge shows up as a compile that never finishes.
     */
     steadyStateNeverRestarts() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("recursive scan counts require a debug build");
         }
@@ -138,6 +147,7 @@ class DgcScanRestartTest inherits QUnit::Test {
         collected: a scan that gives up and starts over may not lose work.
     */
     concurrentScansComplete() {
+        requireGc();
         Node::destroyed = 0;
         Hub hub();
         list<Node> resident = makeOpenCycle(hub, ResidentSize, "r");

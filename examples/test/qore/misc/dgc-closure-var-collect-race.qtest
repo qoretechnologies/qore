@@ -48,6 +48,13 @@ public class DgcClosureVarCollectRaceTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     #! Makes the cycle through the variable and pushes the two closures that hold it from outside to \a holders
     /** No local variable of the caller holds the variable or the closures in the cycle.
     */
@@ -61,6 +68,7 @@ public class DgcClosureVarCollectRaceTest inherits QUnit::Test {
     }
 
     twoDecidersTest() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hooks that order the dereferences are only in debug builds");
         }

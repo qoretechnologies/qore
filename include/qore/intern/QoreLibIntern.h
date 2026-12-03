@@ -3068,6 +3068,10 @@ DLLLOCAL extern QoreString YamlNullString;
 
 DLLLOCAL extern bool q_disable_gc;
 
+//! Returns the value of an option of the library for this process: an option that also depends on how the library
+//! was initialized (garbage collection, signal handling) is false when it is disabled (qore#8357)
+DLLLOCAL bool qore_option_runtime_value(const qore_option_s& o);
+
 DLLLOCAL QoreValue qore_parse_get_define_value(const QoreProgramLocation* loc, const char* str, QoreString& arg,
     bool& ok);
 

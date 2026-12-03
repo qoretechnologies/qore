@@ -155,7 +155,15 @@ public class DgcDeferredScanSetsTest inherits QUnit::Test {
         push hub.entries, e;
     }
 
+    #! skips the rest of the test case if objects in circular references are not collected (qore -g)
+    private requireGc() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+    }
+
     growingListIsCollected() {
+        requireGc();
         int n = 20;
         Entry::destroyed = 0;
         ListHub::destroyed = 0;
@@ -171,6 +179,7 @@ public class DgcDeferredScanSetsTest inherits QUnit::Test {
     }
 
     growingHashIsCollected() {
+        requireGc();
         int n = 20;
         Entry::destroyed = 0;
         HashHub::destroyed = 0;
@@ -187,6 +196,7 @@ public class DgcDeferredScanSetsTest inherits QUnit::Test {
 
     #! A component whose nodes reference an object outside it is never closed; it must keep collecting
     openComponentIsCollected() {
+        requireGc();
         int n = 20;
         Outside o();
         Entry::destroyed = 0;
@@ -204,6 +214,7 @@ public class DgcDeferredScanSetsTest inherits QUnit::Test {
 
     #! The set recorded for the hub is discarded by each deferred scan, so the graph is re-derived as it grows
     growingTheGraphRebuildsTheSet() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("recursive set counts require a debug build");
         }
@@ -248,6 +259,7 @@ public class DgcDeferredScanSetsTest inherits QUnit::Test {
 
     #! A removal that leaves a smaller cycle must leave it collectable
     cycleLeftByRemovalUnderDeferredRootIsCollected() {
+        requireGc();
         Linked::destroyed = 0;
         {
             Holder h();

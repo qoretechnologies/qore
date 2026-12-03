@@ -90,6 +90,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par The Garbage Collection Option Has the Name of Its Constant
+    The entry of @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" in @ref Qore::get_qore_option_hash()
+    "get_qore_option_hash()" and @ref Qore::get_qore_option_list() "get_qore_option_list()" has the constant's name; it
+    was misspelled \c HAVE_DETEMINISTIC_GC (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>).
+
     @par Reloading Modules During Process Shutdown Raises LOAD-MODULE-ERROR on Cycles
     Loading a module from a destructor during process teardown now tears down late-loaded modules in dependency order
     before their providers, and refuses reloading a module currently being unloaded or reloading an already-unloaded
@@ -3438,6 +3443,11 @@
       (<tt>..</tt>), @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" and a list slice can end at the smallest or
       the largest integer instead of running out of memory, and @ref <int>::toBase() "<int>::toBase()" converts the
       smallest integer instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8330">issue 8330</a>)
+
+    - @ref Qore::Option::HAVE_DETERMINISTIC_GC "HAVE_DETERMINISTIC_GC" is @ref False with <tt>qore -g</tt>, so code can
+      tell that cycles are not collected; @ref Qore::get_qore_option_hash() "the option lists" report it, and
+      @ref Qore::Option::HAVE_SIGNAL_HANDLING "HAVE_SIGNAL_HANDLING" with <tt>qore -b</tt>, as the constants do
+      (<a href="https://github.com/qoretechnologies/qore/issues/8357">issue 8357</a>)
 
     - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
       its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
