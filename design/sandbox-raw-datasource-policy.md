@@ -294,14 +294,21 @@ Where the implementation differs from the text above, and why:
   datasources); `check_caller_raw_datasource()` is called where the caller's own configuration is used
   (`getDatabase()`/`getTable()` with a string or hash, and the deserialized configuration).  The resolver's proof is
   created at registration (`ds_resolve_proof`) and used only by `sqlutil_resolve_ds()`.
-- **`get_ds_string_ex()`** (the provider-module bound result) is not done yet: library code that creates the bound
-  result's proof while it serves a sandboxed caller records that caller (its sandbox governs the call), so the proof
-  must come from the host (a proof registered with the provider set, or a system-policy barrier).  Until then, a
-  provider-resolved name opened for sandboxed code under a denying sandbox is refused at open with
-  DATASOURCE-ACCESS-DENIED, which fails closed, whether the sandboxed code or library code for it
-  (`DataProvider::checkSymbol()`) creates the datasource
-  (`examples/test/module-cpp-api/datasource-sandbox-targets/datasource-raw-provider.qtest`).  The legitimate use that
-  this refuses for now: sandboxed code that uses a datasource name of a caller-scoped provider module
-  (`get_mod_caller_scoped()`) of the host, under a sandbox that does not allow raw datasources; the host lends a
-  datasource or pool instead, or allows raw datasources in that sandbox, until the follow-up (qore#8361) adds the host
-  proof.
+- **`get_ds_string_ex()`** (the provider-module bound result, qore#8361): library code that creates a proof while it
+  serves a sandboxed caller records that caller (its sandbox governs the call), so the proof comes from the host: the
+  DatasourceProvider module creates it when it is initialized (`DatasourceProviderProgramLoader::proof`, a
+  `private:internal` static member, never returned), and only if it could create its trusted build capability, which
+  no code that a restricting sandbox governs can; so a module initialized first by sandboxed code has no proof, and
+  provider-resolved names stay the caller's choice there (fail closed).  The bound result is a
+  `DatasourceCreatorSnapshot` that the proof makes with `DatasourceCreatorProof::newSnapshot()` (the snapshot gets the
+  proof's record instead of the running code's): it creates datasources only for its configuration and shows none,
+  and its private data is C++ state, which no Qore code can change.  `get_ds_string_ex()` returns
+  `hash<DatasourceStringInfo>` (`ds`, `*object snapshot`); the snapshot is given only for an identifier without a
+  driver that a module resolved that `QORE_DATASOURCE_PROVIDERS` named by its module name at startup (the trusted
+  loader's `modules`) and that is library code (the trusted build refuses any other).  `DataProvider::checkSymbol()`
+  creates its datasource with the snapshot.  A provider module whose targets are given to sandboxed code must be
+  authoritative for them (documented as a warning): the bound target is whatever the module returns for the
+  caller's identifier.  Tested by
+  `examples/test/module-cpp-api/datasource-sandbox-targets/datasource-raw-provider.qtest`: host-initialized module
+  (the snapshot opens under a denying sandbox, the string does not; no snapshot for a driver string or a module
+  configured by its path) and sandbox-initialized module (no snapshot; the path fails closed as in #8320).

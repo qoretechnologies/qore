@@ -3,7 +3,7 @@
 
 # a datasource provider module for datasource-raw-provider.qtest (qore#8320): it resolves a name for the calling code
 # to a "dbitargetprobe" datasource, and has a function that opens a datasource for a name as
-# DataProvider::checkSymbol() does: library code that builds the datasource from get_ds_string() for its caller
+# DataProvider::checkSymbol() does: library code that builds the datasource from get_ds_string_ex() for its caller
 
 %modern
 
@@ -37,9 +37,11 @@ public namespace RawPolicyDsProvider {
         return {"raw-provider-ds": DsString};
     }
 
-    #! opens the datasource of a name for the calling code, as DataProvider::checkSymbol() creates it
+    #! opens the datasource of a name for the calling code, as DataProvider::checkSymbol() creates it: with the
+    #! snapshot of get_ds_string_ex(), if any (qore#8361)
     public string sub open_resolved(string name) {
-        Datasource ds(get_ds_string(name));
+        hash<DatasourceStringInfo> info = get_ds_string_ex(name);
+        Datasource ds = info.snapshot ? info.snapshot.newDatasource() : new Datasource(info.ds);
         ds.open();
         ds.close();
         return "opened";

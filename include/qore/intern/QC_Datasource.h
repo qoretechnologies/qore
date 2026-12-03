@@ -93,6 +93,13 @@ public:
             : config(config), creator(qore_ds_option_setter::getCaller()) {
     }
 
+    //! creates the snapshot with the given configuration (whose reference it takes) and the record of the code that
+    //! chose it: that of a DatasourceCreatorProof (qore#8361)
+    DLLLOCAL DatasourceCreatorSnapshot(QoreValue config, const std::shared_ptr<const qore_ds_option_setter>& creator)
+            : config(config), creator(creator) {
+        assert(creator);
+    }
+
     //! returns the configuration (not referenced)
     DLLLOCAL QoreValue getConfig() const {
         return config;
