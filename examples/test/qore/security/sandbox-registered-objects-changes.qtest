@@ -1038,15 +1038,17 @@ public namespace %s {
             p.callFunction("lazy_replaced_value"));
     }
 
-    #! the shortest CPU time of the calling thread, in microseconds, of three governed registrations of \a n
+    #! the shortest CPU time of the calling thread, in microseconds, of three governed registrations of \a n new
     #! one-member objects
     /** CPU time, not wall time: the check runs in the calling thread, whose CPU time does not grow when other
         processes compete for the CPUs (tests run in parallel); the wall time does, by a different factor for each run
     */
     private float registrationTime(Program p, int n) {
-        list<HostHolder> l = map new HostHolder(), xrange(n);
         *float rv;
         for (int i = 0; i < 3; ++i) {
+            # new objects for each registration: each run marks them all, not only checks objects that an earlier run
+            # marked
+            list<HostHolder> l = map new HostHolder(), xrange(n);
             int start = call_function("dbg_thread_cpu_time_ns");
             assertEq("\"registered\"", p.callFunction("register_value", key("linear-check-" + n + "-" + i), l));
             float d = (call_function("dbg_thread_cpu_time_ns") - start) / 1000.0;
