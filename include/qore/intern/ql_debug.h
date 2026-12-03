@@ -103,6 +103,12 @@ DLLLOCAL extern std::atomic<qore_dbg_constant_store_hook_t> qore_dbg_constant_st
 typedef void (*qore_dbg_deref_decide_hook_t)(const char* class_name);
 DLLLOCAL extern std::atomic<qore_dbg_deref_decide_hook_t> qore_dbg_deref_decide_hook;
 
+//! called by qore_object_private::customDeref() when a dereference that has a collection decision to make holds the
+//! object's rsection, before it reads the object's recursive set; called with the rsection held; set by
+//! dbg_hold_deref_rsection()
+typedef void (*qore_dbg_deref_rsection_hook_t)(const char* class_name);
+DLLLOCAL extern std::atomic<qore_dbg_deref_rsection_hook_t> qore_dbg_deref_rsection_hook;
+
 //! called by qore_object_private::customDeref() when a dereference has marked the object as being destroyed and
 //! released the object's lock, before the dereference completes and deletes the object; called with no lock held;
 //! set by dbg_hold_deref_marked()

@@ -8057,6 +8057,11 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
             while (true) {
                 {
                     QoreRSectionLocker al(rml);
+                    // an rsection held by a thread that does not exist in this child of fork() is never released,
+                    // and the variable's graph is not collectable in this process: nothing is decided (qore#8345)
+                    if (!al.hasRSection()) {
+                        return;
+                    }
 #ifdef DEBUG
                     q_inc_deref_rsection_count();
 #endif
@@ -8100,6 +8105,12 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
                 // need to recalculate references: a scan deferred while the frame held the variable is made here,
                 // after which the loop decides collection with the set it found
                 RSetHelper rsh(*this, xsink);
+                // a scan that collided with a lock held by a thread that does not exist in this child of fork()
+                // committed nothing, and the graph is not collectable in this process: deciding again would scan
+                // again (qore#8345)
+                if (rsh.failed()) {
+                    return;
+                }
                 // a scan another thread made instead can predate an edge the set is marked for
                 if (!rsh.skipped()) {
                     rescanned = true;

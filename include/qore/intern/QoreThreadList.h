@@ -447,7 +447,7 @@ public:
                     i = 1;
                 }
                 assert(i && i < MAX_QORE_THREADS);
-                if (entry[i].available()) {
+                if (assignable(i)) {
                     tid = last_tid = i;
                     break;
                 }
@@ -459,7 +459,7 @@ public:
             if (tid == -1) {
                 return -1;
             }
-        } else if (reuse_last && current_tid && entry[current_tid - 1].available()) {
+        } else if (reuse_last && current_tid && assignable(current_tid - 1)) {
             printd(5, "QoreThreadList::get() reusing TID %d\n", current_tid - 1);
             // re-assign the last assigned TID
             tid = current_tid - 1;
@@ -573,6 +573,16 @@ public:
     //! @return 0 if the thread has terminated, ETIMEDOUT, -1 for an exception, or -2 if \a vis does not show it
     DLLLOCAL int joinThread(int tid, int64 timeout_ms, ExceptionSink* xsink,
         const QoreThreadVisibility* vis = nullptr);
+
+    //! Returns true if the TID belonged to a thread of the parent that does not exist in this child of fork()
+    /** Such a TID is never given out again in the process (see forkChild()), so a TID recorded in an object's state
+        (the holder of a lock) that is vanished was recorded by a thread that does not exist; see
+        design/fork-handlers.md, "What the child repairs".  Takes no lock: the TIDs are only recorded by the child
+        handler of fork(), while no other thread runs, and never removed.
+    */
+    DLLLOCAL bool vanished(int tid) const {
+        return tid > 0 && tid < MAX_QORE_THREADS && ((vanished_tids[tid >> 6] >> (tid & 63)) & 1);
+    }
 
     //! returns true if the thread that had the given release count has been released; acquires lck
     DLLLOCAL bool released(int tid, uint64_t count) {
@@ -988,6 +998,13 @@ protected:
 
     // last TID issued to avoid reusing the same TID over and over again
     int last_tid = 0;
+    //! the TIDs of the threads of the parents of this process that do not exist in it; see vanished()
+    uint64_t vanished_tids[(MAX_QORE_THREADS + 63) / 64] = {};
+
+    //! returns true if the TID can be given to a new thread: it is free and is not vanished(); called with lck held
+    DLLLOCAL bool assignable(int tid) const {
+        return entry[tid].available() && !vanished(tid);
+    }
     //! set by forkPrepare(): the thread that calls fork() is not the process's main thread (qore#7613)
     bool fork_thread_not_main = false;
     //! true in a child process that a thread other than the main thread created with fork() (qore#7613)

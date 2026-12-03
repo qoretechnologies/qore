@@ -39162,7 +39162,8 @@ static QoreValue f_dbg_hold_scan_walked(const QoreListNode* params, RuntimeConfi
     changes a recursive set does
 
     @return a hash: \c skipped: another thread's scan made this one unnecessary; \c deferred: the object has real
-    references; \c restarts: the passes the scan abandoned on a lock conflict
+    references; \c failed: the scan collided with a lock held by a thread that does not exist in this child of fork()
+    (RSetHelper::failed()); \c restarts: the passes the scan abandoned on a lock conflict
 */
 static QoreValue f_dbg_rset_scan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreListNode* l = get_param_value(params, 0).get<const QoreListNode>();
@@ -39177,15 +39178,17 @@ static QoreValue f_dbg_rset_scan(const QoreListNode* params, RuntimeConfig& rc, 
         o->scan_wrote.store(true, std::memory_order_relaxed);
     }
     int64 restarts = q_get_rset_restart_count();
-    bool skipped, deferred;
+    bool skipped, deferred, failed;
     {
         RSetHelper rsh(*o, xsink);
         skipped = rsh.skipped();
         deferred = rsh.deferred();
+        failed = rsh.failed();
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("skipped", skipped, xsink);
     rv->setKeyValue("deferred", deferred, xsink);
+    rv->setKeyValue("failed", failed, xsink);
     rv->setKeyValue("restarts", q_get_rset_restart_count() - restarts, xsink);
     return rv.release();
 }
@@ -39299,6 +39302,8 @@ struct DerefPointHold {
 DerefPointHold deref_decide_hold;
 //! the hold of dbg_hold_deref_marked()
 DerefPointHold deref_marked_hold;
+//! the hold of dbg_hold_deref_rsection()
+DerefPointHold deref_rsection_hold;
 //! the hold of dbg_hold_deref_delete()
 DerefPointHold deref_delete_hold;
 //! the hold of dbg_hold_deref_last()
@@ -39344,6 +39349,11 @@ void dbg_run_deref_point_hold(DerefPointHold& h, std::atomic<T>& hook, const cha
 
 void dbg_hold_deref_decide_hook(const char* class_name) {
     dbg_run_deref_point_hold(deref_decide_hold, qore_dbg_deref_decide_hook, class_name, "dbg_hold_deref_decide");
+}
+
+void dbg_hold_deref_rsection_hook(const char* class_name) {
+    dbg_run_deref_point_hold(deref_rsection_hold, qore_dbg_deref_rsection_hook, class_name,
+        "dbg_hold_deref_rsection");
 }
 
 void dbg_hold_deref_marked_hook(const char* class_name) {
@@ -39422,6 +39432,23 @@ QoreValue dbg_arm_deref_point_hold(DerefPointHold& h, std::atomic<T>& hook, T fu
 static QoreValue f_dbg_hold_deref_decide(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return dbg_arm_deref_point_hold(deref_decide_hold, qore_dbg_deref_decide_hook, dbg_hold_deref_decide_hook,
         params, xsink);
+}
+
+//! holds the next dereference of an object of the given class that has a collection decision to make, with the
+//! object's rsection held
+/** The hold is taken once, in qore_object_private::customDeref(), once the dereference holds the object's rsection
+    and before it reads the object's recursive set; tests use it to create a child process with fork() in which a
+    thread that does not exist holds the rsection of a copied object (see design/fork-handlers.md).
+
+    @param class_name the name of the object's class
+    @param held decremented once the dereferencing thread is held
+    @param release the dereferencing thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed
+*/
+static QoreValue f_dbg_hold_deref_rsection(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_arm_deref_point_hold(deref_rsection_hold, qore_dbg_deref_rsection_hook,
+        dbg_hold_deref_rsection_hook, params, xsink);
 }
 
 //! holds the next dereference that marks an object of the given class as being destroyed
@@ -45976,6 +46003,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
     qns.addBuiltinVariant("dbg_hold_deref_decide", f_dbg_hold_deref_decide,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "class_name",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
+    qns.addBuiltinVariant("dbg_hold_deref_rsection", f_dbg_hold_deref_rsection,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "class_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");

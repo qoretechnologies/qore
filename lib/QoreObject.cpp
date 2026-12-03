@@ -3740,6 +3740,7 @@ void qore_object_private::unsetRealReference() {
 
 #ifdef DEBUG
 std::atomic<qore_dbg_deref_decide_hook_t> qore_dbg_deref_decide_hook{nullptr};
+std::atomic<qore_dbg_deref_rsection_hook_t> qore_dbg_deref_rsection_hook{nullptr};
 std::atomic<qore_dbg_deref_marked_hook_t> qore_dbg_deref_marked_hook{nullptr};
 std::atomic<qore_dbg_deref_delete_hook_t> qore_dbg_deref_delete_hook{nullptr};
 std::atomic<qore_dbg_deref_last_hook_t> qore_dbg_deref_last_hook{nullptr};
@@ -3851,10 +3852,21 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
                         return;
                     }
 
-                    // rset can be changed unless the rsection is acquired
-                    sl.acquireRSection();
+                    // rset can be changed unless the rsection is acquired; one held by a thread that does not exist in
+                    // this child of fork() is never released, and the object's graph is not collectable in this
+                    // process: nothing is decided (qore#8345)
+                    if (!sl.acquireRSection()) {
+                        printd(QRO_LVL, "qore_object_private::customDeref() this: %p '%s' rsection held by a thread "
+                            "that does not exist in this process; nothing decided\n", this, getClassName());
+                        return;
+                    }
 #ifdef DEBUG
                     q_inc_deref_rsection_count();
+                    // tests hold the dereference here, with the rsection held, so that a child process created with
+                    // fork() meanwhile has an object whose rsection a thread that does not exist in it holds
+                    if (qore_dbg_deref_rsection_hook_t hook = qore_dbg_deref_rsection_hook.load()) {
+                        hook(getClassName());
+                    }
 #endif
 
                     int rc;
@@ -3926,6 +3938,12 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
                         // recalculate rset immediately
                         {
                             RSetHelper rsh(*this, xsink);
+                            // a scan that collided with a lock held by a thread that does not exist in this child of
+                            // fork() committed nothing, and the graph is not collectable in this process: deciding
+                            // again would scan again (qore#8345)
+                            if (rsh.failed()) {
+                                return;
+                            }
                             // a scan another thread made instead can predate an edge the set is marked for
                             if (!rsh.skipped()) {
                                 rescanned = true;

@@ -200,8 +200,8 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
 
     #! The parent forks while the lock-free release of thread R, which a hook holds, is published in its hazard slot
     /** No scan waits for it: the scan lock of the object that a waiting scan started at would be held in the child by
-        a thread that does not exist in it.  R is the thread started last, so a foreign thread of the child gets its
-        TID.  Each child is created from the same state of the parent.
+        a thread that does not exist in it.  R is the thread started last, so a foreign thread of the child would get
+        its TID if the child gave it out again.  Each child is created from the same state of the parent.
     */
     hazardPublishedTest() {
         checkHooks();
@@ -225,9 +225,9 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         hash<string, string> results = {
             # the child closes the cycle x -> q -> x: its scan commits a set with x, whose release R published
             "the child's scan did not wait for R's release": forkChild(\childScanHeldObject()),
-            # a foreign thread of the child gets R's TID
-            "the child's thread with R's TID has a hazard slot of its own": forkChild(string sub () {
-                return childReuseTid(r_tid, \childLockFreeRelease());
+            # R's TID is given to no thread of the child; a foreign thread gets a hazard slot of its own
+            "the child's foreign thread does not get R's TID": forkChild(string sub () {
+                return childForeignThread(r_tid, \childLockFreeRelease());
             }),
             # the collector's state of R in the child
             "the child has no state of R": forkChild(string sub () { return childCheckState(r_tid) ?? "ok"; }),
@@ -244,7 +244,8 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
     }
 
     #! The parent forks while scan B waits for scan A to complete, which a hook holds
-    /** B is the thread started last, so a foreign thread of the child gets its TID.
+    /** B is the thread started last, so a foreign thread of the child would get its TID if the child gave it out
+        again.
     */
     scanWaitTest() {
         checkHooks();
@@ -280,9 +281,9 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
             "the child has no state of A or B": forkChild(string sub () {
                 return childCheckState(a_tid) ?? childCheckState(b_tid) ?? "ok";
             }),
-            # a foreign thread of the child gets B's TID and makes a scan
-            "the child's thread with B's TID makes its scan with a slot of its own": forkChild(string sub () {
-                return childReuseTid(b_tid, \childScanCycle());
+            # B's TID is given to no thread of the child; a foreign thread makes a scan with a slot of its own
+            "the child's foreign thread does not get B's TID": forkChild(string sub () {
+                return childForeignThread(b_tid, \childScanCycle());
             }),
         };
 
@@ -295,7 +296,8 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
     }
 
     #! The parent forks while scan A waits for a release of the write lock of an object that thread H holds
-    /** A is the thread started last, so a foreign thread of the child gets its TID.
+    /** A is the thread started last, so a foreign thread of the child would get its TID if the child gave it out
+        again.
     */
     releaseWaitTest() {
         checkHooks();
@@ -321,9 +323,9 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         hash<string, string> results = {
             # the collector's state of A in the child
             "the child has no state of A": forkChild(string sub () { return childCheckState(a_tid) ?? "ok"; }),
-            # a foreign thread of the child gets A's TID and makes a scan
-            "the child's thread with A's TID makes its scan with a slot of its own": forkChild(string sub () {
-                return childReuseTid(a_tid, \childScanCycle());
+            # A's TID is given to no thread of the child; a foreign thread makes a scan with a slot of its own
+            "the child's foreign thread does not get A's TID": forkChild(string sub () {
+                return childForeignThread(a_tid, \childScanCycle());
             }),
         };
 
@@ -498,14 +500,16 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         return hq.next == hx ? "ok" : "the cycle was not closed";
     }
 
-    #! Runs in the child: runs the code given in a foreign thread that gets the TID of a thread of the parent
-    /** A foreign thread gets the last TID given out if it is free; the thread of the parent was started last.
+    #! Runs in the child: runs the code given in a foreign thread, which does not get the TID of a thread of the parent
+    /** A foreign thread gets the last TID given out if it is free, and the thread of the parent was started last, but
+        the TID of a thread that does not exist in the child is never given out there: an object copied from the parent
+        can record it as the holder of a lock (see design/fork-handlers.md).
     */
-    private string childReuseTid(int tid, code work) {
+    private string childForeignThread(int tid, code work) {
         string rv;
         *string err = call_function("dbg_run_in_foreign_thread", sub () {
-            if (gettid() != tid) {
-                rv = sprintf("the foreign thread got TID %d, not TID %d", gettid(), tid);
+            if (gettid() == tid) {
+                rv = sprintf("the foreign thread got TID %d of a thread that does not exist in the child", tid);
                 return;
             }
             rv = work();
@@ -516,7 +520,7 @@ class ForkCollectorThreadStateTest inherits QUnit::Test {
         if (rv != "ok") {
             return rv;
         }
-        # the thread's TID is free again: its slots are idle
+        # the parent thread's slots stay idle
         return childCheckState(tid) ?? "ok";
     }
 
