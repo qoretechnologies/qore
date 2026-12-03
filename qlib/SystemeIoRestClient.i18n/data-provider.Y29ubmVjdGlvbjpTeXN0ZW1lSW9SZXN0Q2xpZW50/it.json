@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Systeme.io per gestire contatti, tag, corsi, comunità e abbonamenti.\n\nSysteme.io è una piattaforma di marketing online completa per creare funnel di vendita, gestire campagne email, gestire corsi e comunità e gestire programmi di affiliazione.\n\n**Per ottenere la tua chiave API:**\n1. Accedi al tuo account Systeme.io\n2. Vai su **Impostazioni del profilo**\n3. Naviga nella sezione **Chiavi API pubbliche**\n4. Clicca su **Crea** per generare una nuova chiave\n5. Copia immediatamente la chiave (non può essere recuperata in seguito)\n\n**Nota:** massimo 3 chiavi API per account. Le chiavi sono condivise tra tutte le integrazioni API."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Connessione REST di Systeme.io"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

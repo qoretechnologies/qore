@@ -238,7 +238,7 @@ public class SmartSheetRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("SmartSheetRestClient",
             "SmartSheetRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Smartsheet REST Connection",
+            "display_name": "Smartsheet REST connection",
             "short_desc": "A connection to the Smartsheet REST API",
             "desc": "A connection to the Smartsheet REST API for spreadsheet and work management, "
                 "including sheets, rows, columns, workspaces, folders, reports, users, and groups",

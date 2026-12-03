@@ -317,7 +317,7 @@ public class StripeRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("StripeRestClient",
             "StripeRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Stripe REST Connection",
+            "display_name": "Stripe REST connection",
             "short_desc": "A connection to the Stripe REST API",
             "desc": "A connection to the [Stripe](https://stripe.com) REST API for payments, billing "
                 "and connected accounts.\n\n"

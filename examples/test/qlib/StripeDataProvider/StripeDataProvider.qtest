@@ -548,6 +548,8 @@ public class StripeDataProviderTest inherits QUnit::Test {
         assertTrue(conn.hasDataProvider());
         # the scheme is what decides the connection class, so it has to be registered
         assertTrue(exists ConnectionSchemeCache::getScheme("stripe"));
+        assertEq("Stripe REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("stripe").display_name);
 
         # the API version travels on every request, and a connected account can be named for all of them
         StripeRestClientIo c({"api_key": "sk_test_fake", "stripe_account": "acct_1"});

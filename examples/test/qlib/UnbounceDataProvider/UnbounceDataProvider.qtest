@@ -291,7 +291,7 @@ public class UnbounceDataProviderTest inherits QUnit::Test {
 
         # Verify connection scheme info
         hash<auto> scheme = ConnectionSchemeCache::getScheme("unbouncerest");
-        assertEq("Unbounce REST Connection", scheme.display_name);
+        assertEq("Unbounce REST connection", scheme.display_name);
     }
 
     #! Connection ping tests (require Unbounce credentials)

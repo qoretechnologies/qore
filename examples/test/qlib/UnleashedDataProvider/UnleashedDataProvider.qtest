@@ -460,7 +460,7 @@ public class UnleashedDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("unleashed");
-        assertEq("Unleashed REST Connection", scheme.display_name);
+        assertEq("Unleashed REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("api_id"));
         assertTrue(scheme.options."api_id".sensitive);
         assertTrue(scheme.options.hasKey("apikey"));

@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de [Stripe](https://stripe.com) para pagos, facturación y cuentas conectadas.\n\nStripe procesa pagos y gestiona los objetos relacionados: clientes, cargos, facturas, suscripciones, reembolsos y pagos, de modo que una integración puede cobrar a un cliente, emitir una factura, reconciliar un pago o incorporar una cuenta conectada sin manejar datos de tarjeta directamente.\n\n**Autenticación** es un token de portador, que puede ser:\n- una clave secreta o restringida del panel de Stripe, configurada como `api_key`, para una integración que actúa como su propia cuenta; o\n- un token de acceso del flujo OAuth2 de Stripe Connect, para una plataforma que actúa en nombre de cuentas autorizadas.\n\nUna **clave restringida** puede limitarse a los recursos que necesita realmente la integración y es la opción recomendada en producción; una clave secreta otorga acceso completo a la cuenta.\n\n**Límites de tasa** son 100 lecturas y 100 escrituras por segundo en modo live y 25 de cada uno en modo de prueba; Stripe devuelve HTTP 429 cuando se exceden.\n\nStripe es una marca registrada de Stripe, Inc."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
+          "source": "Stripe REST connection",
           "message": "Conexión REST de Stripe"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

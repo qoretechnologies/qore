@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST [Stripe](https://stripe.com) do płatności, rozliczeń i kont połączonych.\n\nStripe przetwarza płatności i zarządza obiektami wokół nich – klientami, opłatami, fakturami, subskrypcjami, zwrotami i wypłatami – dzięki czemu integracja może naliczyć klientowi opłatę, wystawić fakturę, zrekonstruować wypłatę lub zarejestrować konto połączone bez obsługi danych kart kredytowych.\n\n**Uwierzytelnianie** odbywa się za pomocą tokenu typu bearer, który może być:\n- kluczem tajnym lub ograniczonym, pobranym z panelu Stripe, ustawionym jako `api_key`, dla integracji działającej w imieniu własnego konta; lub\n- tokenem dostępu z przepływu OAuth2 Stripe Connect, dla platformy działającej w imieniu kont, które ją upoważniły.\n\n**Klucz ograniczony** może być ograniczony do zasobów, które integracja rzeczywiście potrzebuje, i jest lepszym wyborem w środowisku produkcyjnym; klucz tajny udziela pełnego dostępu do konta.\n\n**Limitowanie szybkości** wynosi 100 odczytów i 100 zapisów na sekundę w trybie produkcyjnym oraz 25 każdego z nich w trybie testowym; Stripe zwraca kod HTTP 429, gdy limity są przekroczone.\n\nStripe to znak towarowy firmy Stripe, Inc."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
+          "source": "Stripe REST connection",
           "message": "Połączenie REST Stripe"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

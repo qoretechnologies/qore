@@ -567,6 +567,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify the scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("tableaures");
+        assertEq("Tableau REST connection", scheme.display_name);
         assertTrue(scheme.schemes.tableaures);
         assertTrue(scheme.auto_url);
 

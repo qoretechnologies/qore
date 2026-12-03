@@ -8,7 +8,7 @@
           "message": "텍스트 임베딩 및 재정렬을 위한 Voyage AI REST API에 대한 연결.\n\nAPI 키(`apikey`)가 필요함. [Voyage AI 대시보드](https://dash.voyageai.com/)에서 획득할 수 있음. 연결은 `voyage://` URL 스키마를 사용함.\n\n이 연결이 임베딩 및 재정렬에 사용될 때 사용되는 모델은 `embedding-model` 및 `rerank-model` 옵션으로 별도로 설정됨"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Voyage AI REST Connection",
+          "source": "Voyage AI REST connection",
           "message": "Voyage AI REST 연결"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {

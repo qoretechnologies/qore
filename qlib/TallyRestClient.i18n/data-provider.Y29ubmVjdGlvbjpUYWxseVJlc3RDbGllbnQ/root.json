@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Tally REST Connection",
-          "message": "Tally REST Connection"
+          "source": "Tally REST connection",
+          "message": "Tally REST connection"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Tally.so REST API",

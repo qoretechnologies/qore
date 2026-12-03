@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Tableau REST Connection",
-          "message": "Tableau REST Connection"
+          "source": "Tableau REST connection",
+          "message": "Tableau REST connection"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.short_desc": {
           "source": "A connection to the Tableau REST API",

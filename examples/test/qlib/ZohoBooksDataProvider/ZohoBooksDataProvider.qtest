@@ -1035,7 +1035,7 @@ public class ZohoBooksDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("zohobooks");
-        assertEq("Zoho Books REST Connection", scheme.display_name);
+        assertEq("Zoho Books REST connection", scheme.display_name);
         assertTrue(scheme.short_desc.val());
         assertTrue(scheme.desc.val());
 

@@ -279,7 +279,7 @@ public class SmartSheetDataProviderTest inherits QUnit::Test {
     connectionTests() {
         *hash<auto> scheme = ConnectionSchemeCache::getScheme("smartsheetrest");
         assertEq(True, scheme.val(), "smartsheetrest scheme registered");
-        assertEq("Smartsheet REST Connection", scheme.display_name);
+        assertEq("Smartsheet REST connection", scheme.display_name);
         assertEq(True, scheme.options.hasKey("domain"), "scheme has domain option");
         assertEq(True, scheme.required_options.val(), "scheme has required_options");
 
