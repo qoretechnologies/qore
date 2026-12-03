@@ -760,6 +760,21 @@ static bool q_unnamed_file_unsupported(int err) {
     return err == EOPNOTSUPP || err == ENOTSUP || err == EISDIR || err == EINVAL;
 }
 
+//! true if the directory of a name relative to a directory descriptor does not exist (errno is kept)
+static bool q_link_dir_missing(int dirfd, const char* name) {
+    const char* p = strrchr(name, '/');
+    if (!p) {
+        // the name is in the directory of the descriptor, which exists
+        return false;
+    }
+    int err = errno;
+    std::string dir(name, p == name ? 1 : p - name);
+    struct stat dbuf;
+    bool missing = fstatat(dirfd, dir.c_str(), &dbuf, 0) && (errno == ENOENT || errno == ENOTDIR);
+    errno = err;
+    return missing;
+}
+
 //! the result of q_link_unnamed_fd() when the link needs a privilege and /proc cannot make it
 #define Q_LINK_UNNAMED_NO_PROC -2
 //! the result of q_link_unnamed_fd() when the link made through /proc does not name the file of the descriptor
@@ -781,21 +796,6 @@ static bool q_unnamed_file_unsupported(int err) {
     @return 0 for OK, -1 for an error of the link (errno is set), Q_LINK_UNNAMED_NO_PROC, or
     Q_LINK_UNNAMED_NOT_LINKED
 */
-//! true if the directory of a name relative to a directory descriptor does not exist (errno is kept)
-static bool q_link_dir_missing(int dirfd, const char* name) {
-    const char* p = strrchr(name, '/');
-    if (!p) {
-        // the name is in the directory of the descriptor, which exists
-        return false;
-    }
-    int err = errno;
-    std::string dir(name, p == name ? 1 : p - name);
-    struct stat dbuf;
-    bool missing = fstatat(dirfd, dir.c_str(), &dbuf, 0) && (errno == ENOENT || errno == ENOTDIR);
-    errno = err;
-    return missing;
-}
-
 static int q_link_unnamed_fd(int fd, const struct stat& sbuf, int dirfd, const char* name) {
     int dbg_mode = 0;
 #ifdef DEBUG
@@ -916,21 +916,30 @@ int qore_qf_private::openUnnamed(const char* dir, int flags, int mode, const Qor
         }
         return -1;
     }
+    // the descriptor is closed unless the object takes it
+    struct QoreUnnamedFdGuard {
+        int fd;
+        ~QoreUnnamedFdGuard() {
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        }
+    } nfd_guard{nfd};
     // the file must be a regular file without a name, as a kernel that does not know O_TMPFILE could give something
     // else
     struct stat sbuf;
     if (fstat(nfd, &sbuf) || !S_ISREG(sbuf.st_mode) || sbuf.st_nlink) {
-        ::close(nfd);
         xsink->raiseException("UNNAMED-FILE-UNSUPPORTED", "cannot create an unnamed file in '%s': the system did not "
             "create an unnamed file", qore_msg_path(dir).c_str());
         return -1;
     }
 
     close_intern();
+    fd = nfd;
+    nfd_guard.fd = -1;
+    is_open = true;
     const QoreEncoding* enc = cs ? cs : charset;
     do_open_event_unlocked(dir, flags, mode, enc);
-    fd = nfd;
-    is_open = true;
     unnamed = true;
     // the policy that governed the creation is checked again when the file is linked by code that a policy governs
     if (smh) {
@@ -962,6 +971,13 @@ int qore_qf_private::checkUnnamedPolicy(QoreSandboxManager& smgr, const char* wh
     ExceptionSink xsink2;
     if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(smgr, unnamed_dir.c_str(), unnamed_dir.c_str(),
             QSEC_CREATE | QSEC_WRITE, &xsink2)) {
+        // only a denial is replaced; any other error (ex: a pending thread cancellation) is raised as it is
+        QoreValue err = xsink2.getExceptionErr();
+        QoreStringDataHelper err_str(err);
+        if (!err_str || strcmp(err_str.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
+            xsink->assimilate(xsink2);
+            return -1;
+        }
         xsink2.clear();
         xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "cannot %s: the security policy does not allow creating "
             "and writing files in the directory that the file was created in", what);
@@ -1292,6 +1308,15 @@ int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_pat
         } else {
             // the target of an object without a path (ex: "pipe:[1234]") is not absolute
             canon.assign(buf, static_cast<size_t>(len));
+            // an unnamed file (O_TMPFILE) that was linked keeps the name of its creation, marked as deleted, while it
+            // has a name now: the name that it was linked to is resolved instead, and checked against the file below
+            static const char deleted[] = " (deleted)";
+            static constexpr size_t deleted_len = sizeof deleted - 1;
+            if (sbuf.st_nlink && canon.size() > deleted_len
+                    && !canon.compare(canon.size() - deleted_len, deleted_len, deleted)) {
+                canon.clear();
+                by_name = true;
+            }
         }
     }
 #else

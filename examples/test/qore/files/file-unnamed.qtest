@@ -93,6 +93,8 @@ bool sub allowed(string path, int modes) {
         addTestCase("a file open for reading is linked only where the policy allows reading", \readWriteLinkTest());
         addTestCase("File::chmod() checks the file that is open, not only its name", \chmodOpenFileTest());
         addTestCase("a copy of an unnamed file that was linked through another object", \redirectCopyTest());
+        addTestCase("File::chmod() and File::chown() of a linked unnamed file under a policy", \linkedAttrTest());
+        addTestCase("a pending thread cancellation is not reported as a denial", \cancelTest());
         set_return_value(main());
     }
 
@@ -856,6 +858,125 @@ string sub attr(File f, bool own) {
         assertRegex("^FILE-LINK-ERROR: .*has a name already", sandbox.callFunction("link", h, drop + DirSep + "z"));
         assertEq((), listNames(drop), "nothing is created");
         map $1.close(), (g, h, u);
+    }
+
+    #! a linked unnamed file is a file with a name: under a policy that allows writing at its name, its mode and owner
+    #! can be changed through the object that linked it, also after a link through /proc/self/fd
+    linkedAttrTest() {
+        checkSupported();
+        string base = mkbase("linked-attr");
+        string drop = base + DirSep + "drop";
+        string ro = base + DirSep + "ro";
+        map mkdir($1), (drop, ro);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(drop, QSEC_ALL);
+        manager.addFilesystemAllowedPath(ro, QSEC_READ);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse('
+File sub create(string dir, string path) {
+    File f();
+    f.openUnnamed(dir, 0600);
+    f.write("data");
+    f.linkUnnamed(path);
+    return f;
+}
+string sub attr(File f, int mode) {
+    try {
+        f.chmod(mode);
+        f.chown(-1, getgid());
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+', "linked-attr");
+        list<int> modes = (0,);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # also linked through /proc/self/fd
+            modes += 1;
+        }
+        foreach int dbg_mode in (modes) {
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                call_function("dbg_file_unnamed_mode", dbg_mode);
+            }
+            string path = drop + DirSep + "x" + dbg_mode;
+            File f = sandbox.callFunction("create", drop, path);
+            assertEq("ok", sandbox.callFunction("attr", f, 0640), "mode " + dbg_mode);
+            assertEq(0640, hstat(path).mode & 07777, "mode " + dbg_mode);
+            # once the file is moved where the policy only allows reading, its name no longer reaches it
+            string moved = ro + DirSep + "x" + dbg_mode;
+            rename(path, moved);
+            assertRegex("^FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("attr", f, 0666), "mode " + dbg_mode);
+            assertEq(0640, hstat(moved).mode & 07777, "mode " + dbg_mode);
+            f.close();
+        }
+    }
+
+    #! the policy check of an unnamed file raises a pending thread cancellation as it is, not as a denial: the check
+    #! of a composed policy (a Program that sandboxed code created with a manager of its own) is a cancellation point
+    cancelTest() {
+        checkSupported();
+        string base = mkbase("cancel");
+        SandboxManager outer_manager();
+        outer_manager.setFilesystemDefaultPolicy(False);
+        outer_manager.addFilesystemAllowedPath(base, QSEC_ALL);
+        SandboxManager inner_manager();
+        inner_manager.setFilesystemDefaultPolicy(False);
+        inner_manager.addFilesystemAllowedPath(base, QSEC_ALL);
+        Program outer(PO_NEW_STYLE);
+        outer.setSandboxManager(outer_manager);
+        outer.parse('
+Program sub make(SandboxManager sm, string src) {
+    Program p(PO_NEW_STYLE);
+    p.setSandboxManager(sm);
+    p.parse(src, "inner");
+    return p;
+}
+', "cancel-outer");
+        Program inner = outer.callFunction("make", inner_manager, '
+File sub open(string dir) {
+    File f();
+    f.openUnnamed(dir, 0600);
+    return f;
+}
+string sub chmod_file(File f) {
+    try {
+        f.chmod(0640);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+');
+        File f = inner.callFunction("open", base);
+        # without a cancellation, the change is allowed
+        assertEq("ok", inner.callFunction("chmod_file", f));
+        f.chmod(0600);
+        RWLock rwl();
+        rwl.writeLock();
+        Counter started(1);
+        Counter done(1);
+        *string rv;
+        int tid = background sub () {
+            on_exit done.dec();
+            # the request is still pending when the deferral ends, whenever it arrives
+            defer_thread_cancel(sub () {
+                started.dec();
+                rwl.readLock();
+                rwl.readUnlock();
+            });
+            rv = inner.callFunction("chmod_file", f);
+            clear_thread_cancel();
+        }();
+        started.waitForZero();
+        assertTrue(cancel_thread(tid, "unnamed policy"));
+        rwl.writeUnlock();
+        done.waitForZero();
+        assertEq("THREAD-CANCELLED", rv);
+        assertEq(0600, f.hstat().mode & 07777, "the mode is unchanged");
+        f.close();
     }
 
     #! skips the test if unnamed files are not supported here
