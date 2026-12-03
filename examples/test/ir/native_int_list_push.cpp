@@ -28,31 +28,19 @@ static void check() {
             ReferenceHolder<QoreListNode> list(ptr, &xsink);
             uint64_t list_bits = QoreValue(ptr).rawBits();
             assert(qore_rt_list_push_int_in_place_unchecked_v1(list_bits, value) == list_bits);
-            assert(qore_rt_list_push_int_bits_in_place_unchecked_v1(list_bits, original->rawBits()) == list_bits);
-            assert(qore_rt_list_push_int_bits_in_place_unchecked_v1(list_bits, original->rawBits()) == list_bits);
-            assert(!xsink && ptr->reference_count() == 1 && ptr->size() == 3);
+            assert(qore_rt_list_push_int_in_place_unchecked_v1(list_bits, value) == list_bits);
+            assert(!xsink && ptr->reference_count() == 1 && ptr->size() == 2);
             assert(ptr->retrieveEntry(0).getAsBigInt() == value);
-            assert(ptr->retrieveEntry(1).rawBits() == original->rawBits());
-            assert(ptr->retrieveEntry(2).rawBits() == original->rawBits());
-            if (box) {
-                assert(box->reference_count() == 3);
-            }
-        }
-        assert(!xsink);
-        if (box) {
-            assert(box->reference_count() == 1);
-        }
-        // Releasing the source first must also leave the list's value alive.
-        {
-            QoreListNode* ptr = new QoreListNode(bigIntTypeInfo);
-            ReferenceHolder<QoreListNode> list(ptr, &xsink);
-            assert(qore_rt_list_push_int_bits_in_place_unchecked_v1(
-                QoreValue(ptr).rawBits(), original->rawBits()) == QoreValue(ptr).rawBits());
-            original.release().discard(&xsink);
-            assert(!xsink && ptr->retrieveEntry(0).getAsBigInt() == value);
+            assert(ptr->retrieveEntry(1).getAsBigInt() == value);
+            // a wide int gets a box of its own for each element; the source's box is not touched
             if (box) {
                 assert(box->reference_count() == 1);
+                assert(ptr->retrieveEntry(0).getInternalNode() != box);
+                assert(ptr->retrieveEntry(0).getInternalNode() != ptr->retrieveEntry(1).getInternalNode());
             }
+            // the list's values outlive the source
+            original.release().discard(&xsink);
+            assert(!xsink && ptr->retrieveEntry(0).getAsBigInt() == value);
         }
         assert(!xsink);
     }

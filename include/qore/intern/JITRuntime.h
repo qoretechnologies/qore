@@ -1089,15 +1089,6 @@ uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t v
 */
 uint64_t qore_rt_list_push_int_in_place_unchecked_v1(uint64_t list_bits, int64_t value);
 
-//! Append an already boxed exact integer without replacing its representation.
-/** @param list_bits borrowed fresh, assigned, exclusively owned list<int>
-    @param value_bits borrowed NaN-boxed integer; the list acquires its own reference
-    @return the unchanged borrowed list bits
-    @note Shares an existing wide-integer box rather than allocating a duplicate.  AOT native code references it weakly
-    (see design/module-api-version.md).
-*/
-uint64_t qore_rt_list_push_int_bits_in_place_unchecked_v1(uint64_t list_bits, uint64_t value_bits);
-
 // --- Statement execution helpers ---
 
 //! Execute a statement (foreach, on_block_exit, context, etc.)
