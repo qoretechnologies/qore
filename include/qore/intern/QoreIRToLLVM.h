@@ -1227,9 +1227,10 @@ private:
     ExitCleanupGating gateExitCleanupCalls(llvm::Function* llvm_func, const std::vector<ExitCleanupCall>& calls,
         size_t big_fn_threshold);
 
-    //! The default of getExitCleanupInlineCap(): the hot functions of the perf rows have at most 108 releases at
-    //! their exits (temporaries x exits), and keep their inline sequences (qore#8350)
-    static constexpr size_t DefaultExitCleanupInlineCap = 128;
+    //! The default of getExitCleanupInlineCap(): the hot functions of the perf rows (at most 108 releases at their
+    //! exits, temporaries x exits) and mid-size functions (about 20 temporaries x 10 exits) keep their inline
+    //! sequences (qore#8350)
+    static constexpr size_t DefaultExitCleanupInlineCap = 256;
     //! Returns the most inline releases of the calls of a function that inlineExitCleanupCalls() puts in their place
     //! (QORE_JIT_EXIT_CLEANUP_INLINE_CAP; DefaultExitCleanupInlineCap by default; 0 gates every call); the same in
     //! every mode

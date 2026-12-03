@@ -103,9 +103,8 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
     #! compiles @p main_code with the probe functions and returns the pre-optimization IR dump
     /** @param bin the output binary path
         @param main_code top-level code appended after the probe functions
-        @param prefix environment assignments for qcc
     */
-    private string compile(string bin, string main_code, string prefix = "") {
+    private string compile(string bin, string main_code) {
         TmpFile src("aot_cleanup_array_", ".q");
         src.file.write("%modern\n"
             + makeFunction("big_cleanup_probe", BigTemps)
@@ -114,7 +113,7 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
         src.file.close();
 
         TmpFile ir("aot_cleanup_array_ir_", ".ll");
-        string out = backquote(sprintf("%s %sQORE_DUMP_IR_BEFORE_OPT=1 %s -o %s %s 2>%s", env, prefix, qcc_bin, bin,
+        string out = backquote(sprintf("%s QORE_DUMP_IR_BEFORE_OPT=1 %s -o %s %s 2>%s", env, qcc_bin, bin,
             src.path, ir.path));
         if (!is_file(bin)) {
             testSkip(sprintf("AOT compile unavailable in this environment: %s%s", out, ReadOnlyFile::readTextFile(ir.path)));
@@ -217,15 +216,9 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
         }
     }
 
-    #! a function whose exits release all its temporaries inline has no cleanup frame
-    /** The exits release the temporaries inline up to QORE_JIT_EXIT_CLEANUP_INLINE_CAP releases over all of them
-        (qore#8350): the small probe has 18 temporaries (with the implicit ones) and 10 exits, more than the default
-        cap, so the cap is raised to keep it on the inline path.
-    */
     testInlinePathNoArray() {
         TmpDir tmp("qore-aot-cleanup-array-");
-        string ir = compile(tmp.path + "/probe", "printf(\"%d\\n\", small_cleanup_probe(\"x\", 1, -1));\n",
-            "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=1000 ");
+        string ir = compile(tmp.path + "/probe", "printf(\"%d\\n\", small_cleanup_probe(\"x\", 1, -1));\n");
         hash<string, string> fns = splitFunctions(ir);
         list<string> bodies = getBodies(fns, "small_cleanup_probe");
         assertGt(0, bodies.size(), "small_cleanup_probe was lowered");
