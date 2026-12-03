@@ -12651,6 +12651,11 @@ int qore_class_private::parseInit() {
         err = -1;
     }
 
+    // issue #8386: every @override method variant must match an accessible inherited variant
+    if (parseCheckOverrideHierarchy() && !err) {
+        err = -1;
+    }
+
     // qore#6027: a generic parent class that is inherited through two paths has the same type arguments in both
     if (!err && parseCheckGenericParentInstantiations()) {
         err = -1;
@@ -13206,6 +13211,112 @@ int qore_class_private::parseCheckFinalHierarchy() const {
         }
     }
     return 0;
+}
+
+bool MethodFunctionBase::hasOverrideVariant() const {
+    for (vlist_t::const_iterator vi = vlist.begin(), ve = vlist.end(); vi != ve; ++vi) {
+        if (METHVB_const(*vi)->isOverride()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int MethodFunctionBase::checkOverride(const std::vector<const MethodFunctionBase*>& ancestors, bool has_bases) const {
+    int err = 0;
+    const char* mname = getName();
+    for (vlist_t::const_iterator vi = vlist.begin(), ve = vlist.end(); vi != ve; ++vi) {
+        MethodVariantBase* cv = const_cast<MethodVariantBase*>(METHVB_const(*vi));
+        if (!cv->isOverride()) {
+            continue;
+        }
+        cv->parseResolveUserSignature();
+        const AbstractFunctionSignature* csig = cv->getSignature();
+        const UserSignature* usig = dynamic_cast<const UserSignature*>(csig);
+        const QoreProgramLocation* loc = usig ? usig->getParseLocation() : &loc_builtin;
+        if (!has_bases) {
+            parse_error(*loc, "method '%s::%s(%s)' is declared @override, but class '%s' has no base classes",
+                qc->getName(), mname, csig->getSignatureText(), qc->getName());
+            err = -1;
+            continue;
+        }
+        bool matched = false;
+        for (const MethodFunctionBase* am : ancestors) {
+            for (vlist_t::const_iterator avi = am->vlist.begin(), ave = am->vlist.end(); avi != ave; ++avi) {
+                const_cast<MethodVariantBase*>(METHVB_const(*avi))->parseResolveUserSignature();
+            }
+            const AbstractFunctionSignature* msig = nullptr;
+            int rc = parseCompareResolvedSignature(am->vlist, csig, msig);
+            if (rc != QTI_NOT_EQUAL && msig) {
+                // find the matched variant and verify it is overridable (not non-abstract private:internal)
+                for (vlist_t::const_iterator avi = am->vlist.begin(), ave = am->vlist.end(); avi != ave; ++avi) {
+                    const MethodVariantBase* bv = METHVB_const(*avi);
+                    if (bv->getSignature() == msig) {
+                        if (bv->getAccess() != Internal || bv->isAbstract()) {
+                            matched = true;
+                        }
+                        break;
+                    }
+                }
+                if (matched) {
+                    break;
+                }
+            }
+        }
+        if (!matched) {
+            if (ancestors.empty()) {
+                parse_error(*loc, "method '%s::%s(%s)' is declared @override, but no base class defines method '%s()'",
+                    qc->getName(), mname, csig->getSignatureText(), mname);
+            } else {
+                parse_error(*loc, "method '%s::%s(%s)' is declared @override, but does not match any inherited "
+                    "variant of '%s()'", qc->getName(), mname, csig->getSignatureText(), mname);
+            }
+            err = -1;
+        }
+    }
+    return err;
+}
+
+int qore_class_private::parseCheckOverrideHierarchy() const {
+    // a hierarchy that was rejected (a class that is its own ancestor) has its parse error already
+    if (scl && !scl->valid) {
+        return 0;
+    }
+    int err = 0;
+    for (const auto& entry : hm) {
+        const QoreMethod* qm = entry.second;
+        if (!qm || qm == constructor || qm == destructor || qm == copyMethod) {
+            continue;
+        }
+        const MethodFunctionBase* func = qore_method_private::get(*qm)->getFunction();
+        if (!func || !func->hasOverrideVariant()) {
+            continue;
+        }
+        const char* mname = entry.first.c_str();
+        std::vector<const MethodFunctionBase*> ancestors;
+        if (scl) {
+            std::unordered_set<const qore_class_private*> visited;
+            visited.insert(this);
+            walk_parent_classes(*this, true, [&](const BCNode& n, qore_class_private& pcp,
+                    const qore_class_private& child) {
+                // a private:internal inheritance edge is visible only to the direct child that declared it
+                if (n.access == Internal && &child != this) {
+                    return ParentWalk::Skip;
+                }
+                if (!visited.insert(&pcp).second) {
+                    return ParentWalk::Skip;
+                }
+                if (const QoreMethod* bm = pcp.parseFindLocalMethod(mname)) {
+                    ancestors.push_back(qore_method_private::get(*bm)->getFunction());
+                }
+                return ParentWalk::Descend;
+            });
+        }
+        if (func->checkOverride(ancestors, scl != nullptr) && !err) {
+            err = -1;
+        }
+    }
+    return err;
 }
 
 void qore_class_private::parseWarnAmbiguousOverloads() {

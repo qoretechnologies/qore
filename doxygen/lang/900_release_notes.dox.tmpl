@@ -1612,6 +1612,12 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Checked Method Overrides (\@override)
+    Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
+    with the same resolved parameter signature exists, catching stale overrides that would otherwise silently become
+    separate overloads (see @ref override_methods;
+    <a href="https://github.com/qoretechnologies/qore/issues/8386">issue 8386</a>).
+
     @par Strict List and Hash Element Reads
     @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
     \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"

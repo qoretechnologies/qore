@@ -4142,6 +4142,8 @@ public:
     }
 
     DLLLOCAL int checkFinal() const;
+    DLLLOCAL bool hasOverrideVariant() const;
+    DLLLOCAL int checkOverride(const std::vector<const MethodFunctionBase*>& ancestors, bool has_bases) const;
     DLLLOCAL int checkConstOverrides() const;
 
     //! raises a parse exception if a variant that calls of the class resolve before the parent class method returns a

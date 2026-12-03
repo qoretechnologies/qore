@@ -10081,6 +10081,10 @@
         },
         {
           "type": "STRING",
+          "value": "@override"
+        },
+        {
+          "type": "STRING",
           "value": "static"
         },
         {
