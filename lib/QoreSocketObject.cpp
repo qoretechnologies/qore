@@ -1133,32 +1133,39 @@ public:
         FirstSessionStreamAcked,
         StreamAcked,
         SetInputStreamSendBound,
-        //! the last action (see dbgQuicQueryAbortValues())
         CheckStreamSendRate,
+        //! the number of actions, not an action: every action is declared before it (see actionName() and
+        //! dbgQuicQueryAbortValues())
+        Count,
     };
+
+    //! the names of the actions, by action, for the tests of the actions; an action without a name fails to compile
+    //! in every build
+    static constexpr const char* ActionNames[] = {
+        "FirstSessionClosed",
+        "FirstSessionId",
+        "GoawayState",
+        "GoawayReceived",
+        "PeerCertificate",
+        "CipherName",
+        "CipherVersion",
+        "StreamComplete",
+        "StreamTrailers",
+        "MaxDatagramSize",
+        "DatagramSupported",
+        "FirstSessionStreamAcked",
+        "StreamAcked",
+        "SetInputStreamSendBound",
+        "CheckStreamSendRate",
+    };
+    static_assert(sizeof(ActionNames) / sizeof(ActionNames[0]) == static_cast<size_t>(Action::Count),
+        "every QUIC query action has a name");
 
 #ifdef DEBUG
     //! returns the name of the action, for the tests of the actions
     DLLLOCAL static const char* actionName(Action action) {
-        switch (action) {
-            case Action::FirstSessionClosed: return "FirstSessionClosed";
-            case Action::FirstSessionId: return "FirstSessionId";
-            case Action::GoawayState: return "GoawayState";
-            case Action::GoawayReceived: return "GoawayReceived";
-            case Action::PeerCertificate: return "PeerCertificate";
-            case Action::CipherName: return "CipherName";
-            case Action::CipherVersion: return "CipherVersion";
-            case Action::StreamComplete: return "StreamComplete";
-            case Action::StreamTrailers: return "StreamTrailers";
-            case Action::MaxDatagramSize: return "MaxDatagramSize";
-            case Action::DatagramSupported: return "DatagramSupported";
-            case Action::FirstSessionStreamAcked: return "FirstSessionStreamAcked";
-            case Action::StreamAcked: return "StreamAcked";
-            case Action::SetInputStreamSendBound: return "SetInputStreamSendBound";
-            case Action::CheckStreamSendRate: return "CheckStreamSendRate";
-        }
-        assert(false);
-        return "?";
+        assert(action < Action::Count);
+        return ActionNames[static_cast<size_t>(action)];
     }
 #endif
 
@@ -1284,6 +1291,11 @@ public:
                 output = (ended ? 1 : 0) | (verdict ? 2 : 0);
                 break;
             }
+
+            // not an action
+            case Action::Count:
+                assert(false);
+                break;
         }
 
         if (*xsink) {
@@ -1332,6 +1344,10 @@ private:
             case Action::CipherVersion:
             case Action::StreamTrailers:
                 return QoreValue();
+            // not an action
+            case Action::Count:
+                assert(false);
+                break;
         }
         return QoreValue();
     }
@@ -6724,7 +6740,7 @@ QoreHashNode* qore_socket_object_private::dbgGetStreamRecordCounts(int64_t sessi
 QoreHashNode* qore_socket_object_private::dbgQuicQueryAbortValues(ExceptionSink* xsink) {
     typedef QoreSocketObjectQuicQueryPollOperation::Action Action;
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
-    for (int i = 0; i <= static_cast<int>(Action::CheckStreamSendRate); ++i) {
+    for (int i = 0; i < static_cast<int>(Action::Count); ++i) {
         Action action = static_cast<Action>(i);
         ReferenceHolder<QoreSocketObjectQuicQueryPollOperation> op(
             new QoreSocketObjectQuicQueryPollOperation(so, action), xsink);
