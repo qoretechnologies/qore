@@ -53,8 +53,9 @@ const Ops = "
             T::cmp(\"method variant call\", auto sub () { return a.xm(); },
                 auto sub () { return m.getVariant().call(o); }),
             T::cmp(\"member read\", auto sub () { return a.xpub; }, auto sub () { return v.getValue(o); }),
-            T::cmp(\"member write\", auto sub () { a.xpub = \"w\"; return a.xpub; },
-                auto sub () { v.setValue(o, \"w\"); return v.getValue(o); }),
+            # a write returns a constant, so that a refusal is the write's, not a read's
+            T::cmp(\"member write\", auto sub () { a.xpub = \"w\"; return \"written\"; },
+                auto sub () { v.setValue(o, \"w\"); return \"written\"; }),
         );
     }
 ";
@@ -71,9 +72,17 @@ class U inherits private X {
 string sub run() {
     list<string> l = ();
     l += (map \"T on T: \" + $1, T::ops(new T()));
-    l += (map \"T on D: \" + $1, T::ops(new D()));
+    D d();
+    l += (map \"T on D: \" + $1, T::ops(d));
     l += (map \"U on U: \" + $1, U::ops(new U()));
+    # the D object, whose member the host reads after T's writes were refused
+    last_d = d;
     return l.join(\"\\n\");
+}
+
+D last_d;
+D sub get_d() {
+    return last_d;
 }
 ";
 
@@ -84,3 +93,8 @@ p.importClass("D");
 p.setSandboxManager(new SandboxManager());
 p.parse(Tenant, "tenant");
 printf("%s\n", p.callFunction("run"));
+# the object of the trusted class that T used: its member keeps its value after the writes that were refused to T,
+# which the host, whose access is not restricted, reads through reflection
+object d = p.callFunction("get_d");
+printf("host: the member of the D object after T's refused writes: %y\n",
+    cast<NormalMember>(Class::forName("X").getMember("xpub")).getValue(d));

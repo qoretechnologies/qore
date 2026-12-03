@@ -30,8 +30,10 @@
     ReflectionSandboxPathParity.q compares the same operations natively and through reflection from the class context
     of a class that sandboxed code declares, which is related to the object's class but reaches the declaring class
     only through the private inheritance of a class that trusted code declares, and from one with its own private
-    inheritance of the trusted class: reflection refuses exactly what the language refuses (qore#6843); its output
-    must be the one in ReflectionSandboxPathParity.expected in the same runs.
+    inheritance of the trusted class: reflection refuses exactly what the language refuses (qore#6843); a write returns
+    a constant, so that its refusal is the write's, and the host reads the member of the trusted object afterwards to
+    show that the refused writes left it unchanged; its output must be the one in ReflectionSandboxPathParity.expected
+    in the same runs.
 */
 class ReflectionPrivateInheritanceTest inherits QUnit::Test {
     private {
@@ -75,6 +77,10 @@ class ReflectionPrivateInheritanceTest inherits QUnit::Test {
         assertEq(ReadOnlyFile::readTextFile(get_script_dir() + "/" + name + ".expected"), out, name);
         if (name == "ReflectionSandboxPathParity") {
             foreach string line in (out.split("\n")) {
+                # the host's read of the member after the refused writes is checked with the expected output
+                if (line =~ /^host: /) {
+                    continue;
+                }
                 *list<*string> r = (line =~ x/: native (.*) \| reflected (.*)$/);
                 assertTrue(exists r, "a comparison line: " + line);
                 if (r) {
