@@ -5674,6 +5674,25 @@ const QoreTypeInfo* qore_get_complex_code_or_nothing_type(const QoreTypeInfo* re
     return qore_get_complex_code_type(return_type, param_types, varargs, true);
 }
 
+static const QoreTypeInfo* get_substituted_or_nothing_arg(const QoreTypeInfo* arg) {
+    if (const QoreTypeParameterTypeInfo* arg_tpi = qore_get_type_parameter_type_info(arg)) {
+        if (arg_tpi->isOrNothing()) {
+            return arg;
+        }
+        if (const QoreClass* oc = arg_tpi->getOwnerClass()) {
+            return qore_get_type_parameter_type(oc, arg_tpi->getIndex(), arg_tpi->getParameterName().c_str(), true);
+        }
+        if (const TypedHashDecl* oh = arg_tpi->getOwnerHashDecl()) {
+            return oh->getTypeParameterType(arg_tpi->getIndex(), arg_tpi->getParameterName().c_str(), true);
+        }
+        if (const UserSignature* os = arg_tpi->getOwnerSignature()) {
+            return os->getTypeParameterType(arg_tpi->getIndex(), true);
+        }
+        return arg;
+    }
+    return get_or_nothing_type_check(arg);
+}
+
 static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParameterTypeInfo* tpi,
         const QoreTypeInfo* receiver_type_info, const QoreTypeParamInstantiation* type_param_inst) {
     // the declaration of the type parameter was destroyed: no receiver or instantiation can be of it (issue #6419)
@@ -5687,7 +5706,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
         }
 
         const QoreTypeInfo* arg = type_param_inst->type_args[tpi->getIndex()];
-        return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+        return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
     }
 
     if (const TypedHashDecl* owner_hashdecl = tpi->getOwnerHashDecl()) {
@@ -5708,7 +5727,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
         }
 
         const QoreTypeInfo* arg = args[tpi->getIndex()];
-        return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+        return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
     }
 
     const QoreParameterizedClassTypeInfo* receiver_pti = QoreTypeInfo::getParameterizedClassType(receiver_type_info);
@@ -5720,7 +5739,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
             const QoreParameterizedClassTypeInfo* owner_pti = QoreTypeInfo::getParameterizedClassType(owner_type);
             if (owner_pti && tpi->getIndex() < owner_pti->getArgCount()) {
                 const QoreTypeInfo* arg = owner_pti->getTypeArgs()[tpi->getIndex()];
-                return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+                return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
             }
         }
         const qore_class_private* owner = qore_class_private::get(*tpi->getOwnerClass());
@@ -5740,7 +5759,7 @@ static const QoreTypeInfo* get_substituted_type_param_arg(const QoreTypeParamete
     }
 
     const QoreTypeInfo* arg = owner_pti->getTypeArgs()[tpi->getIndex()];
-    return tpi->isOrNothing() ? get_or_nothing_type_check(arg) : arg;
+    return tpi->isOrNothing() ? get_substituted_or_nothing_arg(arg) : arg;
 }
 
 const QoreTypeInfo* qore_get_object_receiver_type_info(const QoreObject* self) {
