@@ -175,35 +175,64 @@ static void clampPollTimeoutToDeadline(QoreHashNode* poll_info, int64_t deadline
 
 //! Log and clear a packet-read exception from recvAndDispatchQuicPackets(), and emit a terminal
 //! CONNECTION_CLOSE frame when required by the ngtcp2 contract (qore#8355).
-/** Sessions marked dropped_ (NGTCP2_ERR_RETRY, NGTCP2_ERR_DROP_CONN, or ngtcp2_err_is_fatal) must not send
-    CONNECTION_CLOSE; all other terminal read errors emit CONNECTION_CLOSE so the peer is notified and ngtcp2
-    transitions into the closing period (making target->isClosed() true).
+/** Sessions marked dropped_ (server NGTCP2_ERR_RETRY / NGTCP2_ERR_DROP_CONN) are dropped silently without
+    CONNECTION_CLOSE or warning log noise; all other terminal read errors attempt writeConnectionClose() (using
+    the locally recorded ccerr and the session's local address for multi-homed hosts) so the peer receives the
+    error code and ngtcp2 transitions into the closing period.
 */
 static void handleDispatchReadError(int fd, QuicSession* target, ExceptionSink* xsink, int batch_count) {
-    QoreStringValueHelper err_str(xsink->getExceptionErr());
-    QoreStringValueHelper desc_str(xsink->getExceptionDesc());
+    if (target->isDropped()) {
+        xsink->clear();
+        return;
+    }
+
+    std::string err_text;
+    std::string desc_text;
+    {
+        QoreStringValueHelper err_str(xsink->getExceptionErr());
+        QoreStringValueHelper desc_str(xsink->getExceptionDesc());
+        err_text = *err_str ? err_str->c_str() : "unknown";
+        desc_text = *desc_str ? desc_str->c_str() : "unknown";
+    }
     xsink->clear();
 
-    if (!target->isDropped() && !target->isClosed()) {
-        uint8_t close_buf[1280];
-        ssize_t close_len = target->writeConnectionClose(close_buf, sizeof(close_buf));
-        if (close_len > 0) {
-            struct sockaddr_storage remote_addr;
-            socklen_t remote_addrlen;
-            target->getRemoteAddrCopy(remote_addr, remote_addrlen);
-            (void)sendto(fd, close_buf, static_cast<size_t>(close_len), 0,
-                reinterpret_cast<const struct sockaddr*>(&remote_addr), remote_addrlen);
+    // writeConnectionClose() itself returns 0 if conn_ is null or already in closing/draining period,
+    // so attempting it here also covers fatal errors (ngtcp2_err_is_fatal) per ngtcp2.h:4283.
+    uint8_t close_buf[1280];
+    ssize_t close_len = target->writeConnectionClose(close_buf, sizeof(close_buf));
+    if (close_len > 0) {
+        struct sockaddr_storage remote_addr;
+        socklen_t remote_addrlen = 0;
+        target->getRemoteAddrCopy(remote_addr, remote_addrlen);
+        struct sockaddr_storage local_addr;
+        socklen_t local_addrlen = 0;
+        target->getLocalAddrCopy(local_addr, local_addrlen);
+        try {
+            QuicPacketBatch close_batch;
+            close_batch.addPacket(close_buf, static_cast<size_t>(close_len));
+            (void)sendQuicPacketsBatch(fd, close_batch,
+                reinterpret_cast<const struct sockaddr*>(&remote_addr), remote_addrlen,
+                local_addrlen ? reinterpret_cast<const struct sockaddr*>(&local_addr) : nullptr, local_addrlen);
+        } catch (const std::bad_alloc&) {
+            // best-effort close notification
         }
     }
 
-    fprintf(stderr, "QUIC WARNING: %s error (session %lld%s%s): %s: %s\n",
+    std::string batch_info = batch_count > 0 ? (", " + std::to_string(batch_count) + " packets") : std::string();
+    qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: %s error (session %lld%s%s): %s: %s",
         batch_count > 0 ? "readPacketBatch" : "readPacket",
         (long long)target->getSessionId(),
         target->isClosed() ? ", now closed" : "",
-        batch_count > 0 ? (", " + std::to_string(batch_count) + " packets").c_str() : "",
-        *err_str ? err_str->c_str() : "unknown",
-        *desc_str ? desc_str->c_str() : "unknown");
+        batch_info.c_str(),
+        err_text.c_str(),
+        desc_text.c_str());
 }
+
+#ifdef DEBUG
+void qore_quic_test_handle_dispatch_read_error(int fd, QuicSession* target, ExceptionSink* xsink, int batch_count) {
+    handleDispatchReadError(fd, target, xsink, batch_count);
+}
+#endif
 
 //! Answers a datagram that no connection of the listener takes with a stateless reset, if it is to be answered
 /** RFC 9000 section 10.3 (qore#6931): a short-header packet of a connection that the listener does not know (it
