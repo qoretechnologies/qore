@@ -2515,19 +2515,24 @@ llvm::Value* QoreIRToLLVM::emitCallTargetFastTest(const QoreIRExprInstruction* c
         return builder->CreateCall(fast, {target, null_class, null_class, builder->getTrue()});
     }
     if (aot_mode && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NON_VIRTUAL_SELF_CALL_CHECK")) {
-        // an unqualified self call of a variant that is never called virtually (a private:internal one that is not
-        // abstract, or a final one: qore_ir_is_non_overridable_method_target()) calls that variant on an object of
-        // any class, as SelfFunctionCallNode::evalImpl() does: self, which the function's class or a subclass of it
-        // is the class of, needs no other check than that it has not been deleted, which a check after the arguments
-        // makes as well (qore#8233)
+        // an unqualified self call of a private:internal variant that is not abstract, which the code of its own
+        // class makes, finds that variant by name from that class context on an object of any subclass, also one
+        // that inherits the class privately or declares a method of the same name (SelfFunctionCallNode::evalImpl(),
+        // qore#7798), and the compiled call is made with the variant (qore_ir_is_non_overridable_method_target()):
+        // self, which the function's class or a subclass of it is the class of, needs no other check than that it
+        // has not been deleted, which a check after the arguments makes as well (qore#8233).  A final variant that
+        // is not private:internal is not found by name on an object of a class that inherits its class
+        // private:internal, from whose code the method is not visible: its call keeps the check
         QoreValue call_val;
         std::memcpy(&call_val, &call_bits, sizeof(call_val));
         const AbstractQoreNode* node = call_val.hasNode() ? call_val.getInternalNode() : nullptr;
         if (node && node->getType() == NT_SELF_CALL) {
             const SelfFunctionCallNode* self_call = static_cast<const SelfFunctionCallNode*>(node);
+            const MethodVariantBase* method_variant = self_call->getVariant()
+                ? dynamic_cast<const MethodVariantBase*>(self_call->getVariant()) : nullptr;
             if (self_call->hasSingleName() && !self_call->isAbstractCall() && !self_call->isCopyCall()
-                    && self_call->getMethod() && self_call->getVariant()
-                    && qore_ir_is_non_overridable_method_target(nullptr, self_call->getVariant())) {
+                    && self_call->getMethod() && method_variant && method_variant->getAccess() == Internal
+                    && qore_ir_is_non_overridable_method_target(nullptr, method_variant)) {
                 auto fast = module.getOrInsertFunction("qore_rt_call_target_is_valid_object",
                     llvm::FunctionType::get(i1_type, {i64_type, ptr_type, ptr_type, i1_type}, false));
                 llvm::Value* null_class = llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
