@@ -1967,6 +1967,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         constlist(old.constlist, 0, this),    // committed constants
         member_write_gate(old.member_write_gate),
         member_write_gate_classid(old.member_write_gate_classid),
+        variant_callable_check(old.variant_callable_check.load(std::memory_order_acquire)),
         has_member_accessors(old.has_member_accessors),
         serializer(old.serializer),
         deserializer(old.deserializer),
@@ -7087,6 +7088,10 @@ void QoreClass::setMemberWriteGate(q_member_write_gate_t gate) {
 
 bool QoreClass::hasMemberWriteGate() const {
     return priv->member_write_gate != nullptr;
+}
+
+void QoreClass::setVariantCallableCheck(q_external_variant_callable_t f) {
+    priv->variant_callable_check.store(f, std::memory_order_release);
 }
 
 QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
@@ -16520,6 +16525,27 @@ QoreValue StaticMethodFunction::evalMethodTmpArgsNamed(ExceptionSink* xsink, Run
 
 const qore_class_private* MethodVariantBase::getClassPriv() const {
     return qore_class_private::get(*(qmethod->getClass()));
+}
+
+//! calls the check that the class registered with QoreClass::setVariantCallableCheck(), if any (qore#8285)
+static bool qore_external_variant_callable_now(const QoreMethod* qmethod, const void* ptr) {
+    assert(qmethod);
+    const QoreClass* qc = qmethod->getClass();
+    q_external_variant_callable_t f
+        = qore_class_private::get(*qc)->variant_callable_check.load(std::memory_order_acquire);
+    return !f || f(*qc, ptr);
+}
+
+bool BuiltinExternalNormalMethodValueVariant::isCallableNow() const {
+    return qore_external_variant_callable_now(qmethod, ptr);
+}
+
+bool BuiltinExternalStaticMethodValueVariant::isCallableNow() const {
+    return qore_external_variant_callable_now(qmethod, ptr);
+}
+
+bool BuiltinExternalConstructorValueVariant::isCallableNow() const {
+    return qore_external_variant_callable_now(qmethod, ptr);
 }
 
 const char* MethodVariantBase::getAbstractSignature() {

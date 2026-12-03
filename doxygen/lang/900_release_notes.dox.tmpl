@@ -2426,6 +2426,12 @@
     whose parameters accept no value keep the overload of the call's arity (\c _QORE_HAS_QCF_NO_PARTIAL_ARGS;
     (<a href="https://github.com/qoretechnologies/qore/issues/7990">issue 7990</a>).
 
+    @par C++ API: Variants That Their Module Can Make Uncallable
+    The run-time search skips a builtin method variant with \c QCF_CONDITIONAL_ACCESS (\c CONDITIONAL_ACCESS in qpp)
+    while the check of its class (\c QoreClass::setVariantCallableCheck()) refuses it, and calls it only if no other
+    variant matches; parse time leaves such calls to run time (\c _QORE_HAS_QCF_CONDITIONAL_ACCESS;
+    <a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0

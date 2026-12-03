@@ -6952,12 +6952,16 @@ static const AbstractQoreFunctionVariant* qore_ir_pure_fold_resolve_variant(
         return variant;
     }
     ExceptionSink xsink;
-    variant = call->func->runtimeFindVariant(&xsink, args, false, nullptr);
+    // a call whose variant can depend on more than the values of its arguments (whether a variant with
+    // QCF_CONDITIONAL_ACCESS can be called now, qore#8285) is not folded
+    bool content_dependent = false;
+    variant = call->func->runtimeFindVariant(&xsink, args, false, nullptr, nullptr, nullptr, nullptr,
+        &content_dependent);
     if (xsink) {
         xsink.clear();
         return nullptr;
     }
-    return variant;
+    return call->func->searchDependsOnCallableCheck(content_dependent) ? nullptr : variant;
 }
 
 //! Evaluates the call and stores the result in \a constant; returns false when the call must be

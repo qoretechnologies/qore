@@ -76,6 +76,10 @@ compiled with qcc -g that runs while a debugger is attached.  The native code de
 entries above, so that an image reaches the AOT runtime identity check on a runtime without it; the declaration is a
 runtime-identity source, so such images require the matching runtime identity.
 
+`QoreClass::setVariantCallableCheck()`, its callback type `q_external_variant_callable_t` and the code flag
+`QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
+class layout is unchanged, and a module built with the previous headers does not use them.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

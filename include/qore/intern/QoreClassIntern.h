@@ -961,6 +961,9 @@ protected:
 public:
     DLLLOCAL BuiltinExternalNormalMethodValueVariant(const void* n_ptr, q_external_method_t m, ClassAccess n_access, bool n_final = false, int64 n_flags = QCF_USES_EXTRA_ARGS, int64 n_functionality = QDOM_DEFAULT, const QoreTypeInfo* n_returnTypeInfo = 0, const type_vec_t &n_typeList = type_vec_t(), const arg_vec_t &n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t(), bool n_const_method = false) : BuiltinNormalMethodVariantBase(n_access, n_final, n_flags, n_functionality, n_returnTypeInfo, n_typeList, n_defaultArgList, n_names, n_const_method), method(m), ptr(n_ptr) {
     }
+
+    //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
+    DLLLOCAL bool isCallableNow() const override;
     DLLLOCAL virtual QoreValue evalImpl(QoreObject* self, AbstractPrivateData* private_data, const QoreListNode* args,
             RuntimeConfig& rc, ExceptionSink* xsink) const {
         return method(*qmethod, ptr, self, private_data, args, rc, xsink);
@@ -992,6 +995,9 @@ protected:
 public:
     DLLLOCAL BuiltinExternalStaticMethodValueVariant(const void* n_ptr, q_external_static_method_t m, ClassAccess n_access, bool n_final = false, int64 n_flags = QCF_USES_EXTRA_ARGS, int64 n_functionality = QDOM_DEFAULT, const QoreTypeInfo* n_returnTypeInfo = 0, const type_vec_t &n_typeList = type_vec_t(), const arg_vec_t &n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t()) : BuiltinMethodVariant(n_access, n_final, n_flags, n_functionality, n_returnTypeInfo, n_typeList, n_defaultArgList, n_names), static_method(m), ptr(n_ptr) {
     }
+
+    //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
+    DLLLOCAL bool isCallableNow() const override;
 
     DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const {
         CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), 0, getClassPriv());
@@ -1063,6 +1069,9 @@ protected:
 public:
     DLLLOCAL BuiltinExternalConstructorValueVariant(const void* n_ptr, q_external_constructor_t m, ClassAccess n_access, int64 n_flags = QCF_USES_EXTRA_ARGS, int64 n_functionality = QDOM_DEFAULT, const type_vec_t &n_typeList = type_vec_t(), const arg_vec_t &n_defaultArgList = arg_vec_t(), const name_vec_t& n_names = name_vec_t()) : BuiltinConstructorVariantBase(n_access, n_flags, n_functionality, n_typeList, n_defaultArgList, n_names), constructor(m), ptr(n_ptr) {
     }
+
+    //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
+    DLLLOCAL bool isCallableNow() const override;
 
     DLLLOCAL virtual bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
 
@@ -3839,6 +3848,11 @@ public:
 
     q_member_write_gate_t member_write_gate = nullptr;
     qore_classid_t member_write_gate_classid = 0;
+
+    //! the check of the external builtin variants of the class with QCF_CONDITIONAL_ACCESS (qore#8285)
+    /** see QoreClass::setVariantCallableCheck(); atomic, as a module can register it while searches run
+    */
+    std::atomic<q_external_variant_callable_t> variant_callable_check{nullptr};
 
     //! set when the class declares or inherits a member whose value is held in external storage
     /** see QoreClass::addBuiltinMemberWithAccessors(); set before the class is published, so that member access

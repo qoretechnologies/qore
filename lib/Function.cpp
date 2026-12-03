@@ -5030,7 +5030,30 @@ const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantNamed(Excepti
         user_dom_code_pgm, &arg_names, named_bound_args);
 }
 
+bool QoreFunction::hasConditionalAccessVariant() const {
+    for (const INode& n : ilist) {
+        for (const AbstractQoreFunctionVariant* v : n.func->vlist) {
+            if (v->getFlags() & QCF_CONDITIONAL_ACCESS) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 template <bool LexicalInvocation, bool NAMED>
+const AbstractQoreFunctionVariant* QoreFunction::runtimeFindInaccessibleVariant(ExceptionSink* xsink,
+        const QoreListNode* args, unsigned variant_filter, const qore_class_private* class_ctx,
+        const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
+        const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
+        LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
+        const QoreProgram* user_dom_code_pgm, const name_vec_t* arg_names, QoreListNode** named_bound_args) const {
+    return runtimeFindVariantImpl<LexicalInvocation, NAMED, true>(xsink, args, variant_filter, class_ctx,
+        receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
+        user_dom_po, user_dom_code_pgm, arg_names, named_bound_args);
+}
+
+template <bool LexicalInvocation, bool NAMED, bool AnyAccess>
 QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantImpl(
         ExceptionSink* xsink, const QoreListNode* args, unsigned variant_filter, const qore_class_private* class_ctx,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
@@ -5121,7 +5144,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
             int64 vflags = (*i)->getFlags();
 
             // the flags that few variants have are tested together, so the other variants pay one test for them
-            if (vflags & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_PARTIAL_ARGS)) {
+            if (vflags & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_PARTIAL_ARGS | QCF_CONDITIONAL_ACCESS)) {
                 // ignore "runtime noop" variants if necessary
                 if (qore_runtime_skip_noop_variant(po, vflags)) {
                     continue;
@@ -5132,6 +5155,19 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
                     if ((vflags & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args((*i)->getSignature(), nargs)) {
                         ++cnt;
                         continue;
+                    }
+                }
+                // a variant whose module tells when it is called whether it can be called is not a candidate while it
+                // cannot be (qore#8285): the next-best variant is selected; the selection then depends on more than
+                // the types of the arguments, so it is reported as content-dependent, which keeps call sites from
+                // caching it (it is made again for each call)
+                if (vflags & QCF_CONDITIONAL_ACCESS) {
+                    elements_checked = true;
+                    if constexpr (!AnyAccess) {
+                        if (!(*i)->isCallableNow()) {
+                            ++cnt;
+                            continue;
+                        }
                     }
                 }
             }
@@ -5290,6 +5326,20 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
             xsink->raiseException("RUNTIME-OVERLOAD-ERROR", desc);
         }
         return nullptr;
+    }
+
+    // no variant matched, maybe because variants that cannot be called now were skipped: the best of them is called,
+    // so that its module raises its own error, which tells why it cannot be called (qore#8285); the search is made
+    // again with them as candidates, which raises the error below if none of them matches either.  Whether there is
+    // such a variant is looked up only here, on the path of a call that no variant matched, so that the search of
+    // every other call keeps no state for it; the search made again with the same filters returns no variant when
+    // none was skipped, so it is made whenever a variant has the flag
+    if constexpr (!AnyAccess) {
+        if (!variant && hasConditionalAccessVariant()) {
+            return runtimeFindInaccessibleVariant<LexicalInvocation, NAMED>(xsink, args, variant_filter, class_ctx,
+                receiver_type_info, type_param_inst, explicit_type_param_inst, content_dependent, invocation_policy,
+                user_dom_po, user_dom_code_pgm, arg_names, named_bound_args);
+        }
     }
 
     if (!variant && !(variant_filter & QRFV_ONLY_USER)) {
@@ -6266,6 +6316,29 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             return nullptr;
         }
         binding.variant = variant;
+        // a call is not committed to a variant whose module tells when it is called whether it can be called: the
+        // run-time search resolves the call (qore#8285; see parseFindVariant()), and can select any other variant
+        // that the arguments match
+        if (variant->getFlags() & QCF_CONDITIONAL_ACCESS) {
+            if (allow_runtime_names) {
+                // resolved at run time by binding the arguments by name to each candidate variant
+                bind_at_runtime();
+                return nullptr;
+            }
+            // the arguments are passed at the positions of the binding: each variant that the run-time search can
+            // select by position must have the binding's parameter names there
+            conflict = parseNamedBindingConflict(variant, best_binding.arg_types, best_binding.supplied, pwv, false,
+                class_ctx, po);
+            if (conflict) {
+                binding.variant = nullptr;
+                conflict_error(variant, conflict);
+                return nullptr;
+            }
+            if (type_param_inst) {
+                type_param_inst->clear();
+            }
+            return nullptr;
+        }
         // a variant is committed only when no other variant with the same parameter names could be resolved at run
         // time (see parseFindVariant())
         const QoreTypeInfo* union_rt = deferred_rt
@@ -6563,6 +6636,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
     bool other_variant_may_match = false;
     if (variant && parseOtherVariantMayMatch(variant, receiver_type_info, &best_type_param_inst, argTypeInfo,
             class_ctx, parse_get_parse_options())) {
+        variant = nullptr;
+        other_variant_may_match = true;
+    }
+    // nor to a variant whose module tells when it is called whether it can be called: the run-time search resolves
+    // the call (qore#8285; see parseFindVariant())
+    if (variant && (variant->getFlags() & QCF_CONDITIONAL_ACCESS)) {
         variant = nullptr;
         other_variant_may_match = true;
     }
@@ -7612,6 +7691,17 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
             if (warn_excess_args(loc, this, argTypeInfo, variant, sig, receiver_type_info, &best_type_param_inst)
                     && !err) {
                 err = -1;
+            }
+        }
+
+        // a call is not committed to a variant whose module tells when it is called whether it can be called: the
+        // run-time search, which checks it for each call, resolves the call (qore#8285); the checks of the variant
+        // above are made, as it is the variant called while it can be, and the call has the type of a call resolved
+        // at run time, as the run-time search can select another variant that matches the call
+        if (variant->getFlags() & QCF_CONDITIONAL_ACCESS) {
+            variant = nullptr;
+            if (type_param_inst) {
+                type_param_inst->clear();
             }
         }
     }
