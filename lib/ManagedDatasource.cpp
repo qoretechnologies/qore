@@ -346,6 +346,14 @@ bool ManagedDatasource::endDBActionIntern(char cmd, bool new_transaction) {
     } else if (cmd) {
         assert(cmd == DAH_RELEASE);
 
+        if (lockTid() != q_gettid()) {
+            // a nested action of this thread (a statement that a mutation observer ran while this action was in
+            // progress) lost the connection and released the lock and the thread resource already: they are released
+            // once (issue #8360)
+            assert(wasConnectionAborted());
+            return false;
+        }
+
         // transaction is complete, remove the transaction thread resource
         //printd(5, "ManagedDatasource::endDBActionIntern() this: %p priv: %p remove_thread_resource()\n", this, qore_ds_private::get(*this));
         remove_thread_resource(this);
