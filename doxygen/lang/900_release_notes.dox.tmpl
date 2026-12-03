@@ -3458,6 +3458,13 @@
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
 
+    - \c "%n" and \c "%N" in @ref Qore::sprintf() "sprintf()" write a negative float NaN as \c "-nan.0" like the
+      other string conversions (it was \c "nan"), and its float conversions write a NaN with its sign on every platform
+      (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
+
+    - an HTTP header with a float NaN or infinity value is sent as one line; the \c ".0" of the value was sent
+      after the line end (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
+
     - \c qdbg-remote and \c qdbg-vsc-adapter end a wait for an answer of their debug server at once when the
       connection ends, and <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote and
       @ref debugging_vscode)

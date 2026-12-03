@@ -92,14 +92,8 @@ int QoreBigFloatNode::getAsString(QoreString& str, int foff, ExceptionSink* xsin
     if (q_yaml_format(foff) && q_concat_yaml_nonfinite(str, val)) {
         return 0;
     }
-    // Handle special values
-    if (std::isnan(val)) {
-        str.concat("nan");
-    } else if (std::isinf(val)) {
-        str.concat(val > 0 ? "inf" : "-inf");
-    } else {
-        str.sprintf("%.9g", val);
-    }
+    // the same string form as an inline float (qore#8393)
+    q_concat_float(str, val);
     return 0;
 }
 

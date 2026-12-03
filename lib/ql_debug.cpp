@@ -276,7 +276,7 @@ static void dni(ExceptionSink* xsink, QoreStringNode* s, nset_t& nset, const Qor
     if (ntype == NT_FLOAT) {
         s->concat("val: ");
         size_t offset = s->size();
-        s->sprintf("%f", n.getAsFloat());
+        q_concat_float_printf(*s, "%f", n.getAsFloat());
         // issue 1556: external modules that call setlocale() can change
         // the decimal point character used here from '.' to ','
         // only search the double added, QoreString::sprintf() concatenates
