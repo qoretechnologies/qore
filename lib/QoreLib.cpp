@@ -5619,6 +5619,25 @@ QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset) {
     return q_fix_decimal_tmpl<QoreStringNode>(str, offset);
 }
 
+QoreString& q_concat_float(QoreString& str, double f) {
+    size_t offset = str.size();
+    str.sprintf("%.9g", f);
+    if (std::isnan(f)) [[unlikely]] {
+        // the C library of macOS writes a negative NaN without its sign; glibc writes it
+        str.terminate(offset);
+        str.concat(std::signbit(f) ? "-nan" : "nan");
+    }
+    // issue 1556: external modules that call setlocale() can change the decimal point character from '.' to ','
+    q_fix_decimal(&str, offset);
+    return str;
+}
+
+QoreStringNode* q_float_to_string_node(double f) {
+    QoreStringNodeHolder rv(new QoreStringNode);
+    q_concat_float(**rv, f);
+    return rv.release();
+}
+
 bool q_yaml_empty_container(const QoreValue v) {
     qore_type_t vtype = v.getType();
     if (vtype == NT_HASH) {

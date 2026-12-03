@@ -5914,7 +5914,7 @@ static inline __attribute__((always_inline)) QoreStringNode* qore_ir_value_to_st
         case NT_BOOLEAN:
             return new QoreStringNodeMaker(QLLD, val.getAsBigInt());
         case NT_FLOAT:
-            return q_fix_decimal(new QoreStringNodeMaker("%.9g", val.getAsFloat()), 0);
+            return q_float_to_string_node(val.getAsFloat());
         case NT_NOTHING:
             return new QoreStringNode();
         case NT_NUMBER:
@@ -9522,7 +9522,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                     return QoreValue::makeStringValue(buf, len > 0 ? static_cast<size_t>(len) : 0);
                 }
                 case NT_FLOAT:
-                    return QoreValue(q_fix_decimal(new QoreStringNodeMaker("%.9g", val.getAsFloat()), 0));
+                    return QoreValue(q_float_to_string_node(val.getAsFloat()));
                 case NT_BOOLEAN:
                     return val.getAsBool()
                         ? QoreValue::makeStringValue("1", 1)
@@ -21666,7 +21666,7 @@ load_local_done:
                         str = new QoreStringNodeMaker(QLLD, val.getAsBigInt());
                         break;
                     case NT_FLOAT:
-                        str = q_fix_decimal(new QoreStringNodeMaker("%.9g", val.getAsFloat()), 0);
+                        str = q_float_to_string_node(val.getAsFloat());
                         break;
                     case NT_BOOLEAN:
                         str = new QoreStringNodeMaker(QLLD, val.getAsBigInt());

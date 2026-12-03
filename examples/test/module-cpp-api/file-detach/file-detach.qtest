@@ -181,11 +181,12 @@ class FileDetachFdTest inherits QUnit::Test {
             int still_fd = g.getPollableDescriptor();
             # the code that the rule allows detaches it
             hash<auto> allowed = cpp_api_file_detach_fd(g);
-            hash<auto> w = cpp_api_fd_write_and_close(allowed.fd, "/dev/stderr", "");
+            # compared with descriptor 2 itself: the stat(2) of /dev/stderr is not its file's on macOS
+            hash<auto> w = cpp_api_fd_write_and_close(allowed.fd, "/dev/stderr", "", 2);
             # a descriptor that the refused detach handed over all the same is closed before the assertions
             *hash<auto> wrongly_detached;
             if (refused.fd >= 0) {
-                wrongly_detached = cpp_api_fd_write_and_close(refused.fd, "/dev/stderr", "");
+                wrongly_detached = cpp_api_fd_write_and_close(refused.fd, "/dev/stderr", "", 2);
             }
 
             assertEq({"fd": -1, "is_open": True, "get_fd": gfd, "second_fd": -1}, refused,
