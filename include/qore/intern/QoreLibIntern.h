@@ -1543,7 +1543,9 @@ DLLLOCAL QoreString& q_concat_float(QoreString& str, double f);
 
 //! concatenates a float formatted with a printf format that has a single floating-point conversion to the string
 /** A NaN is written as \c "nan" or \c "-nan" by its sign bit, as glibc writes it: the C library of macOS writes a
-    negative NaN without its sign.  The format must have no flags or width; the decimal point is not fixed (see
+    negative NaN without its sign.  The conversion must be a lowercase one (\c f, \c g, \c e or \c a; asserted in
+    debug builds), as the NaN is written in lowercase.  The format must have no flags or width; the decimal point is
+    not fixed (see
     q_fix_decimal())
 
     @param str the string to concatenate the value to
