@@ -1120,9 +1120,7 @@ int QoreValue::getAsString(QoreString& str, int format_offset, ExceptionSink* xs
         double val = getDouble();
         // in the YAML formats, non-finite values must be rendered as ".nan", ".inf", and "-.inf"
         if (!q_yaml_format(format_offset) || !q_concat_yaml_nonfinite(str, val)) {
-            size_t offset = str.size();
-            str.sprintf("%.9g", val);
-            q_fix_decimal(&str, offset);
+            q_concat_float(str, val);
         }
     } else if (isShortString()) {
         char buf[8];
@@ -1196,7 +1194,7 @@ QoreString* QoreValue::getAsString(bool& del, int format_offset, ExceptionSink* 
                 return rv.release();
             }
         }
-        return q_fix_decimal(new QoreStringMaker("%.9g", val), 0);
+        return new QoreString(val);
     }
     if (isShortString()) {
         del = true;

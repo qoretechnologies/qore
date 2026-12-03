@@ -2310,6 +2310,10 @@ QoreString::QoreString(double f) : priv(new qore_string_private) {
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, sizeof(char) * priv->allocated);
     priv->sb.sync(priv->allocated);
     priv->len = ::snprintf(priv->ownedBuffer(), MAX_FLOAT_STRING_LEN, "%.9g", f);
+    if (std::isnan(f)) [[unlikely]] {
+        // the C library of macOS writes a negative NaN without its sign; glibc writes it (see q_concat_float())
+        priv->len = ::snprintf(priv->ownedBuffer(), MAX_FLOAT_STRING_LEN, "%s", std::signbit(f) ? "-nan" : "nan");
+    }
     // snprintf() always terminates the string
     priv->encoding = QCS_DEFAULT;
     // issue 1556: external modules that call setlocale() can change

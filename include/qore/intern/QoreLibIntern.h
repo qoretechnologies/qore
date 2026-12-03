@@ -1488,6 +1488,21 @@ DLLLOCAL bool node_has_effect(const AbstractQoreNode* n);
 DLLLOCAL QoreString* q_fix_decimal(QoreString* str, size_t offset);
 DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
 
+//! concatenates the string representation of a float to the given string
+/** The value is written with \c "%.9g", a NaN as \c "nan" or \c "-nan" by its sign bit: the C library of macOS writes
+    a negative NaN without its sign, so the C library's output for a NaN would differ by platform.  As with
+    q_fix_decimal(), \c ".0" is concatenated to a value without a decimal point or an exponent.
+
+    @param str the string to concatenate the value to
+    @param f the value to render
+
+    @return \a str
+*/
+DLLLOCAL QoreString& q_concat_float(QoreString& str, double f);
+
+//! returns a new string with the string representation of a float as written by q_concat_float()
+DLLLOCAL QoreStringNode* q_float_to_string_node(double f);
+
 //! returns true if the given format offset selects one of the YAML output formats (\c "%y" and \c "%Y")
 static inline bool q_yaml_format(int foff) {
     return foff == FMT_YAML_SHORT || foff <= FMT_YAML_LONG;
