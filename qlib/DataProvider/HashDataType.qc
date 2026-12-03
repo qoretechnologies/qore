@@ -278,7 +278,7 @@ auto v = t.getDefaultValue();
                     remove default_value;
                 }
             };
-            if (SandboxManager::isSharedObject(self)) {
+            if (SandboxManager::isSharedObject(self) || SandboxManager::isRegisteredObject(self)) {
                 SandboxManager::updateSharedObject(self, record);
             } else {
                 record();

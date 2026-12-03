@@ -348,6 +348,12 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         // registration of such code (qore#7745)
         lazy_shared_check_value(*value, what, deep_publish, xsink);
     }
+    // a value that is not published is released before the lock is taken again: no value is released, and so no
+    // destructor runs, with the lock held, which the visitor of the registration walks takes (qore#7882)
+    if (*xsink) {
+        QoreValue unpublished = value.release();
+        unpublished.discard(xsink);
+    }
     sl.lock();
     entry->builder_tid.store(0, std::memory_order_release);
     if (*xsink) {
@@ -469,6 +475,9 @@ void QoreLazySharedMap::cleanup(ExceptionSink* xsink) {
 }
 
 QoreListNode* QoreLazySharedBase::getValuesForCheck() const {
+    // the lock is taken blocking also by a walk whose thread holds the lock of an object (an lvalue write of a
+    // registered object, qore#7882): it is held only briefly, while no builder runs, no value is released and no lock of
+    // an object is waited for (the builder runs, and a value that is not published is released, with it released)
     try {
         ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
         AutoLocker al(l);
