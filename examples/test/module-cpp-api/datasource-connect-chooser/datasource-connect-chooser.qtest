@@ -196,6 +196,8 @@ string sub own_barrier(code c) {
     private static Program getProgram(*int po, *SandboxManager sm) {
         Program p(PO_NEW_STYLE | (po ?? 0));
         if (sm) {
+            # the sandboxed code may choose its connection targets: the choosers are tested here (qore#8320)
+            sm.setRawDatasourcePolicy(True);
             p.setSandboxManager(sm);
         }
         # PO_NO_UNCONTROLLED_APIS refuses the call at parse time
@@ -350,13 +352,18 @@ string sub own_barrier(code c) {
         pgms.sandboxed.callFunction("set_param", ds, "db", "y");
         copy = ds.copy();
         obs = observe(copy);
-        # the trusted copier is equivalent to the trusted creator: one entry for both
-        assertChoosers(False, obs, "R5", 4);
+        # the trusted copier is kept apart from the trusted creator: a copier does not choose the target, which the
+        # raw datasource check skips (qore#8320)
+        assertChoosers(False, obs, "R5", 5);
         assertEq(1, (map $1, obs.entries, !$1.allows_uncontrolled).size(), "R5: the copied setter restricts");
 
         # R6: trusted code copies a trusted datasource and pool
-        # this code is equivalent to the trusted creator of the datasource: the copy has the entries of the original
-        assertChoosers(True, observe(trusted.copy()), "R6: datasource", 4);
+        # the copy has the entries of the original and its copier, which is kept apart from the equivalent trusted
+        # creator, as a copier does not choose the target (qore#8320)
+        Datasource c1 = trusted.copy();
+        assertChoosers(True, observe(c1), "R6: datasource", 5);
+        # a copy of the copy by the same code adds no entry: equivalent copiers are one entry
+        assertChoosers(True, observe(c1.copy()), "R6: a copy of the copy", 5);
         # the pool was created by the code of another Program (other parse options): the copier is another entry
         assertChoosers(True, tp.copy().select("choosers"), "R6: pool", 2);
     }
@@ -523,9 +530,11 @@ string sub own_barrier(code c) {
         # Y2: trusted code copies a datasource that sandboxed code created with default parameters only
         Datasource ds = pgms.sandboxed.callFunction("make_default");
         obs = observe(ds.copy());
-        # the copier, under the object's sandbox, is equivalent to the sandboxed creator: one entry for both
-        assertChoosers(False, obs, "Y2", 1);
-        assertEntry("sandboxed", obs.entries[0], "Y2: the creator of the original");
+        # the copier, under the object's sandbox, is kept apart from the sandboxed creator, as a copier does not
+        # choose the target (qore#8320)
+        assertChoosers(False, obs, "Y2", 2);
+        assertEntry("sandboxed", obs.entries[0], "Y2: the copier, under the object's sandbox");
+        assertEntry("sandboxed", obs.entries[1], "Y2: the creator of the original");
     }
 
     noManagerTest() {

@@ -1,0 +1,76 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The worker of datasource-raw-provider.qtest (qore#8320): run in an environment whose QORE_DATASOURCE_PROVIDERS names
+# RawPolicyDsProvider, a datasource provider module that resolves a name for the calling code to a "dbitargetprobe"
+# datasource; prints one "<caller>.<probe>=<result>" line for each probe
+
+%no-child-restrictions
+%new-style
+%require-types
+%strict-args
+%enable-all-warnings
+
+%requires dbitargetprobe
+%requires DatasourceProvider
+# the provider module is loaded by trusted code first, as a host loads it
+%requires RawPolicyDsProvider
+
+#! the probes that each caller runs
+const Probes = ("resolve", "own-open", "library-open");
+
+const ProbeSource = "
+string sub probe(string what) {
+    try {
+        switch (what) {
+            case \"resolve\": return get_ds_string(\"raw-provider-ds\") == RawPolicyDsProvider::DsString
+                ? \"resolved\" : \"other\";
+            # the sandboxed code creates the datasource from the resolved string
+            case \"own-open\": {
+                Datasource ds(get_ds_string(\"raw-provider-ds\"));
+                ds.open();
+                ds.close();
+                return \"opened\";
+            }
+            # library code creates it for the sandboxed code, as DataProvider::checkSymbol() does
+            case \"library-open\": return RawPolicyDsProvider::open_resolved(\"raw-provider-ds\");
+        }
+        return \"unknown probe\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! returns a Program for a caller: sandboxed, with the given raw datasource policy, or trusted
+Program sub get_caller(*bool sandboxed, *bool raw) {
+    Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES, True);
+    p.loadModule("dbitargetprobe");
+    p.loadModule("DatasourceProvider");
+    p.loadModule("RawPolicyDsProvider");
+    p.parse(ProbeSource, "raw-provider-probe");
+    if (sandboxed) {
+        # every network and filesystem access is allowed, so that only the raw datasource policy decides
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        if (raw) {
+            sm.setRawDatasourcePolicy(True);
+        }
+        p.setSandboxManager(sm);
+    }
+    return p;
+}
+
+hash<string, Program> callers = {
+    "trusted": get_caller(),
+    "denied": get_caller(True),
+    "allowed": get_caller(True, True),
+};
+foreach hash<auto> i in (callers.pairIterator()) {
+    foreach string what in (Probes) {
+        printf("%s.%s=%s\n", i.key, what, i.value.callFunction("probe", what));
+    }
+}

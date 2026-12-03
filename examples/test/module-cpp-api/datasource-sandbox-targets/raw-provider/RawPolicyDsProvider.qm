@@ -1,0 +1,47 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a datasource provider module for datasource-raw-provider.qtest (qore#8320): it resolves a name for the calling code
+# to a "dbitargetprobe" datasource, and has a function that opens a datasource for a name as
+# DataProvider::checkSymbol() does: library code that builds the datasource from get_ds_string() for its caller
+
+%modern
+
+%requires DatasourceProvider
+
+module RawPolicyDsProvider {
+    version = "1.0";
+    desc = "a caller-scoped datasource provider module for the raw datasource policy tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RawPolicyDsProvider {
+    #! the datasource that the name resolves to
+    public const DsString = "dbitargetprobe:u/p@db%127.0.0.1";
+
+    #! declares that every datasource that the module returns is one that the calling code may use
+    public bool sub get_mod_caller_scoped() {
+        return True;
+    }
+
+    public string sub get_mod_ds_string(string str) {
+        if (str != "raw-provider-ds") {
+            throw "RAW-PROVIDER-UNKNOWN", sprintf("unknown datasource %y", str);
+        }
+        return DsString;
+    }
+
+    public *hash<string, string> sub get_mod_ds_hash() {
+        return {"raw-provider-ds": DsString};
+    }
+
+    #! opens the datasource of a name for the calling code, as DataProvider::checkSymbol() creates it
+    public string sub open_resolved(string name) {
+        Datasource ds(get_ds_string(name));
+        ds.open();
+        ds.close();
+        return "opened";
+    }
+}

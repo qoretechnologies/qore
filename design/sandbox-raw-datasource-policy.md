@@ -264,3 +264,44 @@ of the Program runs, and that a system-policy barrier deliberately lends trust.
 2. The policy, the open check, snapshots, `AbstractDatasource::newDatasource()/newPool()`, the qlib sites, constants,
    docs, tests.
 3. module-odbc and module-jni declare their destination options (module PRs; until merged, fail closed applies).
+
+## Implementation notes (step 2)
+
+Where the implementation differs from the text above, and why:
+
+- **Copiers** are not a separate list: a copier is a record with `qore_ds_option_setter::isCopier()` set
+  (`getCopier()`), kept in the creators.  `isEquivalent()` compares the flag, so a copier never replaces a creator of
+  the same code (the merge keeps the original creators unchanged), and the destination check, the uncontrolled-API
+  aggregate and the driver API (`QoreDatasourceConnectChoosers`) see the same entries as before; only the raw check
+  skips copiers.  Same semantics, no second list to carry through every copy path.
+- **The explicit snapshot record** is a per-datasource *chooser source* (`qore_ds_private::chooser_source`), set by
+  `Datasource(DBIDriver*, DatasourceStatementHelper*, source)` and cleared (`clearChooserSource()`) before the new
+  datasource is returned: the records that its creation makes (creator, value and option setters) take the domains and
+  the raw-policy manager of the source; nothing else on the thread sees it.  This replaces the thread-local domains
+  override (`QoreDatasourceCallerDomainsHelper`, removed).  `DatasourceCreatorSnapshot` keeps the creator's record
+  instead of its domains, and creates the datasource directly (`ds_create_from_hash()`/`ds_create_from_conf()`), not
+  through the Qore constructor.
+- **Records** carry `raw_policy` (referenced; the running code's manager, or the source's) and `allows_raw` (captured,
+  for code with no manager).  `allowsRawDatasources()` is false for `caller_domains` with DATABASE.
+- **`newDatasource()`/`newPool()`** are methods of `Datasource` and `DatasourcePool`, with a base implementation in
+  `AbstractDatasource` (from `getConfigHash()`, so the caller chooses) for other subclasses; they return
+  `AbstractDatasource` (class initialization order).  A pool made from a datasource keeps a setter per value and per
+  option (`DatasourceConfig::param_setters`/`opt_setters`).  A datasource from a datasource is `copy()`.
+- **`AbstractConnection::getCreatorRestrictions()`** is unchanged: its default domains include DATABASE for every
+  connection type, so a raw check there would refuse HTTP and other connections; `DatasourceConnection::checkCreator()`
+  has the check instead.
+- **SqlUtil**: `check_caller_database()` is unchanged (the connection-name and resolver branches return host-chosen
+  datasources); `check_caller_raw_datasource()` is called where the caller's own configuration is used
+  (`getDatabase()`/`getTable()` with a string or hash, and the deserialized configuration).  The resolver's proof is
+  created at registration (`ds_resolve_proof`) and used only by `sqlutil_resolve_ds()`.
+- **`get_ds_string_ex()`** (the provider-module bound result) is not done yet: library code that creates the bound
+  result's proof while it serves a sandboxed caller records that caller (its sandbox governs the call), so the proof
+  must come from the host (a proof registered with the provider set, or a system-policy barrier).  Until then, a
+  provider-resolved name opened for sandboxed code under a denying sandbox is refused at open with
+  DATASOURCE-ACCESS-DENIED, which fails closed, whether the sandboxed code or library code for it
+  (`DataProvider::checkSymbol()`) creates the datasource
+  (`examples/test/module-cpp-api/datasource-sandbox-targets/datasource-raw-provider.qtest`).  The legitimate use that
+  this refuses for now: sandboxed code that uses a datasource name of a caller-scoped provider module
+  (`get_mod_caller_scoped()`) of the host, under a sandbox that does not allow raw datasources; the host lends a
+  datasource or pool instead, or allows raw datasources in that sandbox, until the follow-up (qore#8361) adds the host
+  proof.

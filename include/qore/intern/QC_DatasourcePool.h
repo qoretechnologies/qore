@@ -55,4 +55,9 @@ DLLLOCAL extern QoreClass* QC_ABSTRACTSQLSTATEMENT;
 
 QoreClass *initDatasourcePoolClass(QoreNamespace& ns);
 
+//! returns a new pool from a configuration hash, or nullptr with an exception; for the choice of the code of
+//! \a source if given (qore#8320)
+DLLLOCAL DatasourcePool* dsp_create_from_hash(const QoreHashNode* opts, Queue* queue, const QoreValue& arg,
+        ExceptionSink* xsink, const qore_ds_option_setter* source);
+
 #endif
