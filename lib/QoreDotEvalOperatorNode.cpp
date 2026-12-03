@@ -166,10 +166,12 @@ QoreValue QoreDotEvalOperatorNode::evalWithBase(QoreValue base, ExceptionSink* x
 
 //! the check of a call reference or closure in a hash member called as a method of the hash: as
 //! ResolvedCallReferenceNode::invoke(), which raises the error of a method call reference whose object has been
-//! deleted before it evaluates the arguments (issue #6225); a closure is always callable
-static int qore_check_hash_call_ref(const AbstractQoreNode* ref, ExceptionSink* xsink) {
+//! deleted before it evaluates the arguments (issue #6225), and that of the lookup of the method of a reference to a
+//! method of an object by name, which the call makes before the arguments as well (qore#8371); a closure is always
+//! callable
+static int qore_check_hash_call_ref(const AbstractQoreNode* ref, bool named, ExceptionSink* xsink) {
     return ref->getType() == NT_FUNCREF
-        ? qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(ref), xsink)
+        ? qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(ref), xsink, true, named)
         : 0;
 }
 
@@ -216,7 +218,7 @@ int qore_check_object_method_call(QoreObject* obj, const char* name, const QoreC
 
 int qore_check_method_call_receiver(QoreValue base, const char* name, const QoreClass* qc,
         const QoreMethod* method, const AbstractQoreFunctionVariant* variant, bool pseudo, ExceptionSink* xsink,
-        const QoreCallTargetCheckCache* cache) {
+        const QoreCallTargetCheckCache* cache, bool named) {
     // the dispatch of QoreDotEvalOperatorNode::evalWithBase(), up to the evaluation of the arguments
     QoreObject* obj = nullptr;
     switch (base.getType()) {
@@ -228,7 +230,7 @@ int qore_check_method_call_receiver(QoreValue base, const char* name, const Qore
             // a check that keeps nothing: the hash is held while its member is checked (qore#7198)
             ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
             if (const AbstractQoreNode* ref = check_call_ref(*h, name)) {
-                return qore_check_hash_call_ref(ref, xsink);
+                return qore_check_hash_call_ref(ref, named, xsink);
             }
             break;
         }
@@ -239,7 +241,7 @@ int qore_check_method_call_receiver(QoreValue base, const char* name, const Qore
 
         case NT_HASH:
             if (const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), name)) {
-                return qore_check_hash_call_ref(ref, xsink);
+                return qore_check_hash_call_ref(ref, named, xsink);
             }
             break;
 
@@ -275,7 +277,7 @@ int qore_check_method_call_receiver(QoreValue base, const char* name, const Qore
 
 int QoreDotEvalOperatorNode::checkReceiver(QoreValue base, ExceptionSink* xsink) const {
     return qore_check_method_call_receiver(base, m->getName(), m->getClass(), m->getMethod(), m->getVariant(),
-        m->isPseudo(), xsink, &m->check_cache);
+        m->isPseudo(), xsink, &m->check_cache, m->getRuntimeArgNames() != nullptr);
 }
 
 QoreValue QoreDotEvalOperatorNode::evalRuntimeNamedWithArgs(QoreListNode* args, ExceptionSink* xsink) const {

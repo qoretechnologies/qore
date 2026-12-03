@@ -10,6 +10,7 @@
 # interpreter's
 
 %modern
+%allow-weak-references
 
 class MrBase {
     private:internal string pin(int v) {
@@ -77,6 +78,43 @@ class MrBase {
         return c(v: deleteSelf());
     }
 
+    #! a reference in a hash member called as a method of the hash, also through a weak reference to the hash
+    string refHash(int v) {
+        hash<auto> h = {"f": \pin()};
+        return h.f(v);
+    }
+
+    string refHashArgs() {
+        hash<auto> h = {"f": \pin()};
+        return h.f(deleteSelf());
+    }
+
+    string refWeakHashArgs() {
+        hash<auto> h0 = {"f": \pin()};
+        hash<auto> h := h0;
+        return h.f(deleteSelf());
+    }
+
+    private:internal int id(int v) {
+        return v;
+    }
+
+    #! a new reference for each call, with an argument that makes a call
+    private:internal string refOneShot(int v) {
+        code c = \pin();
+        return c(id(v));
+    }
+
+    int refOneShotRepeated(int n) {
+        int count = 0;
+        for (int i = 0; i < n; ++i) {
+            if (refOneShot(i) == sprintf("MrBase::pin %d", i)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
     #! returns a reference to the private:internal method, which code outside the class calls
     code getPinRef() {
         return \pin();
@@ -107,6 +145,10 @@ class MrBase {
             case "pub args": return refPubArgs();
             case "pub named args": return refPubNamedArgs();
             case "ref": return getPinRef();
+            case "hash": return refHash(v);
+            case "hash args": return refHashArgs();
+            case "weak hash args": return refWeakHashArgs();
+            case "one shot": return refOneShotRepeated(20);
         }
         throw "MR-ERROR", name;
     }
@@ -136,6 +178,10 @@ class MrPrivate inherits private MrBase {
             case "pub args": return refPubArgs();
             case "pub named args": return refPubNamedArgs();
             case "ref": return getPinRef();
+            case "hash": return refHash(v);
+            case "hash args": return refHashArgs();
+            case "weak hash args": return refWeakHashArgs();
+            case "one shot": return refOneShotRepeated(20);
         }
         throw "MR-ERROR", name;
     }
@@ -156,6 +202,10 @@ class MrInternal inherits private:internal MrBase {
             case "pub args": return refPubArgs();
             case "pub named args": return refPubNamedArgs();
             case "ref": return getPinRef();
+            case "hash": return refHash(v);
+            case "hash args": return refHashArgs();
+            case "weak hash args": return refWeakHashArgs();
+            case "one shot": return refOneShotRepeated(20);
         }
         throw "MR-ERROR", name;
     }
@@ -179,7 +229,8 @@ sub show(string label, code c) {
 }
 
 foreach string name in (("pin", "pin args", "pin deleted", "repeated", "pin named", "pin named args",
-        "pin named boom", "pin boom", "pub args", "pub named args")) {
+        "pin named boom", "pin boom", "pub args", "pub named args", "hash", "hash args", "weak hash args",
+        "one shot")) {
     show("base " + name, auto sub () { return (new MrBase()).call(name, 1); });
     show("public " + name, auto sub () { return (new MrPublic()).call(name, 2); });
     show("public private " + name, auto sub () { return (new MrPublicPrivate()).call(name, 3); });
@@ -205,4 +256,8 @@ foreach string kind in (("internal child", "internal child private")) {
     side_effects = 0;
     show("outside " + kind + " named", auto sub () { return c(v: side_effect()); });
     show("outside " + kind + " named side effects", auto sub () { return side_effects; });
+    hash<auto> h = {"f": c};
+    side_effects = 0;
+    show("outside " + kind + " hash", auto sub () { return h.f(side_effect()); });
+    show("outside " + kind + " hash side effects", auto sub () { return side_effects; });
 }

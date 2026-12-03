@@ -65,17 +65,20 @@ DLLLOCAL int qore_check_object_method_call(QoreObject* obj, const char* name, co
 //! Raises the exception that a method call raises for its receiver @a base before it evaluates its arguments, if any
 /** As QoreDotEvalOperatorNode::evalWithBase() dispatches the call: an object that has been deleted (also through a
     weak reference), or a value whose pseudo-class has no method @a name; for a hash whose member @a name is a method
-    call reference, the error of the reference (an object that has been deleted, issue #6225).  The call is given by its method name and by what parse initialization resolved (@a qc,
+    call reference, the error of the reference (an object that has been deleted, issue #6225, or the lookup of its
+    method, qore#8371).  The call is given by its method name and by what parse initialization resolved (@a qc,
     @a method, @a variant, @a pseudo), so that the AOT runtime can make the check from the call's target as well
     (issue #5784).
 
     @param cache the cache of the call site, if any (see qore_check_object_method_call())
+    @param named true for a call with named arguments: the lookup of the method of a reference to a method of an
+    object in a hash member is that of a named call (see qore_call_reference_check_target(), qore#8371)
 
     @return -1 if an exception was raised, 0 if not
 */
 DLLLOCAL int qore_check_method_call_receiver(QoreValue base, const char* name, const QoreClass* qc,
         const QoreMethod* method, const AbstractQoreFunctionVariant* variant, bool pseudo, ExceptionSink* xsink,
-        const QoreCallTargetCheckCache* cache = nullptr);
+        const QoreCallTargetCheckCache* cache = nullptr, bool named = false);
 
 class QoreDotEvalOperatorNode : public QoreOperatorNode {
 protected:

@@ -112,11 +112,22 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
             assertLine(out, sprintf("%s pub named args: METHOD-DOES-NOT-EXIST: no method %s::pub() has been defined",
                 kind, cls));
         }
+        foreach hash<auto> k in (kinds) {
+            string kind = k.kind;
+            # a reference in a hash member called as a method of the hash looks the method up before the arguments
+            assertLine(out, sprintf("%s hash: \"MrBase::pin %d\"", kind, k.v));
+            foreach string name in (("hash args", "weak hash args")) {
+                assertLine(out, sprintf("%s %s: OBJECT-ALREADY-DELETED: cannot call MrBase::pin() on an object that "
+                    "has already been deleted", kind, name));
+            }
+            # a new reference for each call
+            assertLine(out, sprintf("%s one shot: 20", kind));
+        }
         assertLine(out, "internal child private pin deleted: OBJECT-ALREADY-DELETED: cannot call "
             "MrInternalChildPrivate::pin() on an object that has already been deleted");
         # a reference called by code outside the class: an inaccessible method raises its error before the arguments
         # run, with positional and with named arguments
-        foreach string args in (("positional", "named")) {
+        foreach string args in (("positional", "named", "hash")) {
             assertLine(out, sprintf("outside internal child %s: \"MrBase::pin 1\"", args));
             assertLine(out, sprintf("outside internal child %s side effects: 1", args));
             assertLine(out, sprintf("outside internal child private %s: METHOD-IS-PRIVATE: "
@@ -126,7 +137,7 @@ class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
         # negative: a private method of the name of a class that the code of the base class cannot access is found
         # by name, and its error is raised before the arguments, which would delete the object or raise an error
         foreach string name in (("pin", "pin args", "repeated", "pin named", "pin named args", "pin named boom",
-                "pin boom")) {
+                "pin boom", "hash", "hash args", "weak hash args", "one shot")) {
             assertLine(out, sprintf("internal child private %s: METHOD-IS-PRIVATE: MrInternalChildPrivate::pin() is "
                 "private and cannot be accessed externally", name));
         }
