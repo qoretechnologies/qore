@@ -1812,8 +1812,9 @@ DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsin
     resolved.
 
     @param what the method that changes the object, such as \c "File::open"
-    @param shared_descriptor true if the call is made with a File that shares the open file description of a standard
-    stream rather than with the object of the stream (qore#8338); only changes the message of the exception
+    @param shared_descriptor true if the call is made with a File whose descriptor is, or shares the open file
+    description of, a standard stream rather than with the object of the stream (qore#8338, qore#8347); only changes
+    the message of the exception
 */
 DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor = false);
 

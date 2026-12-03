@@ -243,7 +243,15 @@ const SEEK_END = SEEK_END;
     description of one, and the methods that act on what the descriptor refers to (ReadOnlyFile::setPos(), lock(),
     lockBlocking(), chown(), chmod(), linkUnnamed(), setTerminalAttributes()) raise \c SHARED-OBJECT-ERROR for it
     also with a %File whose descriptor shares the open file description of a standard I/O object after
-    File::redirect() (see <a href="https://github.com/qoretechnologies/qore/issues/8338">issue #8338</a>)
+    File::redirect() (see <a href="https://github.com/qoretechnologies/qore/issues/8338">issue #8338</a>).  A
+    descriptor numbered 0, 1 or 2 is a standard stream whatever object holds it: a descriptor that such code opens
+    (also with File::getPipe() or a file stream) never takes one of these numbers when the process has it closed, and a
+    %File whose descriptor has one is refused to such code as the standard I/O objects are, also for the methods that
+    close or replace its descriptor (open(), open2(), close(), redirect(), ReadOnlyFile::startPollRead()) (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8347">issue #8347</a>).  A %File that shared the open
+    file description of a standard stream stays refused until its own descriptor is closed or replaced, also when the
+    standard stream was redirected elsewhere since: the description may still be a standard stream's through a
+    descriptor that the %File cannot see
 
     The events raised by this object are listed in the following table:
 
@@ -354,7 +362,7 @@ int File::open(string path, softint flags = O_RDONLY, softint mode = 0666, *stri
    if (check_terminal_io(self, "File::open", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::open", xsink))
+   if (check_standard_descriptor_change(self, *f, "File::open", xsink))
       return QoreValue();
 
    // a path with a NUL character names no file; the open fails with EINVAL before the sandbox check
@@ -404,7 +412,7 @@ nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, 
    if (check_terminal_io(self, "File::open2", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::open2", xsink))
+   if (check_standard_descriptor_change(self, *f, "File::open2", xsink))
       return QoreValue();
 
    if (q_check_path(*path, "FILE-OPEN2-ERROR", xsink)) {
@@ -1401,12 +1409,15 @@ nothing File::redirect(Qore::File[File] target_file) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "File::redirect", xsink) || check_terminal_io(obj_target_file, "File::redirect", xsink))
         return QoreValue();
 
-    // the target too: a File redirected onto a standard stream would share its open file description (qore#8338)
+    // the standard I/O objects: the object and the target (a File redirected onto a standard stream would share its
+    // open file description; qore#8338)
     if (check_system_object_change(self, "File::redirect", xsink)
-        || check_standard_stream_change(obj_target_file, **target_file, "File::redirect", xsink))
+        || check_system_object_change(obj_target_file, "File::redirect", xsink))
         return QoreValue();
 
-    f->redirect(**target_file, xsink);
+    // a File whose own descriptor is a standard descriptor would replace the process's standard stream, and a target
+    // that is or shares a standard stream would be shared (qore#8338, qore#8347): checked with both files locked
+    qore_file_redirect_guarded(*f, **target_file, xsink);
 }
 
 //! Returns a hash with read and write files on an internal FIFO pipe
@@ -1434,6 +1445,19 @@ static hash<PipeInfo> File::getPipe() {
     if (prc) {
         xsink->raiseErrnoException("PIPE-ERROR", errno, "failed to create pipe");
         return QoreValue();
+    }
+    // for code that the standard-stream rule restricts, an end never takes the number of a standard descriptor that
+    // the process has closed (qore#8347)
+    for (int i = 0; i < 2; ++i) {
+        int nfd = qore_qf_private::moveFromStandardDescriptor(pipefd[i]);
+        if (nfd < 0) {
+            int err = errno;
+            // the end that failed is closed already
+            ::close(pipefd[1 - i]);
+            xsink->raiseErrnoException("PIPE-ERROR", err, "failed to create pipe");
+            return QoreValue();
+        }
+        pipefd[i] = nfd;
     }
 
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclPipeInfo, xsink), xsink);

@@ -1552,7 +1552,49 @@ int qore_qf_private::openPinned(QoreSandboxManager& sm, const char* fn, int ofla
 }
 #endif
 
+bool qore_qf_private::callerRestrictedForStandardStreams() {
+    return !qore_process_wide_registration_of_allowed(nullptr, 0);
+}
+
+int qore_qf_private::checkStandardStreamRedirect(ExceptionSink* xsink) {
+    return qore_check_system_object_change("File::redirect", xsink, true);
+}
+
+int qore_file_redirect_guarded(QoreFile& f, QoreFile& target, ExceptionSink* xsink) {
+    return qore_qf_private::get(f)->redirect(*qore_qf_private::get(target), xsink, true);
+}
+
+int qore_qf_private::moveFromStandardDescriptor(int fd) {
+#ifdef _Q_WINDOWS
+    return fd;
+#else
+    if (fd < 0 || fd > 2 || !callerRestrictedForStandardStreams()) {
+        return fd;
+    }
+#ifdef F_DUPFD_CLOEXEC
+    int nfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+#else
+    int nfd = fcntl(fd, F_DUPFD, 3);
+    if (nfd >= 0) {
+        fcntl(nfd, F_SETFD, FD_CLOEXEC);
+    }
+#endif
+    int err = errno;
+    ::close(fd);
+    if (nfd < 0) {
+        errno = err;
+    }
+    return nfd;
+#endif
+}
+
 int qore_qf_private::openFd(const char* fn, int flags, int mode, ExceptionSink* xsink) {
+    // a descriptor opened for code that the standard-stream rule restricts never takes the number of a standard
+    // descriptor that the process has closed (qore#8347)
+    return moveFromStandardDescriptor(openFdIntern(fn, flags, mode, xsink));
+}
+
+int qore_qf_private::openFdIntern(const char* fn, int flags, int mode, ExceptionSink* xsink) {
     // the policy checked the name before the open; the file actually opened is checked after it
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
     // a file is truncated only once it is known to be the one the policy allows: O_TRUNC is never given to the open
@@ -2342,10 +2384,16 @@ QoreHashNode* QoreFile::statvfs(ExceptionSink* xsink) const {
 }
 #endif
 
-bool qore_file_shares_standard_stream(const QoreFile& f) {
+bool qore_file_refers_to_standard_stream(const QoreFile& f) {
     const qore_qf_private* priv = qore_qf_private::get(f);
     AutoLocker al(priv->m);
-    return priv->sharesStandardStream();
+    return priv->refersToStandardStream();
+}
+
+bool qore_file_has_standard_descriptor(const QoreFile& f) {
+    const qore_qf_private* priv = qore_qf_private::get(f);
+    AutoLocker al(priv->m);
+    return priv->hasStandardDescriptor();
 }
 
 bool QoreFile::isTty() const {

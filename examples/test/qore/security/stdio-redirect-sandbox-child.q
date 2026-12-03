@@ -195,6 +195,71 @@ File sub reopened_after_redirect() {
     return g;
 }
 
+#! returns a new File of the host, open on /dev/null
+File sub host_file() {
+    File f();
+    f.open2("/dev/null", O_RDONLY);
+    return f;
+}
+
+#! the Files of the host made by redirects before and after a standard stream joins their description (qore#8347)
+/** "chain1" and "chainh": t1 is redirected onto h and t2 onto t1, then stdin onto t2: h, t1 and t2 share stdin's
+    description; "back": t is redirected onto h and h back onto t, then stdin onto h; "left": t is redirected onto h
+    and then onto another File, then stdin onto h: t no longer shares the description; "pairA" and "pairB": a is
+    redirected onto b, then stdin onto a: both share stdin's description; "splitA" and "splitB": a is redirected onto
+    b, then a onto stdin: only a shares stdin's description
+*/
+File sub joined_file(string label) {
+    switch (label) {
+        case "chain1":
+        case "chainh": {
+            File h = host_file();
+            File t1 = host_file();
+            File t2 = host_file();
+            t1.redirect(h);
+            t2.redirect(t1);
+            stdin.redirect(t2);
+            return label == "chain1" ? t1 : h;
+        }
+        case "back": {
+            File h = host_file();
+            File t = host_file();
+            t.redirect(h);
+            h.redirect(t);
+            stdin.redirect(h);
+            return t;
+        }
+        case "left": {
+            File h = host_file();
+            File t = host_file();
+            t.redirect(h);
+            t.redirect(host_file());
+            stdin.redirect(h);
+            return t;
+        }
+        case "pairA":
+        case "pairB": {
+            File a = host_file();
+            File b = host_file();
+            a.redirect(b);
+            stdin.redirect(a);
+            return label == "pairA" ? a : b;
+        }
+        case "splitA":
+        case "splitB": {
+            File a = host_file();
+            File b = host_file();
+            a.redirect(b);
+            a.redirect(stdin);
+            return label == "splitA" ? a : b;
+        }
+    }
+    throw "UNKNOWN-LABEL", label;
+}
+
+#! the labels of joined_file()
+const JoinedLabels = ("chain1", "chainh", "back", "left", "pairA", "pairB", "splitA", "splitB");
+
 list<string> lines;
 foreach string name in (StdObjects) {
     lines += sprintf("redirect %s - %s", name, run("redirect", name, ""));
@@ -212,6 +277,11 @@ foreach string m in (LocalMethods) {
     lines += sprintf("given stdin %s %s", m, run("given", "stdin", m, shared_with_stdin()));
 }
 lines += sprintf("target stdin - %s", run("target", "stdin", "", shared_with_stdin()));
+foreach string label in (JoinedLabels) {
+    foreach string m in (DescriptionMethods) {
+        lines += sprintf("given %s %s %s", label, m, run("given", "stdin", m, joined_file(label)));
+    }
+}
 
 # code restricted from terminal I/O that is given the standard I/O objects by the host (it cannot name them itself)
 Program noterm(PO_NO_TERMINAL_IO | PO_NO_CHILD_PO_RESTRICTIONS);

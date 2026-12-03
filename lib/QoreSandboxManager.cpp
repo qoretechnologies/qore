@@ -3712,9 +3712,9 @@ int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool
     }
     if (shared_descriptor) {
         xsink->raiseException("SHARED-OBJECT-ERROR", "code that is restricted or acts for restricted code, or that a "
-            "sandbox with an isolation domain governs, cannot call %s() with a file whose descriptor shares the open "
-            "file description of a process-wide standard I/O object (see File::redirect()): the standard I/O objects "
-            "are shared by every Program of the process", what);
+            "sandbox with an isolation domain governs, cannot call %s() with a file whose descriptor is, or shares the "
+            "open file description of, a process-wide standard stream (descriptor 0, 1 or 2, or see File::redirect()): "
+            "the standard streams are shared by every Program of the process", what);
         return -1;
     }
     xsink->raiseException("SHARED-OBJECT-ERROR", "code that is restricted or acts for restricted code, or that a "
