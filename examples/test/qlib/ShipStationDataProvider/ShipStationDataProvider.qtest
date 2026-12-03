@@ -397,6 +397,8 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         assertTrue(carrierFields.hasKey("name"));
         assertTrue(carrierFields.hasKey("accountNumber"));
         assertTrue(carrierFields.hasKey("shippingProviderId"));
+        assertEq("Shipping provider ID", carrierFields.shippingProviderId.getDisplayName());
+        assertEq("Account number", carrierFields.accountNumber.getDisplayName());
 
         # Test warehouse data type
         ShipStationDataProvider::ShipStationWarehouseDataType warehouseType();
@@ -481,7 +483,7 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("shipstation");
-        assertEq("ShipStation REST Connection", scheme.display_name);
+        assertEq("ShipStation REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("api_key"));
         assertTrue(scheme.options.hasKey("api_secret"));
         assertTrue(scheme.options."api_key".sensitive);

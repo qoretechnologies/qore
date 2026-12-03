@@ -45,13 +45,13 @@ public class ShipStationCarrierDataType inherits HashDataType {
             },
             "accountNumber": {
                 "type": StringOrNothingType,
-                "display_name": "Account Number",
+                "display_name": "Account number",
                 "short_desc": "Carrier account number",
                 "desc": "Your account number with this carrier",
             },
             "requiresFundedAccount": {
                 "type": BoolOrNothingType,
-                "display_name": "Requires Funded Account",
+                "display_name": "Requires funded account",
                 "short_desc": "Needs prepaid balance",
                 "desc": "Whether this carrier requires a funded account balance",
             },
@@ -69,7 +69,7 @@ public class ShipStationCarrierDataType inherits HashDataType {
             },
             "shippingProviderId": {
                 "type": IntOrNothingType,
-                "display_name": "Shipping Provider ID",
+                "display_name": "Shipping provider ID",
                 "short_desc": "Provider ID",
                 "desc": "The internal shipping provider ID",
             },
