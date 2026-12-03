@@ -32,7 +32,7 @@ public class KitCreatePurchaseRequestDataType inherits HashDataType {
         const Fields = {
             "email_address": {
                 "type": EmailType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The buyer's email address",
                 "desc": "The email address of the buyer",
                 "required": True,
@@ -64,7 +64,7 @@ public class KitCreatePurchaseRequestDataType inherits HashDataType {
             },
             "transaction_time": {
                 "type": DateOrNothingType,
-                "display_name": "Transaction Time",
+                "display_name": "Transaction time",
                 "short_desc": "When the transaction occurred",
                 "desc": "The timestamp when the transaction occurred",
                 "preselected": True,

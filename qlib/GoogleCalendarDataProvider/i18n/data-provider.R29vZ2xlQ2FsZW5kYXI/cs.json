@@ -496,7 +496,7 @@
           "message": "Kalendář, z něhož se mají vypsat události"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Čas začátku"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Dolní mez (exkluzivní) pro čas konce události; vráceny jsou pouze události, které končí po tomto čase. Ve výchozím nastavení se podle času konce nefiltruje"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Čas konce"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Pokud je `True`, opakující se události se rozvinou na jednotlivé instance a vráceny jsou pouze jednorázové události a instance opakujících se událostí, nikoli samotné opakující se události. Pokud je `False`, každá opakující se událost je vrácena jednou s pravidlem opakování místo svých instancí. Musí být `True`, aby bylo možné výsledek seřadit podle času začátku"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Řadit podle"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Fulltextové hledané výrazy pro nalezení událostí, které těmto výrazům odpovídají v polích `summary`, `description` a `location`, v zobrazovaných jménech a e-mailových adresách účastníků a organizátorů a ve vlastnostech pracovního místa"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.short_desc": {
@@ -588,7 +588,7 @@
           "message": "Token určující, která stránka výsledků se má vrátit; pro načtení další stránky použijte hodnotu `nextPageToken` z předchozí odpovědi"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "Zobrazit smazané"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Maximální počet položek seznamu kalendářů vrácených na jedné stránce výsledků; neúplné stránky lze rozpoznat podle neprázdného pole `nextPageToken` v odpovědi. Výchozí hodnota je `100`; velikost stránky nikdy nemůže být větší než `250`"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.short_desc": {

@@ -616,6 +616,8 @@ public class GitLabDataProviderTest inherits QUnit::Test {
     }
 
     private projectIdByUrlTest() {
+        assertEq("File path",
+            (new GitLabCommitActionDataType()).getFields(){"file_path"}.getDisplayName());
         FakeGitLabRestClient rest();
         GitLabDataProvider dp(rest);
         AbstractDataProvider pu = dp.getChildProviderEx(ProjectUrlAction);

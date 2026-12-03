@@ -352,8 +352,8 @@
           "message": "Create a new subscriber in Kit (upsert behavior — updates if email already exists)"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.S2l0.action.Y3JlYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "The subscriber's email address",
@@ -436,8 +436,8 @@
           "message": "The first name of the subscriber"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.S2l0.action.dXBkYXRlLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "The subscriber's email address",
@@ -508,8 +508,8 @@
           "message": "A list of subscribers to create, each containing at least an `email_address` field"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.S2l0.action.YnVsay1jcmVhdGUtc3Vic2NyaWJlcnM.option.c3Vic2NyaWJlcnM.field.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "The subscriber's email address",
@@ -780,8 +780,8 @@
           "message": "The unique identifier of the tag to apply to the subscriber"
         },
         "app.S2l0.action.dGFnLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.S2l0.action.dGFnLXN1YnNjcmliZXI.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "The subscriber's email address",
@@ -972,8 +972,8 @@
           "message": "Update the label of an existing custom field in Kit"
         },
         "app.S2l0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.S2l0.action.dXBkYXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
           "source": "The custom field ID to update",
@@ -1008,8 +1008,8 @@
           "message": "Delete a custom field from Kit"
         },
         "app.S2l0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.display_name": {
-          "source": "Custom Field ID",
-          "message": "Custom Field ID"
+          "source": "Custom field ID",
+          "message": "Custom field ID"
         },
         "app.S2l0.action.ZGVsZXRlLWN1c3RvbS1maWVsZA.option.Y3VzdG9tX2ZpZWxkX2lk.short_desc": {
           "source": "The custom field ID to delete",
@@ -1088,8 +1088,8 @@
           "message": "A description of the broadcast for internal reference"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "The sender email address",
@@ -1100,8 +1100,8 @@
           "message": "The email address used as the sender for the broadcast"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.display_name": {
-          "source": "Email Template ID",
-          "message": "Email Template ID"
+          "source": "Email template ID",
+          "message": "Email template ID"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.short_desc": {
           "source": "The email template ID",
@@ -1124,8 +1124,8 @@
           "message": "Indicates whether the broadcast is publicly accessible"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
-          "message": "Published At"
+          "source": "Published at",
+          "message": "Published at"
         },
         "app.S2l0.action.Y3JlYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.short_desc": {
           "source": "When to publish the broadcast",
@@ -1244,8 +1244,8 @@
           "message": "A description of the broadcast for internal reference"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "The sender email address",
@@ -1256,8 +1256,8 @@
           "message": "The email address used as the sender for the broadcast"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.display_name": {
-          "source": "Email Template ID",
-          "message": "Email Template ID"
+          "source": "Email template ID",
+          "message": "Email template ID"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.ZW1haWxfdGVtcGxhdGVfaWQ.short_desc": {
           "source": "The email template ID",
@@ -1280,8 +1280,8 @@
           "message": "Indicates whether the broadcast is publicly accessible"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
-          "message": "Published At"
+          "source": "Published at",
+          "message": "Published at"
         },
         "app.S2l0.action.dXBkYXRlLWJyb2FkY2FzdA.option.cHVibGlzaGVkX2F0.short_desc": {
           "source": "When to publish the broadcast",
@@ -1460,8 +1460,8 @@
           "message": "The unique identifier of the form to add the subscriber to"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tZm9ybQ.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "The subscriber's email address",
@@ -1580,8 +1580,8 @@
           "message": "The unique identifier of the sequence to add the subscriber to"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tc2VxdWVuY2U.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.S2l0.action.YWRkLXN1YnNjcmliZXItdG8tc2VxdWVuY2U.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "The subscriber's email address",
@@ -1668,8 +1668,8 @@
           "message": "Create a new purchase record in Kit for e-commerce tracking"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
-          "message": "Email Address"
+          "source": "Email address",
+          "message": "Email address"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.short_desc": {
           "source": "The buyer's email address",
@@ -1788,8 +1788,8 @@
           "message": "The ISO 4217 currency code for the purchase (defaults to `USD`)"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
-          "source": "Transaction Time",
-          "message": "Transaction Time"
+          "source": "Transaction time",
+          "message": "Transaction time"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.short_desc": {
           "source": "When the transaction occurred",

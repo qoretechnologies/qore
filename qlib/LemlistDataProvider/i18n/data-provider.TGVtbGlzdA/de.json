@@ -580,7 +580,7 @@
           "message": "Die E-Mail-Adresse des Leads (als eindeutige Kennung verwendet)"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3ROYW1l.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Der Vorname des Leads"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nachname"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.bGFzdE5hbWU.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Der Nachname des Leads"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueU5hbWU.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Unternehmensname"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueU5hbWU.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Die E-Mail-Adresse des zu aktualisierenden Leads (wird als Kennung verwendet)"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.Zmlyc3ROYW1l.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Aktualisierter Vorname für den Lead"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nachname"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.bGFzdE5hbWU.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Aktualisierter Nachname für den Lead"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.Y29tcGFueU5hbWU.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Unternehmensname"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.Y29tcGFueU5hbWU.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Die Kennung der Kampagne, zu der diese Aufgabe gehört"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Zugewiesen an"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRUbw.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Die E-Mail-Adresse oder Kennung des Benutzers, dem diese Aufgabe zugewiesen werden soll"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.ZHVlRGF0ZQ.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Fälligkeitsdatum"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.ZHVlRGF0ZQ.short_desc": {
@@ -1080,7 +1080,7 @@
           "message": "Aufgabe ignoriert"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Zugewiesen an"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRUbw.short_desc": {
@@ -1092,7 +1092,7 @@
           "message": "Aktualisierte zugewiesene Person für die Aufgabe"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLXRhc2s.option.ZHVlRGF0ZQ.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Fälligkeitsdatum"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLXRhc2s.option.ZHVlRGF0ZQ.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Die E-Mail-Adresse des Kontakts (als eindeutige Kennung verwendet)"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3ROYW1l.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Der Vorname des Kontakts"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nachname"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdE5hbWU.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "Der Nachname des Kontakts"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueU5hbWU.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Unternehmensname"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueU5hbWU.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Die E-Mail-Adresse des zu aktualisierenden Kontakts (als eindeutige Kennung verwendet)"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Vorname"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3ROYW1l.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "Aktualisierter Vorname für den Kontakt"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Nachname"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdE5hbWU.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "Aktualisierter Nachname für den Kontakt"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueU5hbWU.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Unternehmensname"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueU5hbWU.short_desc": {

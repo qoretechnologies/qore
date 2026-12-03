@@ -580,7 +580,7 @@
           "message": "Адреса електронної пошти ліда (використовується як унікальний ідентифікатор)"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.Zmlyc3ROYW1l.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Ім'я ліда"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.bGFzdE5hbWU.short_desc": {
@@ -604,7 +604,7 @@
           "message": "Прізвище ліда"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueU5hbWU.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Назва компанії"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWxlYWQ.option.Y29tcGFueU5hbWU.short_desc": {
@@ -676,7 +676,7 @@
           "message": "Адреса електронної пошти ліда для оновлення (використовується як ідентифікатор)"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.Zmlyc3ROYW1l.short_desc": {
@@ -688,7 +688,7 @@
           "message": "Оновлене ім'я для ліда"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.bGFzdE5hbWU.short_desc": {
@@ -700,7 +700,7 @@
           "message": "Оновлене прізвище для ліда"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.Y29tcGFueU5hbWU.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Назва компанії"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWxlYWQ.option.Y29tcGFueU5hbWU.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Ідентифікатор кампанії, до якої належить це завдання"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Призначено"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.YXNzaWduZWRUbw.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Електронна пошта або ідентифікатор користувача, якому слід призначити це завдання"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.ZHVlRGF0ZQ.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Кінцевий термін"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLXRhc2s.option.ZHVlRGF0ZQ.short_desc": {
@@ -1080,7 +1080,7 @@
           "message": "Завдання проігноровано"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRUbw.display_name": {
-          "source": "Assigned To",
+          "source": "Assigned to",
           "message": "Призначено"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLXRhc2s.option.YXNzaWduZWRUbw.short_desc": {
@@ -1092,7 +1092,7 @@
           "message": "Оновлений виконавець завдання"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLXRhc2s.option.ZHVlRGF0ZQ.display_name": {
-          "source": "Due Date",
+          "source": "Due date",
           "message": "Кінцевий термін"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLXRhc2s.option.ZHVlRGF0ZQ.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Адреса електронної пошти контакту (використовується як унікальний ідентифікатор)"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3ROYW1l.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Ім'я контакту"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdE5hbWU.short_desc": {
@@ -1224,7 +1224,7 @@
           "message": "Прізвище контакту"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueU5hbWU.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Назва компанії"
         },
         "app.TGVtbGlzdA.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29tcGFueU5hbWU.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Адреса електронної пошти контакту для оновлення (використовується як унікальний ідентифікатор)"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3ROYW1l.short_desc": {
@@ -1308,7 +1308,7 @@
           "message": "Оновлене ім'я для контакту"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdE5hbWU.short_desc": {
@@ -1320,7 +1320,7 @@
           "message": "Оновлене прізвище для контакту"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueU5hbWU.display_name": {
-          "source": "Company Name",
+          "source": "Company name",
           "message": "Назва компанії"
         },
         "app.TGVtbGlzdA.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueU5hbWU.short_desc": {

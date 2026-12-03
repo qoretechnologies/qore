@@ -400,7 +400,7 @@
           "message": "Повертати лише повідомлення з мітками, які відповідають усім указаним ідентифікаторам міток. Повідомлення в ланцюжку можуть мати мітки, яких немає в інших повідомленнях того самого ланцюжка"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Остаточно видаляти кожне відповідне повідомлення після створення його події?\n\n**Повідомлення видаляється одразу після створення його події, незалежно від того, що споживач події робитиме з ним далі.** Якщо у споживача станеться збій, тайм-аут або перезапуск під час обробки, єдину копію повідомлення вже буде втрачено, а видалення в Gmail неможливо скасувати.\n\nДля будь-яких робочих процесів, де неприпустимо втрачати вихідне повідомлення, залиште цей параметр невстановленим і використовуйте дію `delete-message` або `trash-message` зі споживача після успішної обробки з `message_id`, яке передає подія"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Отримувати дані вкладень автоматично?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Дата початку"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -692,7 +692,7 @@
           "message": "Ігнорувати регістр у масках; ігнорується, якщо `attachment_glob` не встановлено"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Як часто перевіряти відповідні електронні листи в секундах; нижня межа 30; менші числа встановлять мінімальний період опитування"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Дата початку"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "Повертати лише повідомлення з мітками, які відповідають усім указаним ідентифікаторам міток. Повідомлення в ланцюжку можуть мати мітки, яких немає в інших повідомленнях того самого ланцюжка"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Включати папки спаму та кошика в пошук?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Токен сторінки"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.short_desc": {

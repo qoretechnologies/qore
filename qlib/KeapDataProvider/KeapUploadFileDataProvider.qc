@@ -31,7 +31,7 @@ public class KeapUploadFileRequestDataType inherits HashDataType {
         const Fields = {
             "file_name": {
                 "type": StringType,
-                "display_name": "File Name",
+                "display_name": "File name",
                 "short_desc": "The file name",
                 "desc": "The name of the file to upload",
                 "required": True,

@@ -51,7 +51,7 @@ public class KeapCreateTaskRequestDataType inherits HashDataType {
             },
             "due_time": {
                 "type": DateOrNothingType,
-                "display_name": "Due Time",
+                "display_name": "Due time",
                 "short_desc": "The task due date/time",
                 "desc": "The due date/time of the task",
             },
@@ -86,7 +86,7 @@ public class KeapCreateTaskRequestDataType inherits HashDataType {
             },
             "completion_time": {
                 "type": DateOrNothingType,
-                "display_name": "Completion Time",
+                "display_name": "Completion time",
                 "short_desc": "When the task was completed",
                 "desc": "The date/time when the task was completed",
             },

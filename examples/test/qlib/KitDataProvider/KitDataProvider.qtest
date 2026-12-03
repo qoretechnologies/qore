@@ -277,6 +277,8 @@ public class KitDataProviderTest inherits QUnit::Test {
     }
 
     dataTypeTests() {
+        assertEq("Created at",
+            (new KitTagDataType()).getFields(){"created_at"}.getDisplayName());
         KitDataProvider::KitSubscriberDataType sub_type();
         hash<auto> fields = sub_type.getFields();
         assertEq(True, fields.hasKey("id"), "subscriber type has id field");

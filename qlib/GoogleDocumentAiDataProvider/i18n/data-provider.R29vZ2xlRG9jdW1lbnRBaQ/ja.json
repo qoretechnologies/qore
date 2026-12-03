@@ -7232,7 +7232,7 @@
           "message": "処理するドキュメントの生バイトデータ。`document_path` および `gcs_*` フィールドとは排他です。"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "ドキュメントパス"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -7244,7 +7244,7 @@
           "message": "読み取るローカルファイルパス。`document_bytes` および `gcs_*` フィールドとは排他です。"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.bWltZV90eXBl.short_desc": {
@@ -9900,7 +9900,7 @@
           "message": "ジョブの開始時に返されるオペレーション ID または完全なリソース名。"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.YXBpX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.YXBpX3ZlcnNpb24.short_desc": {
@@ -9932,7 +9932,7 @@
           "message": "最大待機時間です。タイムアウトエラーには処理名と最後に確認した状態が保持されます。"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "状態の確認間隔"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.cG9sbF9pbnRlcnZhbA.short_desc": {

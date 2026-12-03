@@ -7232,7 +7232,7 @@
           "message": "Surowe bajty dokumentu do przetworzenia. Wyklucza się wzajemnie z `document_path` i polami `gcs_*`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Ścieżka dokumentu"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -7244,7 +7244,7 @@
           "message": "Lokalna ścieżka do pliku do odczytania. Wyklucza się wzajemnie z `document_bytes` i polami `gcs_*`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Typ MIME"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.bWltZV90eXBl.short_desc": {
@@ -9900,7 +9900,7 @@
           "message": "Identyfikator operacji lub pełna nazwa zasobu zwrócona podczas uruchamiania zadania."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.YXBpX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Wersja API"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.YXBpX3ZlcnNpb24.short_desc": {
@@ -9932,7 +9932,7 @@
           "message": "Maksymalny czas oczekiwania; błędy przekroczenia limitu zachowują nazwę operacji i ostatni zaobserwowany stan."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Odstęp między sprawdzeniami stanu"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.cG9sbF9pbnRlcnZhbA.short_desc": {

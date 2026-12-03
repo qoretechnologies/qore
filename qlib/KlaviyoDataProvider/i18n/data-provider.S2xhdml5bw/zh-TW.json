@@ -400,7 +400,7 @@
           "message": "僅回傳具有這些 ID 的個人檔案"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.ZmlsdGVy.field.cGhvbmVfbnVtYmVy.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.ZmlsdGVy.field.cGhvbmVfbnVtYmVy.short_desc": {
@@ -500,7 +500,7 @@
           "message": "各個人檔案要包含的計算區塊（Klaviyo 預設會省略，因為產生運算成本較高）：\n\n- `subscriptions`：各通路的個人檔案同意狀態\n- `predictive_analytics`：Klaviyo 預測的顧客終身價值與流失機率"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.S2xhdml5bw.action.bGlzdF9wcm9maWxlcw.option.cGFnZVNpemU.short_desc": {
@@ -580,7 +580,7 @@
           "message": "個人電子郵件地址"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.short_desc": {
@@ -592,7 +592,7 @@
           "message": "個人資料的 E.164 格式電話號碼，例如：`+15005550006`。\n\nKlaviyo 會拒絕任何其他格式的號碼。"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.Zmlyc3ROYW1l.short_desc": {
@@ -604,7 +604,7 @@
           "message": "個人名字"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.bGFzdE5hbWU.short_desc": {
@@ -676,7 +676,7 @@
           "message": "國家/地區名稱"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.emlw.short_desc": {
@@ -736,7 +736,7 @@
           "message": "個人資料的地區設定，採用 IETF BCP 47 語言標籤格式，如 (ISO 639-1/2)-(ISO 3166 alpha-2)"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.YWRkcmVzczE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址第 1 行"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.YWRkcmVzczE.short_desc": {
@@ -748,7 +748,7 @@
           "message": "街道地址第一行"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.YWRkcmVzczI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址第 2 行"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.YWRkcmVzczI.short_desc": {
@@ -784,7 +784,7 @@
           "message": "經度座標。建議提供精確至小數點後四位。"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "時區"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX3Byb2ZpbGU.option.dGltZXpvbmU.short_desc": {
@@ -844,7 +844,7 @@
           "message": "個人電子郵件地址"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.cGhvbmVOdW1iZXI.short_desc": {
@@ -856,7 +856,7 @@
           "message": "個人資料的 E.164 格式電話號碼，例如：`+15005550006`。\n\nKlaviyo 會拒絕任何其他格式的號碼。"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.Zmlyc3ROYW1l.short_desc": {
@@ -868,7 +868,7 @@
           "message": "個人名字"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.bGFzdE5hbWU.short_desc": {
@@ -940,7 +940,7 @@
           "message": "國家/地區名稱"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.emlw.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "個人資料的地區設定，採用 IETF BCP 47 語言標籤格式，如 (ISO 639-1/2)-(ISO 3166 alpha-2)"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.YWRkcmVzczE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址第 1 行"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.YWRkcmVzczE.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "街道地址第一行"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.YWRkcmVzczI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址第 2 行"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.YWRkcmVzczI.short_desc": {
@@ -1112,7 +1112,7 @@
           "message": "經度座標。建議提供精確至小數點後四位。"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "時區"
         },
         "app.S2xhdml5bw.action.Y3JlYXRlX29yX3VwZGF0ZV9wcm9maWxl.option.dGltZXpvbmU.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "個人電子郵件地址"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "個人資料的 E.164 格式電話號碼，例如：`+15005550006`。\n\nKlaviyo 會拒絕任何其他格式的號碼。"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.Zmlyc3ROYW1l.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.Zmlyc3ROYW1l.short_desc": {
@@ -1196,7 +1196,7 @@
           "message": "個人名字"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.bGFzdE5hbWU.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.bGFzdE5hbWU.short_desc": {
@@ -1268,7 +1268,7 @@
           "message": "國家/地區名稱"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.emlw.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.emlw.short_desc": {
@@ -1392,7 +1392,7 @@
           "message": "個人資料的地區設定，採用 IETF BCP 47 語言標籤格式，如 (ISO 639-1/2)-(ISO 3166 alpha-2)"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.YWRkcmVzczE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址第 1 行"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.YWRkcmVzczE.short_desc": {
@@ -1404,7 +1404,7 @@
           "message": "街道地址第一行"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.YWRkcmVzczI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址第 2 行"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.YWRkcmVzczI.short_desc": {
@@ -1440,7 +1440,7 @@
           "message": "經度座標。建議提供精確至小數點後四位。"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.dGltZXpvbmU.display_name": {
-          "source": "Time Zone",
+          "source": "Time zone",
           "message": "時區"
         },
         "app.S2xhdml5bw.action.dXBkYXRlX3Byb2ZpbGU.option.dGltZXpvbmU.short_desc": {
@@ -1592,7 +1592,7 @@
           "message": "下一頁的游標：請傳入前一個回應中 `links.next` 的值。\n\n此值為不透明值，不可手動構建；保留未設定以讀取第一頁。"
         },
         "app.S2xhdml5bw.action.bGlzdF9saXN0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.S2xhdml5bw.action.bGlzdF9saXN0cw.option.cGFnZVNpemU.short_desc": {
@@ -1892,7 +1892,7 @@
           "message": "下一頁的游標：請傳入前一個回應中 `links.next` 的值。\n\n此值為不透明值，不可手動構建；保留未設定以讀取第一頁。"
         },
         "app.S2xhdml5bw.action.bGlzdF9zZWdtZW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.S2xhdml5bw.action.bGlzdF9zZWdtZW50cw.option.cGFnZVNpemU.short_desc": {
@@ -7788,7 +7788,7 @@
           "message": "下一頁的游標：請傳入前一個回應中 `links.next` 的值。\n\n此值為不透明值，不可手動構建；保留未設定以讀取第一頁。"
         },
         "app.S2xhdml5bw.action.bGlzdF90YWdz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.S2xhdml5bw.action.bGlzdF90YWdz.option.cGFnZVNpemU.short_desc": {
@@ -8064,7 +8064,7 @@
           "message": "ID"
         },
         "app.S2xhdml5bw.action.bGlzdF9jYW1wYWlnbnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.S2xhdml5bw.action.bGlzdF9jYW1wYWlnbnM.option.cGFnZVNpemU.short_desc": {
@@ -9856,7 +9856,7 @@
           "message": "時間戳記"
         },
         "app.S2xhdml5bw.action.bGlzdF9ldmVudHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.S2xhdml5bw.action.bGlzdF9ldmVudHM.option.cGFnZVNpemU.short_desc": {
@@ -10444,7 +10444,7 @@
           "message": "給予同意的電子郵件地址。\n\n電子郵件頻道必填，除非 `profileId` 指定了已包含該地址的個人檔案。"
         },
         "app.S2xhdml5bw.action.c3Vic2NyaWJlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.S2xhdml5bw.action.c3Vic2NyaWJlX3Byb2ZpbGU.option.cGhvbmVOdW1iZXI.short_desc": {
@@ -10504,7 +10504,7 @@
           "message": "要取消訂閱的電子郵件地址。\n\n提供此資訊將撤銷電子郵件行銷同意。"
         },
         "app.S2xhdml5bw.action.dW5zdWJzY3JpYmVfcHJvZmlsZQ.option.cGhvbmVOdW1iZXI.display_name": {
-          "source": "Phone Number",
+          "source": "Phone number",
           "message": "電話號碼"
         },
         "app.S2xhdml5bw.action.dW5zdWJzY3JpYmVfcHJvZmlsZQ.option.cGhvbmVOdW1iZXI.short_desc": {

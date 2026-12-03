@@ -400,8 +400,8 @@
           "message": "Only return messages with labels that match all of the specified label IDs. Messages in a thread might have labels that other messages in the same thread don't have"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.short_desc": {
           "source": "Page token to retrieve a specific page of results in the list",
@@ -508,8 +508,8 @@
           "message": "Permanently delete each matched message after raising its event?\n\n**The message is deleted as soon as its event has been raised, whatever the event consumer then does with it.** A consumer that fails, times out, or is restarted mid-processing has already lost the only copy of the message, and a Gmail delete cannot be undone.\n\nFor any workload that must not lose the source message, leave this option unset and use the `delete-message` or `trash-message` action from the consumer once processing has succeeded, with the `message_id` the event carries"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "How often to check for matching emails in seconds",
@@ -532,8 +532,8 @@
           "message": "Retrieve attachment data automatically?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.short_desc": {
           "source": "Sets the start date and time for matching messages",
@@ -692,8 +692,8 @@
           "message": "Ignore case in globs; ignored if `attachment_glob` is not set"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
-          "message": "Poll Interval"
+          "source": "Poll interval",
+          "message": "Poll interval"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
           "source": "How often to check for matching emails in seconds",
@@ -704,8 +704,8 @@
           "message": "How often to check for matching emails in seconds; lower bound 30; lower numbers will set the minimum polling period"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
-          "message": "Start Date"
+          "source": "Start date",
+          "message": "Start date"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
           "source": "Sets the start date and time for matching messages",
@@ -1356,8 +1356,8 @@
           "message": "Only return messages with labels that match all of the specified label IDs. Messages in a thread might have labels that other messages in the same thread don't have"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.short_desc": {
           "source": "Page token to retrieve a specific page of results in the list",
@@ -2080,8 +2080,8 @@
           "message": "Include the spam and trash folders in the search?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
-          "message": "Page Token"
+          "source": "Page token",
+          "message": "Page token"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.short_desc": {
           "source": "Page token to retrieve a specific page of results in the list",

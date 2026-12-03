@@ -322,6 +322,8 @@ public class KlaviyoDataProviderTest inherits QUnit::Test {
     }
 
     private optionSurfaceTest() {
+        assertEq("Token type",
+            KlaviyoDataProvider::KlaviyoDataProvider::ConstructorOptions{"token_type"}.display_name);
         hash<string, hash<auto>> acts = map {$1.action: $1},
             DataProviderActionCatalog::getActions(KlaviyoDataProvider::AppName) ?? ();
         foreach hash<auto> i in (SupersededOptions.pairIterator()) {

@@ -1248,7 +1248,7 @@
           "message": "Pokaż tylko repozytoria zaktualizowane przed podanym czasem. Jest to znacznik czasu w formacie [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601): `YYYY-MM-DDTHH:MM:SSZ`."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItYXV0aGVudGljYXRlZC11c2Vy.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItYXV0aGVudGljYXRlZC11c2Vy.option.cGVyX3BhZ2U.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "malejąco"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.cGVyX3BhZ2U.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "malejąco"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.cGVyX3BhZ2U.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "Ustaw na `1` lub `true`, aby uwzględnić anonimowych współtwórców w wynikach."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -2388,7 +2388,7 @@
           "message": "administrator"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVyX3BhZ2U.short_desc": {
@@ -2968,7 +2968,7 @@
           "message": "malejąco"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cGVyX3BhZ2U.short_desc": {
@@ -3172,7 +3172,7 @@
           "message": "Pull requesty"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.option.cGVyX3BhZ2U.short_desc": {
@@ -4080,7 +4080,7 @@
           "message": "Sama nazwa repozytorium, **nie** `owner/name`.\n\nDla `qoretechnologies/qorus` jest to `qorus`."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cGVyX3BhZ2U.short_desc": {
@@ -4236,7 +4236,7 @@
           "message": "malejąco"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cGVyX3BhZ2U.short_desc": {
@@ -4796,7 +4796,7 @@
           "message": "Ustawienie na `true` zwraca tylko gałęzie chronione regułami ochrony gałęzi lub zestawami reguł. Po ustawieniu na `false` zwracane są tylko gałęzie niechronione. Pominięcie tego parametru zwraca wszystkie gałęzie."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cGVyX3BhZ2U.short_desc": {
@@ -5036,7 +5036,7 @@
           "message": "Zwracane będą tylko zatwierdzenia sprzed tej daty. Jest to sygnatura czasowa w formacie [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601): `YYYY-MM-DDTHH:MM:SSZ`. Ze względu na ograniczenia Gita sygnatury czasowe muszą mieścić się w przedziale od 1970-01-01 do 2099-12-31 (włącznie), w przeciwnym razie mogą zostać zwrócone nieoczekiwane wyniki."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cGVyX3BhZ2U.short_desc": {
@@ -5096,7 +5096,7 @@
           "message": "Sama nazwa repozytorium, **nie** `owner/name`.\n\nDla `qoretechnologies/qorus` jest to `qorus`."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cGVyX3BhZ2U.short_desc": {
@@ -5288,7 +5288,7 @@
           "message": "Zwraca listę organizacji, których członkiem jest uwierzytelniony użytkownik.\n\nStanowi to podstawę listy rozwijanej **Organization**; aplikacja, którą ten moduł zastępuje, oferowała tę listę rozwijaną bez udostępniania punktu końcowego, który ją wypełnia.\n\nDane uwierzytelniające OAuth widzą tylko organizacje, które zatwierdziły aplikację OAuth, a klasyczny token wymaga zakresu `read:org`, aby zobaczyć je wszystkie."
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.cGVyX3BhZ2U.short_desc": {
@@ -5384,7 +5384,7 @@
           "message": "członek"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LW1lbWJlcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LW1lbWJlcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "rosnąco"
         },
         "app.R2l0aHVi.action.c2VhcmNoLXJlcG9z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.c2VhcmNoLXJlcG9z.option.cGVyX3BhZ2U.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "rosnąco"
         },
         "app.R2l0aHVi.action.c2VhcmNoLWlzc3Vlcy1hbmQtcHVsbC1yZXF1ZXN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.c2VhcmNoLWlzc3Vlcy1hbmQtcHVsbC1yZXF1ZXN0cw.option.cGVyX3BhZ2U.short_desc": {
@@ -5696,7 +5696,7 @@
           "message": "Sama nazwa repozytorium, **nie** `owner/name`.\n\nDla `qoretechnologies/qorus` jest to `qorus`."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cGVyX3BhZ2U.short_desc": {

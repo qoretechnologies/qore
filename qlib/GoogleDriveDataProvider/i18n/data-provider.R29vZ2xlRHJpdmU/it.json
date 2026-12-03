@@ -376,7 +376,7 @@
           "message": "Trova i file il cui nome contiene questo testo"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Include i file nel cestino; escluso per impostazione predefinita"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Query personalizzata"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Un'espressione di query non elaborata di Drive, utilizzata al posto delle altre opzioni di corrispondenza quando impostata; consulta la documentazione di `files.list` dell'API di Drive per la sintassi"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordina per"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Include nei risultati i file contenuti nei drive condivisi (precedentemente \"Team Drive\").\n\nSenza questa opzione, l'elenco copre solo il `My Drive` dell'utente, rendendo il contenuto dei drive condivisi invisibile anche a un account che vi ha accesso"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -520,7 +520,7 @@
           "message": "Il numero massimo di file da restituire per pagina; l'API di Drive limita questo valore a `1000`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token di pagina"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -916,7 +916,7 @@
           "message": "L'identificatore Drive della cartella; se non impostato, viene utilizzata la radice `My Drive` dell'utente"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.R29vZ2xlRHJpdmU.action.Y3JlYXRlLXRleHQtZmlsZQ.option.bWltZV90eXBl.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Chiunque abbia il link, senza eseguire l'accesso; **questo rende il file accessibile pubblicamente**"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.display_name": {
-          "source": "Email Address",
+          "source": "Email address",
           "message": "Indirizzo email"
         },
         "app.R29vZ2xlRHJpdmU.action.c2hhcmUtZmlsZQ.option.ZW1haWxfYWRkcmVzcw.short_desc": {
@@ -1540,7 +1540,7 @@
           "message": "Elenca i drive condivisi (precedentemente \"Team Drive\") di cui l'account è membro.\n\nUn account aziendale conserva la maggior parte dei suoi contenuti nei drive condivisi anziché nel `My Drive` di una singola persona, quindi questo è il modo in cui viene individuato il drive in cui operare. Passa il `id` di un drive come `drive_id` a `list-files` per operarvi all'interno."
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV9zaXpl.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Il numero massimo di drive condivisi da restituire per pagina; l'API di Drive limita questo valore a `100`"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token di pagina"
         },
         "app.R29vZ2xlRHJpdmU.action.bGlzdC1zaGFyZWQtZHJpdmVz.option.cGFnZV90b2tlbg.short_desc": {
@@ -1768,7 +1768,7 @@
           "message": "Trova i file il cui nome contiene questo testo"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.bWltZV90eXBl.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Include i file nel cestino; escluso per impostazione predefinita"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.display_name": {
-          "source": "Custom Query",
+          "source": "Custom query",
           "message": "Query personalizzata"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.Y3VzdG9tX3F1ZXJ5.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "Un'espressione di query non elaborata di Drive, utilizzata al posto delle altre opzioni di corrispondenza quando impostata; consulta la documentazione di `files.list` dell'API di Drive per la sintassi"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Ordina per"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -1900,7 +1900,7 @@
           "message": "Include nei risultati i file contenuti nei drive condivisi"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Dimensione pagina"
         },
         "app.R29vZ2xlRHJpdmU.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -1924,7 +1924,7 @@
           "message": "Si attiva quando viene creato un file nell'unità monitorata.\n\nUtilizza il feed delle modifiche nativo di Drive, quindi il costo di un poll non aumenta con le dimensioni dell'unità.\n\nUn file già esistente che è stato semplicemente modificato **non** viene segnalato, e lo stesso vale per una cartella; usa `new-folder` per quelli. Imposta `folder_id` per segnalare solo i file creati direttamente in una cartella, oppure `drive_id` per monitorare un'unità condivisa invece di `My Drive`."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Si attiva quando viene creata una cartella nell'unità monitorata.\n\nUtilizza il feed delle modifiche nativo di Drive, quindi il costo di un poll non aumenta con le dimensioni dell'unità.\n\nUna cartella già esistente che è stata semplicemente rinominata o spostata **non** viene segnalata. Imposta `folder_id` per segnalare solo le cartelle create direttamente all'interno di una cartella, oppure `drive_id` per monitorare un'unità condivisa invece di `My Drive`."
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervallo di polling"
         },
         "app.R29vZ2xlRHJpdmU.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {

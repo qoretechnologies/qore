@@ -135,6 +135,8 @@ class GeminiDataProviderTest inherits QUnit::Test {
     }
 
     dataTypesTest() {
+        assertEq("Event type",
+            GeminiStreamEventDataTypeInst.getFields(){"type"}.getDisplayName());
         # Test all shared data types can be instantiated
         GeminiDataProvider::GeminiContentPartDataType content_part();
         assertEq(True, content_part.getFields().hasKey("text"));

@@ -46,7 +46,7 @@ public class InstantlyReplyToEmailRequestDataType inherits HashDataType {
             },
             "from_address_email": {
                 "type": StringOrNothingType,
-                "display_name": "From Address",
+                "display_name": "From address",
                 "short_desc": "Sender email address",
                 "desc": "The email address to send the reply from",
             },

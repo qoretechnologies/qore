@@ -424,7 +424,7 @@
           "message": "Фільтрувати надсилання за допомогою синтаксису фільтрації JotForm (наприклад, {\"status\": \"ACTIVE\"})"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm0tc3VibWlzc2lvbnM.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm0tc3VibWlzc2lvbnM.option.b3JkZXJieQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Фільтрувати форми за допомогою синтаксису фільтрації JotForm (наприклад, {\"status\": \"ENABLED\"})"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm1z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm1z.option.b3JkZXJieQ.short_desc": {

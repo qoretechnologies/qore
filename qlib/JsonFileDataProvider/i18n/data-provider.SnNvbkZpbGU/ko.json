@@ -28,7 +28,7 @@
           "message": "특정 파일 위치에서 표준 JSON 파일 데이터를 읽습니다.\n\nJSON 파일에 포함될 수 있는 항목:\n- **객체 배열**: 각 요소는 별도의 레코드로 반복 처리됩니다.\n- **단일 객체**: 하나의 레코드로 반환됩니다.\n- **비객체 값 배열**: 각 요소는 `{\"value\": <element>}`에 래핑됩니다.\n\n### 주요 옵션\n- `path`: 데이터를 읽을 파일 위치(필수)\n- `encoding`: 문자 인코딩(기본값: `UTF-8`)\n"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "파일 경로"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.short_desc": {

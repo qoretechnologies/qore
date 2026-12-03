@@ -2228,7 +2228,7 @@
           "message": "Listet Parse-Aufträge auf, die neuesten zuerst, wahlweise gefiltert nach Status, Auftrags-ID und Erstellungszeitpunkt.\n\nDie Ergebnisse sind seitenweise: Übergeben Sie das `next_page_token` einer Antwort als `page_token` der nächsten."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV9zaXpl.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "Anzahl der Einträge pro Seite"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wYXJzZS1qb2Jz.option.cGFnZV90b2tlbg.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": "Listet die in dieses Projekt hochgeladenen Dateien auf. Eine Datei wird einmal hochgeladen und kann danach geparst, ausgewertet, klassifiziert und aufgeteilt werden, ohne erneut gesendet zu werden."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "Die maximale Anzahl zurückzugebender Einträge. Standardwert 50, Maximum 1000."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "Nach bestimmten Datei-IDs filtern."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZmlsZV9uYW1l.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Dateiname"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZmlsZV9uYW1l.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "Nach Dateiname filtern (exakte Übereinstimmung)."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXh0ZXJuYWxfZmlsZV9pZA.display_name": {
-          "source": "External File ID",
+          "source": "External file ID",
           "message": "Externe Datei-ID"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.ZXh0ZXJuYWxfZmlsZV9pZA.short_desc": {
@@ -2604,7 +2604,7 @@
           "message": "Nach externer Datei-ID filtern."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1maWxlcw.option.b3JkZXJfYnk.short_desc": {
@@ -3452,7 +3452,7 @@
           "message": "Abgebrochen"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV9zaXpl.short_desc": {
@@ -3464,7 +3464,7 @@
           "message": "Anzahl der Einträge pro Seite"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1leHRyYWN0LWpvYnM.option.cGFnZV90b2tlbg.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "Listet Klassifizierungsaufträge auf, wahlweise gefiltert nach Status, Konfiguration und Erstellungszeitpunkt."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV9zaXpl.short_desc": {
@@ -4112,7 +4112,7 @@
           "message": "Anzahl der Einträge pro Seite"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jbGFzc2lmeS1qb2Jz.option.cGFnZV90b2tlbg.short_desc": {
@@ -4660,7 +4660,7 @@
           "message": "Die Organisation, in der gearbeitet wird. Ohne Angabe wird die Organisation verwendet, zu der der API-Schlüssel gehört."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV9zaXpl.short_desc": {
@@ -4668,7 +4668,7 @@
           "message": "Wie viele Aufträge pro Seite zurückgegeben werden"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1zcGxpdC1qb2Jz.option.cGFnZV90b2tlbg.short_desc": {
@@ -5048,7 +5048,7 @@
           "message": "Die Organisation, in der gearbeitet wird. Ohne Angabe wird die Organisation verwendet, zu der der API-Schlüssel gehört."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV9zaXpl.short_desc": {
@@ -5056,7 +5056,7 @@
           "message": "Wie viele Stapel pro Seite zurückgegeben werden"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.short_desc": {
@@ -7736,7 +7736,7 @@
           "message": "Nach Konfigurationsname filtern."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV9zaXpl.short_desc": {
@@ -7748,7 +7748,7 @@
           "message": "Anzahl der Einträge pro Seite."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1jb25maWd1cmF0aW9ucw.option.cGFnZV90b2tlbg.short_desc": {
@@ -10496,7 +10496,7 @@
           "message": "Nach einem oder mehreren Verzeichnistypen filtern. Wiederholen Sie den Parameter für mehrere Werte."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Gelöschte einschließen"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -10532,7 +10532,7 @@
           "message": "Die Organisation, in der gearbeitet wird. Ohne Angabe wird die Organisation verwendet, zu der der API-Schlüssel gehört."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV9zaXpl.short_desc": {
@@ -10540,7 +10540,7 @@
           "message": "Wie viele Verzeichnisse pro Seite zurückgegeben werden"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3Rvcmllcw.option.cGFnZV90b2tlbg.short_desc": {
@@ -10736,7 +10736,7 @@
           "message": "Datei-ID des Speicherorts (erforderlich)."
         },
         "app.TGxhbWFQYXJzZQ.action.YWRkLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Anzeigename"
         },
         "app.TGxhbWFQYXJzZQ.action.YWRkLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -10864,7 +10864,7 @@
           "message": "Die Organisation, in der gearbeitet wird. Ohne Angabe wird die Organisation verwendet, zu der der API-Schlüssel gehört."
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Anzeigename"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -10892,7 +10892,7 @@
           "message": "Nur den Eintrag für diese hochgeladene Datei zurückgeben"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.aW5jbHVkZV9kZWxldGVk.display_name": {
-          "source": "Include Deleted",
+          "source": "Include deleted",
           "message": "Gelöschte einschließen"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.aW5jbHVkZV9kZWxldGVk.short_desc": {
@@ -10900,7 +10900,7 @@
           "message": "Auch Dateien einschließen, die aus dem Verzeichnis entfernt wurden"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV9zaXpl.short_desc": {
@@ -10908,7 +10908,7 @@
           "message": "Wie viele Dateien pro Seite zurückgegeben werden"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1kaXJlY3RvcnktZmlsZXM.option.cGFnZV90b2tlbg.short_desc": {
@@ -11044,7 +11044,7 @@
           "message": "Aktualisierte eindeutige Kennung."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "Anzeigename"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWRpcmVjdG9yeS1maWxl.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -11240,7 +11240,7 @@
           "message": "Name"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Seitengröße"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV9zaXpl.short_desc": {
@@ -11248,7 +11248,7 @@
           "message": "Wie viele Projekte pro Seite zurückgegeben werden"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seitentoken"
         },
         "app.TGxhbWFQYXJzZQ.action.bGlzdC1wcm9qZWN0cw.option.cGFnZV90b2tlbg.short_desc": {
@@ -11348,7 +11348,7 @@
           "message": "Das hochzuladende Dokument, direkt als Binärdaten angegeben. Geben Sie dies oder `file_path` an, nicht beides."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9wYXRo.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Dateipfad"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9wYXRo.short_desc": {
@@ -11360,7 +11360,7 @@
           "message": "Der Pfad eines lokalen Dokuments, das hochgeladen wird. Geben Sie dies oder `file_data` an, nicht beides."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZW5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Dateiname"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZmlsZW5hbWU.short_desc": {
@@ -11412,7 +11412,7 @@
           "message": "Benutzerdaten"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Inhaltstyp"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.Y29udGVudF90eXBl.short_desc": {
@@ -11424,7 +11424,7 @@
           "message": "Der MIME-Typ des Dokuments. Standardmäßig `application/octet-stream`, womit LlamaParse den Typ aus dem Dateinamen bestimmt."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZXh0ZXJuYWxfZmlsZV9pZA.display_name": {
-          "source": "External File ID",
+          "source": "External file ID",
           "message": "Externe Datei-ID"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBsb2FkLWZpbGU.option.ZXh0ZXJuYWxfZmlsZV9pZA.short_desc": {
@@ -11472,7 +11472,7 @@
           "message": "Öffentliche URL, die auf das zu parsende Dokument verweist. LlamaParse ruft das Dokument von dieser URL ab (kein clientseitiger Upload)."
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.display_name": {
-          "source": "Result Type",
+          "source": "Result type",
           "message": "Ergebnistyp"
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZG9jdW1lbnQ.option.cmVzdWx0X3R5cGU.short_desc": {

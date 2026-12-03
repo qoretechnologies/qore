@@ -1248,7 +1248,7 @@
           "message": "지정된 시간 이전에 업데이트된 리포지토리만 표시합니다. [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601) 형식의 타임스탬프입니다: `YYYY-MM-DDTHH:MM:SSZ`."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItYXV0aGVudGljYXRlZC11c2Vy.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItYXV0aGVudGljYXRlZC11c2Vy.option.cGVyX3BhZ2U.short_desc": {
@@ -1368,7 +1368,7 @@
           "message": "내림차순"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.cGVyX3BhZ2U.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "내림차순"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.cGVyX3BhZ2U.short_desc": {
@@ -2272,7 +2272,7 @@
           "message": "결과에 익명 기여자를 포함하려면 `1` 또는 `true`(으)로 설정하세요."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -2388,7 +2388,7 @@
           "message": "admin"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVyX3BhZ2U.short_desc": {
@@ -2968,7 +2968,7 @@
           "message": "내림차순"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cGVyX3BhZ2U.short_desc": {
@@ -3172,7 +3172,7 @@
           "message": "풀 요청"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.option.cGVyX3BhZ2U.short_desc": {
@@ -4080,7 +4080,7 @@
           "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cGVyX3BhZ2U.short_desc": {
@@ -4236,7 +4236,7 @@
           "message": "내림차순"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cGVyX3BhZ2U.short_desc": {
@@ -4796,7 +4796,7 @@
           "message": "`true`(으)로 설정하면 브랜치 보호 또는 규칙 세트에 의해 보호된 브랜치만 반환됩니다. `false`(으)로 설정하면 보호되지 않은 브랜치만 반환됩니다. 이 매개변수를 생략하면 모든 브랜치가 반환됩니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cGVyX3BhZ2U.short_desc": {
@@ -5036,7 +5036,7 @@
           "message": "이 날짜 이전의 커밋만 반환됩니다. 이는 [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601) 형식의 타임스탬프입니다: `YYYY-MM-DDTHH:MM:SSZ`. Git의 제한으로 인해 타임스탬프는 1970-01-01부터 2099-12-31 사이(포함)여야 하며, 그렇지 않으면 예기치 않은 결과가 반환될 수 있습니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cGVyX3BhZ2U.short_desc": {
@@ -5096,7 +5096,7 @@
           "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cGVyX3BhZ2U.short_desc": {
@@ -5288,7 +5288,7 @@
           "message": "인증된 사용자가 속한 조직 목록을 조회합니다.\n\n이 기능은 **Organization** 드롭다운을 채웁니다. 이 모듈이 대체하는 이전 애플리케이션은 해당 드롭다운을 채우는 엔드포인트를 내보내지 않은 채 드롭다운을 제공했습니다.\n\nOAuth 자격 증명은 OAuth 앱을 승인한 조직만 볼 수 있으며, 클래식 토큰이 모든 조직을 보려면 `read:org` 스코프가 필요합니다."
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.cGVyX3BhZ2U.short_desc": {
@@ -5384,7 +5384,7 @@
           "message": "member"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LW1lbWJlcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.b3Jncy1saXN0LW1lbWJlcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -5480,7 +5480,7 @@
           "message": "오름차순"
         },
         "app.R2l0aHVi.action.c2VhcmNoLXJlcG9z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.c2VhcmNoLXJlcG9z.option.cGVyX3BhZ2U.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "오름차순"
         },
         "app.R2l0aHVi.action.c2VhcmNoLWlzc3Vlcy1hbmQtcHVsbC1yZXF1ZXN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.c2VhcmNoLWlzc3Vlcy1hbmQtcHVsbC1yZXF1ZXN0cw.option.cGVyX3BhZ2U.short_desc": {
@@ -5696,7 +5696,7 @@
           "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "페이지 크기"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cGVyX3BhZ2U.short_desc": {

@@ -88,14 +88,14 @@ public class JotformSubmissionDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the submission was created",
                 "desc": "The date and time when the submission was created (`YYYY-MM-DD HH:MM:SS` format)",
                 "example_value": "2025-01-15 10:30:45",
             },
             "updated_at": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the submission was last updated",
                 "desc": "The date and time when the submission was last updated",
                 "example_value": "2025-01-15 11:00:00",

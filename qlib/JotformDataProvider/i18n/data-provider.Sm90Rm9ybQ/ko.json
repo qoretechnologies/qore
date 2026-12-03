@@ -424,7 +424,7 @@
           "message": "JotForm 필터 구문을 사용하여 제출 필터링(예: {\"status\": \"ACTIVE\"})"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm0tc3VibWlzc2lvbnM.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm0tc3VibWlzc2lvbnM.option.b3JkZXJieQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "JotForm 필터 구문을 사용하여 양식 필터링(예: {\"status\": \"ENABLED\"})"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm1z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm1z.option.b3JkZXJieQ.short_desc": {

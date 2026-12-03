@@ -48,7 +48,7 @@ public class KitUpdateSubscriberRequestDataType inherits HashDataType {
             },
             "email_address": {
                 "type": EmailOrNothingType,
-                "display_name": "Email Address",
+                "display_name": "Email address",
                 "short_desc": "The subscriber's email address",
                 "desc": "The email address of the subscriber",
                 "preselected": True,

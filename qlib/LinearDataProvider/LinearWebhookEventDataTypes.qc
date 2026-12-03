@@ -103,7 +103,7 @@ public class LinearWebhookEventBaseDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the action occurred",
                 "desc": "The timestamp when the action occurred (ISO 8601 format)",
             },

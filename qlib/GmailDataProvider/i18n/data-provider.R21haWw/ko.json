@@ -400,7 +400,7 @@
           "message": "지정된 모든 레이블 ID와 일치하는 레이블이 있는 메시지만 반환합니다. 스레드의 특정 메시지에는 동일한 스레드의 다른 메시지에는 없는 레이블이 포함되어 있을 수 있습니다."
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.short_desc": {
@@ -508,7 +508,7 @@
           "message": "이벤트를 발생시킨 후 일치하는 각 메시지를 영구적으로 삭제하시겠습니까?\n\n**이벤트 소비자가 이후에 메시지를 어떻게 처리하든 상관없이 이벤트가 발생하자마자 메시지가 삭제됩니다.** 처리 중간에 실패하거나 시간 초과가 발생하거나 재시작된 소비자는 이미 메시지의 유일한 사본을 잃어버리게 되며, Gmail 삭제는 취소할 수 없습니다.\n\n원본 메시지를 손실해서는 안 되는 워크로드의 경우, 이 옵션을 설정하지 않고 처리가 성공한 후 이벤트에 포함된 `message_id`와 함께 소비자의 `delete-message` 또는 `trash-message` 작업을 사용하십시오."
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "첨부 파일 데이터를 자동으로 가져오시겠습니까?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "시작일"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -692,7 +692,7 @@
           "message": "glob에서 대소문자 무시. `attachment_glob`이(가) 설정되지 않은 경우 무시됩니다."
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "폴링 간격"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -704,7 +704,7 @@
           "message": "일치하는 이메일을 확인하는 주기(초 단위)입니다. 최솟값은 30이며, 더 작은 숫자를 입력하면 최소 폴링 주기로 설정됩니다."
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "시작일"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "지정된 모든 레이블 ID와 일치하는 레이블이 있는 메시지만 반환합니다. 스레드의 특정 메시지에는 동일한 스레드의 다른 메시지에는 없는 레이블이 포함되어 있을 수 있습니다."
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "검색 시 스팸 및 휴지통 폴더를 포함할까요?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.short_desc": {

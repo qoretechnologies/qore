@@ -28,7 +28,7 @@
           "message": "Odczytaj dane komunikatu HL7 v2 z pliku i zwróć jeden typowany rekord na segment."
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Ścieżka do pliku"
         },
         "app.SEw3djI.action.cmVhZA.option.cGF0aA.short_desc": {
@@ -112,7 +112,7 @@
           "message": "Zapisz dane komunikatu HL7 v2 do pliku ze sparsowanych segmentów lub prostych rekordów segmentów. Odpowiedź zawiera wyjściowy `path`, liczbę zserializowanych znaków oraz liczbę segmentów."
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Ścieżka do pliku"
         },
         "app.SEw3djI.action.d3JpdGU.option.cGF0aA.short_desc": {

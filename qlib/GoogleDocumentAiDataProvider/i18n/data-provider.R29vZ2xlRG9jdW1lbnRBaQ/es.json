@@ -7232,7 +7232,7 @@
           "message": "Bytes sin procesar del documento que se va a procesar. Mutuamente excluyente con `document_path` y los campos `gcs_*`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
+          "source": "Document path",
           "message": "Ruta del documento"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
@@ -7244,7 +7244,7 @@
           "message": "Ruta del archivo local que se va a leer. Mutuamente excluyente con `document_bytes` y los campos `gcs_*`."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.cHJvY2Vzcy1kb2N1bWVudA.option.bWltZV90eXBl.short_desc": {
@@ -9900,7 +9900,7 @@
           "message": "ID de operación o nombre completo del recurso devuelto al iniciar el trabajo."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.YXBpX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Versión de API"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.YXBpX3ZlcnNpb24.short_desc": {
@@ -9932,7 +9932,7 @@
           "message": "Tiempo máximo de espera; los errores por tiempo de espera conservan el nombre de la operación y el último estado observado."
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalo de consulta de estado"
         },
         "app.R29vZ2xlRG9jdW1lbnRBaQ.action.d2FpdC1mb3Itb3BlcmF0aW9u.option.cG9sbF9pbnRlcnZhbA.short_desc": {

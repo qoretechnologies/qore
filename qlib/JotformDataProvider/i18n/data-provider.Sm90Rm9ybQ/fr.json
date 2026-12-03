@@ -424,7 +424,7 @@
           "message": "Filtrer les soumissions en utilisant la syntaxe de filtre JotForm (par exemple, {\"status\": \"ACTIVE\"})"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm0tc3VibWlzc2lvbnM.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm0tc3VibWlzc2lvbnM.option.b3JkZXJieQ.short_desc": {
@@ -556,7 +556,7 @@
           "message": "Filtrer les formulaires en utilisant la syntaxe de filtre JotForm (par exemple, {\"status\": \"ENABLED\"})"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm1z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.Sm90Rm9ybQ.action.Z2V0LWZvcm1z.option.b3JkZXJieQ.short_desc": {

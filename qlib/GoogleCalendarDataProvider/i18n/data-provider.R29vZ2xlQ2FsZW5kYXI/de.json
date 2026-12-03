@@ -496,7 +496,7 @@
           "message": "Der Kalender, dessen Termine aufgelistet werden sollen"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Startzeit"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Untere Grenze (exklusiv) für die Endzeit eines Termins; es werden nur Termine zurückgegeben, die nach diesem Zeitpunkt enden. Standardmäßig wird nicht nach Endzeit gefiltert"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Endzeit"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Wenn `True`, werden wiederkehrende Termine in ihre einzelnen Instanzen aufgelöst, und es werden nur einmalige Termine und Instanzen wiederkehrender Termine zurückgegeben, nicht aber die zugrunde liegenden wiederkehrenden Termine selbst. Wenn `False`, wird jeder wiederkehrende Termin einmal mit seiner Wiederholungsregel anstelle seiner Instanzen zurückgegeben. Muss `True` sein, um das Ergebnis nach Startzeit zu sortieren"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortieren nach"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Freitext-Suchbegriffe zum Finden von Terminen, die diesen Begriffen in den Feldern `summary`, `description` und `location`, in den Anzeigenamen und E-Mail-Adressen von Teilnehmern und Organisatoren sowie in den Arbeitsort-Eigenschaften entsprechen"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.short_desc": {
@@ -588,7 +588,7 @@
           "message": "Token, das angibt, welche Ergebnisseite zurückgegeben werden soll; verwenden Sie den Wert `nextPageToken` aus der vorherigen Antwort, um die nächste Seite abzurufen"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "Gelöschte anzeigen"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Die maximale Anzahl von Kalenderlisteneinträgen, die auf einer Ergebnisseite zurückgegeben werden; unvollständige Seiten sind an einem nicht leeren Feld `nextPageToken` in der Antwort erkennbar. Der Standardwert ist `100`; die Seitengröße kann nie größer als `250` sein"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.short_desc": {

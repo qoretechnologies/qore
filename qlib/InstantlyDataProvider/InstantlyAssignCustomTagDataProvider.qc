@@ -46,7 +46,7 @@ public class InstantlyAssignCustomTagRequestDataType inherits HashDataType {
             },
             "resource_type": {
                 "type": StringType,
-                "display_name": "Resource Type",
+                "display_name": "Resource type",
                 "short_desc": "The resource type",
                 "desc": "The type of resource to assign the tag to",
                 "required": True,

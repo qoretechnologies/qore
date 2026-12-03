@@ -400,7 +400,7 @@
           "message": "Renvoyer uniquement les messages avec des libellés correspondant à tous les identifiants de libellé spécifiés. Les messages d'un fil peuvent avoir des libellés que d'autres messages du même fil n'ont pas"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Jeton de page"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Supprimer définitivement chaque message correspondant après avoir déclenché son événement ?\n\n**Le message est supprimé dès que son événement a été déclenché, quoi que le consommateur d'événements en fasse ensuite.** Un consommateur qui échoue, expire ou redémarre en cours de traitement a déjà perdu l'unique copie du message, et une suppression Gmail ne peut pas être annulée.\n\nPour toute charge de travail ne devant pas perdre le message source, laissez cette option non définie et utilisez l'action `delete-message` ou `trash-message` depuis le consommateur une fois le traitement réussi, avec le `message_id` véhiculé par l'événement"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalle de sondage"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Récupérer automatiquement les données des pièces jointes ?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Date de début"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -692,7 +692,7 @@
           "message": "Ignorer la casse dans les globs ; ignoré si `attachment_glob` n'est pas défini"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalle de sondage"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Fréquence de vérification des e-mails correspondants en secondes ; limite inférieure de 30 ; des valeurs plus faibles définiront la période minimale d'interrogation"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Date de début"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "Renvoyer uniquement les messages avec des libellés correspondant à tous les identifiants de libellé spécifiés. Les messages d'un fil peuvent avoir des libellés que d'autres messages du même fil n'ont pas"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Jeton de page"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Inclure les dossiers spam et corbeille dans la recherche ?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Jeton de page"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.short_desc": {

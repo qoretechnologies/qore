@@ -49,7 +49,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
                 "desc": "Options for creating a `MailgunRestClientIo` object if one is not provided directly",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "Mailgun API key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Mailgun API key for authentication",
@@ -57,7 +57,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
                 "required": True,
             },
             "api_region": <DataProviderOptionInfo>{
-                "display_name": "API Region",
+                "display_name": "API region",
                 "short_desc": "Mailgun API region",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The Mailgun API region (US or EU)",

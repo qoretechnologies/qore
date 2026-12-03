@@ -97,7 +97,7 @@ public class FreshBooksExpenseDataType inherits HashDataType {
             },
             "taxName1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Name",
+                "display_name": "Tax name",
                 "short_desc": "The tax name",
                 "desc": "The name of the tax applied to the expense",
             },
@@ -173,7 +173,7 @@ public class FreshBooksExpenseCreateDataType inherits HashDataType {
             },
             "taxName1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Name",
+                "display_name": "Tax name",
                 "short_desc": "The tax name",
                 "desc": "The name of the tax to apply to the expense",
             },
@@ -236,7 +236,7 @@ public class FreshBooksExpenseUpdateDataType inherits HashDataType {
             },
             "taxName1": {
                 "type": StringOrNothingType,
-                "display_name": "Tax Name",
+                "display_name": "Tax name",
                 "short_desc": "The tax name",
                 "desc": "The new tax name for the expense",
             },

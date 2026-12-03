@@ -1680,7 +1680,7 @@
           "message": "Вбудовані записи, що містять `custom_id` і `body.input`. Укажіть `input` або `input_url`."
         },
         "app.SmluYUFp.action.Y3JlYXRlLWJhdGNoLWVtYmVkZGluZ3M.option.aW5wdXQ.field.Ym9keQ.display_name": {
-          "source": "Request Body",
+          "source": "Request body",
           "message": "Тіло запиту"
         },
         "app.SmluYUFp.action.Y3JlYXRlLWJhdGNoLWVtYmVkZGluZ3M.option.aW5wdXQ.field.Ym9keQ.short_desc": {

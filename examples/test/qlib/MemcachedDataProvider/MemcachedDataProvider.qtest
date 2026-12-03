@@ -458,6 +458,8 @@ public class MemcachedDataProviderTest inherits QUnit::Test {
     }
 
     testActionDataDependentOptions() {
+        assertEq("Total items",
+            MemcachedDataProvider::MemcachedStatsResponseDataType.getFields(){"total_items"}.getDisplayName());
         list<string> expected_actions = (
             "set", "add", "replace", "cas", "get", "gets", "multi-get",
             "delete", "incr", "decr", "touch", "stats", "version", "flush-all",

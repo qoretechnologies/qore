@@ -737,6 +737,8 @@ public class GitHubDataProviderTest inherits QUnit::Test {
     }
 
     private recordActionRegistrationTest() {
+        assertEq("REST client",
+            GitHubDataProvider::GitHubDataProvider::ConstructorOptions{"restclient"}.display_name);
         *list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions("Github");
         hash<string, hash<DataProviderActionInfo>> by_action = {};
         map by_action{$1.action} = $1, actions;

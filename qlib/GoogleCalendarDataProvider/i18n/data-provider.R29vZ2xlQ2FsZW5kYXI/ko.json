@@ -496,7 +496,7 @@
           "message": "일정을 나열할 캘린더"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "시작 시간"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1pbg.short_desc": {
@@ -508,7 +508,7 @@
           "message": "일정 종료 시간의 하한(해당 값 제외)입니다. 이 시간 이후에 끝나는 일정만 반환됩니다. 기본적으로 종료 시간으로 필터링하지 않습니다"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "종료 시간"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.dGltZU1heA.short_desc": {
@@ -544,7 +544,7 @@
           "message": "`True`이면 반복 일정이 개별 인스턴스로 펼쳐지고, 단일 일정과 반복 일정의 인스턴스만 반환되며 기본 반복 일정 자체는 반환되지 않습니다. `False`이면 각 반복 일정이 인스턴스 대신 반복 규칙과 함께 한 번만 반환됩니다. 결과를 시작 시간으로 정렬하려면 `True`여야 합니다"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "정렬 기준"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -576,7 +576,7 @@
           "message": "`summary`, `description`, `location` 필드, 참석자와 주최자의 표시 이름 및 이메일 주소, 근무 위치 속성에서 이 검색어와 일치하는 일정을 찾기 위한 자유 텍스트 검색어"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.cGFnZVRva2Vu.short_desc": {
@@ -588,7 +588,7 @@
           "message": "반환할 결과 페이지를 지정하는 토큰입니다. 다음 페이지를 가져오려면 이전 응답의 `nextPageToken` 값을 사용하세요"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "삭제된 항목 표시"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1ldmVudHM.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "한 결과 페이지에 반환할 캘린더 목록 항목의 최대 수입니다. 불완전한 페이지는 응답의 `nextPageToken` 필드가 비어 있지 않은 것으로 감지할 수 있습니다. 기본값은 `100`이며 페이지 크기는 `250`을 초과할 수 없습니다"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "페이지 토큰"
         },
         "app.R29vZ2xlQ2FsZW5kYXI.action.bGlzdC1jYWxlbmRhcnM.option.cGFnZVRva2Vu.short_desc": {

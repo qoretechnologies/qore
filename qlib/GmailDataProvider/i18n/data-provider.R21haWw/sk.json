@@ -400,7 +400,7 @@
           "message": "Vrátiť iba správy so štítkami, ktoré zodpovedajú všetkým zadaným ID štítkov. Správy vo vlákne môžu mať štítky, ktoré iné správy v tom istom vlákne nemajú"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Natrvalo vymazať každú vyhovujúcu správu po vyvolaní jej udalosti?\n\n**Správa sa vymaže hneď po vyvolaní jej udalosti bez ohľadu na to, čo s ňou spotrebiteľ udalosti následne urobí.** Spotrebiteľ, ktorý zlyhá, vyprší mu časový limit alebo sa reštartuje uprostred spracovania, už stratil jedinú kópiu správy a vymazanie v Gmaile nemožno vrátiť späť.\n\nPri akejkoľvek záťaži, ktorá nesmie stratiť zdrojovú správu, nechajte túto možnosť nenastavenú a po úspešnom spracovaní použite akciu `delete-message` alebo `trash-message` zo spotrebiteľa s `message_id`, ktorý udalosť nesie"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Získať dáta príloh automaticky?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Dátum začiatku"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -692,7 +692,7 @@
           "message": "Ignorovať veľkosť písmen vo vzoroch glob; ignoruje sa, ak možnosť `attachment_glob` nie je nastavená"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Ako často kontrolovať vyhovujúce e-maily v sekundách; dolná hranica je 30; nižšie čísla nastavia minimálny interval dopytovania"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Dátum začiatku"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "Vrátiť iba správy so štítkami, ktoré zodpovedajú všetkým zadaným ID štítkov. Správy vo vlákne môžu mať štítky, ktoré iné správy v tom istom vlákne nemajú"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Zahrnúť do vyhľadávania priečinky spam a kôš?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.short_desc": {

@@ -43,7 +43,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
                 "desc": "Options for creating a `JotformRestClientIo` object if one is not provided directly",
             },
             "apikey": <DataProviderOptionInfo>{
-                "display_name": "API Key",
+                "display_name": "API key",
                 "short_desc": "JotForm API key",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The JotForm API key for authentication",

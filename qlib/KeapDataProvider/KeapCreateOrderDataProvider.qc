@@ -46,20 +46,20 @@ public class KeapCreateOrderRequestDataType inherits HashDataType {
             },
             "order_items": {
                 "type": new ListDataType(new KeapOrderItemDataType(AutoHashOrNothingType), True),
-                "display_name": "Order Items",
+                "display_name": "Order items",
                 "short_desc": "The order items",
                 "desc": "List of order items to include in the order. Each item requires "
                     "`product_id` and `quantity`",
             },
             "order_time": {
                 "type": DateOrNothingType,
-                "display_name": "Order Time",
+                "display_name": "Order time",
                 "short_desc": "The order date/time",
                 "desc": "The date/time of the order in ISO-8601 format",
             },
             "order_type": {
                 "type": StringOrNothingType,
-                "display_name": "Order Type",
+                "display_name": "Order type",
                 "short_desc": "The order type",
                 "desc": "The type of the order",
                 "allowed_values": (
@@ -69,7 +69,7 @@ public class KeapCreateOrderRequestDataType inherits HashDataType {
             },
             "shipping_address": {
                 "type": new KeapShippingInfoDataType(AutoHashOrNothingType),
-                "display_name": "Shipping Address",
+                "display_name": "Shipping address",
                 "short_desc": "The shipping address",
                 "desc": "The shipping address for the order",
             },

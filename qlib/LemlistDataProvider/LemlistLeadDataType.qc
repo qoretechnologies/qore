@@ -43,19 +43,19 @@ public class LemlistLeadDataType inherits HashDataType {
             },
             "firstName": {
                 "type": StringOrNothingType,
-                "display_name": "First Name",
+                "display_name": "First name",
                 "short_desc": "Lead first name",
                 "desc": "The first name of the lead",
             },
             "lastName": {
                 "type": StringOrNothingType,
-                "display_name": "Last Name",
+                "display_name": "Last name",
                 "short_desc": "Lead last name",
                 "desc": "The last name of the lead",
             },
             "companyName": {
                 "type": StringOrNothingType,
-                "display_name": "Company Name",
+                "display_name": "Company name",
                 "short_desc": "Lead company name",
                 "desc": "The name of the company the lead works for",
             },
@@ -109,13 +109,13 @@ public class LemlistLeadDataType inherits HashDataType {
             },
             "createdAt": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Lead creation timestamp",
                 "desc": "ISO 8601 timestamp when the lead was added",
             },
             "updatedAt": {
                 "type": StringOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "Lead last update timestamp",
                 "desc": "ISO 8601 timestamp when the lead was last updated",
             },

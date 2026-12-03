@@ -400,7 +400,7 @@
           "message": "Nur Nachrichten mit Labels zurückgeben, die mit allen angegebenen Label-IDs übereinstimmen. Nachrichten in einem Thread können Labels haben, die andere Nachrichten im selben Thread nicht haben"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.R21haWw.action.bGlzdA.option.cGFnZVRva2Vu.short_desc": {
@@ -508,7 +508,7 @@
           "message": "Jede übereinstimmende Nachricht nach dem Auslösen ihres Ereignisses dauerhaft löschen?\n\n**Die Nachricht wird gelöscht, sobald ihr Ereignis ausgelöst wurde, unabhängig davon, was der Event-Consumer danach damit macht.** Ein Consumer, der fehlschlägt, eine Zeitüberschreitung aufweist oder während der Verarbeitung neu gestartet wird, hat bereits die einzige Kopie der Nachricht verloren, und ein Löschen in Gmail kann nicht rückgängig gemacht werden.\n\nFür Workloads, bei denen die Quellnachricht nicht verloren gehen darf, lassen Sie diese Option deaktiviert und verwenden Sie nach erfolgreicher Verarbeitung die Aktion `delete-message` oder `trash-message` des Consumers mit der vom Ereignis übergebenen `message_id`"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.R21haWw.action.d2F0Y2g.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -532,7 +532,7 @@
           "message": "Anhangsdaten automatisch abrufen?"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.R21haWw.action.d2F0Y2g.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -692,7 +692,7 @@
           "message": "Groß-/Kleinschreibung in Globs ignorieren; wird ignoriert, wenn `attachment_glob` nicht gesetzt ist"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Abfrageintervall"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Wie oft in Sekunden nach übereinstimmenden E-Mails gesucht werden soll; Untergrenze 30; niedrigere Werte setzen das minimale Abrufintervall"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Startdatum"
         },
         "app.R21haWw.action.d2F0Y2gtYXR0YWNobWVudA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -1356,7 +1356,7 @@
           "message": "Nur Nachrichten mit Labels zurückgeben, die mit allen angegebenen Label-IDs übereinstimmen. Nachrichten in einem Thread können Labels haben, die andere Nachrichten im selben Thread nicht haben"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.R21haWw.action.bGlzdC13aXRoLW1ldGFkYXRh.option.cGFnZVRva2Vu.short_desc": {
@@ -2080,7 +2080,7 @@
           "message": "Spam- und Papierkorbordner in die Suche einbeziehen?"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Seiten-Token"
         },
         "app.R21haWw.action.bGlzdC1kcmFmdHM.option.cGFnZVRva2Vu.short_desc": {

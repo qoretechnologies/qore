@@ -79,7 +79,7 @@ public class IntercomWatchDataProviderBase inherits DataProvider::AbstractTimest
         #! Constructor options shared by every Intercom event provider
         const WatchConstructorOptions = {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to poll, in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "How often to poll Intercom, in seconds (minimum " + IntercomMinPollInterval
