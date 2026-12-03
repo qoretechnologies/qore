@@ -288,6 +288,7 @@ class StreamSendBoundTest inherits QUnit::Test {
             addTestCase(v + ": no progress ends the send", \testStall(), http3);
             addTestCase(v + ": progress keeps the send alive past the stall time", \testProgress(), http3);
             addTestCase(v + ": one ended wait is retried", \testOneEndedWait(), http3);
+            addTestCase(v + ": a missing stream ends the send before a drain wait", \testMissingStream(), http3);
             addTestCase(v + ": a stream that stays ended fails", \testEnded(), http3);
             addTestCase(v + ": no minimum rate by default", \testNoRate(), http3);
             addTestCase(v + ": below the minimum rate", \testBelowRate(), http3);
@@ -358,6 +359,18 @@ class StreamSendBoundTest inherits QUnit::Test {
         s.drain_results = (-1, 0);
         send(new StreamSendBound(10s), s, http3);
         assertEq(1, s.sent.size(), "a drain that found no data is not the end of the stream");
+    }
+
+    testMissingStream(bool http3) {
+        # The stream disappears between a refused send and the progress read.  A drain and retry would succeed,
+        # so only acting on the missing stream itself can give the expected error (qore#8432).
+        FullBufferSocket s(1);
+        s.progress = -1;
+        s.drain_results = (0,);
+        assertThrows("STREAM-SEND-TIMEOUT", "ended with its send buffer full", \send(),
+            (new StreamSendBound(10s), s, http3));
+        assertEq((0,), s.drain_results, "the sender never waited on the missing stream");
+        assertEq((), s.sent, "the sender never retried the data");
     }
 
     testEnded(bool http3) {
