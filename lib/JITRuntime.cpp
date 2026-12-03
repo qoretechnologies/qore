@@ -26768,8 +26768,11 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
         // JIT body, which always has its IR, does not make it (#8379).  An AOT body has IR only once a debugger
         // materialized its debug IR (a call while it is attached does not come here: qore_rt_debugger_attached()), or
         // in a module of the legacy source-parsed AOT format (qore_aot_module_init() v1), whose variants keep their
-        // statements; such a body is called through its normal entry: the same result, without the native entry
-        if (nargs == 1 && num_params == 1 && uvb->hasCachedAOT() && uvb->hasCachedFunction()
+        // statements; such a body is called through its normal entry: the same result, without the native entry.
+        // A body without IR whose function is cached is AOT code: JIT code is compiled from its IR, which a variant
+        // never drops (UserVariantBase::setCachedIR()), so hasCachedAOT() is not tested again; a body without an AOT
+        // context has no entry, which try_call_native_unary_method_entry() tests
+        if (nargs == 1 && num_params == 1 && uvb->hasCachedFunction()
                 && try_call_native_unary_method_entry<CONSUME>(uvb, sig, args, arg_cleanups, exec_pgm, caller_pgm,
                     receiver_type_info, xsink, result)) {
             return true;
