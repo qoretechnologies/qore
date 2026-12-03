@@ -30758,13 +30758,23 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     }
     ForkHoldTest t;
     // the handler of a stripe of the locks of the per-object caches of generics is the one of all stripes
-    t.target = !strncmp(name->c_str(), "cache_stripe:", 13) ? "cache_stripes" : name->c_str();
-    std::thread holder([&t, lock]() {
-        std::unique_lock<std::mutex> held(*lock);
+    bool is_striped = !strncmp(name->c_str(), "cache_stripe:", 13);
+    t.target = is_striped ? "cache_stripes" : name->c_str();
+    // with ThreadSanitizer, the striped leaf locks are not acquired before fork() (QFLM_STRIPED), so a stripe is not
+    // held across it either: TSan reports a race between the holder's unlock and the child's placement-new reset
+    bool hold_lock = !is_striped || QFLM_STRIPED == QFLM_ACQUIRE;
+    std::thread holder([&t, lock, hold_lock]() {
+        if (hold_lock) {
+            lock->lock();
+        }
         std::unique_lock<std::mutex> ul(t.m);
         t.held = true;
         t.cv.notify_all();
         t.cv.wait(ul, [&t] { return t.release; });
+        ul.unlock();
+        if (hold_lock) {
+            lock->unlock();
+        }
         // the lock is released after the test state's mutex, which the prepare hook holds while it releases this
         // thread
     });
