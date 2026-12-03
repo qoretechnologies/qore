@@ -8,7 +8,7 @@
           "message": "e-commerce管理用のWooCommerce REST API v3への接続。\n\nWooCommerceはWordPress上で構築された最も人気のあるオープンソースe-commerceプラットフォームです。この統合により、注文、製品、顧客、クーポン、Webhook、レポート、配送、税金、ストア設定の管理が可能になります。\n\n**認証：**\n- Consumer KeyとConsumer Secretを使用したHTTP Basic認証\n- WordPress管理画面でAPI資格情報を生成：WooCommerce > 設定 > 高度 > REST API\n\n**ページネーション：**\n- ページベースで、`page` および `per_page` パラメータを使用（1ページあたり最大 `100` 件）\n- 総件数は `X-WP-Total` および `X-WP-TotalPages` 応答ヘッダーに含まれます"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "WooCommerce REST Connection",
+          "source": "WooCommerce REST connection",
           "message": "WooCommerce REST接続"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

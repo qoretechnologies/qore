@@ -352,7 +352,7 @@
           "message": "アカウント一覧。以降の Fireworks 操作で使用するアカウントを選択します。返された `nextPageToken` と共に `pageToken` を使用して次のページを取得してください。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVNpemU.short_desc": {
@@ -364,7 +364,7 @@
           "message": "返却するアカウントの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVRva2Vu.short_desc": {
@@ -388,7 +388,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cmVhZE1hc2s.short_desc": {
@@ -436,7 +436,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQ.option.cmVhZE1hc2s.short_desc": {
@@ -472,7 +472,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "開始時間"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.c3RhcnRUaW1l.short_desc": {
@@ -484,7 +484,7 @@
           "message": "この値は UTC の ISO-8601 タイムスタンプとして送信されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "終了時間"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.ZW5kVGltZQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "この値は UTC の ISO-8601 タイムスタンプとして送信されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.display_name": {
-          "source": "Usage Type",
+          "source": "Usage type",
           "message": "使用タイプ"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.short_desc": {
@@ -516,7 +516,7 @@
           "message": "サーバーレス"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOkRFRElDQVRFRF9ERVBMT1lNRU5U.display_name": {
-          "source": "Dedicated Deployment",
+          "source": "Dedicated deployment",
           "message": "専用デプロイメント"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
@@ -548,7 +548,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "開始時間"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRUaW1l.short_desc": {
@@ -560,7 +560,7 @@
           "message": "取得する監査ログの開始時刻。\n指定しない場合、デフォルトは現在から30日前です。\n\nこの値は UTC の ISO‑8601 タイムスタンプとして送信されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "終了時間"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kVGltZQ.short_desc": {
@@ -584,7 +584,7 @@
           "message": "オプション。\nアカウントに紐付くユーザーメールで監査ログをフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVNpemU.short_desc": {
@@ -596,7 +596,7 @@
           "message": "返却する監査ログの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 10 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVRva2Vu.short_desc": {
@@ -620,7 +620,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.short_desc": {
@@ -632,7 +632,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.short_desc": {
@@ -668,7 +668,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVNpemU.short_desc": {
@@ -680,7 +680,7 @@
           "message": "返却するバッチ推論ジョブの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVRva2Vu.short_desc": {
@@ -704,7 +704,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.b3JkZXJCeQ.short_desc": {
@@ -716,7 +716,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cmVhZE1hc2s.short_desc": {
@@ -936,11 +936,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.Y29udGludWVkRnJvbUpvYk5hbWU.display_name": {
@@ -1164,7 +1164,7 @@
           "message": "ジョブの顧客要求壁時計実行ウィンドウ：実行可能時間\n期限切れになるまでの時間。これはジョブのライフタイムを制御する唯一の公開入力です。サーバーはこれを [12h, 72h] に制限し、未設定の場合は 24h がデフォルトになります。具体的な期限は expire_time（= create_time + 制限ウィンドウ）として表示され、期限が過ぎるとジョブは期限切れとなります。クライアントは送信時に create_time を知らないため、相対的な期間が使用されます。顧客向け入力。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hJbmZlcmVuY2VKb2JJZA.display_name": {
-          "source": "Batch Inference Job ID",
+          "source": "Batch inference job ID",
           "message": "バッチ推論ジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hJbmZlcmVuY2VKb2JJZA.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.display_name": {
-          "source": "Batch Inference Job ID",
+          "source": "Batch inference job ID",
           "message": "バッチ推論ジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.cmVhZE1hc2s.short_desc": {
@@ -1248,7 +1248,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.display_name": {
-          "source": "Batch Inference Job ID",
+          "source": "Batch inference job ID",
           "message": "バッチ推論ジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.short_desc": {
@@ -1284,7 +1284,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "開始時間"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.c3RhcnRUaW1l.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "請求期間の開始時刻。\n注: コストは日単位で集計されます。日付部分（YYYY-MM-DD）のみが使用され、時間部分は無視されます。たとえば、2025-10-05T07:18:29Z と 2025-10-05T23:59:59Z は 2025-10-05T00:00:00Z と同様に扱われます。\n\nこの値は UTC の ISO‑8601 タイムスタンプとして送信されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "終了時間"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.ZW5kVGltZQ.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.option.cmVhZE1hc2s.short_desc": {
@@ -1532,7 +1532,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "開始時間"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.c3RhcnRUaW1l.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "返却されるコストは `start_time` を含みます。\nstart_time は end_time より前でなければなりません。\n\nこの値は UTC の ISO-8601 タイムスタンプとして送信されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "終了時間"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.ZW5kVGltZQ.short_desc": {
@@ -1556,7 +1556,7 @@
           "message": "返却されるコストは `end_time` を除外します。\nend_time は start_time の 31 日以内でなければなりません。\n\nこの値は UTC の ISO-8601 タイムスタンプとして送信されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.display_name": {
-          "source": "Usage Type",
+          "source": "Usage type",
           "message": "使用タイプ"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "サーバーレス"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOkRFRElDQVRFRF9ERVBMT1lNRU5U.display_name": {
-          "source": "Dedicated Deployment",
+          "source": "Dedicated deployment",
           "message": "専用デプロイメント"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
@@ -1596,7 +1596,7 @@
           "message": "日次集計用の IANA タイムゾーン識別子（例: \"America/Los_Angeles\", \"Europe/London\"）。\n指定すると、返されるデータはこのタイムゾーンに基づく日次バケットに集計されます。\n指定がない、または空の場合はデフォルトで \"UTC\" が使用されます。\n参照: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.Z3JvdXBCeQ.display_name": {
-          "source": "Group By",
+          "source": "Group by",
           "message": "グループ化対象"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.Z3JvdXBCeQ.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVNpemU.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "返却するデータセットの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVRva2Vu.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.b3JkZXJCeQ.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cmVhZE1hc2s.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "完了"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YXNldA.field.Zm9ybWF0.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "強化学習"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YXNldA.field.c291cmNlSm9iTmFtZQ.display_name": {
@@ -1820,7 +1820,7 @@
           "message": "完了"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "強化学習"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.c291cmNlRGF0YXNldElk.display_name": {
@@ -1880,7 +1880,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.option.cmVhZE1hc2s.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "完了"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "強化学習"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.c291cmNlRGF0YXNldElk.display_name": {
@@ -2012,7 +2012,7 @@
           "message": "完了"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.Zm9ybWF0.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "強化学習"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.c291cmNlSm9iTmFtZQ.display_name": {
@@ -2100,7 +2100,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.cmVhZE1hc2s.short_desc": {
@@ -2112,7 +2112,7 @@
           "message": "レスポンスに含めるフィールド。空または \"*\" の場合、すべてのフィールドが返されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.ZG93bmxvYWRMaW5lYWdl.display_name": {
-          "source": "Download Lineage",
+          "source": "Download lineage",
           "message": "系統情報をダウンロード"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.ZG93bmxvYWRMaW5lYWdl.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVNpemU.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "返却するデプロイ済みモデルの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVRva2Vu.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.b3JkZXJCeQ.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cmVhZE1hc2s.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "true の場合、デプロイされたモデルは公開アクセス可能になります。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveWVkLW1vZGVs.option.cmVwbGFjZU1lcmdlZEFkZG9u.display_name": {
-          "source": "Replace Merged Addon",
+          "source": "Replace merged addon",
           "message": "マージされたアドオンの置換"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveWVkLW1vZGVs.option.cmVwbGFjZU1lcmdlZEFkZG9u.short_desc": {
@@ -2476,7 +2476,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
+          "source": "Deployed model ID",
           "message": "デプロイ済みモデル ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.cmVhZE1hc2s.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
+          "source": "Deployed model ID",
           "message": "デプロイ済みモデル ID"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
+          "source": "Deployed model ID",
           "message": "デプロイ済みモデル ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVNpemU.short_desc": {
@@ -2668,7 +2668,7 @@
           "message": "返却するデプロイの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVRva2Vu.short_desc": {
@@ -2692,7 +2692,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.b3JkZXJCeQ.short_desc": {
@@ -2704,7 +2704,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cmVhZE1hc2s.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "レスポンスに含めるフィールド。空または \"*\" の場合、すべてのフィールドが返されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.dGFyZ2V0TW9kZWw.display_name": {
-          "source": "Target Model",
+          "source": "Target model",
           "message": "対象モデル"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.dGFyZ2V0TW9kZWw.short_desc": {
@@ -2752,7 +2752,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
+          "source": "Deployment shape ID",
           "message": "デプロイメント形状 ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.cmVhZE1hc2s.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "レスポンスに含めるフィールド。空または \"*\" の場合、すべてのフィールドが返されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
+          "source": "Skip shape validation",
           "message": "シェイプ検証をスキップ"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
+          "source": "Deployment shape ID",
           "message": "デプロイメント形状 ID"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
@@ -2824,7 +2824,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVNpemU.short_desc": {
@@ -2836,7 +2836,7 @@
           "message": "返却するデプロイ形状バージョンの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVRva2Vu.short_desc": {
@@ -2860,7 +2860,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.b3JkZXJCeQ.short_desc": {
@@ -2872,7 +2872,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cmVhZE1hc2s.short_desc": {
@@ -2908,7 +2908,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
+          "source": "Deployment shape ID",
           "message": "デプロイメント形状 ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.cmVhZE1hc2s.short_desc": {
@@ -2968,7 +2968,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVNpemU.short_desc": {
@@ -2980,7 +2980,7 @@
           "message": "返却するデプロイの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVRva2Vu.short_desc": {
@@ -3004,7 +3004,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -3016,7 +3016,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "削除済みを表示"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -3028,7 +3028,7 @@
           "message": "設定すると、削除済みデプロイメントも含まれます。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cmVhZE1hc2s.short_desc": {
@@ -3336,11 +3336,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.display_name": {
@@ -3732,7 +3732,7 @@
           "message": "Nebius"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFR5cGU.allowed-value.c3RyaW5nOkZXX0hPU1RFRA.display_name": {
-          "source": "Fireworks Hosted",
+          "source": "Fireworks hosted",
           "message": "Fireworks でホスト"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlSG90UmVsb2FkTGF0ZXN0QWRkb24.display_name": {
@@ -3832,7 +3832,7 @@
           "message": "true の場合、このデプロイはプリエンプティブとして実行されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.display_name": {
-          "source": "Disable Auto Deploy",
+          "source": "Disable auto deploy",
           "message": "自動デプロイを無効化"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "デフォルトでは、現在未デプロイのベースモデルで作成されたデプロイメントはこのデプロイメントにデプロイされます。true の場合、この自動デプロイ機能は無効化されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.display_name": {
-          "source": "Disable Speculative Decoding",
+          "source": "Disable speculative decoding",
           "message": "投機的デコードを無効化"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "デプロイメントの ID。指定しない場合はランダムな ID が生成されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dmFsaWRhdGVPbmx5.display_name": {
-          "source": "Validate Only",
+          "source": "Validate only",
           "message": "検証のみ"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dmFsaWRhdGVPbmx5.short_desc": {
@@ -3880,7 +3880,7 @@
           "message": "true の場合、デプロイメントは作成されず、作成されるはずのデプロイメント情報が返されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
+          "source": "Skip shape validation",
           "message": "シェイプ検証をスキップ"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "デフォルトでは、デプロイメントは提供されたデプロイ形状の検証を行います。\ntrue の場合、デプロイ形状の検証は要求されません。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Image Tag Validation",
+          "source": "Skip image tag validation",
           "message": "イメージタグ検証をスキップ"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.short_desc": {
@@ -3940,7 +3940,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.option.cmVhZE1hc2s.short_desc": {
@@ -4260,11 +4260,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.display_name": {
@@ -4656,7 +4656,7 @@
           "message": "Nebius"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFR5cGU.allowed-value.c3RyaW5nOkZXX0hPU1RFRA.display_name": {
-          "source": "Fireworks Hosted",
+          "source": "Fireworks hosted",
           "message": "Fireworks でホスト"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlSG90UmVsb2FkTGF0ZXN0QWRkb24.display_name": {
@@ -4756,7 +4756,7 @@
           "message": "true の場合、このデプロイはプリエンプティブとして実行されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
+          "source": "Skip shape validation",
           "message": "シェイプ検証をスキップ"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
@@ -4816,7 +4816,7 @@
           "message": "true の場合、ハード削除が実行されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveW1lbnQ.option.aWdub3JlQ2hlY2tz.display_name": {
-          "source": "Ignore Checks",
+          "source": "Ignore checks",
           "message": "チェックを無視"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveW1lbnQ.option.aWdub3JlQ2hlY2tz.short_desc": {
@@ -4936,7 +4936,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVNpemU.short_desc": {
@@ -4948,7 +4948,7 @@
           "message": "返却するデプロイシャードの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVRva2Vu.short_desc": {
@@ -4972,7 +4972,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.b3JkZXJCeQ.short_desc": {
@@ -4984,7 +4984,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cmVhZE1hc2s.short_desc": {
@@ -5068,7 +5068,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.dGltZVJhbmdl.display_name": {
-          "source": "Time Range",
+          "source": "Time range",
           "message": "期間"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.dGltZVJhbmdl.short_desc": {
@@ -5080,7 +5080,7 @@
           "message": "メトリクス取得対象の時間範囲（例：\"1m\"、\"10m\"、\"2h\"）。デフォルトは 10m です。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.cmVhZE1hc2s.short_desc": {
@@ -5200,7 +5200,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVNpemU.short_desc": {
@@ -5212,7 +5212,7 @@
           "message": "返却する DPO ジョブの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVRva2Vu.short_desc": {
@@ -5236,7 +5236,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.b3JkZXJCeQ.short_desc": {
@@ -5248,7 +5248,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cmVhZE1hc2s.short_desc": {
@@ -5260,7 +5260,7 @@
           "message": "レスポンスに含めるフィールド。空または \"*\" の場合、すべてのフィールドが返されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.aW5jbHVkZUFyY2hpdmVk.display_name": {
-          "source": "Include Archived",
+          "source": "Include archived",
           "message": "アーカイブ済みを含める"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.aW5jbHVkZUFyY2hpdmVk.short_desc": {
@@ -5836,7 +5836,7 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
+          "source": "GSPO token",
           "message": "Gspoトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
@@ -5956,7 +5956,7 @@
           "message": "共有トレーナー容量にフォールバックする前に、アカウントの予約容量を使用するか"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO ジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.short_desc": {
@@ -5992,7 +5992,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO ジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6004,7 +6004,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.cmVhZE1hc2s.short_desc": {
@@ -6040,7 +6040,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO ジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6076,7 +6076,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO ジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6112,7 +6112,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2ItbWV0cmljcy1maWxlLWVuZHBvaW50.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO ジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2ItbWV0cmljcy1maWxlLWVuZHBvaW50.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6148,7 +6148,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "DPO ジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6184,11 +6184,11 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
@@ -6212,7 +6212,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.b3JkZXJCeQ.short_desc": {
@@ -6224,7 +6224,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cmVhZE1hc2s.short_desc": {
@@ -6364,7 +6364,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
+          "source": "Evaluation job ID",
           "message": "評価ジョブID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
@@ -6376,7 +6376,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.cmVhZE1hc2s.short_desc": {
@@ -6412,7 +6412,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
+          "source": "Evaluation job ID",
           "message": "評価ジョブID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
@@ -6448,7 +6448,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9iLWV4ZWN1dGlvbi1sb2ctZW5kcG9pbnQ.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
+          "source": "Evaluation job ID",
           "message": "評価ジョブID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9iLWV4ZWN1dGlvbi1sb2ctZW5kcG9pbnQ.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
@@ -6484,11 +6484,11 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVRva2Vu.short_desc": {
@@ -6512,7 +6512,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.b3JkZXJCeQ.short_desc": {
@@ -6524,7 +6524,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cmVhZE1hc2s.short_desc": {
@@ -6576,11 +6576,11 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0xMTQ.display_name": {
-          "source": "Assertion Type Llm",
+          "source": "Assertion type LLM",
           "message": "アサーションタイプ LLM"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0NPREU.display_name": {
-          "source": "Assertion Type Code",
+          "source": "Assertion type code",
           "message": "アサーションタイプコード"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.Y29kZUFzc2VydGlvbg.display_name": {
@@ -6716,7 +6716,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24.option.cmVhZE1hc2s.short_desc": {
@@ -6844,11 +6844,11 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0xMTQ.display_name": {
-          "source": "Assertion Type Llm",
+          "source": "Assertion type LLM",
           "message": "アサーションタイプ LLM"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0NPREU.display_name": {
-          "source": "Assertion Type Code",
+          "source": "Assertion type code",
           "message": "アサーションタイプコード"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.Y29kZUFzc2VydGlvbg.display_name": {
@@ -6956,11 +6956,11 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVRva2Vu.short_desc": {
@@ -6984,7 +6984,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.b3JkZXJCeQ.short_desc": {
@@ -6996,7 +6996,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cmVhZE1hc2s.short_desc": {
@@ -7044,7 +7044,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvcg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvcg.option.cmVhZE1hc2s.short_desc": {
@@ -7140,7 +7140,7 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.Y3JpdGVyaWE.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
+          "source": "Code snippets",
           "message": "コードスニペット"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cmVxdWlyZW1lbnRz.display_name": {
@@ -7180,15 +7180,15 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
+          "source": "Type upload",
           "message": "タイプ：アップロード"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
+          "source": "Type GitHub",
           "message": "タイプ：Github"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
+          "source": "Type temporary",
           "message": "タイプ：一時的"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.ZGVmYXVsdERhdGFzZXQ.display_name": {
@@ -7196,7 +7196,7 @@
           "message": "デフォルトデータセット"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cHJlcGFyZUNvZGVVcGxvYWQ.display_name": {
-          "source": "Prepare Code Upload",
+          "source": "Prepare code upload",
           "message": "コードアップロードの準備"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cHJlcGFyZUNvZGVVcGxvYWQ.short_desc": {
@@ -7280,11 +7280,11 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVRva2Vu.short_desc": {
@@ -7308,7 +7308,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.b3JkZXJCeQ.short_desc": {
@@ -7320,7 +7320,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cmVhZE1hc2s.short_desc": {
@@ -7380,7 +7380,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci12ZXJzaW9u.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci12ZXJzaW9u.option.cmVhZE1hc2s.short_desc": {
@@ -7584,7 +7584,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1idWlsZC1sb2ctZW5kcG9pbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1idWlsZC1sb2ctZW5kcG9pbnQ.option.cmVhZE1hc2s.short_desc": {
@@ -7632,7 +7632,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1zb3VyY2UtY29kZS1lbmRwb2ludA.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1zb3VyY2UtY29kZS1lbmRwb2ludA.option.cmVhZE1hc2s.short_desc": {
@@ -7796,7 +7796,7 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOmdhdGV3YXlDcml0ZXJpb24jMmJjYjNjMzNiZTc2NDhhYTczZDg4ZWU5MjY2YWI3ZmQ2NzY0ZTJiYzg1N2E0MjZlMzc1ZjNkNDM3ZGFkNmI0Nw.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
+          "source": "Code snippets",
           "message": "コードスニペット"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJldmlldy1ldmFsdWF0b3I.option.ZXZhbHVhdG9y.field.ZGVmYXVsdERhdGFzZXQ.display_name": {
@@ -7844,15 +7844,15 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
+          "source": "Type upload",
           "message": "タイプ：アップロード"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
+          "source": "Type GitHub",
           "message": "タイプ：Github"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
+          "source": "Type temporary",
           "message": "タイプ：一時的"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJldmlldy1ldmFsdWF0b3I.option.c2FtcGxlRGF0YQ.display_name": {
@@ -7936,7 +7936,7 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6Z2F0ZXdheUNyaXRlcmlvbiMyYmNiM2MzM2JlNzY0OGFhNzNkODhlZTkyNjZhYjdmZDY3NjRlMmJjODU3YTQyNmUzNzVmM2Q0MzdkYWQ2YjQ3.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
+          "source": "Code snippets",
           "message": "コードスニペット"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWV2YWx1YXRvcg.option.ZXZhbHVhdG9y.field.ZGVmYXVsdERhdGFzZXQ.display_name": {
@@ -7984,15 +7984,15 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
+          "source": "Type upload",
           "message": "タイプ：アップロード"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
+          "source": "Type GitHub",
           "message": "タイプ：Github"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
+          "source": "Type temporary",
           "message": "タイプ：一時的"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWV2YWx1YXRvcg.option.ZXZhbHVhdG9ySWQ.display_name": {
@@ -8024,7 +8024,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVNpemU.short_desc": {
@@ -8036,7 +8036,7 @@
           "message": "返却するモデルの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVRva2Vu.short_desc": {
@@ -8060,7 +8060,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.b3JkZXJCeQ.short_desc": {
@@ -8072,7 +8072,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cmVhZE1hc2s.short_desc": {
@@ -8128,7 +8128,7 @@
           "message": "ネイティブ"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnM6KmdhdGV3YXlCYXNlTW9kZWxEZXRhaWxzIzg1OTU5Zjk3ODZhOTBjN2VhNDM4OWEzYjUxN2JhMzQ4ZjczZjI0MjNjMGZiMzA2NzUxYTk4MmI4NTdkZDhkNjQ.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOkhVR0dJTkdGQUNF.display_name": {
-          "source": "Huggingface",
+          "source": "Hugging Face",
           "message": "Huggingface"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnM6KmdhdGV3YXlCYXNlTW9kZWxEZXRhaWxzIzg1OTU5Zjk3ODZhOTBjN2VhNDM4OWEzYjUxN2JhMzQ4ZjczZjI0MjNjMGZiMzA2NzUxYTk4MmI4NTdkZDhkNjQ.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOlVOSU5JVElBTElaRUQ.display_name": {
@@ -8420,43 +8420,43 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX0JBU0VfTU9ERUw.display_name": {
-          "source": "Hugging Face Base Model",
+          "source": "Hugging Face base model",
           "message": "Hugging Face ベースモデル"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX1BFRlRfQURET04.display_name": {
-          "source": "Hugging Face PEFT Add-on",
+          "source": "Hugging Face PEFT add-on",
           "message": "Hugging Face PEFT アドオン"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX1RFRlRfQURET04.display_name": {
-          "source": "Hugging Face TEFT Add-on",
+          "source": "Hugging Face TEFT add-on",
           "message": "Hugging Face TEFT アドオン"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQkFTRV9NT0RFTA.display_name": {
-          "source": "Flumina Base Model",
+          "source": "Flumina base model",
           "message": "Flumina ベースモデル"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQURET04.display_name": {
-          "source": "Flumina Add-on",
+          "source": "Flumina add-on",
           "message": "Flumina アドオン"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkRSQUZUX0FERE9O.display_name": {
-          "source": "Draft Add-on",
+          "source": "Draft add-on",
           "message": "ドラフトアドオン"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkxJVkVfTUVSR0U.display_name": {
-          "source": "Live Merge",
+          "source": "Live merge",
           "message": "ライブマージ"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkNVU1RPTV9NT0RFTA.display_name": {
-          "source": "Custom Model",
+          "source": "Custom model",
           "message": "カスタムモデル"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkVNQkVERElOR19NT0RFTA.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "埋め込みモデル"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOlNOQVBTSE9UX01PREVM.display_name": {
-          "source": "Snapshot Model",
+          "source": "Snapshot model",
           "message": "モデルのスナップショット"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cGVmdERldGFpbHM.display_name": {
@@ -8504,11 +8504,11 @@
           "message": "スナップショットタイプ"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOkZVTExfU05BUFNIT1Q.display_name": {
-          "source": "Full Snapshot",
+          "source": "Full snapshot",
           "message": "フルスナップショット"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOklOQ1JFTUVOVEFMX1NOQVBTSE9U.display_name": {
-          "source": "Incremental Snapshot",
+          "source": "Incremental snapshot",
           "message": "増分スナップショット"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c3VwcG9ydHNJbWFnZUlucHV0.display_name": {
@@ -8648,7 +8648,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVs.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVs.option.cmVhZE1hc2s.short_desc": {
@@ -8736,43 +8736,43 @@
           "message": "未指定"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX0JBU0VfTU9ERUw.display_name": {
-          "source": "Hugging Face Base Model",
+          "source": "Hugging Face base model",
           "message": "Hugging Face ベースモデル"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX1BFRlRfQURET04.display_name": {
-          "source": "Hugging Face PEFT Add-on",
+          "source": "Hugging Face PEFT add-on",
           "message": "Hugging Face PEFT アドオン"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX1RFRlRfQURET04.display_name": {
-          "source": "Hugging Face TEFT Add-on",
+          "source": "Hugging Face TEFT add-on",
           "message": "Hugging Face TEFT アドオン"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQkFTRV9NT0RFTA.display_name": {
-          "source": "Flumina Base Model",
+          "source": "Flumina base model",
           "message": "Flumina ベースモデル"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQURET04.display_name": {
-          "source": "Flumina Add-on",
+          "source": "Flumina add-on",
           "message": "Flumina アドオン"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkRSQUZUX0FERE9O.display_name": {
-          "source": "Draft Add-on",
+          "source": "Draft add-on",
           "message": "ドラフトアドオン"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkxJVkVfTUVSR0U.display_name": {
-          "source": "Live Merge",
+          "source": "Live merge",
           "message": "ライブマージ"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkNVU1RPTV9NT0RFTA.display_name": {
-          "source": "Custom Model",
+          "source": "Custom model",
           "message": "カスタムモデル"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkVNQkVERElOR19NT0RFTA.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "埋め込みモデル"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOlNOQVBTSE9UX01PREVM.display_name": {
-          "source": "Snapshot Model",
+          "source": "Snapshot model",
           "message": "モデルのスナップショット"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.Z2l0aHViVXJs.display_name": {
@@ -8816,7 +8816,7 @@
           "message": "ネイティブ"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.YmFzZU1vZGVsRGV0YWlscw.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOkhVR0dJTkdGQUNF.display_name": {
-          "source": "Huggingface",
+          "source": "Hugging Face",
           "message": "Huggingface"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.YmFzZU1vZGVsRGV0YWlscw.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOlVOSU5JVElBTElaRUQ.display_name": {
@@ -9152,11 +9152,11 @@
           "message": "スナップショットタイプ"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOkZVTExfU05BUFNIT1Q.display_name": {
-          "source": "Full Snapshot",
+          "source": "Full snapshot",
           "message": "フルスナップショット"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOklOQ1JFTUVOVEFMX1NOQVBTSE9U.display_name": {
-          "source": "Incremental Snapshot",
+          "source": "Incremental snapshot",
           "message": "増分スナップショット"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.dXNlVHJhaW5pbmdWMg.display_name": {
@@ -9320,7 +9320,7 @@
           "message": "標準"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVwbG95LW1vZGVsLXZlcnNpb24.option.cm9sbG91dFN0cmF0ZWd5.allowed-value.c3RyaW5nOlJPTExPVVRfU1RSQVRFR1lfSE9UX1JFTE9BRA.display_name": {
-          "source": "Hot Reload",
+          "source": "Hot reload",
           "message": "ホットリロード"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXZlcnNpb24tY291bnQ.display_name": {
@@ -9396,7 +9396,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLWRvd25sb2FkLWVuZHBvaW50.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLWRvd25sb2FkLWVuZHBvaW50.option.cmVhZE1hc2s.short_desc": {
@@ -9724,11 +9724,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cmVhZE1hc2s.display_name": {
@@ -9796,7 +9796,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.c2tpcEhmQ29uZmlnVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Hf Config Validation",
+          "source": "Skip HF config validation",
           "message": "Hf 設定検証をスキップ"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.c2tpcEhmQ29uZmlnVmFsaWRhdGlvbg.short_desc": {
@@ -9808,7 +9808,7 @@
           "message": "true の場合、Hugging Face の設定検証をスキップします。"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.display_name": {
-          "source": "Trust Remote Code",
+          "source": "Trust remote code",
           "message": "リモートコードを信頼"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.short_desc": {
@@ -9820,7 +9820,7 @@
           "message": "true の場合、Hugging Face 設定の検証時にリモートコードを信頼します。"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.display_name": {
-          "source": "Config Only",
+          "source": "Config only",
           "message": "設定のみ"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.short_desc": {
@@ -9856,7 +9856,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVNpemU.short_desc": {
@@ -9868,7 +9868,7 @@
           "message": "返却する価格プランの最大数"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVRva2Vu.short_desc": {
@@ -9892,7 +9892,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.b3JkZXJCeQ.short_desc": {
@@ -9904,7 +9904,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cmVhZE1hc2s.short_desc": {
@@ -9940,7 +9940,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cHJpY2luZ19wbGFuX2lk.display_name": {
-          "source": "Pricing Plan ID",
+          "source": "Pricing plan ID",
           "message": "価格プランID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cHJpY2luZ19wbGFuX2lk.short_desc": {
@@ -9952,7 +9952,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cmVhZE1hc2s.short_desc": {
@@ -9988,7 +9988,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVNpemU.short_desc": {
@@ -10000,7 +10000,7 @@
           "message": "返却するクォータの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVRva2Vu.short_desc": {
@@ -10024,7 +10024,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.b3JkZXJCeQ.short_desc": {
@@ -10036,7 +10036,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cmVhZE1hc2s.short_desc": {
@@ -10084,7 +10084,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXF1b3Rh.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXF1b3Rh.option.cmVhZE1hc2s.short_desc": {
@@ -10120,7 +10120,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.short_desc": {
@@ -10132,7 +10132,7 @@
           "message": "返却するファインチューニングジョブの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
@@ -10156,7 +10156,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.short_desc": {
@@ -10168,7 +10168,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.short_desc": {
@@ -10936,7 +10936,7 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
+          "source": "GSPO token",
           "message": "Gspoトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
@@ -11020,7 +11020,7 @@
           "message": "共有トレーナー容量にフォールバックする前に、アカウントの予約容量を使用するか"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "強化ファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.short_desc": {
@@ -11056,7 +11056,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "強化ファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -11068,7 +11068,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.short_desc": {
@@ -11104,7 +11104,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "強化ファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -11848,7 +11848,7 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
+          "source": "GSPO token",
           "message": "Gspoトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
@@ -11944,7 +11944,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "強化ファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -11980,7 +11980,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "強化ファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -12016,7 +12016,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9iLW1ldHJpY3MtZmlsZS1lbmRwb2ludA.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "強化ファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9iLW1ldHJpY3MtZmlsZS1lbmRwb2ludA.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -12052,7 +12052,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "強化ファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -12088,7 +12088,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVNpemU.short_desc": {
@@ -12100,7 +12100,7 @@
           "message": "返却するルーターの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVRva2Vu.short_desc": {
@@ -12124,7 +12124,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.b3JkZXJCeQ.short_desc": {
@@ -12136,7 +12136,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cmVhZE1hc2s.short_desc": {
@@ -12284,7 +12284,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJvdXRlcg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJvdXRlcg.option.cmVhZE1hc2s.short_desc": {
@@ -12456,7 +12456,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVNpemU.short_desc": {
@@ -12468,7 +12468,7 @@
           "message": "返却するモデルの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVRva2Vu.short_desc": {
@@ -12492,7 +12492,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.b3JkZXJCeQ.short_desc": {
@@ -12504,7 +12504,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cmVhZE1hc2s.short_desc": {
@@ -12648,7 +12648,7 @@
           "message": "各ポイントのステップサイズ（各ウィンドウ内のピークまたは平均 TPM）。デフォルトは4時間です。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZVBlYWtUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.display_name": {
-          "source": "Include Peak Tokens Per Minute By Base Model",
+          "source": "Include peak tokens per minute by base model",
           "message": "ベースモデルごとの分あたりピークトークン数を含める"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZVBlYWtUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.short_desc": {
@@ -12660,7 +12660,7 @@
           "message": "レスポンスに各セクションを含めるか。少なくとも1つは true にする必要があります。そうでない場合、リクエストは INVALID_ARGUMENT で失敗します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZUF2ZXJhZ2VUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.display_name": {
-          "source": "Include Average Tokens Per Minute By Base Model",
+          "source": "Include average tokens per minute by base model",
           "message": "ベースモデルごとの分あたり平均トークン数を含める"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.display_name": {
@@ -12688,7 +12688,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.short_desc": {
@@ -12700,7 +12700,7 @@
           "message": "返却するファインチューニングジョブの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
@@ -12724,7 +12724,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.short_desc": {
@@ -12736,7 +12736,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.short_desc": {
@@ -13284,7 +13284,7 @@
           "message": "パイロット"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "教師ありファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.short_desc": {
@@ -13320,7 +13320,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "教師ありファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -13332,7 +13332,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.short_desc": {
@@ -13368,7 +13368,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "教師ありファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -13404,7 +13404,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "教師ありファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -13440,7 +13440,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "教師ありファインチューニングジョブ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -14012,7 +14012,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVNpemU.short_desc": {
@@ -14024,7 +14024,7 @@
           "message": "返却するリソースの最大数。page_size の最大は 200 で、200 を超える値は 200 に丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVRva2Vu.short_desc": {
@@ -14048,7 +14048,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.b3JkZXJCeQ.short_desc": {
@@ -14060,7 +14060,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cmVhZE1hc2s.short_desc": {
@@ -14096,7 +14096,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
+          "source": "Training shape ID",
           "message": "トレーニングシェイプ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
@@ -14108,7 +14108,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.cmVhZE1hc2s.short_desc": {
@@ -14144,7 +14144,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
+          "source": "Training shape ID",
           "message": "トレーニングシェイプ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
@@ -14156,7 +14156,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVNpemU.short_desc": {
@@ -14168,7 +14168,7 @@
           "message": "返却するバージョンの最大数。page_size の最大は 200 で、200 を超える値は丸められます。\n未指定の場合、デフォルトは 50 です。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVRva2Vu.short_desc": {
@@ -14192,7 +14192,7 @@
           "message": "結果を[Fireworks フィルタ構文](https://docs.fireworks.ai/api-reference/list-models)でフィルタリングします。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.b3JkZXJCeQ.short_desc": {
@@ -14204,7 +14204,7 @@
           "message": "サポートされているリソースフィールドで結果を並び替えます。例：`name`。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cmVhZE1hc2s.short_desc": {
@@ -14240,7 +14240,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
+          "source": "Training shape ID",
           "message": "トレーニングシェイプ ID"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
@@ -14264,7 +14264,7 @@
           "message": "リソースを選択するか、IDまたは完全なリソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "リードマスク"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.cmVhZE1hc2s.short_desc": {
@@ -14424,7 +14424,7 @@
           "message": "アカウントを選択するか、IDまたは完全な `accounts/<id>` リソース名を入力してください。\n\nこの値はリソースIDまたは完全なリソース名を受け取り、最終的なIDセグメントを送信します。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVNpemU.short_desc": {
@@ -14436,7 +14436,7 @@
           "message": "返却するユーザーの最大数。未設定時はデフォルトに、過大な場合は最大値に強制されます。"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVRva2Vu.short_desc": {
@@ -17756,7 +17756,7 @@
           "message": "Fireworks 埋め込みモデル識別子、例: `accounts/fireworks/models/qwen3-embedding-8b`。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cHJvbXB0X3RlbXBsYXRl.display_name": {
-          "source": "Prompt Template",
+          "source": "Prompt template",
           "message": "プロンプトテンプレート"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cHJvbXB0X3RlbXBsYXRl.short_desc": {
@@ -17780,7 +17780,7 @@
           "message": "可変埋め込みサイズをサポートするモデルの出力次元数。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2xvZ2l0cw.display_name": {
-          "source": "Return Logits",
+          "source": "Return logits",
           "message": "ロジットを返す"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2xvZ2l0cw.short_desc": {
@@ -17804,7 +17804,7 @@
           "message": "埋め込みベクトルを正規化、または `return_logits` が設定されている場合はソフトマックスを適用。"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "エンコード形式"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {
@@ -17884,7 +17884,7 @@
           "message": "返却するランク付けされた文書の最大数。"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "ドキュメントを返す"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {

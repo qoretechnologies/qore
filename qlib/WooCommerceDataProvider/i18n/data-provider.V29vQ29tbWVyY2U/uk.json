@@ -488,7 +488,7 @@
           "message": "Обмежити результати тими, що відповідають пошуковому рядку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -532,7 +532,7 @@
           "message": "За спаданням"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.b3JkZXJieQ.short_desc": {
@@ -564,7 +564,7 @@
           "message": "Слаг"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.bW9kaWZpZWRfYWZ0ZXI.display_name": {
-          "source": "Modified After",
+          "source": "Modified after",
           "message": "Змінено після"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.bW9kaWZpZWRfYWZ0ZXI.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Обмежити відповідь замовленнями, зміненими після вказаної дати"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.bW9kaWZpZWRfYmVmb3Jl.display_name": {
-          "source": "Modified Before",
+          "source": "Modified before",
           "message": "Змінено до"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.bW9kaWZpZWRfYmVmb3Jl.short_desc": {
@@ -588,7 +588,7 @@
           "message": "Обмежити відповідь замовленнями, зміненими до вказаної дати"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.ZGF0ZXNfYXJlX2dtdA.display_name": {
-          "source": "Dates Are GMT",
+          "source": "Dates are GMT",
           "message": "Дати у GMT"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.ZGF0ZXNfYXJlX2dtdA.short_desc": {
@@ -636,7 +636,7 @@
           "message": "Обмежити результати замовленнями, чий `parent_id` є в цьому списку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.cGFyZW50X2V4Y2x1ZGU.display_name": {
-          "source": "Parent Exclude",
+          "source": "Parent exclude",
           "message": "Виключення батьківських елементів"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1vcmRlcnM.option.cGFyZW50X2V4Y2x1ZGU.short_desc": {
@@ -784,7 +784,7 @@
           "message": "Дані платіжної адреси"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.YmlsbGluZw.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Рядок адреси 1"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.YmlsbGluZw.field.YWRkcmVzc18x.short_desc": {
@@ -796,7 +796,7 @@
           "message": "Перший рядок адреси для рахунку"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.YmlsbGluZw.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Рядок адреси 2"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.YmlsbGluZw.field.YWRkcmVzc18y.short_desc": {
@@ -856,7 +856,7 @@
           "message": "Електронна адреса для контактів з обліку"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.YmlsbGluZw.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.YmlsbGluZw.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -868,7 +868,7 @@
           "message": "Ім’я для адреси оплати"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.YmlsbGluZw.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.YmlsbGluZw.field.bGFzdF9uYW1l.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Дані адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmc.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Рядок адреси 1"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmc.field.YWRkcmVzc18x.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Перший рядок адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmc.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Рядок адреси 2"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmc.field.YWRkcmVzc18y.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Двобуквений код країни ISO для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmc.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmc.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1000,7 +1000,7 @@
           "message": "Ім’я для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmc.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmc.field.bGFzdF9uYW1l.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "Код штату або провінції для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Позиції"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.short_desc": {
@@ -1060,7 +1060,7 @@
           "message": "ID строки (не вказувати при створенні)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.bWV0YV9kYXRh.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Підсумок строки (до знижок)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2NsYXNz.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2NsYXNz.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Ідентифікатор варіації, якщо товарний рядок посилається на варіацію продукту"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.cGF5bWVudF9tZXRob2Q.display_name": {
-          "source": "Payment Method",
+          "source": "Payment method",
           "message": "Спосіб оплати"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.cGF5bWVudF9tZXRob2Q.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Ідентифікатор способу оплати (наприклад, `bacs`, `paypal`)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.cGF5bWVudF9tZXRob2RfdGl0bGU.display_name": {
-          "source": "Payment Method Title",
+          "source": "Payment method title",
           "message": "Назва способу оплати"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.cGF5bWVudF9tZXRob2RfdGl0bGU.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Зрозуміла для людини назва способу оплати"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2V0X3BhaWQ.display_name": {
-          "source": "Set Paid",
+          "source": "Set paid",
           "message": "Позначити як оплачене"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2V0X3BhaWQ.short_desc": {
@@ -1264,7 +1264,7 @@
           "message": "Трилітерний ISO-код валюти (наприклад, `USD`, `EUR`)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.display_name": {
-          "source": "Shipping Lines",
+          "source": "Shipping lines",
           "message": "Позиції доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Ідентифікатор лінії доставки (пропустити при створенні)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.bWV0YV9kYXRh.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Слаг служби доставки (наприклад, `flat_rate`, `free_shipping`)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.bWV0aG9kX3RpdGxl.display_name": {
-          "source": "Method Title",
+          "source": "Method title",
           "message": "Назва методу"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.bWV0aG9kX3RpdGxl.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "Загальна сума доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.dG90YWxfdGF4.display_name": {
-          "source": "Total Tax",
+          "source": "Total tax",
           "message": "Загальний податок"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.dG90YWxfdGF4.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Загальна сума податку, нарахована на рядок доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.display_name": {
-          "source": "Fee Lines",
+          "source": "Fee lines",
           "message": "Позиції зборів"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.short_desc": {
@@ -1372,7 +1372,7 @@
           "message": "ID рядка комісії (пропустити при створенні)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.bWV0YV9kYXRh.short_desc": {
@@ -1396,7 +1396,7 @@
           "message": "Назва комісії, яка відображається клієнтам"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dGF4X2NsYXNz.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dGF4X2NsYXNz.short_desc": {
@@ -1408,7 +1408,7 @@
           "message": "Слаг класу податку, застосований до комісії"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dGF4X3N0YXR1cw.display_name": {
-          "source": "Tax Status",
+          "source": "Tax status",
           "message": "Податковий статус"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dGF4X3N0YXR1cw.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "Загальна сума комісії"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dG90YWxfdGF4.display_name": {
-          "source": "Total Tax",
+          "source": "Total tax",
           "message": "Загальний податок"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dG90YWxfdGF4.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "Загальна сума податку, нарахована на комісію"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.display_name": {
-          "source": "Coupon Lines",
+          "source": "Coupon lines",
           "message": "Рядки купонів"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.short_desc": {
@@ -1480,7 +1480,7 @@
           "message": "Сума знижки, що застосована"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.field.ZGlzY291bnRfdGF4.display_name": {
-          "source": "Discount Tax",
+          "source": "Discount tax",
           "message": "Податок на знижку"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.field.ZGlzY291bnRfdGF4.short_desc": {
@@ -1504,7 +1504,7 @@
           "message": "ID рядка купону (пропустити при створенні)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.field.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.field.bWV0YV9kYXRh.short_desc": {
@@ -1516,7 +1516,7 @@
           "message": "Ключові пари метаданих на рядок"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y3VzdG9tZXJfbm90ZQ.display_name": {
-          "source": "Customer Note",
+          "source": "Customer note",
           "message": "Примітка клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y3VzdG9tZXJfbm90ZQ.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Примітка, залишена клієнтом під час оформлення замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Order ID",
+          "source": "Parent order ID",
           "message": "Ідентифікатор батьківського замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.cGFyZW50X2lk.short_desc": {
@@ -1552,7 +1552,7 @@
           "message": "Унікальний ідентифікатор транзакції платіжного провайдера для замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y3JlYXRlZF92aWE.display_name": {
-          "source": "Created Via",
+          "source": "Created via",
           "message": "Створено через"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.Y3JlYXRlZF92aWE.short_desc": {
@@ -1564,7 +1564,7 @@
           "message": "Ідентифікатор, який вказує джерело створення замовлення (наприклад, `rest-api`, `checkout`); може бути встановлений лише під час створення замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVy.option.bWV0YV9kYXRh.short_desc": {
@@ -1736,7 +1736,7 @@
           "message": "Дані платіжної адреси"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.YmlsbGluZw.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Рядок адреси 1"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.YmlsbGluZw.field.YWRkcmVzc18x.short_desc": {
@@ -1748,7 +1748,7 @@
           "message": "Перший рядок адреси для рахунку"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.YmlsbGluZw.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Рядок адреси 2"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.YmlsbGluZw.field.YWRkcmVzc18y.short_desc": {
@@ -1808,7 +1808,7 @@
           "message": "Електронна адреса для контактів з обліку"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.YmlsbGluZw.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.YmlsbGluZw.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1820,7 +1820,7 @@
           "message": "Ім’я для адреси оплати"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.YmlsbGluZw.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.YmlsbGluZw.field.bGFzdF9uYW1l.short_desc": {
@@ -1880,7 +1880,7 @@
           "message": "Дані адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmc.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Рядок адреси 1"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmc.field.YWRkcmVzc18x.short_desc": {
@@ -1892,7 +1892,7 @@
           "message": "Перший рядок адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmc.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Рядок адреси 2"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmc.field.YWRkcmVzc18y.short_desc": {
@@ -1940,7 +1940,7 @@
           "message": "Двобуквений код країни ISO для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmc.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmc.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -1952,7 +1952,7 @@
           "message": "Ім’я для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmc.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmc.field.bGFzdF9uYW1l.short_desc": {
@@ -1988,7 +1988,7 @@
           "message": "Код штату або провінції для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.bGluZV9pdGVtcw.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Позиції"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.bGluZV9pdGVtcw.short_desc": {
@@ -2012,7 +2012,7 @@
           "message": "ID строки (не вказувати при створенні)"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.bWV0YV9kYXRh.short_desc": {
@@ -2132,7 +2132,7 @@
           "message": "Підсумок строки (до знижок)"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2NsYXNz.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.bGluZV9pdGVtcw.field.dGF4X2NsYXNz.short_desc": {
@@ -2168,7 +2168,7 @@
           "message": "Ідентифікатор варіації, якщо товарний рядок посилається на варіацію продукту"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.cGF5bWVudF9tZXRob2Q.display_name": {
-          "source": "Payment Method",
+          "source": "Payment method",
           "message": "Спосіб оплати"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.cGF5bWVudF9tZXRob2Q.short_desc": {
@@ -2180,7 +2180,7 @@
           "message": "Ідентифікатор способу оплати"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.cGF5bWVudF9tZXRob2RfdGl0bGU.display_name": {
-          "source": "Payment Method Title",
+          "source": "Payment method title",
           "message": "Назва способу оплати"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.cGF5bWVudF9tZXRob2RfdGl0bGU.short_desc": {
@@ -2192,7 +2192,7 @@
           "message": "Зрозуміла для людини назва способу оплати"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2V0X3BhaWQ.display_name": {
-          "source": "Set Paid",
+          "source": "Set paid",
           "message": "Позначити як оплачене"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2V0X3BhaWQ.short_desc": {
@@ -2216,7 +2216,7 @@
           "message": "Трибуквений код валюти ISO"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.display_name": {
-          "source": "Shipping Lines",
+          "source": "Shipping lines",
           "message": "Позиції доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.short_desc": {
@@ -2240,7 +2240,7 @@
           "message": "Ідентифікатор лінії доставки (пропустити при створенні)"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.bWV0YV9kYXRh.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "Слаг служби доставки (наприклад, `flat_rate`, `free_shipping`)"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.bWV0aG9kX3RpdGxl.display_name": {
-          "source": "Method Title",
+          "source": "Method title",
           "message": "Назва методу"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.bWV0aG9kX3RpdGxl.short_desc": {
@@ -2288,7 +2288,7 @@
           "message": "Загальна сума доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.dG90YWxfdGF4.display_name": {
-          "source": "Total Tax",
+          "source": "Total tax",
           "message": "Загальний податок"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.c2hpcHBpbmdfbGluZXM.field.dG90YWxfdGF4.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "Загальна сума податку, нарахована на рядок доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.display_name": {
-          "source": "Fee Lines",
+          "source": "Fee lines",
           "message": "Позиції зборів"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.short_desc": {
@@ -2324,7 +2324,7 @@
           "message": "ID рядка комісії (пропустити при створенні)"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.bWV0YV9kYXRh.short_desc": {
@@ -2348,7 +2348,7 @@
           "message": "Назва комісії, яка відображається клієнтам"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dGF4X2NsYXNz.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dGF4X2NsYXNz.short_desc": {
@@ -2360,7 +2360,7 @@
           "message": "Слаг класу податку, застосований до комісії"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dGF4X3N0YXR1cw.display_name": {
-          "source": "Tax Status",
+          "source": "Tax status",
           "message": "Податковий статус"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dGF4X3N0YXR1cw.short_desc": {
@@ -2384,7 +2384,7 @@
           "message": "Загальна сума комісії"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dG90YWxfdGF4.display_name": {
-          "source": "Total Tax",
+          "source": "Total tax",
           "message": "Загальний податок"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.ZmVlX2xpbmVz.field.dG90YWxfdGF4.short_desc": {
@@ -2396,7 +2396,7 @@
           "message": "Загальна сума податку, нарахована на комісію"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.display_name": {
-          "source": "Coupon Lines",
+          "source": "Coupon lines",
           "message": "Рядки купонів"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.short_desc": {
@@ -2432,7 +2432,7 @@
           "message": "Сума знижки, що застосована"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.field.ZGlzY291bnRfdGF4.display_name": {
-          "source": "Discount Tax",
+          "source": "Discount tax",
           "message": "Податок на знижку"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.field.ZGlzY291bnRfdGF4.short_desc": {
@@ -2456,7 +2456,7 @@
           "message": "ID рядка купону (пропустити при створенні)"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.field.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y291cG9uX2xpbmVz.field.bWV0YV9kYXRh.short_desc": {
@@ -2468,7 +2468,7 @@
           "message": "Ключові пари метаданих на рядок"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y3VzdG9tZXJfbm90ZQ.display_name": {
-          "source": "Customer Note",
+          "source": "Customer note",
           "message": "Примітка клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.Y3VzdG9tZXJfbm90ZQ.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "Примітка, залишена клієнтом під час оформлення замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Order ID",
+          "source": "Parent order ID",
           "message": "Ідентифікатор батьківського замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.cGFyZW50X2lk.short_desc": {
@@ -2504,7 +2504,7 @@
           "message": "Унікальний ідентифікатор транзакції платіжного провайдера для замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLW9yZGVy.option.bWV0YV9kYXRh.short_desc": {
@@ -2724,7 +2724,7 @@
           "message": "Вміст примітки до замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVyLW5vdGU.option.Y3VzdG9tZXJfbm90ZQ.display_name": {
-          "source": "Customer Note",
+          "source": "Customer note",
           "message": "Примітка клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLW9yZGVyLW5vdGU.option.Y3VzdG9tZXJfbm90ZQ.short_desc": {
@@ -2880,7 +2880,7 @@
           "message": "Причина повернення коштів"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXJlZnVuZA.option.bGluZV9pdGVtcw.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Позиції"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXJlZnVuZA.option.bGluZV9pdGVtcw.short_desc": {
@@ -2904,7 +2904,7 @@
           "message": "ID строки (не вказувати при створенні)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXJlZnVuZA.option.bGluZV9pdGVtcw.field.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXJlZnVuZA.option.bGluZV9pdGVtcw.field.bWV0YV9kYXRh.short_desc": {
@@ -3024,7 +3024,7 @@
           "message": "Підсумок строки (до знижок)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXJlZnVuZA.option.bGluZV9pdGVtcw.field.dGF4X2NsYXNz.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXJlZnVuZA.option.bGluZV9pdGVtcw.field.dGF4X2NsYXNz.short_desc": {
@@ -3060,7 +3060,7 @@
           "message": "Ідентифікатор варіації, якщо товарний рядок посилається на варіацію продукту"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXJlZnVuZA.option.YXBpX3JlZnVuZA.display_name": {
-          "source": "API Refund",
+          "source": "API refund",
           "message": "Повернення через API"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXJlZnVuZA.option.YXBpX3JlZnVuZA.short_desc": {
@@ -3096,7 +3096,7 @@
           "message": "Унікальний ідентифікатор замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1yZWZ1bmRz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1yZWZ1bmRz.option.cGVyX3BhZ2U.short_desc": {
@@ -3224,7 +3224,7 @@
           "message": "Обмежити результати тими, що відповідають пошуковому рядку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.bWluX3ByaWNl.display_name": {
-          "source": "Min Price",
+          "source": "Min price",
           "message": "Мінімальна ціна"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.bWluX3ByaWNl.short_desc": {
@@ -3236,7 +3236,7 @@
           "message": "Фільтрувати товари з ціною, більшою або рівною цьому значенню"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.bWF4X3ByaWNl.display_name": {
-          "source": "Max Price",
+          "source": "Max price",
           "message": "Максимальна ціна"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.bWF4X3ByaWNl.short_desc": {
@@ -3248,7 +3248,7 @@
           "message": "Фільтрувати товари з ціною, меншою або рівною цьому значенню"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.c3RvY2tfc3RhdHVz.display_name": {
-          "source": "Stock Status",
+          "source": "Stock status",
           "message": "Статус запасу"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.c3RvY2tfc3RhdHVz.short_desc": {
@@ -3340,7 +3340,7 @@
           "message": "Фільтрувати рекомендовані товари"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.cGVyX3BhZ2U.short_desc": {
@@ -3384,7 +3384,7 @@
           "message": "За спаданням"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.b3JkZXJieQ.short_desc": {
@@ -3452,7 +3452,7 @@
           "message": "Обмежити відповідь товарами, створеними до вказаної дати"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.bW9kaWZpZWRfYWZ0ZXI.display_name": {
-          "source": "Modified After",
+          "source": "Modified after",
           "message": "Змінено після"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.bW9kaWZpZWRfYWZ0ZXI.short_desc": {
@@ -3464,7 +3464,7 @@
           "message": "Обмежити відповідь товарами, зміненими після вказаної дати"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.bW9kaWZpZWRfYmVmb3Jl.display_name": {
-          "source": "Modified Before",
+          "source": "Modified before",
           "message": "Змінено до"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.bW9kaWZpZWRfYmVmb3Jl.short_desc": {
@@ -3476,7 +3476,7 @@
           "message": "Обмежити відповідь товарами, зміненими до вказаної дати"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.ZGF0ZXNfYXJlX2dtdA.display_name": {
-          "source": "Dates Are GMT",
+          "source": "Dates are GMT",
           "message": "Дати у GMT"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.ZGF0ZXNfYXJlX2dtdA.short_desc": {
@@ -3488,7 +3488,7 @@
           "message": "Якщо `True`, фільтри дати інтерпретуються як мітки часу GMT"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.b25fc2FsZQ.display_name": {
-          "source": "On Sale",
+          "source": "On sale",
           "message": "Розпродаж"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.b25fc2FsZQ.short_desc": {
@@ -3548,7 +3548,7 @@
           "message": "Обмежити результати товарами, чий `parent_id` є в цьому списку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.cGFyZW50X2V4Y2x1ZGU.display_name": {
-          "source": "Parent Exclude",
+          "source": "Parent exclude",
           "message": "Виключення батьківських елементів"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1wcm9kdWN0cw.option.cGFyZW50X2V4Y2x1ZGU.short_desc": {
@@ -3708,7 +3708,7 @@
           "message": "Статус товару: publish"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y2F0YWxvZ192aXNpYmlsaXR5.display_name": {
-          "source": "Catalog Visibility",
+          "source": "Catalog visibility",
           "message": "Видимість у каталозі"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y2F0YWxvZ192aXNpYmlsaXR5.short_desc": {
@@ -3748,7 +3748,7 @@
           "message": "Якщо `True`, товар є рекомендованим"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cmVndWxhcl9wcmljZQ.display_name": {
-          "source": "Regular Price",
+          "source": "Regular price",
           "message": "Звичайна ціна"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cmVndWxhcl9wcmljZQ.short_desc": {
@@ -3760,7 +3760,7 @@
           "message": "Звичайна ціна товару"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c2FsZV9wcmljZQ.display_name": {
-          "source": "Sale Price",
+          "source": "Sale price",
           "message": "Ціна зі знижкою"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c2FsZV9wcmljZQ.short_desc": {
@@ -3772,7 +3772,7 @@
           "message": "Акційна ціна товару"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGF0ZV9vbl9zYWxlX2Zyb20.display_name": {
-          "source": "Date On Sale From",
+          "source": "Date on sale from",
           "message": "Дата початку розпродажу"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGF0ZV9vbl9zYWxlX2Zyb20.short_desc": {
@@ -3784,7 +3784,7 @@
           "message": "Дата початку дії акційної ціни"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGF0ZV9vbl9zYWxlX3Rv.display_name": {
-          "source": "Date On Sale To",
+          "source": "Date on sale to",
           "message": "Дата завершення розпродажу"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGF0ZV9vbl9zYWxlX3Rv.short_desc": {
@@ -3808,7 +3808,7 @@
           "message": "Повний опис товару (може містити HTML)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c2hvcnRfZGVzY3JpcHRpb24.display_name": {
-          "source": "Short Description",
+          "source": "Short description",
           "message": "Короткий опис"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c2hvcnRfZGVzY3JpcHRpb24.short_desc": {
@@ -3904,7 +3904,7 @@
           "message": "Дані зображення для категорії"
         },
         "app.V29vQ29tbWVyY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6V29vQ29tbWVyY2VJbWFnZURhdGFUeXBlOldvb0NvbW1lcmNlSW1hZ2UjNDgxMjc1ZTFjODc1MDc1Mjc0ZGQzMzIxZGViZGNlNmVmOTAwM2ZiYTMxNjNhOWJiZGUyMWRjZmE5MTM4YzgxZA.field.YWx0.display_name": {
-          "source": "Alt Text",
+          "source": "Alt text",
           "message": "Альтернативний текст"
         },
         "app.V29vQ29tbWVyY2U.type.YWN0aW9uOlkzSmxZWFJsTFhCeWIyUjFZM1E6V29vQ29tbWVyY2VJbWFnZURhdGFUeXBlOldvb0NvbW1lcmNlSW1hZ2UjNDgxMjc1ZTFjODc1MDc1Mjc0ZGQzMzIxZGViZGNlNmVmOTAwM2ZiYTMxNjNhOWJiZGUyMWRjZmE5MTM4YzgxZA.field.YWx0.short_desc": {
@@ -3952,7 +3952,7 @@
           "message": "URL зображення"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y2F0ZWdvcmllcw.field.bWVudV9vcmRlcg.display_name": {
-          "source": "Menu Order",
+          "source": "Menu order",
           "message": "Порядок у меню"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y2F0ZWdvcmllcw.field.bWVudV9vcmRlcg.short_desc": {
@@ -4084,7 +4084,7 @@
           "message": "Список об'єктів зображень (кожен із ключем `src`)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW1hZ2Vz.field.YWx0.display_name": {
-          "source": "Alt Text",
+          "source": "Alt text",
           "message": "Альтернативний текст"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.aW1hZ2Vz.field.YWx0.short_desc": {
@@ -4132,7 +4132,7 @@
           "message": "URL зображення"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.bWFuYWdlX3N0b2Nr.display_name": {
-          "source": "Manage Stock",
+          "source": "Manage stock",
           "message": "Керування запасами"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.bWFuYWdlX3N0b2Nr.short_desc": {
@@ -4144,7 +4144,7 @@
           "message": "Якщо `True`, керування запасами ввімкнено на рівні товару"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c3RvY2tfcXVhbnRpdHk.display_name": {
-          "source": "Stock Quantity",
+          "source": "Stock quantity",
           "message": "Кількість на складі"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c3RvY2tfcXVhbnRpdHk.short_desc": {
@@ -4156,7 +4156,7 @@
           "message": "Кількість одиниць товару на складі"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c3RvY2tfc3RhdHVz.display_name": {
-          "source": "Stock Status",
+          "source": "Stock status",
           "message": "Статус запасу"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c3RvY2tfc3RhdHVz.short_desc": {
@@ -4216,7 +4216,7 @@
           "message": "Дозволяти попередні замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c29sZF9pbmRpdmlkdWFsbHk.display_name": {
-          "source": "Sold Individually",
+          "source": "Sold individually",
           "message": "Продавати окремо"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c29sZF9pbmRpdmlkdWFsbHk.short_desc": {
@@ -4228,7 +4228,7 @@
           "message": "Якщо `True`, клієнти можуть придбати лише одну одиницю цього товару в одному замовленні"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.bG93X3N0b2NrX2Ftb3VudA.display_name": {
-          "source": "Low Stock Amount",
+          "source": "Low stock amount",
           "message": "Кількість для низького запасу"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.bG93X3N0b2NrX2Ftb3VudA.short_desc": {
@@ -4240,7 +4240,7 @@
           "message": "Поріг, нижче якого рівень запасу товару вважається низьким"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cHVyY2hhc2Vfbm90ZQ.display_name": {
-          "source": "Purchase Note",
+          "source": "Purchase note",
           "message": "Примітка до покупки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cHVyY2hhc2Vfbm90ZQ.short_desc": {
@@ -4336,7 +4336,7 @@
           "message": "Якщо `True`, товар є завантажуваним. Вибір цього параметра відкриває поля `downloads`, `download_limit` та `download_expiry`."
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dGF4X3N0YXR1cw.display_name": {
-          "source": "Tax Status",
+          "source": "Tax status",
           "message": "Податковий статус"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dGF4X3N0YXR1cw.short_desc": {
@@ -4360,7 +4360,7 @@
           "message": "Немає"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dGF4X2NsYXNz.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dGF4X2NsYXNz.short_desc": {
@@ -4372,7 +4372,7 @@
           "message": "Слаг податкового класу (наприклад, `standard`, `reduced-rate`, `zero-rate`)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c2hpcHBpbmdfY2xhc3M.display_name": {
-          "source": "Shipping Class",
+          "source": "Shipping class",
           "message": "Клас доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.c2hpcHBpbmdfY2xhc3M.short_desc": {
@@ -4384,7 +4384,7 @@
           "message": "Слаг класу доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cmV2aWV3c19hbGxvd2Vk.display_name": {
-          "source": "Reviews Allowed",
+          "source": "Reviews allowed",
           "message": "Відгуки дозволені"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cmV2aWV3c19hbGxvd2Vk.short_desc": {
@@ -4396,7 +4396,7 @@
           "message": "Якщо `True`, відгуки клієнтів дозволені"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.bWVudV9vcmRlcg.display_name": {
-          "source": "Menu Order",
+          "source": "Menu order",
           "message": "Порядок у меню"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.bWVudV9vcmRlcg.short_desc": {
@@ -4408,7 +4408,7 @@
           "message": "Порядок сортування товару в меню"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dXBzZWxsX2lkcw.display_name": {
-          "source": "Upsell Product IDs",
+          "source": "Upsell product IDs",
           "message": "ID товарів для апселу"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.dXBzZWxsX2lkcw.short_desc": {
@@ -4420,7 +4420,7 @@
           "message": "Список ID товарів для апселу"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y3Jvc3Nfc2VsbF9pZHM.display_name": {
-          "source": "Cross-sell Product IDs",
+          "source": "Cross-sell product IDs",
           "message": "ID товарів для перехресних продажів"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Y3Jvc3Nfc2VsbF9pZHM.short_desc": {
@@ -4432,7 +4432,7 @@
           "message": "Список ID товарів для перехресних продажів"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Product ID",
+          "source": "Parent product ID",
           "message": "ID батьківського товару"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.cGFyZW50X2lk.short_desc": {
@@ -4456,7 +4456,7 @@
           "message": "Зовнішній URL товару — використовується лише тоді, коли `type` має значення `external`"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.YnV0dG9uX3RleHQ.display_name": {
-          "source": "Button Text",
+          "source": "Button text",
           "message": "Текст кнопки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.YnV0dG9uX3RleHQ.short_desc": {
@@ -4468,7 +4468,7 @@
           "message": "Текст кнопки зовнішнього товару — використовується лише тоді, коли `type` має значення `external`"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Z3JvdXBlZF9wcm9kdWN0cw.display_name": {
-          "source": "Grouped Products",
+          "source": "Grouped products",
           "message": "Згруповані товари"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.Z3JvdXBlZF9wcm9kdWN0cw.short_desc": {
@@ -4564,7 +4564,7 @@
           "message": "Якщо `True`, атрибут відображається на сторінці товару"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9hdHRyaWJ1dGVz.display_name": {
-          "source": "Default Attributes",
+          "source": "Default attributes",
           "message": "Атрибути за замовчуванням"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9hdHRyaWJ1dGVz.short_desc": {
@@ -4660,7 +4660,7 @@
           "message": "Назва завантажуваного файлу"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZG93bmxvYWRfbGltaXQ.display_name": {
-          "source": "Download Limit",
+          "source": "Download limit",
           "message": "Ліміт завантажень"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZG93bmxvYWRfbGltaXQ.short_desc": {
@@ -4672,7 +4672,7 @@
           "message": "Максимальна кількість завантажень на покупку (`-1` для необмеженої кількості) — використовується лише тоді, коли `downloadable` має значення `True`"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZG93bmxvYWRfZXhwaXJ5.display_name": {
-          "source": "Download Expiry",
+          "source": "Download expiry",
           "message": "Термін дії завантаження"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.ZG93bmxvYWRfZXhwaXJ5.short_desc": {
@@ -4684,7 +4684,7 @@
           "message": "Кількість днів до закінчення терміну доступу до завантаження (`-1` для необмеженого терміну) — використовується лише тоді, коли `downloadable` має значення `True`"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXByb2R1Y3Q.option.bWV0YV9kYXRh.short_desc": {
@@ -4868,7 +4868,7 @@
           "message": "Статус товару: publish"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y2F0YWxvZ192aXNpYmlsaXR5.display_name": {
-          "source": "Catalog Visibility",
+          "source": "Catalog visibility",
           "message": "Видимість у каталозі"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y2F0YWxvZ192aXNpYmlsaXR5.short_desc": {
@@ -4908,7 +4908,7 @@
           "message": "Якщо `True`, товар є рекомендованим"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cmVndWxhcl9wcmljZQ.display_name": {
-          "source": "Regular Price",
+          "source": "Regular price",
           "message": "Звичайна ціна"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cmVndWxhcl9wcmljZQ.short_desc": {
@@ -4920,7 +4920,7 @@
           "message": "Звичайна ціна товару"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2FsZV9wcmljZQ.display_name": {
-          "source": "Sale Price",
+          "source": "Sale price",
           "message": "Ціна зі знижкою"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2FsZV9wcmljZQ.short_desc": {
@@ -4932,7 +4932,7 @@
           "message": "Акційна ціна товару"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZGF0ZV9vbl9zYWxlX2Zyb20.display_name": {
-          "source": "Date On Sale From",
+          "source": "Date on sale from",
           "message": "Дата початку розпродажу"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZGF0ZV9vbl9zYWxlX2Zyb20.short_desc": {
@@ -4944,7 +4944,7 @@
           "message": "Дата початку дії акційної ціни"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZGF0ZV9vbl9zYWxlX3Rv.display_name": {
-          "source": "Date On Sale To",
+          "source": "Date on sale to",
           "message": "Дата завершення розпродажу"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZGF0ZV9vbl9zYWxlX3Rv.short_desc": {
@@ -4968,7 +4968,7 @@
           "message": "Повний опис товару"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2hvcnRfZGVzY3JpcHRpb24.display_name": {
-          "source": "Short Description",
+          "source": "Short description",
           "message": "Короткий опис"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2hvcnRfZGVzY3JpcHRpb24.short_desc": {
@@ -5064,7 +5064,7 @@
           "message": "Дані зображення для категорії"
         },
         "app.V29vQ29tbWVyY2U.type.YWN0aW9uOmRYQmtZWFJsTFhCeWIyUjFZM1E6V29vQ29tbWVyY2VJbWFnZURhdGFUeXBlOldvb0NvbW1lcmNlSW1hZ2UjNDgxMjc1ZTFjODc1MDc1Mjc0ZGQzMzIxZGViZGNlNmVmOTAwM2ZiYTMxNjNhOWJiZGUyMWRjZmE5MTM4YzgxZA.field.YWx0.display_name": {
-          "source": "Alt Text",
+          "source": "Alt text",
           "message": "Альтернативний текст"
         },
         "app.V29vQ29tbWVyY2U.type.YWN0aW9uOmRYQmtZWFJsTFhCeWIyUjFZM1E6V29vQ29tbWVyY2VJbWFnZURhdGFUeXBlOldvb0NvbW1lcmNlSW1hZ2UjNDgxMjc1ZTFjODc1MDc1Mjc0ZGQzMzIxZGViZGNlNmVmOTAwM2ZiYTMxNjNhOWJiZGUyMWRjZmE5MTM4YzgxZA.field.YWx0.short_desc": {
@@ -5112,7 +5112,7 @@
           "message": "URL зображення"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y2F0ZWdvcmllcw.field.bWVudV9vcmRlcg.display_name": {
-          "source": "Menu Order",
+          "source": "Menu order",
           "message": "Порядок у меню"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y2F0ZWdvcmllcw.field.bWVudV9vcmRlcg.short_desc": {
@@ -5244,7 +5244,7 @@
           "message": "Список об'єктів зображень"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW1hZ2Vz.field.YWx0.display_name": {
-          "source": "Alt Text",
+          "source": "Alt text",
           "message": "Альтернативний текст"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.aW1hZ2Vz.field.YWx0.short_desc": {
@@ -5292,7 +5292,7 @@
           "message": "URL зображення"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.bWFuYWdlX3N0b2Nr.display_name": {
-          "source": "Manage Stock",
+          "source": "Manage stock",
           "message": "Керування запасами"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.bWFuYWdlX3N0b2Nr.short_desc": {
@@ -5304,7 +5304,7 @@
           "message": "Якщо `True`, керування запасами ввімкнено"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c3RvY2tfcXVhbnRpdHk.display_name": {
-          "source": "Stock Quantity",
+          "source": "Stock quantity",
           "message": "Кількість на складі"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c3RvY2tfcXVhbnRpdHk.short_desc": {
@@ -5316,7 +5316,7 @@
           "message": "Кількість одиниць товару на складі"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c3RvY2tfc3RhdHVz.display_name": {
-          "source": "Stock Status",
+          "source": "Stock status",
           "message": "Статус запасу"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c3RvY2tfc3RhdHVz.short_desc": {
@@ -5376,7 +5376,7 @@
           "message": "Дозволяти попередні замовлення"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c29sZF9pbmRpdmlkdWFsbHk.display_name": {
-          "source": "Sold Individually",
+          "source": "Sold individually",
           "message": "Продавати окремо"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c29sZF9pbmRpdmlkdWFsbHk.short_desc": {
@@ -5388,7 +5388,7 @@
           "message": "Якщо `True`, клієнти можуть придбати лише одну одиницю цього товару в одному замовленні"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.bG93X3N0b2NrX2Ftb3VudA.display_name": {
-          "source": "Low Stock Amount",
+          "source": "Low stock amount",
           "message": "Кількість для низького запасу"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.bG93X3N0b2NrX2Ftb3VudA.short_desc": {
@@ -5400,7 +5400,7 @@
           "message": "Поріг, нижче якого рівень запасу товару вважається низьким"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cHVyY2hhc2Vfbm90ZQ.display_name": {
-          "source": "Purchase Note",
+          "source": "Purchase note",
           "message": "Примітка до покупки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cHVyY2hhc2Vfbm90ZQ.short_desc": {
@@ -5496,7 +5496,7 @@
           "message": "Якщо `True`, товар є завантажуваним. Вибір цього параметра відкриває поля `downloads`, `download_limit` та `download_expiry`."
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dGF4X3N0YXR1cw.display_name": {
-          "source": "Tax Status",
+          "source": "Tax status",
           "message": "Податковий статус"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dGF4X3N0YXR1cw.short_desc": {
@@ -5520,7 +5520,7 @@
           "message": "Немає"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dGF4X2NsYXNz.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dGF4X2NsYXNz.short_desc": {
@@ -5532,7 +5532,7 @@
           "message": "Слаг податкового класу (наприклад, `standard`, `reduced-rate`, `zero-rate`)"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2hpcHBpbmdfY2xhc3M.display_name": {
-          "source": "Shipping Class",
+          "source": "Shipping class",
           "message": "Клас доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.c2hpcHBpbmdfY2xhc3M.short_desc": {
@@ -5544,7 +5544,7 @@
           "message": "Слаг класу доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cmV2aWV3c19hbGxvd2Vk.display_name": {
-          "source": "Reviews Allowed",
+          "source": "Reviews allowed",
           "message": "Відгуки дозволені"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cmV2aWV3c19hbGxvd2Vk.short_desc": {
@@ -5556,7 +5556,7 @@
           "message": "Якщо `True`, відгуки клієнтів дозволені"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.bWVudV9vcmRlcg.display_name": {
-          "source": "Menu Order",
+          "source": "Menu order",
           "message": "Порядок у меню"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.bWVudV9vcmRlcg.short_desc": {
@@ -5568,7 +5568,7 @@
           "message": "Порядок сортування товару в меню"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dXBzZWxsX2lkcw.display_name": {
-          "source": "Upsell Product IDs",
+          "source": "Upsell product IDs",
           "message": "ID товарів для апселу"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.dXBzZWxsX2lkcw.short_desc": {
@@ -5580,7 +5580,7 @@
           "message": "Список ID товарів для апселу"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y3Jvc3Nfc2VsbF9pZHM.display_name": {
-          "source": "Cross-sell Product IDs",
+          "source": "Cross-sell product IDs",
           "message": "ID товарів для перехресних продажів"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Y3Jvc3Nfc2VsbF9pZHM.short_desc": {
@@ -5592,7 +5592,7 @@
           "message": "Список ID товарів для перехресних продажів"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cGFyZW50X2lk.display_name": {
-          "source": "Parent Product ID",
+          "source": "Parent product ID",
           "message": "ID батьківського товару"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.cGFyZW50X2lk.short_desc": {
@@ -5616,7 +5616,7 @@
           "message": "Зовнішній URL товару — використовується лише тоді, коли `type` має значення `external`"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.YnV0dG9uX3RleHQ.display_name": {
-          "source": "Button Text",
+          "source": "Button text",
           "message": "Текст кнопки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.YnV0dG9uX3RleHQ.short_desc": {
@@ -5628,7 +5628,7 @@
           "message": "Текст кнопки зовнішнього товару — використовується лише тоді, коли `type` має значення `external`"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Z3JvdXBlZF9wcm9kdWN0cw.display_name": {
-          "source": "Grouped Products",
+          "source": "Grouped products",
           "message": "Згруповані товари"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.Z3JvdXBlZF9wcm9kdWN0cw.short_desc": {
@@ -5724,7 +5724,7 @@
           "message": "Якщо `True`, атрибут відображається на сторінці товару"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9hdHRyaWJ1dGVz.display_name": {
-          "source": "Default Attributes",
+          "source": "Default attributes",
           "message": "Атрибути за замовчуванням"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZGVmYXVsdF9hdHRyaWJ1dGVz.short_desc": {
@@ -5820,7 +5820,7 @@
           "message": "Назва завантажуваного файлу"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZG93bmxvYWRfbGltaXQ.display_name": {
-          "source": "Download Limit",
+          "source": "Download limit",
           "message": "Ліміт завантажень"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZG93bmxvYWRfbGltaXQ.short_desc": {
@@ -5832,7 +5832,7 @@
           "message": "Максимальна кількість завантажень на покупку (`-1` для необмеженої кількості) — використовується лише тоді, коли `downloadable` має значення `True`"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZG93bmxvYWRfZXhwaXJ5.display_name": {
-          "source": "Download Expiry",
+          "source": "Download expiry",
           "message": "Термін дії завантаження"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.ZG93bmxvYWRfZXhwaXJ5.short_desc": {
@@ -5844,7 +5844,7 @@
           "message": "Кількість днів до закінчення терміну доступу до завантаження (`-1` для необмеженого терміну) — використовується лише тоді, коли `downloadable` має значення `True`"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXByb2R1Y3Q.option.bWV0YV9kYXRh.short_desc": {
@@ -5952,7 +5952,7 @@
           "message": "Унікальний ідентифікатор товару"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXN0b2NrLXF1YW50aXR5.option.c3RvY2tfcXVhbnRpdHk.display_name": {
-          "source": "Stock Quantity",
+          "source": "Stock quantity",
           "message": "Кількість на складі"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXN0b2NrLXF1YW50aXR5.option.c3RvY2tfcXVhbnRpdHk.short_desc": {
@@ -5964,7 +5964,7 @@
           "message": "Нова кількість на складі"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXN0b2NrLXF1YW50aXR5.option.bWFuYWdlX3N0b2Nr.display_name": {
-          "source": "Manage Stock",
+          "source": "Manage stock",
           "message": "Керування запасами"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXN0b2NrLXF1YW50aXR5.option.bWFuYWdlX3N0b2Nr.short_desc": {
@@ -6000,7 +6000,7 @@
           "message": "Виберіть батьківський варіативний товар для цієї варіації"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.cmVndWxhcl9wcmljZQ.display_name": {
-          "source": "Regular Price",
+          "source": "Regular price",
           "message": "Звичайна ціна"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.cmVndWxhcl9wcmljZQ.short_desc": {
@@ -6012,7 +6012,7 @@
           "message": "Звичайна ціна варіації"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.c2FsZV9wcmljZQ.display_name": {
-          "source": "Sale Price",
+          "source": "Sale price",
           "message": "Ціна зі знижкою"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.c2FsZV9wcmljZQ.short_desc": {
@@ -6036,7 +6036,7 @@
           "message": "Унікальний ідентифікатор артикула (SKU)"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.c3RvY2tfcXVhbnRpdHk.display_name": {
-          "source": "Stock Quantity",
+          "source": "Stock quantity",
           "message": "Кількість на складі"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.c3RvY2tfcXVhbnRpdHk.short_desc": {
@@ -6048,7 +6048,7 @@
           "message": "Кількість одиниць товару на складі"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.bWFuYWdlX3N0b2Nr.display_name": {
-          "source": "Manage Stock",
+          "source": "Manage stock",
           "message": "Керування запасами"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.bWFuYWdlX3N0b2Nr.short_desc": {
@@ -6180,7 +6180,7 @@
           "message": "Об'єкт зображення варіації"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.aW1hZ2U.field.YWx0.display_name": {
-          "source": "Alt Text",
+          "source": "Alt text",
           "message": "Альтернативний текст"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXZhcmlhdGlvbg.option.aW1hZ2U.field.YWx0.short_desc": {
@@ -6264,7 +6264,7 @@
           "message": "Унікальний ідентифікатор варіації для оновлення"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.cmVndWxhcl9wcmljZQ.display_name": {
-          "source": "Regular Price",
+          "source": "Regular price",
           "message": "Звичайна ціна"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.cmVndWxhcl9wcmljZQ.short_desc": {
@@ -6276,7 +6276,7 @@
           "message": "Звичайна ціна варіації"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.c2FsZV9wcmljZQ.display_name": {
-          "source": "Sale Price",
+          "source": "Sale price",
           "message": "Ціна зі знижкою"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.c2FsZV9wcmljZQ.short_desc": {
@@ -6300,7 +6300,7 @@
           "message": "Унікальний ідентифікатор артикула (SKU)"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.c3RvY2tfcXVhbnRpdHk.display_name": {
-          "source": "Stock Quantity",
+          "source": "Stock quantity",
           "message": "Кількість на складі"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.c3RvY2tfcXVhbnRpdHk.short_desc": {
@@ -6312,7 +6312,7 @@
           "message": "Кількість одиниць товару на складі"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.bWFuYWdlX3N0b2Nr.display_name": {
-          "source": "Manage Stock",
+          "source": "Manage stock",
           "message": "Керування запасами"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.bWFuYWdlX3N0b2Nr.short_desc": {
@@ -6444,7 +6444,7 @@
           "message": "Об'єкт зображення варіації"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.aW1hZ2U.field.YWx0.display_name": {
-          "source": "Alt Text",
+          "source": "Alt text",
           "message": "Альтернативний текст"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXZhcmlhdGlvbg.option.aW1hZ2U.field.YWx0.short_desc": {
@@ -6516,7 +6516,7 @@
           "message": "Виберіть батьківський варіативний товар для отримання списку варіацій"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC12YXJpYXRpb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC12YXJpYXRpb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -6624,7 +6624,7 @@
           "message": "Об'єкт зображення категорії"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNhdGVnb3J5.option.aW1hZ2U.field.YWx0.display_name": {
-          "source": "Alt Text",
+          "source": "Alt text",
           "message": "Альтернативний текст"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNhdGVnb3J5.option.aW1hZ2U.field.YWx0.short_desc": {
@@ -6900,7 +6900,7 @@
           "message": "Фільтрувати категорії за ID батьківської категорії"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jYXRlZ29yaWVz.option.aGlkZV9lbXB0eQ.display_name": {
-          "source": "Hide Empty",
+          "source": "Hide empty",
           "message": "Приховати порожні"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jYXRlZ29yaWVz.option.aGlkZV9lbXB0eQ.short_desc": {
@@ -6912,7 +6912,7 @@
           "message": "Якщо `True`, приховати категорії без товарів"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jYXRlZ29yaWVz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jYXRlZ29yaWVz.option.cGVyX3BhZ2U.short_desc": {
@@ -6956,7 +6956,7 @@
           "message": "За спаданням"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jYXRlZ29yaWVz.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jYXRlZ29yaWVz.option.b3JkZXJieQ.short_desc": {
@@ -7164,7 +7164,7 @@
           "message": "Обмежити результати тими, що відповідають пошуковому рядку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YWdz.option.aGlkZV9lbXB0eQ.display_name": {
-          "source": "Hide Empty",
+          "source": "Hide empty",
           "message": "Приховати порожні"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YWdz.option.aGlkZV9lbXB0eQ.short_desc": {
@@ -7176,7 +7176,7 @@
           "message": "Якщо `True`, приховати теги без товарів"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YWdz.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YWdz.option.cGVyX3BhZ2U.short_desc": {
@@ -7220,7 +7220,7 @@
           "message": "За спаданням"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YWdz.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YWdz.option.b3JkZXJieQ.short_desc": {
@@ -7308,7 +7308,7 @@
           "message": "Обмежити результати тими, що відповідають пошуковому рядку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jdXN0b21lcnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jdXN0b21lcnM.option.cGVyX3BhZ2U.short_desc": {
@@ -7352,7 +7352,7 @@
           "message": "За спаданням"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jdXN0b21lcnM.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jdXN0b21lcnM.option.b3JkZXJieQ.short_desc": {
@@ -7432,7 +7432,7 @@
           "message": "Електронна адреса клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -7444,7 +7444,7 @@
           "message": "Ім'я клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.short_desc": {
@@ -7492,7 +7492,7 @@
           "message": "Дані платіжної адреси"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Рядок адреси 1"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.YWRkcmVzc18x.short_desc": {
@@ -7504,7 +7504,7 @@
           "message": "Перший рядок адреси для рахунку"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Рядок адреси 2"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.YWRkcmVzc18y.short_desc": {
@@ -7564,7 +7564,7 @@
           "message": "Електронна адреса для контактів з обліку"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -7576,7 +7576,7 @@
           "message": "Ім’я для адреси оплати"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.bGFzdF9uYW1l.short_desc": {
@@ -7636,7 +7636,7 @@
           "message": "Дані адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Рядок адреси 1"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.YWRkcmVzc18x.short_desc": {
@@ -7648,7 +7648,7 @@
           "message": "Перший рядок адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Рядок адреси 2"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.YWRkcmVzc18y.short_desc": {
@@ -7696,7 +7696,7 @@
           "message": "Двобуквений код країни ISO для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -7708,7 +7708,7 @@
           "message": "Ім’я для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.bGFzdF9uYW1l.short_desc": {
@@ -7744,7 +7744,7 @@
           "message": "Код штату або провінції для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWN1c3RvbWVy.option.bWV0YV9kYXRh.short_desc": {
@@ -7828,7 +7828,7 @@
           "message": "Електронна адреса клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -7840,7 +7840,7 @@
           "message": "Ім'я клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.short_desc": {
@@ -7864,7 +7864,7 @@
           "message": "Дані платіжної адреси"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Рядок адреси 1"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.YWRkcmVzc18x.short_desc": {
@@ -7876,7 +7876,7 @@
           "message": "Перший рядок адреси для рахунку"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Рядок адреси 2"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.YWRkcmVzc18y.short_desc": {
@@ -7936,7 +7936,7 @@
           "message": "Електронна адреса для контактів з обліку"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -7948,7 +7948,7 @@
           "message": "Ім’я для адреси оплати"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.YmlsbGluZw.field.bGFzdF9uYW1l.short_desc": {
@@ -8008,7 +8008,7 @@
           "message": "Дані адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Рядок адреси 1"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.YWRkcmVzc18x.short_desc": {
@@ -8020,7 +8020,7 @@
           "message": "Перший рядок адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Рядок адреси 2"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.YWRkcmVzc18y.short_desc": {
@@ -8068,7 +8068,7 @@
           "message": "Двобуквений код країни ISO для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Ім'я"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.Zmlyc3RfbmFtZQ.short_desc": {
@@ -8080,7 +8080,7 @@
           "message": "Ім’я для адреси доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Прізвище"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.c2hpcHBpbmc.field.bGFzdF9uYW1l.short_desc": {
@@ -8140,7 +8140,7 @@
           "message": "Пароль клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWN1c3RvbWVy.option.bWV0YV9kYXRh.short_desc": {
@@ -8296,7 +8296,7 @@
           "message": "Обмежити відповідь купонами, створеними до вказаної дати"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jb3Vwb25z.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jb3Vwb25z.option.cGVyX3BhZ2U.short_desc": {
@@ -8340,7 +8340,7 @@
           "message": "За спаданням"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jb3Vwb25z.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC1jb3Vwb25z.option.b3JkZXJieQ.short_desc": {
@@ -8432,7 +8432,7 @@
           "message": "Опис купона для адміністраторів магазину"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Тип знижки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -8480,7 +8480,7 @@
           "message": "Сума знижки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.aW5kaXZpZHVhbF91c2U.display_name": {
-          "source": "Individual Use",
+          "source": "Individual use",
           "message": "Індивідуальне використання"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.aW5kaXZpZHVhbF91c2U.short_desc": {
@@ -8504,7 +8504,7 @@
           "message": "Список ID товарів, до яких може застосовуватися купон"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZXhjbHVkZWRfcHJvZHVjdF9pZHM.display_name": {
-          "source": "Excluded Product IDs",
+          "source": "Excluded product IDs",
           "message": "Виключені ID товарів"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZXhjbHVkZWRfcHJvZHVjdF9pZHM.short_desc": {
@@ -8516,7 +8516,7 @@
           "message": "Список ID товарів, виключених із купона"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.cHJvZHVjdF9jYXRlZ29yaWVz.display_name": {
-          "source": "Product Categories",
+          "source": "Product categories",
           "message": "Категорії товарів"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.cHJvZHVjdF9jYXRlZ29yaWVz.short_desc": {
@@ -8528,7 +8528,7 @@
           "message": "Список ID категорій, до яких застосовується купон"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZXhjbHVkZWRfcHJvZHVjdF9jYXRlZ29yaWVz.display_name": {
-          "source": "Excluded Product Categories",
+          "source": "Excluded product categories",
           "message": "Виключені категорії товарів"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZXhjbHVkZWRfcHJvZHVjdF9jYXRlZ29yaWVz.short_desc": {
@@ -8540,7 +8540,7 @@
           "message": "Список ID категорій, виключених із купона"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZXhjbHVkZV9zYWxlX2l0ZW1z.display_name": {
-          "source": "Exclude Sale Items",
+          "source": "Exclude sale items",
           "message": "Виключити акційні товари"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZXhjbHVkZV9zYWxlX2l0ZW1z.short_desc": {
@@ -8552,7 +8552,7 @@
           "message": "Якщо `True`, купон не застосовуватиметься до акційних товарів"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZW1haWxfcmVzdHJpY3Rpb25z.display_name": {
-          "source": "Email Restrictions",
+          "source": "Email restrictions",
           "message": "Обмеження за електронною поштою"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZW1haWxfcmVzdHJpY3Rpb25z.short_desc": {
@@ -8564,7 +8564,7 @@
           "message": "Список адрес електронної пошти (або масок доменів на зразок `*@example.com`), які можуть використовувати цей купон"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.dXNhZ2VfbGltaXQ.display_name": {
-          "source": "Usage Limit",
+          "source": "Usage limit",
           "message": "Ліміт використання"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.dXNhZ2VfbGltaXQ.short_desc": {
@@ -8576,7 +8576,7 @@
           "message": "Максимальна загальна кількість використань купона"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.dXNhZ2VfbGltaXRfcGVyX3VzZXI.display_name": {
-          "source": "Usage Limit Per User",
+          "source": "Usage limit per user",
           "message": "Ліміт використання на користувача"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.dXNhZ2VfbGltaXRfcGVyX3VzZXI.short_desc": {
@@ -8588,7 +8588,7 @@
           "message": "Максимальна кількість використань купона на одного клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.bGltaXRfdXNhZ2VfdG9feF9pdGVtcw.display_name": {
-          "source": "Limit Usage To X Items",
+          "source": "Limit usage to X items",
           "message": "Обмежити використання X товарами"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.bGltaXRfdXNhZ2VfdG9feF9pdGVtcw.short_desc": {
@@ -8600,7 +8600,7 @@
           "message": "Максимальна кількість товарів у кошику, до яких застосовується купон"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZGF0ZV9leHBpcmVz.display_name": {
-          "source": "Date Expires",
+          "source": "Date expires",
           "message": "Дата закінчення терміну дії"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZGF0ZV9leHBpcmVz.short_desc": {
@@ -8612,7 +8612,7 @@
           "message": "Дата закінчення терміну дії купона"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZnJlZV9zaGlwcGluZw.display_name": {
-          "source": "Free Shipping",
+          "source": "Free shipping",
           "message": "Безкоштовна доставка"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.ZnJlZV9zaGlwcGluZw.short_desc": {
@@ -8624,7 +8624,7 @@
           "message": "Якщо `True`, купон надає безкоштовну доставку"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.bWluaW11bV9hbW91bnQ.display_name": {
-          "source": "Minimum Amount",
+          "source": "Minimum amount",
           "message": "Мінімальна сума"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.bWluaW11bV9hbW91bnQ.short_desc": {
@@ -8636,7 +8636,7 @@
           "message": "Мінімальна сума замовлення, необхідна для використання цього купона"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.bWF4aW11bV9hbW91bnQ.display_name": {
-          "source": "Maximum Amount",
+          "source": "Maximum amount",
           "message": "Максимальна сума"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.bWF4aW11bV9hbW91bnQ.short_desc": {
@@ -8648,7 +8648,7 @@
           "message": "Максимальна сума замовлення, дозволена для використання цього купона"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLWNvdXBvbg.option.bWV0YV9kYXRh.short_desc": {
@@ -8732,7 +8732,7 @@
           "message": "Код купона"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Тип знижки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -8780,7 +8780,7 @@
           "message": "Сума знижки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.dXNhZ2VfbGltaXQ.display_name": {
-          "source": "Usage Limit",
+          "source": "Usage limit",
           "message": "Ліміт використання"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.dXNhZ2VfbGltaXQ.short_desc": {
@@ -8804,7 +8804,7 @@
           "message": "Опис купона"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.aW5kaXZpZHVhbF91c2U.display_name": {
-          "source": "Individual Use",
+          "source": "Individual use",
           "message": "Індивідуальне використання"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.aW5kaXZpZHVhbF91c2U.short_desc": {
@@ -8828,7 +8828,7 @@
           "message": "Список ID товарів, до яких може застосовуватися купон"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZXhjbHVkZWRfcHJvZHVjdF9pZHM.display_name": {
-          "source": "Excluded Product IDs",
+          "source": "Excluded product IDs",
           "message": "Виключені ID товарів"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZXhjbHVkZWRfcHJvZHVjdF9pZHM.short_desc": {
@@ -8840,7 +8840,7 @@
           "message": "Список ID товарів, виключених із купона"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.dXNhZ2VfbGltaXRfcGVyX3VzZXI.display_name": {
-          "source": "Usage Limit Per User",
+          "source": "Usage limit per user",
           "message": "Ліміт використання на користувача"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.dXNhZ2VfbGltaXRfcGVyX3VzZXI.short_desc": {
@@ -8852,7 +8852,7 @@
           "message": "Максимальна кількість використань купона на одного клієнта"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZGF0ZV9leHBpcmVz.display_name": {
-          "source": "Date Expires",
+          "source": "Date expires",
           "message": "Дата закінчення терміну дії"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZGF0ZV9leHBpcmVz.short_desc": {
@@ -8864,7 +8864,7 @@
           "message": "Дата закінчення терміну дії купона"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.bGltaXRfdXNhZ2VfdG9feF9pdGVtcw.display_name": {
-          "source": "Limit Usage To X Items",
+          "source": "Limit usage to X items",
           "message": "Обмежити використання X товарами"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.bGltaXRfdXNhZ2VfdG9feF9pdGVtcw.short_desc": {
@@ -8876,7 +8876,7 @@
           "message": "Максимальна кількість товарів у кошику, до яких застосовується купон"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZnJlZV9zaGlwcGluZw.display_name": {
-          "source": "Free Shipping",
+          "source": "Free shipping",
           "message": "Безкоштовна доставка"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZnJlZV9zaGlwcGluZw.short_desc": {
@@ -8888,7 +8888,7 @@
           "message": "Якщо `True`, купон надає безкоштовну доставку"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.cHJvZHVjdF9jYXRlZ29yaWVz.display_name": {
-          "source": "Product Categories",
+          "source": "Product categories",
           "message": "Категорії товарів"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.cHJvZHVjdF9jYXRlZ29yaWVz.short_desc": {
@@ -8900,7 +8900,7 @@
           "message": "Список ID категорій, до яких застосовується купон"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZXhjbHVkZWRfcHJvZHVjdF9jYXRlZ29yaWVz.display_name": {
-          "source": "Excluded Product Categories",
+          "source": "Excluded product categories",
           "message": "Виключені категорії товарів"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZXhjbHVkZWRfcHJvZHVjdF9jYXRlZ29yaWVz.short_desc": {
@@ -8912,7 +8912,7 @@
           "message": "Список ID категорій, виключених із купона"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZXhjbHVkZV9zYWxlX2l0ZW1z.display_name": {
-          "source": "Exclude Sale Items",
+          "source": "Exclude sale items",
           "message": "Виключити акційні товари"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZXhjbHVkZV9zYWxlX2l0ZW1z.short_desc": {
@@ -8924,7 +8924,7 @@
           "message": "Якщо `True`, купон не застосовуватиметься до акційних товарів"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.bWluaW11bV9hbW91bnQ.display_name": {
-          "source": "Minimum Amount",
+          "source": "Minimum amount",
           "message": "Мінімальна сума"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.bWluaW11bV9hbW91bnQ.short_desc": {
@@ -8936,7 +8936,7 @@
           "message": "Мінімальна сума замовлення, необхідна для використання цього купона"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.bWF4aW11bV9hbW91bnQ.display_name": {
-          "source": "Maximum Amount",
+          "source": "Maximum amount",
           "message": "Максимальна сума"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.bWF4aW11bV9hbW91bnQ.short_desc": {
@@ -8948,7 +8948,7 @@
           "message": "Максимальна сума замовлення, дозволена для використання цього купона"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZW1haWxfcmVzdHJpY3Rpb25z.display_name": {
-          "source": "Email Restrictions",
+          "source": "Email restrictions",
           "message": "Обмеження за електронною поштою"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.ZW1haWxfcmVzdHJpY3Rpb25z.short_desc": {
@@ -8960,7 +8960,7 @@
           "message": "Список адрес електронної пошти, які можуть використовувати цей купон"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.bWV0YV9kYXRh.display_name": {
-          "source": "Meta Data",
+          "source": "Meta data",
           "message": "Метадані"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLWNvdXBvbg.option.bWV0YV9kYXRh.short_desc": {
@@ -9152,7 +9152,7 @@
           "message": "Виключити вказані ID вебхуків із набору результатів"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC13ZWJob29rcw.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC13ZWJob29rcw.option.cGVyX3BhZ2U.short_desc": {
@@ -9196,7 +9196,7 @@
           "message": "За спаданням"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC13ZWJob29rcw.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC13ZWJob29rcw.option.b3JkZXJieQ.short_desc": {
@@ -9712,7 +9712,7 @@
           "message": "Отримати звіт про продажі з WooCommerce із необов'язковою фільтрацією за датою."
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXNhbGVzLXJlcG9ydA.option.ZGF0ZV9taW4.display_name": {
-          "source": "Date Min",
+          "source": "Date min",
           "message": "Мінімальна дата"
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXNhbGVzLXJlcG9ydA.option.ZGF0ZV9taW4.short_desc": {
@@ -9724,7 +9724,7 @@
           "message": "Початкова дата для звіту"
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXNhbGVzLXJlcG9ydA.option.ZGF0ZV9tYXg.display_name": {
-          "source": "Date Max",
+          "source": "Date max",
           "message": "Максимальна дата"
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXNhbGVzLXJlcG9ydA.option.ZGF0ZV9tYXg.short_desc": {
@@ -9776,7 +9776,7 @@
           "message": "Отримати звіт про лідерів продажу з WooCommerce."
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXRvcC1zZWxsZXJzLXJlcG9ydA.option.ZGF0ZV9taW4.display_name": {
-          "source": "Date Min",
+          "source": "Date min",
           "message": "Мінімальна дата"
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXRvcC1zZWxsZXJzLXJlcG9ydA.option.ZGF0ZV9taW4.short_desc": {
@@ -9788,7 +9788,7 @@
           "message": "Початкова дата для звіту"
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXRvcC1zZWxsZXJzLXJlcG9ydA.option.ZGF0ZV9tYXg.display_name": {
-          "source": "Date Max",
+          "source": "Date max",
           "message": "Максимальна дата"
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXRvcC1zZWxsZXJzLXJlcG9ydA.option.ZGF0ZV9tYXg.short_desc": {
@@ -10020,7 +10020,7 @@
           "message": "Пріоритет цієї податкової ставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXRheC1yYXRl.option.b3JkZXI.display_name": {
-          "source": "Display Order",
+          "source": "Display order",
           "message": "Порядок відображення"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXRheC1yYXRl.option.b3JkZXI.short_desc": {
@@ -10056,7 +10056,7 @@
           "message": "Якщо `True`, податкова ставка застосовується до доставки"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXRheC1yYXRl.option.dGF4X2NsYXNz.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.Y3JlYXRlLXRheC1yYXRl.option.dGF4X2NsYXNz.short_desc": {
@@ -10080,7 +10080,7 @@
           "message": "Отримати одну податкову ставку за її ID."
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXRheC1yYXRl.option.aWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "ID ставки податку"
         },
         "app.V29vQ29tbWVyY2U.action.Z2V0LXRheC1yYXRl.option.aWQ.short_desc": {
@@ -10104,7 +10104,7 @@
           "message": "Оновити наявну податкову ставку у WooCommerce."
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXRheC1yYXRl.option.aWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "ID ставки податку"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXRheC1yYXRl.option.aWQ.short_desc": {
@@ -10224,7 +10224,7 @@
           "message": "Пріоритет цієї податкової ставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXRheC1yYXRl.option.b3JkZXI.display_name": {
-          "source": "Display Order",
+          "source": "Display order",
           "message": "Порядок відображення"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXRheC1yYXRl.option.b3JkZXI.short_desc": {
@@ -10260,7 +10260,7 @@
           "message": "Якщо `True`, податкова ставка застосовується до доставки"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXRheC1yYXRl.option.dGF4X2NsYXNz.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.dXBkYXRlLXRheC1yYXRl.option.dGF4X2NsYXNz.short_desc": {
@@ -10284,7 +10284,7 @@
           "message": "Видалити податкову ставку у WooCommerce. Податкові ставки не підтримують кошик, тому ставка видаляється назавжди."
         },
         "app.V29vQ29tbWVyY2U.action.ZGVsZXRlLXRheC1yYXRl.option.aWQ.display_name": {
-          "source": "Tax Rate ID",
+          "source": "Tax rate ID",
           "message": "ID ставки податку"
         },
         "app.V29vQ29tbWVyY2U.action.ZGVsZXRlLXRheC1yYXRl.option.aWQ.short_desc": {
@@ -10320,7 +10320,7 @@
           "message": "Отримати список податкових ставок із можливістю фільтрації."
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YXgtcmF0ZXM.option.Y2xhc3M.display_name": {
-          "source": "Tax Class",
+          "source": "Tax class",
           "message": "Податковий клас"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YXgtcmF0ZXM.option.Y2xhc3M.short_desc": {
@@ -10332,7 +10332,7 @@
           "message": "Фільтрувати податкові ставки за податковим класом"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YXgtcmF0ZXM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "На сторінку"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YXgtcmF0ZXM.option.cGVyX3BhZ2U.short_desc": {
@@ -10376,7 +10376,7 @@
           "message": "За спаданням"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YXgtcmF0ZXM.option.b3JkZXJieQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Сортувати за"
         },
         "app.V29vQ29tbWVyY2U.action.bGlzdC10YXgtcmF0ZXM.option.b3JkZXJieQ.short_desc": {

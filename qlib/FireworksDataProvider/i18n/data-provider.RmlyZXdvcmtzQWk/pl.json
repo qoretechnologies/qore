@@ -352,7 +352,7 @@
           "message": "Lista kont. Wybierz konto do użycia w kolejnych operacjach Fireworks. Użyj `pageToken` z zwróconym `nextPageToken`, aby pobrać kolejne strony."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVNpemU.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Maksymalna liczba kont do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cGFnZVRva2Vu.short_desc": {
@@ -388,7 +388,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -400,7 +400,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hY2NvdW50cw.option.cmVhZE1hc2s.short_desc": {
@@ -436,7 +436,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQ.option.cmVhZE1hc2s.short_desc": {
@@ -472,7 +472,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Czas Startu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.c3RhcnRUaW1l.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Ta wartość jest wysyłana jako znacznik czasu ISO-8601 w UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Czas zakończenia"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.ZW5kVGltZQ.short_desc": {
@@ -496,7 +496,7 @@
           "message": "Ta wartość jest wysyłana jako znacznik czasu ISO-8601 w UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.display_name": {
-          "source": "Usage Type",
+          "source": "Usage type",
           "message": "Typ użycia"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.short_desc": {
@@ -516,7 +516,7 @@
           "message": "Bezserwerowy"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOkRFRElDQVRFRF9ERVBMT1lNRU5U.display_name": {
-          "source": "Dedicated Deployment",
+          "source": "Dedicated deployment",
           "message": "Dedykowane wdrożenie"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2UtZmlsdGVyLW9wdGlvbnM.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
@@ -548,7 +548,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Czas Startu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.c3RhcnRUaW1l.short_desc": {
@@ -560,7 +560,7 @@
           "message": "Czas rozpoczęcia pobierania logów audytu.\nJeśli nie podano, domyślnie jest to 30 dni przed bieżącym momentem.\n\nTa wartość jest wysyłana jako znacznik czasu ISO-8601 w UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Czas zakończenia"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.ZW5kVGltZQ.short_desc": {
@@ -584,7 +584,7 @@
           "message": "Opcjonalnie.\nFiltruj dzienniki audytu pod kątem adresu e-mail użytkownika powiązanego z kontem."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVNpemU.short_desc": {
@@ -596,7 +596,7 @@
           "message": "Maksymalna liczba dzienników audytu do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 10."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cGFnZVRva2Vu.short_desc": {
@@ -620,7 +620,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.b3JkZXJCeQ.short_desc": {
@@ -632,7 +632,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1hdWRpdC1sb2dz.option.cmVhZE1hc2s.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVNpemU.short_desc": {
@@ -680,7 +680,7 @@
           "message": "Maksymalna liczba zadań wsadowego inference do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cGFnZVRva2Vu.short_desc": {
@@ -704,7 +704,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.b3JkZXJCeQ.short_desc": {
@@ -716,7 +716,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1iYXRjaC1pbmZlcmVuY2Utam9icw.option.cmVhZE1hc2s.short_desc": {
@@ -936,11 +936,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.Y29udGludWVkRnJvbUpvYk5hbWU.display_name": {
@@ -1164,7 +1164,7 @@
           "message": "Okno czasowe uruchomienia żądane przez klienta dla zadania: jak długo może\ndziałać przed wygaśnięciem. To jedyne publiczne wejście kontrolujące\nżywotność zadania. Serwer ogranicza je do [12h, 72h]; jeśli nie ustawiono, domyślnie wynosi\n24h. Konkretny termin wygaśnięcia jest podawany jako expire_time\n(= create_time + ograniczone okno) i zadanie wygasa po jego upływie.\nUżywany jest czas trwania (względny), a nie bezwzględny znacznik czasu, ponieważ klient nie zna create_time w momencie wysyłania.\nWejście widoczne dla klienta."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hJbmZlcmVuY2VKb2JJZA.display_name": {
-          "source": "Batch Inference Job ID",
+          "source": "Batch inference job ID",
           "message": "Identyfikator zadania wsadowego inference"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hJbmZlcmVuY2VKb2JJZA.short_desc": {
@@ -1200,7 +1200,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.display_name": {
-          "source": "Batch Inference Job ID",
+          "source": "Batch inference job ID",
           "message": "Identyfikator zadania wsadowego inference"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJhdGNoLWluZmVyZW5jZS1qb2I.option.cmVhZE1hc2s.short_desc": {
@@ -1248,7 +1248,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.display_name": {
-          "source": "Batch Inference Job ID",
+          "source": "Batch inference job ID",
           "message": "Identyfikator zadania wsadowego inference"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWJhdGNoLWluZmVyZW5jZS1qb2I.option.YmF0Y2hfaW5mZXJlbmNlX2pvYl9pZA.short_desc": {
@@ -1284,7 +1284,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Czas Startu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.c3RhcnRUaW1l.short_desc": {
@@ -1296,7 +1296,7 @@
           "message": "Czas rozpoczęcia okresu rozliczeniowego.\nUwaga: Koszty są sumowane codziennie. Używana jest tylko część daty (RRRR-MM-DD);\nczęść czasu jest ignorowana. Na przykład 2025-10-05T07:18:29Z i\n2025-10-05T23:59:59Z są traktowane tak samo jak 2025-10-05T00:00:00Z.\n\nTa wartość jest wysyłana jako znacznik czasu ISO-8601 w UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Czas zakończenia"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc3VtbWFyeQ.option.ZW5kVGltZQ.short_desc": {
@@ -1496,7 +1496,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWJpbGxpbmctc2V0dGluZ3M.option.cmVhZE1hc2s.short_desc": {
@@ -1532,7 +1532,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "Czas Startu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.c3RhcnRUaW1l.short_desc": {
@@ -1544,7 +1544,7 @@
           "message": "Koszty zwracane obejmują `start_time`.\nstart_time musi być przed end_time.\n\nWartość ta jest wysyłana jako znacznik czasu ISO-8601 w UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "Czas zakończenia"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.ZW5kVGltZQ.short_desc": {
@@ -1556,7 +1556,7 @@
           "message": "Koszty zwracane nie obejmują `end_time`.\nend_time nie może być późniejsze niż 31 dni po start_time.\n\nWartość ta jest wysyłana jako znacznik czasu ISO-8601 w UTC."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.display_name": {
-          "source": "Usage Type",
+          "source": "Usage type",
           "message": "Typ użycia"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.short_desc": {
@@ -1576,7 +1576,7 @@
           "message": "Bezserwerowy"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOkRFRElDQVRFRF9ERVBMT1lNRU5U.display_name": {
-          "source": "Dedicated Deployment",
+          "source": "Dedicated deployment",
           "message": "Dedykowane wdrożenie"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.dXNhZ2VUeXBl.allowed-value.c3RyaW5nOlRSQUlOSU5H.display_name": {
@@ -1596,7 +1596,7 @@
           "message": "Identyfikator strefy czasowej IANA dla agregacji dziennej (np. \"America/Los_Angeles\", \"Europe/London\").\nGdy określony, zwrócone dane będą agregowane w dzienne koszyki według tej strefy czasowej.\nJeśli nie określono lub pusty, domyślnie \"UTC\".\nZobacz: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.Z3JvdXBCeQ.display_name": {
-          "source": "Group By",
+          "source": "Group by",
           "message": "Grupuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtdXNhZ2U.option.Z3JvdXBCeQ.short_desc": {
@@ -1644,7 +1644,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVNpemU.short_desc": {
@@ -1656,7 +1656,7 @@
           "message": "Maksymalna liczba zestawów danych do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cGFnZVRva2Vu.short_desc": {
@@ -1680,7 +1680,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.b3JkZXJCeQ.short_desc": {
@@ -1692,7 +1692,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kYXRhc2V0cw.option.cmVhZE1hc2s.short_desc": {
@@ -1772,7 +1772,7 @@
           "message": "Ukończenie"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YXNldA.field.Zm9ybWF0.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "Uczenie ze wzmocnieniem"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRhdGFzZXQ.option.ZGF0YXNldA.field.c291cmNlSm9iTmFtZQ.display_name": {
@@ -1820,7 +1820,7 @@
           "message": "Ukończenie"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "Uczenie ze wzmocnieniem"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdSaGRHRnpaWFE6KmdhdGV3YXlUcmFuc2Zvcm1lZCNlZmQxMWU3OWNlZGJmMjcxYTc3YWQ3ZWRhMjU3MTc3MDA2ZmJiNzUwZDRmMzAyNDE5MTUzMTk2NmVhNjMyYzk1.field.c291cmNlRGF0YXNldElk.display_name": {
@@ -1880,7 +1880,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQ.option.cmVhZE1hc2s.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "Ukończenie"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.b3JpZ2luYWxGb3JtYXQ.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "Uczenie ze wzmocnieniem"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.dHJhbnNmb3JtZWQ.field.c291cmNlRGF0YXNldElk.display_name": {
@@ -2012,7 +2012,7 @@
           "message": "Ukończenie"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.Zm9ybWF0.allowed-value.c3RyaW5nOlJM.display_name": {
-          "source": "Reinforcement Learning",
+          "source": "Reinforcement learning",
           "message": "Uczenie ze wzmocnieniem"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRhdGFzZXQ.option.c291cmNlSm9iTmFtZQ.display_name": {
@@ -2100,7 +2100,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.cmVhZE1hc2s.short_desc": {
@@ -2112,7 +2112,7 @@
           "message": "Pola do zwrócenia w odpowiedzi. Jeśli puste lub „*”, zostaną zwrócone wszystkie pola."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.ZG93bmxvYWRMaW5lYWdl.display_name": {
-          "source": "Download Lineage",
+          "source": "Download lineage",
           "message": "Pobierz pochodzenie"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRhdGFzZXQtZG93bmxvYWQtZW5kcG9pbnQ.option.ZG93bmxvYWRMaW5lYWdl.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVNpemU.short_desc": {
@@ -2308,7 +2308,7 @@
           "message": "Maksymalna liczba wdrożonych modeli do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cGFnZVRva2Vu.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.b3JkZXJCeQ.short_desc": {
@@ -2344,7 +2344,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3llZC1tb2RlbHM.option.cmVhZE1hc2s.short_desc": {
@@ -2440,7 +2440,7 @@
           "message": "Jeśli true, wdrożony model będzie publicznie dostępny."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveWVkLW1vZGVs.option.cmVwbGFjZU1lcmdlZEFkZG9u.display_name": {
-          "source": "Replace Merged Addon",
+          "source": "Replace merged addon",
           "message": "Zastąp scalony dodatek"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveWVkLW1vZGVs.option.cmVwbGFjZU1lcmdlZEFkZG9u.short_desc": {
@@ -2476,7 +2476,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
+          "source": "Deployed model ID",
           "message": "Identyfikator wdrożonego modelu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
@@ -2488,7 +2488,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveWVkLW1vZGVs.option.cmVhZE1hc2s.short_desc": {
@@ -2524,7 +2524,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
+          "source": "Deployed model ID",
           "message": "Identyfikator wdrożonego modelu"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.display_name": {
-          "source": "Deployed Model ID",
+          "source": "Deployed model ID",
           "message": "Identyfikator wdrożonego modelu"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveWVkLW1vZGVs.option.ZGVwbG95ZWRfbW9kZWxfaWQ.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVNpemU.short_desc": {
@@ -2668,7 +2668,7 @@
           "message": "Maksymalna liczba wdrożeń do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cGFnZVRva2Vu.short_desc": {
@@ -2692,7 +2692,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.b3JkZXJCeQ.short_desc": {
@@ -2704,7 +2704,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.cmVhZE1hc2s.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "Pola do zwrócenia w odpowiedzi. Jeśli puste lub „*”, zostaną zwrócone wszystkie pola."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.dGFyZ2V0TW9kZWw.display_name": {
-          "source": "Target Model",
+          "source": "Target model",
           "message": "Model docelowy"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlcw.option.dGFyZ2V0TW9kZWw.short_desc": {
@@ -2752,7 +2752,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
+          "source": "Deployment shape ID",
           "message": "Id kształtu wdrożenia"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.cmVhZE1hc2s.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "Pola do zwrócenia w odpowiedzi. Jeśli puste lub „*”, zostaną zwrócone wszystkie pola."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
+          "source": "Skip shape validation",
           "message": "Pomiń weryfikację kształtu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGU.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
+          "source": "Deployment shape ID",
           "message": "Id kształtu wdrożenia"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
@@ -2824,7 +2824,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVNpemU.short_desc": {
@@ -2836,7 +2836,7 @@
           "message": "Maksymalna liczba wersji kształtu wdrożenia do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cGFnZVRva2Vu.short_desc": {
@@ -2860,7 +2860,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.b3JkZXJCeQ.short_desc": {
@@ -2872,7 +2872,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXBlLXZlcnNpb25z.option.cmVhZE1hc2s.short_desc": {
@@ -2908,7 +2908,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.ZGVwbG95bWVudF9zaGFwZV9pZA.display_name": {
-          "source": "Deployment Shape ID",
+          "source": "Deployment shape ID",
           "message": "Id kształtu wdrożenia"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.ZGVwbG95bWVudF9zaGFwZV9pZA.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtc2hhcGUtdmVyc2lvbg.option.cmVhZE1hc2s.short_desc": {
@@ -2968,7 +2968,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVNpemU.short_desc": {
@@ -2980,7 +2980,7 @@
           "message": "Maksymalna liczba wdrożeń do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cGFnZVRva2Vu.short_desc": {
@@ -3004,7 +3004,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -3016,7 +3016,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.c2hvd0RlbGV0ZWQ.display_name": {
-          "source": "Show Deleted",
+          "source": "Show deleted",
           "message": "Pokaż usunięte"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.c2hvd0RlbGV0ZWQ.short_desc": {
@@ -3028,7 +3028,7 @@
           "message": "Jeśli ustawiono, uwzględnione zostaną usunięte wdrożenia."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50cw.option.cmVhZE1hc2s.short_desc": {
@@ -3336,11 +3336,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.display_name": {
@@ -3732,7 +3732,7 @@
           "message": "Nebius"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFR5cGU.allowed-value.c3RyaW5nOkZXX0hPU1RFRA.display_name": {
-          "source": "Fireworks Hosted",
+          "source": "Fireworks hosted",
           "message": "Hostowane przez Fireworks"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlSG90UmVsb2FkTGF0ZXN0QWRkb24.display_name": {
@@ -3832,7 +3832,7 @@
           "message": "Gdy true, to wdrożenie działa jako preemptible."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.display_name": {
-          "source": "Disable Auto Deploy",
+          "source": "Disable auto deploy",
           "message": "Wyłącz automatyczne wdrażanie"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZUF1dG9EZXBsb3k.short_desc": {
@@ -3844,7 +3844,7 @@
           "message": "Domyślnie wdrożenie utworzone z aktualnie niewdrożonym modelem bazowym\nzostanie wdrożone w tym wdrożeniu. Jeśli true, ta funkcja auto‑wdrożenia\njest wyłączona."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.display_name": {
-          "source": "Disable Speculative Decoding",
+          "source": "Disable speculative decoding",
           "message": "Wyłącz spekulacyjne dekodowanie"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.ZGlzYWJsZVNwZWN1bGF0aXZlRGVjb2Rpbmc.short_desc": {
@@ -3868,7 +3868,7 @@
           "message": "Identyfikator wdrożenia. Jeśli nie podano, zostanie wygenerowany losowy identyfikator."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dmFsaWRhdGVPbmx5.display_name": {
-          "source": "Validate Only",
+          "source": "Validate only",
           "message": "Tylko walidacja"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.dmFsaWRhdGVPbmx5.short_desc": {
@@ -3880,7 +3880,7 @@
           "message": "Jeśli true, nie utworzy wdrożenia, ale zwróci wdrożenie,\nktóre zostałoby utworzone."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
+          "source": "Skip shape validation",
           "message": "Pomiń weryfikację kształtu"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "Domyślnie wdrożenie zapewnia, że podany kształt wdrożenia jest zweryfikowany.\nJeśli true, nie będziemy wymagać weryfikacji kształtu wdrożenia."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Image Tag Validation",
+          "source": "Skip image tag validation",
           "message": "Pomiń weryfikację tagu obrazu"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRlcGxveW1lbnQ.option.c2tpcEltYWdlVGFnVmFsaWRhdGlvbg.short_desc": {
@@ -3940,7 +3940,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQ.option.cmVhZE1hc2s.short_desc": {
@@ -4260,11 +4260,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4Q29uY3VycmVuY3lQZXJSZXBsaWNh.display_name": {
@@ -4656,7 +4656,7 @@
           "message": "Nebius"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aG90TG9hZEJ1Y2tldFR5cGU.allowed-value.c3RyaW5nOkZXX0hPU1RFRA.display_name": {
-          "source": "Fireworks Hosted",
+          "source": "Fireworks hosted",
           "message": "Hostowane przez Fireworks"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW5hYmxlSG90UmVsb2FkTGF0ZXN0QWRkb24.display_name": {
@@ -4756,7 +4756,7 @@
           "message": "Gdy true, to wdrożenie działa jako preemptible."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Shape Validation",
+          "source": "Skip shape validation",
           "message": "Pomiń weryfikację kształtu"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWRlcGxveW1lbnQ.option.c2tpcFNoYXBlVmFsaWRhdGlvbg.short_desc": {
@@ -4816,7 +4816,7 @@
           "message": "Jeśli true, wykona twarde usunięcie."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveW1lbnQ.option.aWdub3JlQ2hlY2tz.display_name": {
-          "source": "Ignore Checks",
+          "source": "Ignore checks",
           "message": "Ignoruj kontrole"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRlcGxveW1lbnQ.option.aWdub3JlQ2hlY2tz.short_desc": {
@@ -4936,7 +4936,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVNpemU.short_desc": {
@@ -4948,7 +4948,7 @@
           "message": "Maksymalna liczba fragmentów wdrożenia do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cGFnZVRva2Vu.short_desc": {
@@ -4972,7 +4972,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.b3JkZXJCeQ.short_desc": {
@@ -4984,7 +4984,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kZXBsb3ltZW50LXNoYXJkcw.option.cmVhZE1hc2s.short_desc": {
@@ -5068,7 +5068,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.dGltZVJhbmdl.display_name": {
-          "source": "Time Range",
+          "source": "Time range",
           "message": "Zakres czasu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.dGltZVJhbmdl.short_desc": {
@@ -5080,7 +5080,7 @@
           "message": "Zakres czasu, z którego pobierać metryki (np. \"1m\", \"10m\", \"2h\"). Domyślnie 10m."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRlcGxveW1lbnQtbWV0cmljcw.option.cmVhZE1hc2s.short_desc": {
@@ -5200,7 +5200,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVNpemU.short_desc": {
@@ -5212,7 +5212,7 @@
           "message": "Maksymalna liczba zadań dpo do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cGFnZVRva2Vu.short_desc": {
@@ -5236,7 +5236,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.b3JkZXJCeQ.short_desc": {
@@ -5248,7 +5248,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.cmVhZE1hc2s.short_desc": {
@@ -5260,7 +5260,7 @@
           "message": "Pola do zwrócenia w odpowiedzi. Jeśli puste lub „*”, zostaną zwrócone wszystkie pola."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.aW5jbHVkZUFyY2hpdmVk.display_name": {
-          "source": "Include Archived",
+          "source": "Include archived",
           "message": "Uwzględnij zarchiwizowane"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1kcG8tam9icw.option.aW5jbHVkZUFyY2hpdmVk.short_desc": {
@@ -5836,7 +5836,7 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
+          "source": "GSPO token",
           "message": "Token Gspo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
@@ -5956,7 +5956,7 @@
           "message": "Czy najpierw spróbować wykorzystać zarezerwowaną pojemność konta przed przejściem do współdzielonej pojemności trenera."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "Identyfikator zadania DPO"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWRwby1qb2I.option.ZHBvSm9iSWQ.short_desc": {
@@ -5992,7 +5992,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "Identyfikator zadania DPO"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6004,7 +6004,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2I.option.cmVhZE1hc2s.short_desc": {
@@ -6040,7 +6040,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "Identyfikator zadania DPO"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6076,7 +6076,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "Identyfikator zadania DPO"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6112,7 +6112,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2ItbWV0cmljcy1maWxlLWVuZHBvaW50.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "Identyfikator zadania DPO"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWRwby1qb2ItbWV0cmljcy1maWxlLWVuZHBvaW50.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6148,7 +6148,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLWRwby1qb2I.option.ZHBvX2pvYl9pZA.display_name": {
-          "source": "DPO Job ID",
+          "source": "DPO job ID",
           "message": "Identyfikator zadania DPO"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLWRwby1qb2I.option.ZHBvX2pvYl9pZA.short_desc": {
@@ -6184,11 +6184,11 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
@@ -6212,7 +6212,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.b3JkZXJCeQ.short_desc": {
@@ -6224,7 +6224,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9uLWpvYnM.option.cmVhZE1hc2s.short_desc": {
@@ -6364,7 +6364,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
+          "source": "Evaluation job ID",
           "message": "Identyfikator zadania ewaluacji"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
@@ -6376,7 +6376,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9i.option.cmVhZE1hc2s.short_desc": {
@@ -6412,7 +6412,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
+          "source": "Evaluation job ID",
           "message": "Identyfikator zadania ewaluacji"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLWV2YWx1YXRpb24tam9i.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
@@ -6448,7 +6448,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9iLWV4ZWN1dGlvbi1sb2ctZW5kcG9pbnQ.option.ZXZhbHVhdGlvbl9qb2JfaWQ.display_name": {
-          "source": "Evaluation Job ID",
+          "source": "Evaluation job ID",
           "message": "Identyfikator zadania ewaluacji"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24tam9iLWV4ZWN1dGlvbi1sb2ctZW5kcG9pbnQ.option.ZXZhbHVhdGlvbl9qb2JfaWQ.short_desc": {
@@ -6484,11 +6484,11 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cGFnZVRva2Vu.short_desc": {
@@ -6512,7 +6512,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.b3JkZXJCeQ.short_desc": {
@@ -6524,7 +6524,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0aW9ucw.option.cmVhZE1hc2s.short_desc": {
@@ -6576,11 +6576,11 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0xMTQ.display_name": {
-          "source": "Assertion Type Llm",
+          "source": "Assertion type LLM",
           "message": "Typ stwierdzenia LLM"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0NPREU.display_name": {
-          "source": "Assertion Type Code",
+          "source": "Assertion type code",
           "message": "Kod typu stwierdzenia"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJwYjI0OmdhdGV3YXlBc3NlcnRpb24jZGI2ZTdlOTQzYzRiYTI3NzNjOGQ5MzdmMjM0ZTA0ZGQ2ZTIxNWQ2YjdmY2ZkNGMxN2NjYjNiMThmNTE0MWZkOQ.field.Y29kZUFzc2VydGlvbg.display_name": {
@@ -6716,7 +6716,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRpb24.option.cmVhZE1hc2s.short_desc": {
@@ -6844,11 +6844,11 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0xMTQ.display_name": {
-          "source": "Assertion Type Llm",
+          "source": "Assertion type LLM",
           "message": "Typ stwierdzenia LLM"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.YXNzZXJ0aW9uVHlwZQ.allowed-value.c3RyaW5nOkFTU0VSVElPTl9UWVBFX0NPREU.display_name": {
-          "source": "Assertion Type Code",
+          "source": "Assertion type code",
           "message": "Kod typu stwierdzenia"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtYXNzZXJ0aW9ucw.option.YXNzZXJ0aW9ucw.field.Y29kZUFzc2VydGlvbg.display_name": {
@@ -6956,11 +6956,11 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cGFnZVRva2Vu.short_desc": {
@@ -6984,7 +6984,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.b3JkZXJCeQ.short_desc": {
@@ -6996,7 +6996,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3Jz.option.cmVhZE1hc2s.short_desc": {
@@ -7044,7 +7044,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvcg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvcg.option.cmVhZE1hc2s.short_desc": {
@@ -7140,7 +7140,7 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.Y3JpdGVyaWE.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
+          "source": "Code snippets",
           "message": "Fragmenty kodu"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cmVxdWlyZW1lbnRz.display_name": {
@@ -7180,15 +7180,15 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
+          "source": "Type upload",
           "message": "Typ przesyłania"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
+          "source": "Type GitHub",
           "message": "Typ Github"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.c291cmNl.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
+          "source": "Type temporary",
           "message": "Typ tymczasowy"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.ZGVmYXVsdERhdGFzZXQ.display_name": {
@@ -7196,7 +7196,7 @@
           "message": "Domyślny zestaw danych"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cHJlcGFyZUNvZGVVcGxvYWQ.display_name": {
-          "source": "Prepare Code Upload",
+          "source": "Prepare code upload",
           "message": "Przygotuj przesyłanie kodu"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLWV2YWx1YXRvcg.option.cHJlcGFyZUNvZGVVcGxvYWQ.short_desc": {
@@ -7280,11 +7280,11 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cGFnZVRva2Vu.short_desc": {
@@ -7308,7 +7308,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.b3JkZXJCeQ.short_desc": {
@@ -7320,7 +7320,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1ldmFsdWF0b3ItdmVyc2lvbnM.option.cmVhZE1hc2s.short_desc": {
@@ -7380,7 +7380,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci12ZXJzaW9u.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci12ZXJzaW9u.option.cmVhZE1hc2s.short_desc": {
@@ -7584,7 +7584,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1idWlsZC1sb2ctZW5kcG9pbnQ.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1idWlsZC1sb2ctZW5kcG9pbnQ.option.cmVhZE1hc2s.short_desc": {
@@ -7632,7 +7632,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1zb3VyY2UtY29kZS1lbmRwb2ludA.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWV2YWx1YXRvci1zb3VyY2UtY29kZS1lbmRwb2ludA.option.cmVhZE1hc2s.short_desc": {
@@ -7796,7 +7796,7 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOmdhdGV3YXlDcml0ZXJpb24jMmJjYjNjMzNiZTc2NDhhYTczZDg4ZWU5MjY2YWI3ZmQ2NzY0ZTJiYzg1N2E0MjZlMzc1ZjNkNDM3ZGFkNmI0Nw.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
+          "source": "Code snippets",
           "message": "Fragmenty kodu"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJldmlldy1ldmFsdWF0b3I.option.ZXZhbHVhdG9y.field.ZGVmYXVsdERhdGFzZXQ.display_name": {
@@ -7844,15 +7844,15 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
+          "source": "Type upload",
           "message": "Typ przesyłania"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
+          "source": "Type GitHub",
           "message": "Typ Github"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOmNISmxkbWxsZHkxbGRtRnNkV0YwYjNJOipFdmFsdWF0b3JTb3VyY2UjMzM5ZjYzYWYzNTc0MGRjYjc5YTFkNTliY2NiOGQ0NDAxNjBlNWMyOGYyNDU5MTE5YjNhN2E4NDg1NThiNjAzYg.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
+          "source": "Type temporary",
           "message": "Typ tymczasowy"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJldmlldy1ldmFsdWF0b3I.option.c2FtcGxlRGF0YQ.display_name": {
@@ -7936,7 +7936,7 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6Z2F0ZXdheUNyaXRlcmlvbiMyYmNiM2MzM2JlNzY0OGFhNzNkODhlZTkyNjZhYjdmZDY3NjRlMmJjODU3YTQyNmUzNzVmM2Q0MzdkYWQ2YjQ3.field.dHlwZQ.allowed-value.c3RyaW5nOkNPREVfU05JUFBFVFM.display_name": {
-          "source": "Code Snippets",
+          "source": "Code snippets",
           "message": "Fragmenty kodu"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWV2YWx1YXRvcg.option.ZXZhbHVhdG9y.field.ZGVmYXVsdERhdGFzZXQ.display_name": {
@@ -7984,15 +7984,15 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVVBMT0FE.display_name": {
-          "source": "Type Upload",
+          "source": "Type upload",
           "message": "Typ przesyłania"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfR0lUSFVC.display_name": {
-          "source": "Type Github",
+          "source": "Type GitHub",
           "message": "Typ Github"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFdWMllXeDFZWFJ2Y2c6KkV2YWx1YXRvclNvdXJjZSMzMzlmNjNhZjM1NzQwZGNiNzlhMWQ1OWJjY2I4ZDQ0MDE2MGU1YzI4ZjI0NTkxMTliM2E3YTg0ODU1OGI2MDNi.field.dHlwZQ.allowed-value.c3RyaW5nOlRZUEVfVEVNUE9SQVJZ.display_name": {
-          "source": "Type Temporary",
+          "source": "Type temporary",
           "message": "Typ tymczasowy"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWV2YWx1YXRvcg.option.ZXZhbHVhdG9ySWQ.display_name": {
@@ -8024,7 +8024,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVNpemU.short_desc": {
@@ -8036,7 +8036,7 @@
           "message": "Maksymalna liczba modeli do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cGFnZVRva2Vu.short_desc": {
@@ -8060,7 +8060,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.b3JkZXJCeQ.short_desc": {
@@ -8072,7 +8072,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1tb2RlbHM.option.cmVhZE1hc2s.short_desc": {
@@ -8128,7 +8128,7 @@
           "message": "Natywny"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnM6KmdhdGV3YXlCYXNlTW9kZWxEZXRhaWxzIzg1OTU5Zjk3ODZhOTBjN2VhNDM4OWEzYjUxN2JhMzQ4ZjczZjI0MjNjMGZiMzA2NzUxYTk4MmI4NTdkZDhkNjQ.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOkhVR0dJTkdGQUNF.display_name": {
-          "source": "Huggingface",
+          "source": "Hugging Face",
           "message": "Huggingface"
         },
         "app.RmlyZXdvcmtzQWk.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnM6KmdhdGV3YXlCYXNlTW9kZWxEZXRhaWxzIzg1OTU5Zjk3ODZhOTBjN2VhNDM4OWEzYjUxN2JhMzQ4ZjczZjI0MjNjMGZiMzA2NzUxYTk4MmI4NTdkZDhkNjQ.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOlVOSU5JVElBTElaRUQ.display_name": {
@@ -8420,43 +8420,43 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX0JBU0VfTU9ERUw.display_name": {
-          "source": "Hugging Face Base Model",
+          "source": "Hugging Face base model",
           "message": "Model bazowy Hugging Face"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX1BFRlRfQURET04.display_name": {
-          "source": "Hugging Face PEFT Add-on",
+          "source": "Hugging Face PEFT add-on",
           "message": "Dodatek PEFT Hugging Face"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkhGX1RFRlRfQURET04.display_name": {
-          "source": "Hugging Face TEFT Add-on",
+          "source": "Hugging Face TEFT add-on",
           "message": "Dodatek TEFT Hugging Face"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQkFTRV9NT0RFTA.display_name": {
-          "source": "Flumina Base Model",
+          "source": "Flumina base model",
           "message": "Flumina Model bazowy"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQURET04.display_name": {
-          "source": "Flumina Add-on",
+          "source": "Flumina add-on",
           "message": "Flumina Dodatek"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkRSQUZUX0FERE9O.display_name": {
-          "source": "Draft Add-on",
+          "source": "Draft add-on",
           "message": "Dodatek wersji roboczej"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkxJVkVfTUVSR0U.display_name": {
-          "source": "Live Merge",
+          "source": "Live merge",
           "message": "Scalanie na żywo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkNVU1RPTV9NT0RFTA.display_name": {
-          "source": "Custom Model",
+          "source": "Custom model",
           "message": "Model niestandardowy"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOkVNQkVERElOR19NT0RFTA.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model osadzania"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.a2luZA.allowed-value.c3RyaW5nOlNOQVBTSE9UX01PREVM.display_name": {
-          "source": "Snapshot Model",
+          "source": "Snapshot model",
           "message": "Migawka modelu"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.cGVmdERldGFpbHM.display_name": {
@@ -8504,11 +8504,11 @@
           "message": "Typ migawki"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOkZVTExfU05BUFNIT1Q.display_name": {
-          "source": "Full Snapshot",
+          "source": "Full snapshot",
           "message": "Pełna migawka"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOklOQ1JFTUVOVEFMX1NOQVBTSE9U.display_name": {
-          "source": "Incremental Snapshot",
+          "source": "Incremental snapshot",
           "message": "Przyrostowy migawkowy zapis"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLW1vZGVs.option.bW9kZWw.field.c3VwcG9ydHNJbWFnZUlucHV0.display_name": {
@@ -8648,7 +8648,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVs.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVs.option.cmVhZE1hc2s.short_desc": {
@@ -8736,43 +8736,43 @@
           "message": "Nieokreślone"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX0JBU0VfTU9ERUw.display_name": {
-          "source": "Hugging Face Base Model",
+          "source": "Hugging Face base model",
           "message": "Model bazowy Hugging Face"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX1BFRlRfQURET04.display_name": {
-          "source": "Hugging Face PEFT Add-on",
+          "source": "Hugging Face PEFT add-on",
           "message": "Dodatek PEFT Hugging Face"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkhGX1RFRlRfQURET04.display_name": {
-          "source": "Hugging Face TEFT Add-on",
+          "source": "Hugging Face TEFT add-on",
           "message": "Dodatek TEFT Hugging Face"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQkFTRV9NT0RFTA.display_name": {
-          "source": "Flumina Base Model",
+          "source": "Flumina base model",
           "message": "Flumina Model bazowy"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkZMVU1JTkFfQURET04.display_name": {
-          "source": "Flumina Add-on",
+          "source": "Flumina add-on",
           "message": "Flumina Dodatek"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkRSQUZUX0FERE9O.display_name": {
-          "source": "Draft Add-on",
+          "source": "Draft add-on",
           "message": "Dodatek wersji roboczej"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkxJVkVfTUVSR0U.display_name": {
-          "source": "Live Merge",
+          "source": "Live merge",
           "message": "Scalanie na żywo"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkNVU1RPTV9NT0RFTA.display_name": {
-          "source": "Custom Model",
+          "source": "Custom model",
           "message": "Model niestandardowy"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOkVNQkVERElOR19NT0RFTA.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model osadzania"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.a2luZA.allowed-value.c3RyaW5nOlNOQVBTSE9UX01PREVM.display_name": {
-          "source": "Snapshot Model",
+          "source": "Snapshot model",
           "message": "Migawka modelu"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.Z2l0aHViVXJs.display_name": {
@@ -8816,7 +8816,7 @@
           "message": "Natywny"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.YmFzZU1vZGVsRGV0YWlscw.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOkhVR0dJTkdGQUNF.display_name": {
-          "source": "Huggingface",
+          "source": "Hugging Face",
           "message": "Huggingface"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.YmFzZU1vZGVsRGV0YWlscw.field.Y2hlY2twb2ludEZvcm1hdA.allowed-value.c3RyaW5nOlVOSU5JVElBTElaRUQ.display_name": {
@@ -9152,11 +9152,11 @@
           "message": "Typ migawki"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOkZVTExfU05BUFNIT1Q.display_name": {
-          "source": "Full Snapshot",
+          "source": "Full snapshot",
           "message": "Pełna migawka"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.c25hcHNob3RUeXBl.allowed-value.c3RyaW5nOklOQ1JFTUVOVEFMX1NOQVBTSE9U.display_name": {
-          "source": "Incremental Snapshot",
+          "source": "Incremental snapshot",
           "message": "Przyrostowy migawkowy zapis"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLW1vZGVs.option.dXNlVHJhaW5pbmdWMg.display_name": {
@@ -9320,7 +9320,7 @@
           "message": "Standardowy"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVwbG95LW1vZGVsLXZlcnNpb24.option.cm9sbG91dFN0cmF0ZWd5.allowed-value.c3RyaW5nOlJPTExPVVRfU1RSQVRFR1lfSE9UX1JFTE9BRA.display_name": {
-          "source": "Hot Reload",
+          "source": "Hot reload",
           "message": "Ładowanie na gorąco"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLXZlcnNpb24tY291bnQ.display_name": {
@@ -9396,7 +9396,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLWRvd25sb2FkLWVuZHBvaW50.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LW1vZGVsLWRvd25sb2FkLWVuZHBvaW50.option.cmVhZE1hc2s.short_desc": {
@@ -9724,11 +9724,11 @@
           "message": "BF16"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9CTE9DS1NDQUxFRF9NTQ.display_name": {
-          "source": "FP4 Blockscaled MM",
+          "source": "FP4 blockscaled MM",
           "message": "FP4 Blockscaled MM"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cHJlY2lzaW9u.allowed-value.c3RyaW5nOkZQNF9NWF9NT0U.display_name": {
-          "source": "FP4 Mx MOE",
+          "source": "FP4 MX MOE",
           "message": "FP4 Mx MOE"
         },
         "app.RmlyZXdvcmtzQWk.action.cHJlcGFyZS1tb2RlbA.option.cmVhZE1hc2s.display_name": {
@@ -9796,7 +9796,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.c2tpcEhmQ29uZmlnVmFsaWRhdGlvbg.display_name": {
-          "source": "Skip Hf Config Validation",
+          "source": "Skip HF config validation",
           "message": "Pomiń weryfikację konfiguracji Hf"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.c2tpcEhmQ29uZmlnVmFsaWRhdGlvbg.short_desc": {
@@ -9808,7 +9808,7 @@
           "message": "Jeśli true, pomiń walidację konfiguracji Hugging Face."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.display_name": {
-          "source": "Trust Remote Code",
+          "source": "Trust remote code",
           "message": "Zaufaj zdalnemu kodowi"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.dHJ1c3RSZW1vdGVDb2Rl.short_desc": {
@@ -9820,7 +9820,7 @@
           "message": "Jeśli true, ufa zdalnemu kodowi przy walidacji konfiguracji Hugging Face."
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.display_name": {
-          "source": "Config Only",
+          "source": "Config only",
           "message": "Tylko konfiguracja"
         },
         "app.RmlyZXdvcmtzQWk.action.dmFsaWRhdGUtbW9kZWwtdXBsb2Fk.option.Y29uZmlnT25seQ.short_desc": {
@@ -9856,7 +9856,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVNpemU.short_desc": {
@@ -9868,7 +9868,7 @@
           "message": "Maksymalna liczba planów cenowych do zwrócenia"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cGFnZVRva2Vu.short_desc": {
@@ -9892,7 +9892,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.b3JkZXJCeQ.short_desc": {
@@ -9904,7 +9904,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1wcmljaW5nLXBsYW5z.option.cmVhZE1hc2s.short_desc": {
@@ -9940,7 +9940,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cHJpY2luZ19wbGFuX2lk.display_name": {
-          "source": "Pricing Plan ID",
+          "source": "Pricing plan ID",
           "message": "Identyfikator planu cenowego"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cHJpY2luZ19wbGFuX2lk.short_desc": {
@@ -9952,7 +9952,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXByaWNpbmctcGxhbg.option.cmVhZE1hc2s.short_desc": {
@@ -9988,7 +9988,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVNpemU.short_desc": {
@@ -10000,7 +10000,7 @@
           "message": "Maksymalna liczba kwot do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cGFnZVRva2Vu.short_desc": {
@@ -10024,7 +10024,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.b3JkZXJCeQ.short_desc": {
@@ -10036,7 +10036,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1xdW90YXM.option.cmVhZE1hc2s.short_desc": {
@@ -10084,7 +10084,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXF1b3Rh.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXF1b3Rh.option.cmVhZE1hc2s.short_desc": {
@@ -10120,7 +10120,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.short_desc": {
@@ -10132,7 +10132,7 @@
           "message": "Maksymalna liczba zadań fine‑tuningowych do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
@@ -10156,7 +10156,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.short_desc": {
@@ -10168,7 +10168,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yZWluZm9yY2VtZW50LWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.short_desc": {
@@ -10936,7 +10936,7 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
+          "source": "GSPO token",
           "message": "Token Gspo"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
@@ -11020,7 +11020,7 @@
           "message": "Czy najpierw spróbować wykorzystać zarezerwowaną pojemność konta przed przejściem do współdzielonej pojemności trenera."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Identyfikator zadania Reinforcement Fine Tuning"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudEZpbmVUdW5pbmdKb2JJZA.short_desc": {
@@ -11056,7 +11056,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Identyfikator zadania Reinforcement Fine Tuning"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -11068,7 +11068,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.short_desc": {
@@ -11104,7 +11104,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Identyfikator zadania Reinforcement Fine Tuning"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -11848,7 +11848,7 @@
           "message": "Orpo"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.bWV0aG9k.allowed-value.c3RyaW5nOkdTUE9fVE9LRU4.display_name": {
-          "source": "Gspo Token",
+          "source": "GSPO token",
           "message": "Token Gspo"
         },
         "app.RmlyZXdvcmtzQWk.action.dXBkYXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.bG9zc0NvbmZpZw.field.b3Jwbw.display_name": {
@@ -11944,7 +11944,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Identyfikator zadania Reinforcement Fine Tuning"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -11980,7 +11980,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Identyfikator zadania Reinforcement Fine Tuning"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -12016,7 +12016,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9iLW1ldHJpY3MtZmlsZS1lbmRwb2ludA.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Identyfikator zadania Reinforcement Fine Tuning"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9iLW1ldHJpY3MtZmlsZS1lbmRwb2ludA.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -12052,7 +12052,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Reinforcement Fine Tuning Job ID",
+          "source": "Reinforcement fine tuning job ID",
           "message": "Identyfikator zadania Reinforcement Fine Tuning"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXJlaW5mb3JjZW1lbnQtZmluZS10dW5pbmctam9i.option.cmVpbmZvcmNlbWVudF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -12088,7 +12088,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVNpemU.short_desc": {
@@ -12100,7 +12100,7 @@
           "message": "Maksymalna liczba routerów do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cGFnZVRva2Vu.short_desc": {
@@ -12124,7 +12124,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.b3JkZXJCeQ.short_desc": {
@@ -12136,7 +12136,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1yb3V0ZXJz.option.cmVhZE1hc2s.short_desc": {
@@ -12284,7 +12284,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJvdXRlcg.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXJvdXRlcg.option.cmVhZE1hc2s.short_desc": {
@@ -12456,7 +12456,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVNpemU.short_desc": {
@@ -12468,7 +12468,7 @@
           "message": "Maksymalna liczba modeli do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200. Jeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cGFnZVRva2Vu.short_desc": {
@@ -12492,7 +12492,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.b3JkZXJCeQ.short_desc": {
@@ -12504,7 +12504,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zZXJ2ZXJsZXNzLW1vZGVscw.option.cmVhZE1hc2s.short_desc": {
@@ -12648,7 +12648,7 @@
           "message": "Rozmiar kroku dla każdego punktu (szczytowy lub średni TPM w każdym oknie). Domyślnie 4 godziny."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZVBlYWtUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.display_name": {
-          "source": "Include Peak Tokens Per Minute By Base Model",
+          "source": "Include peak tokens per minute by base model",
           "message": "Uwzględnij maksymalną liczbę tokenów na minutę dla modelu bazowego"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZVBlYWtUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.short_desc": {
@@ -12660,7 +12660,7 @@
           "message": "Czy uwzględnić każdą sekcję w odpowiedzi. Co najmniej jedna musi być true; w przeciwnym razie żądanie zakończy się błędem INVALID_ARGUMENT."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LWFjY291bnQtc2VydmVybGVzcy10b2tlbi11c2FnZQ.option.aW5jbHVkZUF2ZXJhZ2VUb2tlbnNQZXJNaW51dGVCeUJhc2VNb2RlbA.display_name": {
-          "source": "Include Average Tokens Per Minute By Base Model",
+          "source": "Include average tokens per minute by base model",
           "message": "Uwzględnij średnią liczbę tokenów na minutę dla modelu bazowego"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.display_name": {
@@ -12688,7 +12688,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVNpemU.short_desc": {
@@ -12700,7 +12700,7 @@
           "message": "Maksymalna liczba zadań fine‑tuningowych do zwrócenia. Maksymalny page_size to 200,\nwartości powyżej 200 zostaną ograniczone do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cGFnZVRva2Vu.short_desc": {
@@ -12724,7 +12724,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.b3JkZXJCeQ.short_desc": {
@@ -12736,7 +12736,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC1zdXBlcnZpc2VkLWZpbmUtdHVuaW5nLWpvYnM.option.cmVhZE1hc2s.short_desc": {
@@ -13284,7 +13284,7 @@
           "message": "Pilot"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "ID zadania nadzorowanego fine-tuningu"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZEZpbmVUdW5pbmdKb2JJZA.short_desc": {
@@ -13320,7 +13320,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "ID zadania nadzorowanego fine-tuningu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -13332,7 +13332,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.cmVhZE1hc2s.short_desc": {
@@ -13368,7 +13368,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "ID zadania nadzorowanego fine-tuningu"
         },
         "app.RmlyZXdvcmtzQWk.action.ZGVsZXRlLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -13404,7 +13404,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "ID zadania nadzorowanego fine-tuningu"
         },
         "app.RmlyZXdvcmtzQWk.action.Y2FuY2VsLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -13440,7 +13440,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.display_name": {
-          "source": "Supervised Fine Tuning Job ID",
+          "source": "Supervised fine tuning job ID",
           "message": "ID zadania nadzorowanego fine-tuningu"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVzdW1lLXN1cGVydmlzZWQtZmluZS10dW5pbmctam9i.option.c3VwZXJ2aXNlZF9maW5lX3R1bmluZ19qb2JfaWQ.short_desc": {
@@ -14012,7 +14012,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVNpemU.short_desc": {
@@ -14024,7 +14024,7 @@
           "message": "Maksymalna liczba zasobów do zwrócenia. Maksymalny page_size to 200; wartości powyżej 200 są ograniczane do 200.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cGFnZVRva2Vu.short_desc": {
@@ -14048,7 +14048,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.b3JkZXJCeQ.short_desc": {
@@ -14060,7 +14060,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZXM.option.cmVhZE1hc2s.short_desc": {
@@ -14096,7 +14096,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
+          "source": "Training shape ID",
           "message": "ID kształtu treningowego"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
@@ -14108,7 +14108,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBl.option.cmVhZE1hc2s.short_desc": {
@@ -14144,7 +14144,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
+          "source": "Training shape ID",
           "message": "ID kształtu treningowego"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
@@ -14156,7 +14156,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVNpemU.short_desc": {
@@ -14168,7 +14168,7 @@
           "message": "Maksymalna liczba wersji do zwrócenia. Maksymalny page_size to 200; wartości powyżej 200 są ograniczane.\nJeśli nie określono, domyślnie 50."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cGFnZVRva2Vu.short_desc": {
@@ -14192,7 +14192,7 @@
           "message": "Filtruj wyniki używając [składni filtru Fireworks](https://docs.fireworks.ai/api-reference/list-models)."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Sortuj według"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.b3JkZXJCeQ.short_desc": {
@@ -14204,7 +14204,7 @@
           "message": "Sortuj wyniki według obsługiwanych pól zasobu, na przykład `name`."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC10cmFpbmluZy1zaGFwZS12ZXJzaW9ucw.option.cmVhZE1hc2s.short_desc": {
@@ -14240,7 +14240,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.dHJhaW5pbmdfc2hhcGVfaWQ.display_name": {
-          "source": "Training Shape ID",
+          "source": "Training shape ID",
           "message": "ID kształtu treningowego"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.dHJhaW5pbmdfc2hhcGVfaWQ.short_desc": {
@@ -14264,7 +14264,7 @@
           "message": "Wybierz zasób lub wprowadź jego ID lub pełną nazwę zasobu.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.cmVhZE1hc2s.display_name": {
-          "source": "Read Mask",
+          "source": "Read mask",
           "message": "Maska odczytu"
         },
         "app.RmlyZXdvcmtzQWk.action.Z2V0LXRyYWluaW5nLXNoYXBlLXZlcnNpb24.option.cmVhZE1hc2s.short_desc": {
@@ -14424,7 +14424,7 @@
           "message": "Wybierz konto lub wprowadź jego ID lub pełną nazwę zasobu `accounts/<id>`.\n\nTa wartość to Akceptuj ID zasobu lub pełną nazwę zasobu i wyślij końcowy segment ID."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Rozmiar strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVNpemU.short_desc": {
@@ -14436,7 +14436,7 @@
           "message": "Maksymalna liczba użytkowników do zwrócenia. Domyślnie ustawiana, gdy nie określono, oraz do maksimum, gdy jest zbyt duża."
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token strony"
         },
         "app.RmlyZXdvcmtzQWk.action.bGlzdC11c2VyLXVzYWdlLWxpbWl0cw.option.cGFnZVRva2Vu.short_desc": {
@@ -17756,7 +17756,7 @@
           "message": "Identyfikator modelu osadzania Fireworks, np. `accounts/fireworks/models/qwen3-embedding-8b`."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cHJvbXB0X3RlbXBsYXRl.display_name": {
-          "source": "Prompt Template",
+          "source": "Prompt template",
           "message": "Szablon promptu"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cHJvbXB0X3RlbXBsYXRl.short_desc": {
@@ -17780,7 +17780,7 @@
           "message": "Liczba wymiarów wyjściowych dla modeli obsługujących zmienne rozmiary osadzeń."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2xvZ2l0cw.display_name": {
-          "source": "Return Logits",
+          "source": "Return logits",
           "message": "Zwróć logity"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.cmV0dXJuX2xvZ2l0cw.short_desc": {
@@ -17804,7 +17804,7 @@
           "message": "Normalizuj wektory osadzeń lub zastosuj softmax, gdy `return_logits` jest ustawione."
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.display_name": {
-          "source": "Encoding Format",
+          "source": "Encoding format",
           "message": "Format kodowania"
         },
         "app.RmlyZXdvcmtzQWk.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.ZW5jb2RpbmdfZm9ybWF0.short_desc": {
@@ -17884,7 +17884,7 @@
           "message": "Maksymalna liczba rankingowanych dokumentów do zwrócenia."
         },
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "Zwróć dokumenty"
         },
         "app.RmlyZXdvcmtzQWk.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
