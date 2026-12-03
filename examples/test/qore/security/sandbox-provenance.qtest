@@ -277,14 +277,19 @@ class SandboxProvenanceTest inherits QUnit::Test {
     }
 
     private cycles() {
-        Queue results();
-        SandboxProvenanceFixture::Cycle::make(results);
-        assertEq("collected", results.get(1s));
         code bound = auto sub () { return "bound"; };
         for (int i = 0; i < 1000; ++i) {
             bound = SandboxManager::bindCall(bound);
         }
         assertEq("bound", bound());
+
+        # the cycle is collected only by the garbage collector
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+        Queue results();
+        SandboxProvenanceFixture::Cycle::make(results);
+        assertEq("collected", results.get(1s));
     }
 
     private hooks() {

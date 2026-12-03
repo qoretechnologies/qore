@@ -1,0 +1,94 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class GcDisabledTest
+
+#! Tests that HAVE_DETERMINISTIC_GC tells code whether objects in circular references are collected
+/** <tt>qore -g</tt> (<tt>--disable-gc</tt>) initializes the library with garbage collection disabled; the constant is
+    then @ref False in every execution mode, so that code (and a test that needs the collector) can tell
+*/
+class GcDisabledTest inherits QUnit::Test {
+    public {
+        #! prints the constant, then whether a cycle that goes out of scope is collected before the next statement
+        const Script = "%modern
+class C {
+    public {
+        *C other;
+    }
+    destructor() {
+        print(\"collected\\n\");
+    }
+}
+printf(\"gc=%y\\n\", HAVE_DETERMINISTIC_GC);
+{
+    C a();
+    C b();
+    a.other = b;
+    b.other = a;
+}
+print(\"end\\n\");
+";
+
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+    }
+
+    private {
+        string qore_bin;
+        TmpDir tmp("qore-gc-disabled-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("GcDisabledTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        script = tmp.path + DirSep + "cycle.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        addTestCase("this process", \ownProcess());
+        addTestCase("enabled by default", \enabled());
+        addTestCase("disabled with -g", \disabled(), "-g");
+        addTestCase("disabled with --disable-gc", \disabled(), "--disable-gc");
+        set_return_value(main());
+    }
+
+    #! the constant agrees with the options that this process was started with
+    ownProcess() {
+        # a compiled test has no interpreter options, and its executable has no option that disables the collector
+        list<string> opts = TestInterpreter::interpreter_options(get_script_path());
+        bool disabled = (inlist("-g", opts) || inlist("--disable-gc", opts));
+        assertEq(!disabled, HAVE_DETERMINISTIC_GC, sprintf("interpreter options: %y", opts));
+    }
+
+    enabled() {
+        foreach string mode in (ExecModes) {
+            assertEq("gc=True\ncollected\ncollected\nend\n", run(mode, ""), mode);
+        }
+    }
+
+    disabled(string opt) {
+        foreach string mode in (ExecModes) {
+            string out = run(mode, opt);
+            # the cycle is not collected when it goes out of scope
+            assertEq("gc=False\nend\n", out.substr(0, 14), mode);
+        }
+    }
+
+    private string run(string mode, string opt) {
+        string cmd = sprintf("'%s' %s --exec-mode=%s '%s' 2>&1", qore_bin, opt, mode, script);
+        int rc;
+        string out = backquote(cmd, \rc) ?? "";
+        assertEq(0, rc, sprintf("%s: %s", cmd, out));
+        return out;
+    }
+}

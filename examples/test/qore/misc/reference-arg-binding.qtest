@@ -131,7 +131,7 @@ class ReferenceArgBindingTest inherits QUnit::Test {
     #! a cycle created by writing through a reference argument is still collected
     testCycleThroughReference() {
         if (!HAVE_DETERMINISTIC_GC) {
-            testSkip("HAVE_DETERMINISTIC_GC is not defined");
+            testSkip("garbage collection is disabled");
         }
         Cyc::reset();
         {
@@ -147,7 +147,7 @@ class ReferenceArgBindingTest inherits QUnit::Test {
     #! a cycle reachable from a bound reference value is still collected
     testCycleReachableFromReference() {
         if (!HAVE_DETERMINISTIC_GC) {
-            testSkip("HAVE_DETERMINISTIC_GC is not defined");
+            testSkip("garbage collection is disabled");
         }
         Cyc::reset();
         {
@@ -167,7 +167,7 @@ class ReferenceArgBindingTest inherits QUnit::Test {
     #! objects are destroyed at scope exit after a cycle is removed through a reference argument
     testCycleBrokenThroughReference() {
         if (!HAVE_DETERMINISTIC_GC) {
-            testSkip("HAVE_DETERMINISTIC_GC is not defined");
+            testSkip("garbage collection is disabled");
         }
         Cyc::reset();
         {
