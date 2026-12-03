@@ -57,6 +57,17 @@
     @ref Qore::Protobuf::ProtobufSchema "ProtobufSchema" and @ref Qore::Protobuf::ProtobufSchema::fromContent()
     "ProtobufSchema::fromContent()" raise \c PROTOBUF-LIBRARY-CONFLICT, which names the libraries.
 
+    The check where the module is not isolated has these limits:
+    - it is made when a schema is created: a schema created before another version of the library is loaded is not
+      checked again, nor is the loading of the module itself
+    - it finds the libraries loaded as shared libraries by their file names (\c libprotobuf and
+      \c libprotobuf-lite, with the version in the name of the file that a link leads to); a protobuf library linked
+      statically into another library (ex: into a static build of Apache Arrow), or one renamed in its build, is not
+      found
+    - in a process where %Qore cannot isolate modules (see \c QORE_MODULE_ISOLATED_DEPENDENCIES: ex: with an
+      allocator preloaded with \c LD_PRELOAD, or a host program with copy relocations of the data of the %Qore
+      library), the module is loaded without isolation, and the check is made as on other platforms
+
     @section protobufclasses protobuf Module Classes
 
     - @ref Qore::Protobuf::ProtobufSchema "ProtobufSchema" — the core class for

@@ -3154,6 +3154,13 @@ endif()
 add_executable(qore ${QORE_CPP_SRC})
 add_dependencies(qore qore-aot-link-config)
 target_link_libraries(qore libqore)
+# the objects of the executable are compiled position-independent as for a shared library (-fPIC, not -fPIE), so
+# that they reach libqore's data (ex: QCS_DEFAULT) through the GOT instead of copy relocations, which put copies of
+# the data in the executable: a binary module loaded with its dependencies isolated binds to libqore's own data,
+# which a copy would leave unwritten, and Qore does not isolate modules in an executable with such copies (qore#8402)
+if (UNIX AND NOT APPLE AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+    target_compile_options(qore PRIVATE -fPIC)
+endif()
 add_executable(qore-substring-view-test EXCLUDE_FROM_ALL
     examples/test/qore/strings/substring_view_index.cpp)
 target_include_directories(qore-substring-view-test PRIVATE

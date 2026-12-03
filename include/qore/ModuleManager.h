@@ -774,11 +774,14 @@ QORE_MODULE_ISOLATED_DEPENDENCIES;
     not prevent, so two versions of a C++ library still share some of their code there), with another C library than
     glibc, and in a process in which the memory allocation functions (\c malloc(), \c operator \c new and their
     kin) are interposed (by a sanitizer or a preloaded allocator), as the module would allocate from the C library
-    and free with the interposed allocator.  The module can find out with qore_module_dependencies_isolated(), and
+    and free with the interposed allocator, in a process whose executable has copy relocations of the data of shared
+    libraries (an executable not built with \c -fPIC that reads data of the Qore library, such as \c QCS_DEFAULT,
+    has a copy of it, which the module would not see), and when the module file is already mapped in the process.
+    See @ref module_isolated_dependencies for the details.  The module can find out with qore_module_dependencies_isolated(), and
     should refuse a conflict that it can detect (such as two versions of its library in the process) when it was not
     isolated.
 
-    The macro expands to nothing but a static assertion where the object files are not ELF.
+    The macro expands to a declaration that defines nothing where the object files are not ELF.
 
     @since %Qore 3.0
 */
@@ -794,7 +797,8 @@ QORE_MODULE_ISOLATED_DEPENDENCIES;
     ".long " QORE_MODULE_NOTE_STR(QORE_MODULE_FLAG_ISOLATED_DEPENDENCIES) "\n" \
     ".popsection\n")
 #else
-#define QORE_MODULE_ISOLATED_DEPENDENCIES static_assert(true, "")
+// a declaration, which C before C23 accepts as well as C++ (unlike static_assert), and which defines nothing
+#define QORE_MODULE_ISOLATED_DEPENDENCIES extern int qore_module_isolated_dependencies_not_elf
 #endif
 
 //! Returns true if the binary module that contains the given address was loaded with its dependencies isolated

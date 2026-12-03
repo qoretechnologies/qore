@@ -7728,9 +7728,9 @@ constexpr uint32_t QORE_MODFILE_PT_LOAD = 1;
 constexpr uint32_t QORE_MODFILE_PT_NOTE = 4;
 //! the size of the header of an ELF note (namesz, descsz, type)
 constexpr uint64_t QORE_MODFILE_NOTE_HEADER_SIZE = 12;
-//! the largest note segment that is read for the module flags note, on the stack; the notes of a module (its build
-//! ID, the module flags) are a few dozen bytes, and the AOT module metadata note, which is larger, is read elsewhere
-constexpr uint64_t QORE_MODFILE_MAX_NOTE_SEGMENT = 4096;
+//! the most notes of a note segment that are read for the module flags notes; a module has a few (its build ID, GNU
+//! properties, ABI tags, the module flags)
+constexpr unsigned QORE_MODFILE_MAX_NOTES = 256;
 
 struct QoreModFileElf64Ehdr {
     unsigned char e_ident[QORE_MODFILE_EI_NIDENT];
@@ -7792,21 +7792,20 @@ static_assert(sizeof(QoreModFileElf64Ehdr) == 64 && sizeof(QoreModFileElf64Phdr)
 static_assert(sizeof(QoreModFileElf32Ehdr) == 52 && sizeof(QoreModFileElf32Phdr) == 32, "the ELF32 headers have the sizes of the format");
 }
 
-//! Checks the program headers of an ELF file of the native class against the size of the file
-/** \a Ehdr and \a Phdr are the header types of the class of the file.  Reads from \a fd with pread() into objects on
-    the stack, so nothing is allocated and nothing throws.
-
-    @return 0 if the headers fit in the file, -1 with \a err set if not, and -2 if they cannot be read
-*/
 //! Reads the module flags from the "Qore" notes of a note segment of a module file (qore#8402)
-/** @param seg the contents of the segment
-    @param len the size of the segment
+/** @param fd the module file
+    @param seg_off the offset of the segment in the file
+    @param len the size of the segment; the caller has checked that it is in the file
     @param seg_align the alignment of the segment
     @param module_flags the flags of the module flags notes are added to this
 
-    A note that does not fit in the segment ends the scan of the segment; the notes of other owners are skipped.
+    Reads each note header with pread() into objects on the stack, so nothing is allocated, nothing throws, and a
+    segment of any size is read; only the name and the first word of the description of a note of the size of a module
+    flags note are read.  A note that does not fit in the segment, or that cannot be read, ends the scan of the segment;
+    the notes of other owners are skipped, and the scan ends after QORE_MODFILE_MAX_NOTES notes, so that a hostile
+    segment of empty notes cannot make it read the file a few bytes at a time.
 */
-static void qore_read_module_flags_notes(const unsigned char* seg, uint64_t len, uint64_t seg_align,
+static void qore_read_module_flags_notes(int fd, uint64_t seg_off, uint64_t len, uint64_t seg_align,
         uint32_t& module_flags) {
     static constexpr char note_name[] = "Qore";
     // the name and the description of a note in a segment aligned to 8 bytes start at offsets aligned to 8 bytes,
@@ -7815,16 +7814,15 @@ static void qore_read_module_flags_notes(const unsigned char* seg, uint64_t len,
     auto note_align = [align](uint64_t v) -> uint64_t {
         return (v + align - 1) & ~(align - 1);
     };
-    auto rd32 = [](const unsigned char* p) -> uint32_t {
-        uint32_t v;
-        memcpy(&v, p, sizeof(v));
-        return v;
-    };
     uint64_t pos = 0;
-    while (len - pos >= QORE_MODFILE_NOTE_HEADER_SIZE) {
-        uint32_t namesz = rd32(seg + pos);
-        uint32_t descsz = rd32(seg + pos + 4);
-        uint32_t type = rd32(seg + pos + 8);
+    for (unsigned n = 0; n < QORE_MODFILE_MAX_NOTES && len - pos >= QORE_MODFILE_NOTE_HEADER_SIZE; ++n) {
+        uint32_t hdr[3];
+        if (pread(fd, hdr, sizeof(hdr), (off_t)(seg_off + pos)) != (ssize_t)sizeof(hdr)) {
+            break;
+        }
+        uint32_t namesz = hdr[0];
+        uint32_t descsz = hdr[1];
+        uint32_t type = hdr[2];
         uint64_t name_offset = pos + QORE_MODFILE_NOTE_HEADER_SIZE;
         if ((uint64_t)namesz > len - name_offset) {
             break;
@@ -7833,9 +7831,14 @@ static void qore_read_module_flags_notes(const unsigned char* seg, uint64_t len,
         if (desc_offset > len || (uint64_t)descsz > len - desc_offset) {
             break;
         }
-        if (namesz == sizeof(note_name) && type == QORE_MODULE_FLAGS_NOTE_TYPE && descsz >= sizeof(uint32_t)
-                && !memcmp(seg + name_offset, note_name, sizeof(note_name))) {
-            module_flags |= rd32(seg + desc_offset);
+        if (namesz == sizeof(note_name) && type == QORE_MODULE_FLAGS_NOTE_TYPE && descsz >= sizeof(uint32_t)) {
+            char name[sizeof(note_name)];
+            uint32_t flags;
+            if (pread(fd, name, sizeof(name), (off_t)(seg_off + name_offset)) == (ssize_t)sizeof(name)
+                    && !memcmp(name, note_name, sizeof(note_name))
+                    && pread(fd, &flags, sizeof(flags), (off_t)(seg_off + desc_offset)) == (ssize_t)sizeof(flags)) {
+                module_flags |= flags;
+            }
         }
         uint64_t next = note_align(desc_offset + descsz);
         if (next <= pos || next > len) {
@@ -7845,6 +7848,12 @@ static void qore_read_module_flags_notes(const unsigned char* seg, uint64_t len,
     }
 }
 
+//! Checks the program headers of an ELF file of the native class against the size of the file
+/** \a Ehdr and \a Phdr are the header types of the class of the file.  Reads from \a fd with pread() into objects on
+    the stack, so nothing is allocated and nothing throws.
+
+    @return 0 if the headers fit in the file, -1 with \a err set if not, and -2 if they cannot be read
+*/
 template <typename Ehdr, typename Phdr>
 static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err, uint32_t& module_flags) {
     Ehdr eh;
@@ -7886,12 +7895,16 @@ static int qore_check_elf_headers(int fd, uint64_t size, QoreString& err, uint32
             }
         }
         // the module flags notes (qore#8402): a note segment that cannot be read is no module flags note
-        if (ph.p_type == QORE_MODFILE_PT_NOTE && ph.p_filesz && (uint64_t)ph.p_filesz <= QORE_MODFILE_MAX_NOTE_SEGMENT
-                && (uint64_t)ph.p_offset <= size && (uint64_t)ph.p_filesz <= size - (uint64_t)ph.p_offset) {
-            unsigned char seg[QORE_MODFILE_MAX_NOTE_SEGMENT];
-            ssize_t len = pread(fd, seg, (size_t)ph.p_filesz, (off_t)ph.p_offset);
-            if (len == (ssize_t)ph.p_filesz) {
-                qore_read_module_flags_notes(seg, (uint64_t)len, (uint64_t)ph.p_align, module_flags);
+        if (ph.p_type == QORE_MODFILE_PT_NOTE && ph.p_filesz && (uint64_t)ph.p_offset <= size
+                && (uint64_t)ph.p_filesz <= size - (uint64_t)ph.p_offset) {
+            qore_read_module_flags_notes(fd, (uint64_t)ph.p_offset, (uint64_t)ph.p_filesz, (uint64_t)ph.p_align,
+                module_flags);
+            // a linker can merge notes aligned to 4 bytes into a segment aligned to 8 bytes with .note.gnu.property
+            // (gold does): the notes of such a segment are also read aligned to 4 bytes, which reads the 8-byte
+            // aligned GNU property notes before them the same way (their name ends at an offset aligned to 8 bytes
+            // and the size of their descriptions is a multiple of 8)
+            if (ph.p_align == 8) {
+                qore_read_module_flags_notes(fd, (uint64_t)ph.p_offset, (uint64_t)ph.p_filesz, 4, module_flags);
             }
         }
     }
@@ -8391,8 +8404,22 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionS
     int dlopen_flags = have_aot_info ? QORE_DLOPEN_NOW_FLAGS : QORE_DLOPEN_FLAGS;
     // a module that declares QORE_MODULE_ISOLATED_DEPENDENCIES is opened with its library dependencies isolated from
     // those of other modules where that can be done (qore#8402)
-    bool isolated = (module_flags & QORE_MODULE_FLAG_ISOLATED_DEPENDENCIES)
-        && qore_module_isolation_set_flags(dlopen_flags);
+    bool isolated = false;
+    if (module_flags & QORE_MODULE_FLAG_ISOLATED_DEPENDENCIES) {
+        int isolated_flags = dlopen_flags;
+        if (qore_module_isolation_set_flags(isolated_flags)) {
+            // a file that is already mapped (preloaded, or a dependency of another object) is returned as it is, in
+            // the global scope, whatever the flags: it is not isolated then
+            void* mapped = dlopen(open_path, RTLD_LAZY | RTLD_NOLOAD);
+            if (mapped) {
+                dlclose(mapped);
+                printd(1, "loadBinaryModuleFromPath() '%s': not isolated: the file is already mapped\n", open_path);
+            } else {
+                dlopen_flags = isolated_flags;
+                isolated = true;
+            }
+        }
+    }
     void* ptr = dlopen(open_path, dlopen_flags);
     if (!ptr) {
         // on one line: dyld continues its message on indented lines, which made the error, and the

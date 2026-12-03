@@ -676,6 +676,24 @@ QORE_MODULE_ISOLATED_DEPENDENCIES;
       a sanitizer runtime, or an allocator preloaded or linked into the program), as the module would allocate from
       the C library and other code would free with the interposed allocator (valgrind redirects the C library's own
       functions instead, so a module is isolated under it)
+    - in a process whose executable has a copy relocation of data defined in a shared library (other than the C
+      library's \c stdin, \c stdout and \c stderr, which are never replaced): the linker gives an executable that is
+      not built with \c -fPIC (a position-dependent one, or one built with \c -fPIE) a copy of the data of a library
+      that it reads, such as the %Qore library's \c QCS_DEFAULT, and the library then uses that copy; a module that is
+      isolated binds to the library's own object instead, which nothing writes.  The \c qore executable is built with
+      \c -fPIC and has no such relocation; a program that embeds the %Qore library and loads modules that declare the
+      isolation should be built with \c -fPIC as well.  %Qore reads the relocations of the executable once per
+      process, and the debug log (level 1) names the reason why a module is not isolated.
+    - when the file of the module is already mapped in the process (for example loaded by another library, or as
+      another module file that is a link to it): the dynamic linker would return the existing handle, in the global
+      scope
+
+    The data that C++ gives vague linkage (the static data of inline functions and of templates) is unified across
+    the process by GCC's \c STB_GNU_UNIQUE binding on Linux, also for an isolated module, but not when the module is
+    built with clang, which gives it weak binding: an isolated module then binds to its own copy.  The headers of the
+    %Qore library define no such data (only the type information objects of classes, which libstdc++ compares by
+    name), so a module built with either compiler shares the state of the library; the libraries that a module
+    isolates must not share such data with other objects of the process either.
 
     A module that declares it therefore checks for the conflict that it can detect (for example more than one
     version of its library loaded in the process) and refuses it with an exception when

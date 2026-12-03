@@ -61,6 +61,21 @@ QoreValue f_version(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* 
     return (int64)isodep_version();
 }
 
+//! default_encoding(): the name of QCS_DEFAULT as the module sees it, or "NULL"
+/** libqore writes QCS_DEFAULT when it is initialized: a module bound to a copy of it that libqore does not write sees
+    NULL (qore#8402)
+*/
+QoreValue f_default_encoding(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return new QoreStringNode(QCS_DEFAULT ? QCS_DEFAULT->getCode() : "NULL");
+}
+
+//! string_encoding(): the name of the encoding of a string that the module creates with the default encoding
+QoreValue f_string_encoding(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreString str("x");
+    const QoreEncoding* enc = str.getEncoding();
+    return new QoreStringNode(enc ? enc->getCode() : "NULL");
+}
+
 //! isolated(): qore_module_dependencies_isolated() for an address in the module
 QoreValue f_isolated(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_module_dependencies_isolated(reinterpret_cast<const void*>(&f_isolated));
@@ -88,6 +103,9 @@ QoreValue f_isolation_expected(const QoreListNode* args, RuntimeConfig& rc, Exce
 static void isomod_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     module_ns = new QoreNamespace(ISOMOD_NS);
     module_ns->addBuiltinVariant("version", f_version, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    module_ns->addBuiltinVariant("default_encoding", f_default_encoding, QCF_NO_FLAGS, QDOM_DEFAULT,
+        stringTypeInfo);
+    module_ns->addBuiltinVariant("string_encoding", f_string_encoding, QCF_NO_FLAGS, QDOM_DEFAULT, stringTypeInfo);
     module_ns->addBuiltinVariant("isolated", f_isolated, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo);
     module_ns->addBuiltinVariant("isolation_expected", f_isolation_expected, QCF_NO_FLAGS, QDOM_DEFAULT,
         boolTypeInfo);

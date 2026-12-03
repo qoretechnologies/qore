@@ -63,6 +63,22 @@ struct qore_isolated_module {
 std::mutex qore_isolated_modules_lock;
 std::vector<qore_isolated_module> qore_isolated_modules;
 
+//! Returns true if the address is the canonical PLT entry of the function with the given name
+/** A position-dependent executable that takes the address of a function of a shared library (ex: passes \c free as
+    a callback) gets a PLT entry for it that is the function's address in the whole process, so that the pointers
+    compare equal: dlsym() then returns that entry, although the function is still the library's.  Its symbol in the
+    executable is undefined (it has a value, but no section); a definition that interposes has a section.
+*/
+bool qore_is_canonical_plt_entry(void* addr, const char* name) {
+    Dl_info info;
+    void* extra = nullptr;
+    if (!dladdr1(addr, &info, &extra, RTLD_DL_SYMENT) || !extra || !info.dli_sname) {
+        return false;
+    }
+    const ElfW(Sym)* sym = static_cast<const ElfW(Sym)*>(extra);
+    return sym->st_shndx == SHN_UNDEF && !strcmp(info.dli_sname, name);
+}
+
 //! Returns true if the global scope resolves each of the named functions to the definition in the library
 /** @param lib_handle the handle of the library (opened with RTLD_NOLOAD)
     @param names the names of the functions, ended with nullptr
@@ -72,7 +88,7 @@ bool qore_global_definitions_in(void* lib_handle, const char* const* names) {
         void* global_def = dlsym(RTLD_DEFAULT, *p);
         void* lib_def = dlsym(lib_handle, *p);
         // a function that the library does not have is not interposed in it
-        if (lib_def && global_def != lib_def) {
+        if (lib_def && global_def != lib_def && !qore_is_canonical_plt_entry(global_def, *p)) {
             return false;
         }
     }
@@ -128,6 +144,198 @@ bool qore_allocation_functions_not_interposed() {
     return rv;
 }
 
+//! the relocation type that copies data defined in a shared object into the executable (R_*_COPY)
+#if defined(__x86_64__)
+#define QORE_ISO_R_COPY R_X86_64_COPY
+#elif defined(__i386__)
+#define QORE_ISO_R_COPY R_386_COPY
+#elif defined(__aarch64__)
+#define QORE_ISO_R_COPY R_AARCH64_COPY
+#elif defined(__arm__)
+#define QORE_ISO_R_COPY R_ARM_COPY
+#elif defined(__powerpc64__)
+#define QORE_ISO_R_COPY R_PPC64_COPY
+#elif defined(__s390x__)
+#define QORE_ISO_R_COPY R_390_COPY
+#elif defined(__riscv)
+#define QORE_ISO_R_COPY R_RISCV_COPY
+#endif
+
+#if __ELF_NATIVE_CLASS == 64
+#define QORE_ISO_R_SYM(i) ELF64_R_SYM(i)
+#define QORE_ISO_R_TYPE(i) ELF64_R_TYPE(i)
+#else
+#define QORE_ISO_R_SYM(i) ELF32_R_SYM(i)
+#define QORE_ISO_R_TYPE(i) ELF32_R_TYPE(i)
+#endif
+
+//! the result of the scan of the executable for copy relocations
+struct qore_copy_reloc_scan {
+    //! true once the executable was found and scanned
+    bool done = false;
+    //! true if isolation is safe with the executable's copy relocations
+    bool safe = false;
+    //! the reason if not safe; a static string or a name in the executable's string table
+    const char* reason = "the executable could not be scanned";
+    //! the name of the symbol copied, if that is the reason
+    const char* symbol = nullptr;
+};
+
+//! The executable's loaded segments, to check the addresses read from its dynamic section
+struct qore_exe_image {
+    const ElfW(Phdr)* phdr;
+    unsigned phnum;
+    uintptr_t base;
+
+    //! Returns true if [addr, addr + len) is in a loaded segment of the executable
+    bool contains(uintptr_t addr, uintptr_t len) const {
+        for (unsigned i = 0; i < phnum; ++i) {
+            if (phdr[i].p_type != PT_LOAD) {
+                continue;
+            }
+            uintptr_t start = base + (uintptr_t)phdr[i].p_vaddr;
+            uintptr_t size = (uintptr_t)phdr[i].p_memsz;
+            if (addr >= start && addr - start <= size && len <= size - (addr - start)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! Returns the address of a d_ptr value of the dynamic section
+    /** glibc relocates the d_ptr values of the dynamic section of a loaded object in place where it is writable,
+        and leaves them as offsets where it is not (ex: RISC-V, MIPS): a value below the load address is an offset
+    */
+    uintptr_t addr(uintptr_t value) const {
+        return value < base ? base + value : value;
+    }
+};
+
+//! Scans the relocations of a table of the executable for copy relocations
+/** @return false if a copy relocation that is not known to be safe was found (\a res is set), true if not
+*/
+template <typename Rel>
+bool qore_scan_copy_relocs(const qore_exe_image& img, uintptr_t table, uintptr_t size, uintptr_t entsize,
+        uintptr_t symtab, uintptr_t strtab, uintptr_t strsz, qore_copy_reloc_scan& res) {
+    if (!table || !size) {
+        return true;
+    }
+    if (entsize != sizeof(Rel) || !img.contains(table, size)) {
+        res.reason = "the relocations of the executable cannot be read";
+        return false;
+    }
+    const Rel* rel = reinterpret_cast<const Rel*>(table);
+    for (uintptr_t i = 0, e = size / sizeof(Rel); i < e; ++i) {
+        if (QORE_ISO_R_TYPE(rel[i].r_info) != QORE_ISO_R_COPY) {
+            continue;
+        }
+        uintptr_t sym_addr = symtab + (uintptr_t)QORE_ISO_R_SYM(rel[i].r_info) * sizeof(ElfW(Sym));
+        if (!symtab || !img.contains(sym_addr, sizeof(ElfW(Sym)))) {
+            res.reason = "the executable has a copy relocation of a symbol that cannot be read";
+            return false;
+        }
+        const ElfW(Sym)* sym = reinterpret_cast<const ElfW(Sym)*>(sym_addr);
+        const char* name = nullptr;
+        if (strtab && sym->st_name < strsz && img.contains(strtab, strsz)
+                && memchr(reinterpret_cast<const char*>(strtab) + sym->st_name, '\0', strsz - sym->st_name)) {
+            name = reinterpret_cast<const char*>(strtab) + sym->st_name;
+        }
+        // the standard streams of the C library are pointers that the C library initializes statically and never
+        // assigns (freopen() reuses the FILE that they point to), so its original and the executable's copy point to
+        // the same FILE; only a program that assigns one itself would make them differ, which Qore does not do
+        if (name && (!strcmp(name, "stdin") || !strcmp(name, "stdout") || !strcmp(name, "stderr"))) {
+            continue;
+        }
+        // other data copied into the executable (ex: QCS_DEFAULT of libqore, environ of the C library) is written
+        // through the copy by the library that defines it, while an isolated module would bind to the library's
+        // original, which keeps its initial value
+        res.reason = "the executable has a copy relocation of data defined in a shared library";
+        res.symbol = name ? name : "?";
+        return false;
+    }
+    return true;
+}
+
+int qore_find_executable(struct dl_phdr_info* info, size_t, void* data) {
+    qore_copy_reloc_scan& res = *static_cast<qore_copy_reloc_scan*>(data);
+    // the executable is the first object
+    res.done = true;
+#ifndef QORE_ISO_R_COPY
+    res.reason = "copy relocations are not checked on this architecture";
+    return 1;
+#else
+    qore_exe_image img = {info->dlpi_phdr, info->dlpi_phnum, (uintptr_t)info->dlpi_addr};
+    const ElfW(Dyn)* dyn = nullptr;
+    uintptr_t dyn_count = 0;
+    for (unsigned i = 0; i < info->dlpi_phnum; ++i) {
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
+            uintptr_t addr = img.base + (uintptr_t)info->dlpi_phdr[i].p_vaddr;
+            uintptr_t size = (uintptr_t)info->dlpi_phdr[i].p_memsz;
+            if (!img.contains(addr, size)) {
+                res.reason = "the dynamic section of the executable cannot be read";
+                return 1;
+            }
+            dyn = reinterpret_cast<const ElfW(Dyn)*>(addr);
+            dyn_count = size / sizeof(ElfW(Dyn));
+            break;
+        }
+    }
+    if (!dyn) {
+        // a static executable has no copy relocations, and no dlopen() of modules either
+        res.safe = true;
+        res.reason = nullptr;
+        return 1;
+    }
+    uintptr_t rela = 0, relasz = 0, relaent = 0, rel = 0, relsz = 0, relent = 0, jmprel = 0, pltrelsz = 0,
+        pltrel = 0, symtab = 0, strtab = 0, strsz = 0;
+    for (uintptr_t i = 0; i < dyn_count && dyn[i].d_tag != DT_NULL; ++i) {
+        uintptr_t v = (uintptr_t)dyn[i].d_un.d_val;
+        switch (dyn[i].d_tag) {
+            case DT_RELA: rela = img.addr(v); break;
+            case DT_RELASZ: relasz = v; break;
+            case DT_RELAENT: relaent = v; break;
+            case DT_REL: rel = img.addr(v); break;
+            case DT_RELSZ: relsz = v; break;
+            case DT_RELENT: relent = v; break;
+            case DT_JMPREL: jmprel = img.addr(v); break;
+            case DT_PLTRELSZ: pltrelsz = v; break;
+            case DT_PLTREL: pltrel = v; break;
+            case DT_SYMTAB: symtab = img.addr(v); break;
+            case DT_STRTAB: strtab = img.addr(v); break;
+            case DT_STRSZ: strsz = v; break;
+            default: break;
+        }
+    }
+    if (!qore_scan_copy_relocs<ElfW(Rela)>(img, rela, relasz, relaent, symtab, strtab, strsz, res)
+            || !qore_scan_copy_relocs<ElfW(Rel)>(img, rel, relsz, relent, symtab, strtab, strsz, res)
+            || (pltrel == DT_RELA && !qore_scan_copy_relocs<ElfW(Rela)>(img, jmprel, pltrelsz, sizeof(ElfW(Rela)),
+                symtab, strtab, strsz, res))
+            || (pltrel == DT_REL && !qore_scan_copy_relocs<ElfW(Rel)>(img, jmprel, pltrelsz, sizeof(ElfW(Rel)),
+                symtab, strtab, strsz, res))) {
+        return 1;
+    }
+    res.safe = true;
+    res.reason = nullptr;
+    return 1;
+#endif
+}
+
+//! Returns the result of the scan of the executable for copy relocations, made once per process
+/** A copy relocation puts a copy of data that a shared library defines (ex: QCS_DEFAULT of libqore) in the
+    executable, and every other object, the library itself included, binds to the copy through the global scope.  An
+    isolated module looks its symbols up in its own dependencies first, which include the library but not the
+    executable, so it would bind to the library's original, which the library never writes: the module would see
+    QCS_DEFAULT as NULL, for example.  Isolation is therefore done only in an executable without such copies.
+*/
+const qore_copy_reloc_scan& qore_executable_copy_relocs() {
+    static const qore_copy_reloc_scan rv = []() -> qore_copy_reloc_scan {
+        qore_copy_reloc_scan res;
+        dl_iterate_phdr(qore_find_executable, &res);
+        return res;
+    }();
+    return rv;
+}
+
 //! Returns the address that the object of a dlopen() handle is loaded at, or 0 if it cannot be told
 uintptr_t qore_handle_base(void* handle) {
     struct link_map* lm = nullptr;
@@ -164,6 +372,14 @@ int qore_find_object(struct dl_phdr_info* info, size_t, void* data) {
 
 bool qore_module_isolation_set_flags(int& flags) {
     if (!qore_allocation_functions_not_interposed()) {
+        printd(1, "qore_module_isolation_set_flags(): not isolated: the memory allocation functions are "
+            "interposed\n");
+        return false;
+    }
+    const qore_copy_reloc_scan& scan = qore_executable_copy_relocs();
+    if (!scan.safe) {
+        printd(1, "qore_module_isolation_set_flags(): not isolated: %s%s%s%s\n", scan.reason,
+            scan.symbol ? " ('" : "", scan.symbol ? scan.symbol : "", scan.symbol ? "')" : "");
         return false;
     }
     flags = (flags & ~RTLD_GLOBAL) | RTLD_LOCAL | RTLD_DEEPBIND;
@@ -211,17 +427,17 @@ bool qore_module_dependencies_isolated(const void* addr) {
     return false;
 }
 #else
-bool qore_module_isolation_set_flags(int& flags) {
+bool qore_module_isolation_set_flags(int& /* flags */) {
     return false;
 }
 
-void qore_module_isolation_register(void* handle) {
+void qore_module_isolation_register(void* /* handle */) {
 }
 
-void qore_module_isolation_forget(void* handle) {
+void qore_module_isolation_forget(void* /* handle */) {
 }
 
-bool qore_module_dependencies_isolated(const void* addr) {
+bool qore_module_dependencies_isolated(const void* /* addr */) {
     return false;
 }
 #endif

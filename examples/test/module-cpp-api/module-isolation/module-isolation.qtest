@@ -12,6 +12,7 @@
 %no-child-restrictions
 
 %requires QUnit
+%requires FsUtil
 %requires ../../TestInterpreter.qm
 
 %exec-class ModuleIsolationTest
@@ -25,6 +26,11 @@
 
     Without isolation, a module loaded after another that loaded the other version binds to that version on Linux;
     on macOS, two-level namespaces bind each module to its own (strong) definitions, and nothing is isolated.
+
+    isomodd is isomodb linked with libqore, as the modules built outside the tree are: it must see the data of libqore
+    that the main program sees (QCS_DEFAULT), also when the executable has a copy of it (isohost: Qore then does not
+    isolate modules); isomode is isomodb with a note segment larger than a page.  The hostile-input cases load copies
+    of isomodb with malformed module flags notes (written by isonote).
 */
 class ModuleIsolationTest inherits QUnit::Test {
     private {
@@ -34,6 +40,16 @@ class ModuleIsolationTest inherits QUnit::Test {
         string worker = get_script_dir() + DirSep + "module-isolation-worker.q";
         #! the allocator to preload, if any (Linux)
         *string isomalloc;
+        #! the host program with a copy relocation of QCS_DEFAULT, if any (Linux)
+        *string isohost;
+        #! the tool that writes modules with malformed notes, if any (Linux)
+        *string isonote;
+        #! the file of the module isomodb
+        string isomodb_file;
+        #! whether the last host program run has a copy of QCS_DEFAULT
+        *bool host_copy;
+        #! the default encoding of the last worker run
+        string worker_encoding;
         #! true if the worker runs on Linux
         bool linux = PlatformOS == "Linux";
         #! true if the worker runs on macOS
@@ -48,6 +64,10 @@ class ModuleIsolationTest inherits QUnit::Test {
         addTestCase("a module loaded after an isolated one does not bind to its libraries", \testIsolatedBefore());
         addTestCase("an isolated module and a module that shares its library version", \testSharedVersion());
         addTestCase("no isolation with interposed memory allocation functions", \testInterposedAllocator());
+        addTestCase("an isolated module linked with libqore sees its data", \testLinkedWithLibrary());
+        addTestCase("no isolation in an executable with copy relocations", \testCopyRelocationHost());
+        addTestCase("a note segment larger than a page", \testLargeNoteSegment());
+        addTestCase("malformed module flags notes", \testMalformedNotes());
         set_return_value(main());
     }
 
@@ -60,10 +80,19 @@ class ModuleIsolationTest inherits QUnit::Test {
             skip_reason = sprintf("the isomod test modules are not available: %s: %s", ex.err, ex.desc);
             return;
         }
-        string dir = dirname(dirname(get_module_hash().isomoda.filename));
-        string path = dir + DirSep + "isomalloc" + DirSep + "libqoreisomalloc.so";
-        if (is_file(path)) {
-            isomalloc = path;
+        string isomoda_file = get_module_hash().isomoda.filename;
+        string dir = dirname(dirname(isomoda_file));
+        # isomodb is built as isomoda (ex: isomoda/isomoda-api-2.4.qmod)
+        isomodb_file = dir + DirSep + "isomodb" + DirSep + replace(basename(isomoda_file), "isomoda", "isomodb");
+        string tools = dir + DirSep + "isomalloc" + DirSep;
+        if (is_file(tools + "libqoreisomalloc.so")) {
+            isomalloc = tools + "libqoreisomalloc.so";
+        }
+        if (is_executable(tools + "isohost")) {
+            isohost = tools + "isohost";
+        }
+        if (is_executable(tools + "isonote")) {
+            isonote = tools + "isonote";
         }
     }
 
@@ -73,19 +102,41 @@ class ModuleIsolationTest inherits QUnit::Test {
     }
 
     #! runs the worker, which loads the given modules in that order; returns its results by module
-    private hash<string, hash<auto>> run(list<string> mods, *string preload) {
+    /** @param mods the names or files of the modules
+        @param preload a library to preload
+        @param host the program that runs the worker, instead of qore (it prints whether it has a copy of QCS_DEFAULT
+        first)
+    */
+    private hash<string, hash<auto>> run(list<string> mods, *string preload, *string host) {
         if (skip_reason) {
             testSkip(skip_reason);
         }
         string cmd = (preload ? sprintf("LD_PRELOAD=%s ", quote(preload)) : "")
-            + sprintf("%s -b %s %s 2>&1", quote(qore_bin), quote(worker),
+            + sprintf("%s %s %s 2>&1", host ? quote(host) : quote(qore_bin) + " -b", quote(worker),
                 (foldl $1 + " " + $2, (map quote($1), mods)));
         int rc;
         string out = backquote(cmd, \rc);
         assertEq(0, rc, out);
         hash<string, hash<auto>> rv;
+        remove host_copy;
+        remove worker_encoding;
         foreach string line in (out.split("\n")) {
-            *list<*string> m = line =~ x/^(isomod[abc]) ([0-9]+) (True|False) (True|False|null)$/;
+            *list<*string> m = line =~ x/^isohost copy (True|False)$/;
+            if (m) {
+                host_copy = m[0] == "True";
+                continue;
+            }
+            m = line =~ x/^default (.+)$/;
+            if (m) {
+                worker_encoding = m[0];
+                continue;
+            }
+            m = line =~ x/^(isomod[a-e]) error (.+)$/;
+            if (m) {
+                rv{m[0]} = {"error": m[1]};
+                continue;
+            }
+            m = line =~ x/^(isomod[a-e]) ([0-9]+) (True|False) (True|False|null) ([^ ]+) ([^ ]+)$/;
             if (!m) {
                 fail(sprintf("unexpected output of the worker: %y", line));
             }
@@ -93,9 +144,17 @@ class ModuleIsolationTest inherits QUnit::Test {
                 "version": m[1].toInt(),
                 "isolated": m[2] == "True",
                 "expected": m[3] == "True",
+                "default_encoding": m[4],
+                "string_encoding": m[5],
             };
+            # every module sees the default encoding of the main program
+            assertEq(worker_encoding, m[4], sprintf("%s: QCS_DEFAULT", m[0]));
+            assertEq(worker_encoding, m[5], sprintf("%s: the encoding of a new string", m[0]));
         }
-        assertEq(mods, keys rv, out);
+        assertEq((map (basename($1) =~ x/^(isomod[a-e])/)[0], mods), keys rv, out);
+        if (host && !exists host_copy) {
+            fail("the host program printed nothing: " + out);
+        }
         return rv;
     }
 
@@ -175,5 +234,90 @@ class ModuleIsolationTest inherits QUnit::Test {
         assertFalse(res.isomoda.expected, "isolation_expected() sees the preloaded allocator");
         assertFalse(res.isomodb.isolated, "a module is not isolated with interposed allocation functions");
         assertEq(11, res.isomodb.version);
+    }
+
+    testLinkedWithLibrary() {
+        hash<string, hash<auto>> res = run(("isomoda", "isomodd"));
+        bool iso = isolation(res);
+        assertEq(iso, res.isomodd.isolated);
+        if (iso || darwin) {
+            assertEq(22, res.isomodd.version);
+        } else {
+            assertEq(11, res.isomodd.version);
+        }
+        # run() checks that isomodd sees the default encoding of the main program
+    }
+
+    testCopyRelocationHost() {
+        if (!linux) {
+            testSkip("the host program is built on Linux");
+        }
+        if (!isohost) {
+            testSkip("the host program was not built");
+        }
+        hash<string, hash<auto>> res = run(("isomoda", "isomodd", "isomodb"), NOTHING, isohost);
+        if (!host_copy) {
+            testSkip("the host program has no copy of QCS_DEFAULT (the compiler reads it through the GOT)");
+        }
+        # run() checks that isomodd sees the default encoding of the main program
+        assertEq("UTF-8", worker_encoding);
+        assertFalse(res.isomodd.isolated, "a module is not isolated in an executable with copy relocations");
+        assertFalse(res.isomodb.isolated, "a module is not isolated in an executable with copy relocations");
+        # without isolation, as testNoIsolation()
+        assertEq(11, res.isomodd.version);
+    }
+
+    testLargeNoteSegment() {
+        hash<string, hash<auto>> res = run(("isomoda", "isomode"));
+        bool iso = isolation(res);
+        assertEq(iso, res.isomode.isolated, "the module flags note after a note of 8 KiB is read");
+        if (iso || darwin) {
+            assertEq(22, res.isomode.version);
+        }
+    }
+
+    testMalformedNotes() {
+        if (!linux) {
+            testSkip("the tool that writes malformed notes is built on Linux");
+        }
+        if (!isonote) {
+            testSkip("the tool that writes malformed notes was not built");
+        }
+        bool iso = isolation(run(("isomoda", "isomodb")));
+        TmpDir tmp("qore-module-isolation-");
+        # the variant -> whether the module is isolated (if isolation is done), or an error
+        hash<string, auto> variants = {
+            # the module flags note is not read
+            "namesz": False,
+            "descsz": False,
+            "truncated": False,
+            # read as a note of a segment aligned to 4 bytes too
+            "align8": True,
+            # the empty notes before it are stepped over
+            "zeros": True,
+            # the 64-bit headers of the file are read as 32-bit headers: the file is not loaded
+            "class32": "error",
+        };
+        foreach hash<auto> i in (variants.pairIterator()) {
+            string dir = tmp.path + DirSep + i.key;
+            mkdir(dir);
+            string file = dir + DirSep + basename(isomodb_file);
+            int rc;
+            string out = backquote(sprintf("%s %s %s %s 2>&1", quote(isonote), quote(isomodb_file), quote(file),
+                i.key), \rc);
+            if (rc == 2) {
+                # the module has no such note or segment (ex: a segment already aligned to 8 bytes)
+                printf("%s: %s", i.key, out);
+                continue;
+            }
+            assertEq(0, rc, i.key + ": " + out);
+            hash<string, hash<auto>> res = run(("isomoda", file));
+            if (i.value === "error") {
+                assertTrue(exists res.isomodb.error, i.key + ": the module is not loaded");
+                continue;
+            }
+            assertNothing(res.isomodb.error, i.key);
+            assertEq(iso && i.value, res.isomodb.isolated, i.key);
+        }
     }
 }
