@@ -29,6 +29,8 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
         string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
         string fixture = get_script_dir() + "/SelfCallPrivateInternalParent.qr";
+        #! the prefix that bounds the qcc compiles and the runs of the executables, if a timeout command exists
+        string timeout_prefix;
         *string expected;
 
         #! the directory of the compiled files, removed when the test ends
@@ -36,6 +38,10 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
     }
 
     constructor() : Test("self calls through private:internal parents", "1.0", \ARGV) {
+        string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        timeout_prefix = timeout_cmd.val() ? quote(timeout_cmd) + " -k 10s 240s " : "";
         addTestCase("interpreter results", \interpreter());
         addTestCase("execution modes match the interpreter", \modes());
         addTestCase("qcc executables match the interpreter", \aot());
@@ -77,6 +83,10 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
             assertLine(out, sprintf("%s pfin: \"ScAccess::pfin %d\"", kind, k.v));
             # also from a closure of the method
             assertLine(out, sprintf("%s pin closure: \"ScAccess::pin %d\"", kind, k.v));
+            # and with named arguments
+            assertLine(out, sprintf("%s pin named: \"ScAccess::pin %d\"", kind, k.v));
+            assertLine(out, sprintf("%s pin named args: OBJECT-ALREADY-DELETED: cannot call ScAccess::pin() on an "
+                "object that has already been deleted", kind));
             # negative: self deleted before the call
             assertLine(out, sprintf("%s pin deleted: OBJECT-ALREADY-DELETED: cannot call %s::pin() on an object "
                 "that has already been deleted", kind, k.cls));
@@ -117,10 +127,10 @@ class SelfCallPrivateInternalParentTest inherits QUnit::Test {
                 string label = opt + (control ? " " + trim(control) : "");
                 string executable = dir.path + "/aot" + opt + (control ? "-control" : "");
                 int status;
-                string out = backquote(control + env() + quote(qcc) + " " + opt + " -o " + quote(executable) + " "
-                    + quote(fixture) + " 2>&1", \status);
+                string out = backquote(control + env() + timeout_prefix + quote(qcc) + " " + opt + " -o "
+                    + quote(executable) + " " + quote(fixture) + " 2>&1", \status);
                 assertEq(0, status, out);
-                hash<ModeRunResult> r = ExecModeHarness::run_command(env() + quote(executable));
+                hash<ModeRunResult> r = ExecModeHarness::run_command(env() + timeout_prefix + quote(executable));
                 assertEq(0, r.rc, r.out);
                 assertEq("", r.stderr, label);
                 assertEq(ast, r.stdout, label);
