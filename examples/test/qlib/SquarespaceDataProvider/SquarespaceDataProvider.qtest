@@ -498,6 +498,7 @@ public class SquarespaceDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify the scheme is registered
         hash<auto> scheme = ConnectionSchemeCache::getScheme("squarespaceres");
+        assertEq("Squarespace REST connection", scheme.display_name);
         assertTrue(scheme.schemes.squarespaceres);
         assertTrue(scheme.auto_url);
 

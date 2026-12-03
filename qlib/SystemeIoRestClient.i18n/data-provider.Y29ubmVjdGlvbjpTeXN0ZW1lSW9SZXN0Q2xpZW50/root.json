@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
-          "message": "Systeme.io REST Connection"
+          "source": "Systeme.io REST connection",
+          "message": "Systeme.io REST connection"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Systeme.io REST API",

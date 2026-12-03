@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.U3F1YXJlUmVzdENsaWVudA.scheme.U3F1YXJlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Square REST Connection",
-          "message": "Square REST Connection"
+          "source": "Square REST connection",
+          "message": "Square REST connection"
         },
         "connection.U3F1YXJlUmVzdENsaWVudA.scheme.U3F1YXJlUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to the Square REST API",

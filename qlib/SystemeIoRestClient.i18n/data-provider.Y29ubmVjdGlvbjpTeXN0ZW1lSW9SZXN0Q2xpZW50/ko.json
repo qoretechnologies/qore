@@ -8,7 +8,7 @@
           "message": "연락처, 태그, 코스, 커뮤니티, 구독을 관리하기 위한 Systeme.io REST API에 대한 연결입니다.\n\nSysteme.io는 판매 파이프라인 구축, 이메일 캠페인 운영, 코스 및 커뮤니티 관리, 애드버티지 프로그램 처리를 위한 종합적인 온라인 마케팅 플랫폼입니다.\n\n**API 키를 얻는 방법:**\n1. Systeme.io 계정에 로그인합니다\n2. **프로필 설정**으로 이동합니다\n3. **공개 API 키** 섹션으로 이동합니다\n4. **생성**을 클릭하여 새 키를 생성합니다\n5. 키를 즉시 복사합니다 (나중에 다시 조회할 수 없습니다)\n\n**참고:** 계정당 최대 3개의 API 키까지 허용됩니다. 키는 모든 API 통합에서 공유됩니다."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Systeme.io REST 연결"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

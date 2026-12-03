@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Squarespace Commerce per ordini, prodotti, inventario e transazioni"
         },
         "connection.U3F1YXJlc3BhY2VSZXN0Q2xpZW50.scheme.U3F1YXJlc3BhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Squarespace REST Connection",
+          "source": "Squarespace REST connection",
           "message": "Connessione REST di Squarespace"
         },
         "connection.U3F1YXJlc3BhY2VSZXN0Q2xpZW50.scheme.U3F1YXJlc3BhY2VSZXN0Q29ubmVjdGlvbg.short_desc": {

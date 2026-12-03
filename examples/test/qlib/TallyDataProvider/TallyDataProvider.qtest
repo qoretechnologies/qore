@@ -127,6 +127,8 @@ public class TallyDataProviderTest inherits QUnit::Test {
 
     sanityTest() {
         checkModule();
+        assertEq("Tally REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("tally").display_name);
         FakeTallyRestClientIo rest();
         TallyDataProvider::TallyDataProvider prov(rest);
         assertEq("tally", prov.getName());

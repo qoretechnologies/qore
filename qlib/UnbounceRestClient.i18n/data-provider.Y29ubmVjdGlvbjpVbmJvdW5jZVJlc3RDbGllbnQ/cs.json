@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Unbounce pro webové stránky, vyskakovací okna, lepidla, zdroje, odesílání formulářů a testování A/B"
         },
         "connection.VW5ib3VuY2VSZXN0Q2xpZW50.scheme.VW5ib3VuY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Unbounce REST Connection",
+          "source": "Unbounce REST connection",
           "message": "Připojení REST Unbounce"
         },
         "connection.VW5ib3VuY2VSZXN0Q2xpZW50.scheme.VW5ib3VuY2VSZXN0Q29ubmVjdGlvbg.short_desc": {

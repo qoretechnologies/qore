@@ -8,7 +8,7 @@
           "message": "Připojení k REST API Systeme.io pro správu kontaktů, štítků, kurzů, komunit a předplatných.\n\nSysteme.io je jednotné online marketingové prostředí pro tvorbu prodejních smyček, spouštění emailových kampaní, správu kurzů a komunit a správu afiliátních programů.\n\n**Jak získat svůj klíč API:**\n1. Přihlaste se do svého účtu Systeme.io\n2. Přejděte do **Nastavení profilu**\n3. Přejděte do sekce **Veřejné API klíče**\n4. Klikněte na **Vytvořit** pro vytvoření nového klíče\n5. Okamžitě zkopírujte klíč (nelze jej později načíst)\n\n**Poznámka:** Maximálně 3 API klíče na účet. Klíče jsou sdílené mezi všemi integracemi API."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Systeme.io REST Connection",
+          "source": "Systeme.io REST connection",
           "message": "Připojení k REST API Systeme.io"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

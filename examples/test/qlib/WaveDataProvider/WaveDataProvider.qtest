@@ -498,7 +498,7 @@ public class WaveDataProviderTest inherits QUnit::Test {
 
         # Test connection scheme info
         hash<ConnectionSchemeInfo> connScheme = conn.getConnectionSchemeInfo();
-        assertEq("Wave REST Connection", connScheme.display_name);
+        assertEq("Wave REST connection", connScheme.display_name);
         assertTrue(connScheme.schemes.hasKey("wave"));
 
         # Test connection URL handling

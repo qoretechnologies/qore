@@ -8,7 +8,7 @@
           "message": "Spojenie s REST API [Stripe](https://stripe.com) pre platby, fakturáciu a pripojené účty.\n\nStripe spracúva platby a spravuje objekty okolo nich – zákazníkov, výdavky, faktúry, predplatné, vrátenia a výplaty – takže integrácia môže účtovať zákazníka, vystaviť faktúru, zúčtovať výplatu alebo zaregistrovať pripojený účet bez spracovania údajov kreditných kariet.\n\n**Overenie** je nosný token, ktorý je buď:\n- tajný alebo obmedzený kľúč z dashboardu Stripe, nastavený ako `api_key`, pre integráciu pôsobiacu ako váš vlastný účet; alebo\n- prístupový token z OAuth2 toku Stripe Connect, pre platformu pôsobiacu v mene účtov, ktoré jej toto povolenie udelili.\n\n**Obmedzený kľúč** môže byť obmedzený na prostriedky, ktoré integrácia skutočne potrebuje, a je lepším výberom v produkčnom prostredí; tajný kľúč poskytuje plný prístup k účtu.\n\n**Obmedzenia rýchlosti** sú 100 čítaní a 100 zápisov za sekundu v live režime a 25 z každého v testovacom režime; Stripe vráti HTTP 429, ak sú prekročené.\n\nStripe je ochranná známka spoločnosti Stripe, Inc."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Stripe REST Connection",
+          "source": "Stripe REST connection",
           "message": "Spojenie REST Stripe"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.desc": {

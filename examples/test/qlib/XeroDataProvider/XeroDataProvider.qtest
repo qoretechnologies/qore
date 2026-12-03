@@ -363,6 +363,8 @@ public class XeroDataProviderTest inherits QUnit::Test {
     }
 
     private actionIdentityTest() {
+        assertEq("Xero REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("xero").display_name);
         hash<string, bool> actions = {};
         map actions{$1} = True, accounting.getActionNames();
         map actions{$1} = True, projects.getActionNames();

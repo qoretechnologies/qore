@@ -8,7 +8,7 @@
           "message": "Eine Verbindung zur Unleashed Software REST-API für die Lagerverwaltung.\n\nUnleashed ist eine leistungsstarke, cloudbasierte Plattform zur Lagerverwaltung, mit der Sie Produkte, Verkaufsaufträge, Einkaufsaufträge, Kunden, Lieferanten und Bestände verwalten können.\n\n**Funktionen:**\n- Kunden und Kundendaten verwalten\n- Verkaufsaufträge erstellen und verfolgen\n- Gutschriften verarbeiten\n- Produkte und Lagerbestände verwalten\n- Bestände über mehrere Lager verfolgen\n\n**Authentifizierung:**\nUnleashed verwendet HMAC-SHA256-Signatur-Authentifizierung. API-ID und API-Schlüssel sind erforderlich."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Unleashed REST Connection",
+          "source": "Unleashed REST connection",
           "message": "Unleashed REST-Verbindung"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

@@ -436,7 +436,7 @@ public class VoyageRestConnection inherits RestClient::RestConnection {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("VoyageRestClient",
             "VoyageRestConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Voyage AI REST Connection",
+            "display_name": "Voyage AI REST connection",
             "short_desc": "A connection to the Voyage AI REST API",
             "desc": "A connection to the Voyage AI REST API for text embeddings and reranking.\n\n"
                 "Requires an API key (set as `apikey`) from the "
