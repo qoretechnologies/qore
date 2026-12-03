@@ -7294,8 +7294,15 @@ void qore_class_private::addMember(const char* mem, ClassAccess access, const Qo
     if (!has_sig_changes) {
         has_sig_changes = true;
     }
-    addOwnedMember(mem, access, new QoreMemberInfo(loc ? loc : &loc_builtin, n_typeinfo, nullptr, initial_value,
-        access, this));
+    // the member takes the reference of the initial value; it is released here if the member cannot be made
+    QoreMemberInfo* info;
+    try {
+        info = new QoreMemberInfo(loc ? loc : &loc_builtin, n_typeinfo, nullptr, initial_value, access, this);
+    } catch (...) {
+        initial_value.discard(nullptr);
+        throw;
+    }
+    addOwnedMember(mem, access, info);
 }
 
 void qore_class_private::addOwnedMember(const char* mem, ClassAccess access, QoreMemberInfo* info) {

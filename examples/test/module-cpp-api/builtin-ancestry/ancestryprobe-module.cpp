@@ -1785,7 +1785,8 @@ void check_members(QoreClass& qc, const std::string& prefix, const std::vector<c
 //! adds the state of the member map and of the accessor check of \a qc to \a rv with the prefix \a prefix (debug
 //! builds: qore_dbg_class_member_index_error(), qore_dbg_class_member_map_state(); qore#7701): \c <prefix>_index_error,
 //! \c <prefix>_generations, \c <prefix>_indexed, \c <prefix>_accessor_error, \c <prefix>_has_member_accessors,
-//! \c <prefix>_data_final and \c <prefix>_may_have_accessors; nothing in a release build
+//! \c <prefix>_data_final, \c <prefix>_may_have_accessors and \c <prefix>_has_public_memdecl; nothing in a release
+//! build
 void add_map_state(QoreHashNode& rv, const std::string& prefix, const QoreClass* qc, ExceptionSink* xsink) {
     typedef QoreStringNode* (*index_error_t)(const QoreClass*);
     typedef QoreHashNode* (*map_state_t)(const QoreClass*);
