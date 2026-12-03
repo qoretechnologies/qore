@@ -1026,21 +1026,24 @@ hash<auto> h = ws.getInfo();
         return WebSocketClient::connectIntern(opts, \info, reconnect);
     }
 
-    #! Enters the callback's service context only while the client is alive
-    private code<auto()> wrapWatchdogCallback(code<auto()> body) {
-        code<auto()> wrapped = wrapAsyncCallback(body);
+    #! Creates the timer outside the client's object scope so ordinary method-entry lifetime checks apply
+    private static code<auto()> watchdogCallback(code dispatch, code<auto()> wrapped) {
         return sub () {
-            if (self instanceof DiscordWebSocketClient) {
-                try {
-                    wrapped();
-                } catch (hash<ExceptionInfo> ex) {
-                    # An explicit delete can also occur between the check and the watchdog's method call.
-                    if (ex.err != "OBJECT-ALREADY-DELETED" || self instanceof DiscordWebSocketClient) {
-                        rethrow;
-                    }
+            bool entered = False;
+            try {
+                dispatch(wrapped, \entered);
+            } catch (hash<ExceptionInfo> ex) {
+                if (entered || ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
                 }
             }
         };
+    }
+
+    #! Enters the service's execution context only after the worker has acquired the client for this call
+    private:internal dispatchWatchdog(code<auto()> wrapped, reference<bool> entered) {
+        entered = True;
+        wrapped();
     }
 
     #! Cancels the HELLO watchdog if it was armed for a connection that is no longer the client's
@@ -1090,7 +1093,8 @@ hash<auto> h = ws.getInfo();
         # the timer's callback carries its generation (closures do not keep the client alive)
         int gen = ++hello_watchdog_gen;
         hello_watchdog_timer = controller.addTimerDelay(milliseconds(HelloWatchdogTimeoutMs),
-            wrapWatchdogCallback(sub () { helloWatchdogFired(gen); }), watchdog_owner);
+            watchdogCallback(\dispatchWatchdog(), wrapAsyncCallback(sub () { helloWatchdogFired(gen); })),
+            watchdog_owner);
     }
 
     #! Cancels the HELLO watchdog (HELLO received, or connection closing / shutting down)
@@ -1190,7 +1194,8 @@ hash<auto> h = ws.getInfo();
         # the timer's callback carries its generation (closures do not keep the client alive)
         int gen = ++resume_watchdog_gen;
         resume_watchdog_timer = controller.addTimerDelay(milliseconds(ResumeWatchdogTimeoutMs),
-            wrapWatchdogCallback(sub () { resumeWatchdogFired(gen); }), watchdog_owner);
+            watchdogCallback(\dispatchWatchdog(), wrapAsyncCallback(sub () { resumeWatchdogFired(gen); })),
+            watchdog_owner);
     }
 
     #! Cancels the RESUME watchdog (RESUMED/DISPATCH or INVALID_SESSION received, or teardown)

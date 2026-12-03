@@ -23,6 +23,26 @@ class WatchdogClient inherits DiscordWebSocketClient {
     }
 }
 
+#! Keeps last-reference destruction in progress until the test has released the timer callbacks
+class DepartingClient inherits WatchdogClient {
+    private {
+        Counter started;
+        Counter finish;
+    }
+
+    constructor(Counter started, Counter finish) : WatchdogClient({"call_wrapper": sub (code callback) {
+        throw "DISPATCH-DURING-TEARDOWN", "entered the service wrapper during last-reference destruction";
+    }}) {
+        self.started = started;
+        self.finish = finish;
+    }
+
+    destructor() {
+        started.dec();
+        finish.waitForZero(60000);
+    }
+}
+
 class TimerErrorLog inherits LoggerInterfaceBase {
     public {
         Queue errors();
@@ -69,6 +89,12 @@ class WebSocketDeletedTimerOwnerTest inherits QUnit::Test {
         }});
         live.armWatchdogs(False);
 
+        Counter started(1);
+        Counter finish(1);
+        Counter destroyed(1);
+        *WatchdogClient departing = new DepartingClient(started, finish);
+        departing.armWatchdogs(False);
+
         WebSocketHandler handler(NOTHING, {"heartbeat": 1});
         Socket listener();
         listener.bind("127.0.0.1:0");
@@ -93,13 +119,23 @@ class WebSocketDeletedTimerOwnerTest inherits QUnit::Test {
         };
         assertTrue(handler.startImpl("1", cx, {"method": "CONNECT", ":protocol": "websocket"}, peer));
         assertTrue(exists processor);
-        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 4, 60000),
-            "the heartbeat, both watchdogs, and the live control are due before teardown");
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 5, 60000),
+            "the heartbeat and all four watchdogs are due before teardown");
         processor.forceClose();
         delete processor;
         delete client;
 
-        assertEq(4, call_function("dbg_async_io_release_held_timer_callbacks"));
+        background sub () {
+            on_exit destroyed.dec();
+            remove departing;
+        }();
+        on_exit {
+            finish.dec();
+            destroyed.waitForZero(60000);
+        }
+        assertEq(0, started.waitForZero(60000), "the last reference was released on another thread");
+
+        assertEq(5, call_function("dbg_async_io_release_held_timer_callbacks"));
         list<string> errors();
         while (log.errors.size()) {
             errors += log.errors.get();
