@@ -8,7 +8,8 @@
 # missing standard descriptors).  Code in a given sandbox context opens descriptors, which would take the closed
 # number, and calls the methods that the standard-stream guard covers on a File of the host whose descriptor has that
 # number, and on Files of the host that share its open file description; the result of each case is written to the
-# file given as the first argument.
+# file given as the first argument.  The fourth argument is a directory of the child's own for unnamed files
+# (File::openUnnamed(), qore#8259).
 
 %modern
 %no-child-restrictions
@@ -20,6 +21,9 @@ const CaseCode = "%modern
 #! returns the arguments of a method called in a case
 list<auto> sub method_args(string method) {
     switch (method) {
+        case \"chmod\": return (hstat(\"/dev/null\").mode & 07777,);
+        case \"linkUnnamed\": return (UnnamedDir + \"/never-linked\",);
+        case \"openUnnamed\": return (UnnamedDir,);
         case \"setPos\": return (0,);
         case \"chown\": return (-1, -1);
         case \"setTerminalAttributes\": return (TCSANOW, new TermIOS());
@@ -47,6 +51,8 @@ string sub run_case(string method, File given) {
             case \"redirect\": given.redirect(own_file()); break;
             # a File of the caller is redirected onto the File
             case \"target\": own_file().redirect(given); break;
+            # the File is redirected onto itself
+            case \"self\": given.redirect(given); break;
             case \"FilePollOperation\": new FilePollOperation(given, \"/dev/null\", True); break;
             default: call_object_method_args(given, method, method_args(method)); break;
         }
@@ -80,6 +86,19 @@ auto sub open_case(string api) {
                 return (f, new FilePollOperation(f, \"/dev/null\", True));
             }
             case \"getPipe\": return File::getPipe();
+            case \"openUnnamed\": {
+                File f();
+                f.openUnnamed(UnnamedDir, 0600, O_RDWR);
+                return f;
+            }
+            # the unnamed file is linked through the descriptor that it was opened with
+            case \"linkUnnamed\": {
+                File f();
+                f.openUnnamed(UnnamedDir, 0600, O_RDWR);
+                f.write(\"8347\");
+                f.linkUnnamed(UnnamedDir + \"/linked\");
+                return f;
+            }
             case \"FileInputStream\": return new FileInputStream(\"/dev/null\");
             case \"FileOutputStream\": return new FileOutputStream(\"/dev/null\", True);
         }
@@ -91,10 +110,12 @@ auto sub open_case(string api) {
 ";
 
 #! the methods that act on the open file description, the file or the terminal of the descriptor
-const DescriptionMethods = ("setPos", "lock", "lockBlocking", "chown", "setTerminalAttributes");
+const DescriptionMethods = ("setPos", "lock", "lockBlocking", "chown", "chmod", "linkUnnamed",
+    "setTerminalAttributes");
 
 #! the methods that close or replace the object's own descriptor
-const DescriptorMethods = ("open", "open2", "close", "redirect", "startPollRead", "FilePollOperation");
+const DescriptorMethods = ("open", "open2", "openUnnamed", "close", "redirect", "startPollRead",
+    "FilePollOperation");
 
 #! the methods that act only on the object
 const ObjectMethods = ("setCharset", "setEncoding", "setEncodingErrors", "setEventQueue");
@@ -103,9 +124,13 @@ const ObjectMethods = ("setCharset", "setEncoding", "setEncodingErrors", "setEve
 const OpenApis = ("open", "open2", "startPollRead", "FilePollOperation", "getPipe", "FileInputStream",
     "FileOutputStream");
 
+#! the APIs that open an unnamed file; reported apart, as the file system of the directory may not support them
+const UnnamedApis = ("openUnnamed", "linkUnnamed");
+
 string out_path = ARGV[0];
 string run_ctx = ARGV[1];
 int closed_fd = ARGV[2].toInt();
+string unnamed_dir = ARGV[3];
 
 # native code closes the standard descriptor, which the parent opened on /dev/null
 {
@@ -149,7 +174,8 @@ if (sm) {
     p.setSandboxManager(sm);
 }
 # with "policy", the sandboxed code runs each case through the capability that it is given
-p.parse(CaseCode + (run_ctx == "policy"
+string case_code = sprintf("%%modern\nconst UnnamedDir = %y;\n", unnamed_dir) + CaseCode;
+p.parse(case_code + (run_ctx == "policy"
     ? "auto sub run(code cap, string func, string arg, *File given) {
         return cap(func, arg, given);
     }"
@@ -157,7 +183,7 @@ p.parse(CaseCode + (run_ctx == "policy"
 
 # the same cases in code that no sandbox governs, for the capability
 Program host(PO_NO_CHILD_PO_RESTRICTIONS);
-host.parse(CaseCode, "cases");
+host.parse(case_code, "cases");
 code cap = SandboxManager::createSystemPolicyCall(auto sub (string func, string arg, *File given) {
     return given ? host.callFunction(func, arg, given) : host.callFunction(func, arg);
 });
@@ -217,9 +243,19 @@ try {
         lines += sprintf("own %s %s", api, held.typeCode() == NT_STRING ? held : probe());
         remove held;
     }
+    foreach string api in (UnnamedApis) {
+        auto held = run("open_case", api);
+        lines += sprintf("unnamed %s %s", api, held.typeCode() == NT_STRING ? held : probe());
+        remove held;
+    }
+    # the data written before the link is at the path
+    {
+        string linked = unnamed_dir + "/linked";
+        lines += sprintf("linked - %s", is_file(linked) ? ReadOnlyFile::readTextFile(linked) : "missing");
+    }
     lines += sprintf("setup - %s", probe());
 
-    foreach string m in (DescriptionMethods + DescriptorMethods + ObjectMethods + ("target",)) {
+    foreach string m in (DescriptionMethods + DescriptorMethods + ObjectMethods + ("target", "self")) {
         lines += sprintf("fd %s %s", m, run("run_case", m, std_fd_file()));
     }
     foreach string m in (DescriptionMethods + ("close", "open2")) {
