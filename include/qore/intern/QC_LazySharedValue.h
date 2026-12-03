@@ -40,6 +40,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 class QoreSandboxContext;
 
@@ -136,6 +137,10 @@ protected:
     //! published (members, captured values, builtin private data), also when the build is not detached (qore#7745);
     //! also for a builder whose provenance records a sandbox or whose code is of a sandboxed Program (qore#7838)
     bool deep_publish = false;
+    //! the IDs of the classes whose objects the process-shared commit of the value freezes
+    //! (LazySharedValue::setPublicationClasses(); qore#6945); set with the lock held while no build runs, so a build
+    //! reads it without the lock
+    std::vector<qore_classid_t> publication_cids;
     //! the lock of the build state
     mutable QoreThreadLock l;
     //! signaled when a build ends
@@ -189,6 +194,11 @@ public:
     DLLLOCAL bool isBuilt() const {
         return built.load(std::memory_order_acquire);
     }
+
+    //! Sets the classes whose objects the process-shared commit of the value freezes (qore#6945)
+    /** Raises LAZYSHAREDVALUE-PUBLICATION-ERROR if the value is built or being built; \a cids is moved
+    */
+    DLLLOCAL int setPublicationClasses(std::vector<qore_classid_t>& cids, ExceptionSink* xsink);
 
 protected:
     //! the entry of the value

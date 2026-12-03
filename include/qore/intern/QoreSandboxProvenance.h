@@ -175,6 +175,20 @@ private:
 */
 DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true);
 
+//! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
+/** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
+    whose build is trusted: the calling code's admission does not apply (the get() of any caller commits it), and the
+    value is published as by code that no sandbox governs
+*/
+DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
+        bool trusted_build, ExceptionSink* xsink);
+
+//! Resolves the class paths of a publication in the calling code's Program to their class IDs (qore#6945)
+/** @return 0 if all were resolved, -1 with \c UNKNOWN-CLASS (or another exception) raised if not
+*/
+DLLLOCAL int qore_resolve_publication_classes(const QoreListNode* paths, std::vector<qore_classid_t>& cids,
+        ExceptionSink* xsink);
+
 //! Returns true if qore_check_process_wide_registration_of() would allow the registration, without an exception
 //! (SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); fails closed
 DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count);

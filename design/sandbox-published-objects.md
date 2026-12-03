@@ -1,0 +1,109 @@
+# Published objects (qore#6945, qore#6947)
+
+A process-wide registry or cache that publishes a model of objects to every Program (data provider types and fields,
+schemas, catalogs) needs two protections: the registration of the value (qore#7882, so that governed code cannot
+attach its own objects or code to it later) and the shared mark on the model's objects (qore#6843, so that restricted
+code cannot change, delete, copy or serialize them). The publication primitive does both with one call that never
+waits for a lock that other code can hold.
+
+User documentation: `@ref sandbox_published_objects` in `doxygen/lang/222_sandboxing.dox.tmpl`, and the API
+documentation of `SandboxManager::freezePublishedObjects()` (`lib/QC_SandboxManager.qpp`),
+`LazySharedValue::setPublicationClasses()` (`lib/QC_LazySharedValue.qpp`) and `qore_freeze_published_objects()`
+(`include/qore/QoreSharedObject.h`).
+
+## API
+
+- `static nothing SandboxManager::freezePublishedObjects(auto value, list<string> class_paths)`
+- `LazySharedValue::setPublicationClasses(list<string> class_paths)`: an opt-in, set before the first build; the
+  process-shared commit of the value is then a publication
+- C++: `int qore_freeze_published_objects(const QoreValue value, const QoreClass** classes, size_t count,
+  ExceptionSink* xsink)` (`QORE_HAVE_FREEZE_PUBLISHED_OBJECTS`)
+
+The class paths are resolved once, in the calling code's Program (`qore_resolve_publication_classes()`,
+`QoreProgram::findClass()`; an unknown path raises `UNKNOWN-CLASS`), to class IDs. An object is selected if its class
+or a base class at any access level has one of those IDs (`QoreClass::getClass(cid)`, which searches the flattened
+list of base classes; the access-checking `getClass(cid, priv)` does not search past a `private:internal` base),
+never by `isEqual()`, which a look-alike class of another Program with the same name and signature hash could
+satisfy. Imported copies of a class keep its ID.
+
+## Implementation (`lib/QoreSandboxManager.cpp`)
+
+`qore_freeze_published_objects_intern()` runs `qore_process_wide_registration_of_intern()` (the body of
+`qore_check_process_wide_registration_of()`) with a `QorePublication`, which holds the selected class IDs and collects
+the selected objects; their shared marks (`qore_object_private::setShared()`, the bit that `shareObject()` sets) are
+set only after the call returned success: a refused publication marks nothing as shared.
+
+Admission is that of `checkProcessWideRegistrationOf()` (`qore_process_wide_registration_decision()`): host code is
+admitted; governed code is admitted for values that pass the detached-value check; restricted code, code acting for
+it, isolation domains and unresolvable sandboxes are refused. The process-shared commit of a lazy value
+(`trusted_build`) skips the admission of the calling code: the build is trusted, whoever called `get()`.
+
+All walks are `QoreDetachedValueCheck` walks in publication mode (`setPublication()`) or the #7882 marking walk
+(`QoreRegisteredGraphMarker`) with `no_wait`:
+
+- **governed caller**: the #7882 flow unchanged, with every walk in publication mode: decision walk (provenance check of
+  every object, before any mark) → `markPending()` → re-walks until no new object appears (at most 8 rounds) → the
+  objects of the final walk are selected → `markDone()`.
+- **host caller / trusted build** (`qore_publication_host()`): a provenance check walk (no marks) → the marking walk
+  (`qore_sandbox_mark_registered_values(..., no_wait=true)`) → a second check walk of the now registered graph, which
+  collects the objects to select. An object attached between the first check and the marks is seen by the second
+  check; after the marks, governed code can only add data and registered objects.
+
+Publication mode of `QoreDetachedValueCheck`:
+
+- members are read with `getMemberValuesForCheck(..., try_lock=true)`; `QRMV_BUSY` fails the walk as busy; a closure's
+  captured variables are read with the `busy` out-parameter; a private-data visitor that returns nullptr with
+  `qore_private_data_values_busy()` set fails as busy
+- the shared count of values is bounded (1M), and every 4096 values the cancellation and interrupts of the thread
+  (host: `qore_check_cancel_no_limits()`) or the limits of the governed caller's sandbox (`qore_check_cancel()`) are
+  checked; a stop refuses
+- host mode (`pub_host`): references and weak list/hash references are skipped (not followed, as in the host marking
+  walk), and the private data of a builtin class with no rule is not read; governed mode refuses both, as the
+  registration check does
+- the walk is deep: it follows lists, hashes, the members of every object at every access level (also
+  `private:internal`), closures' captured values and bound objects, and private data through registered visitors only,
+  so a selected object under an object of a class that is not selected is frozen too. Queue contents are channel data:
+  checked, never collected or frozen
+
+The walk keeps everything that it read referenced until it ends, so no destructor runs inside it; it calls no Qore
+code, method, gate or iterator of the value, and holds no lock while Qore code runs. The locks of objects and closure
+variables are only try-locked; the private-data visitors of some builtin classes (`Queue`, `LazySharedValue`,
+`LazySharedMap`) take their own internal mutex, which is held only briefly and never while Qore code runs.
+
+## Errors
+
+- `SANDBOX-REGISTRATION-ERROR`: admission, provenance (an object with sandbox provenance, of a class that sandboxed code
+  declared, or code with origin restrictions), a value that cannot be checked, a lock that the thread holds itself,
+  a stop by a limit or a cancellation
+- `SANDBOX-REGISTRATION-BUSY`: a lock that another thread holds (decision code 7; marking failures `QRMR_BUSY`,
+  `QRMR_PRIVATE_DATA_BUSY`, `QRMR_CONCURRENT`); retryable
+
+A refusal after the marking walk started leaves registered (possibly pending) marks on the publisher's objects: the
+#7882 over-mark. Objects that record a sandbox are refused before any mark and are never marked.
+
+## LazySharedValue (`lib/QoreLazyShared.cpp`)
+
+`QoreLazySharedValue::setPublicationClasses()` stores the class IDs (an empty list turns the publication off) in `QoreLazySharedBase::publication_cids` under the
+build lock, refused (`LAZYSHAREDVALUE-PUBLICATION-ERROR`) once the value is built or being built, so a build reads them
+without the lock. In `getIntern()`, the process-shared commit (`build_cap`) runs the publication after
+`lazy_shared_check_value()` and before the value is stored; a refusal takes the failed-build path (nothing stored, the
+next caller builds again). Private objects never publish. Setting the classes is refused to restricted code and code
+under an isolation domain.
+
+## Obligation of trusted code
+
+The freeze applies to the value given. Trusted code that attaches a child to a published, process-wide parent calls
+`freezePublishedObjects(child, class_paths)` first and attaches only after it succeeded. This is not enforced: a host
+attach marks the child registered (existing #7882 marking), not shared. An automatic freeze would need the selected
+classes stored on the parent.
+
+## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
+
+- `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in
+  the check walks and in the marking walk's `readObject()`, only while a publication runs; reset when it ends)
+- `dbg_with_object_storage_locked(object o, code c)`: holds o's member-storage write lock while c runs (released also
+  when c throws); a publication in another thread then refuses as busy, in the same thread as self-locked
+- the #7882 hooks apply: `dbg_registration_mark_hook()` runs between the first check and the marks in both flows;
+  `dbg_registered_change_check_stop()` stops a publication walk at its next 4096-value checkpoint
+
+Tests: `examples/test/qore/security/sandbox-published-objects.qtest`.

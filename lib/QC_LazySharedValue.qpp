@@ -33,6 +33,7 @@
 #include "qore/intern/QC_LazySharedValue.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 //! A value that trusted code shares with every caller and that is built the first time that a caller needs it, as trusted code
 /** A LazySharedValue replaces the lazy initialization of process-wide state (\c "static *T v; ... v ?? (v = build())")
@@ -167,6 +168,65 @@ auto LazySharedValue::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     return *xsink ? QoreValue() : rv.release();
+}
+
+//! Sets the classes whose objects the process-shared commit of the value freezes
+/** An opt-in for a lazy value that publishes a model of objects to every caller: when a process-shared value (see
+    isProcessShared()) is built, the value is published with
+    @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" before it is stored:
+    it is registered process-wide, and every object of these classes that it reaches is marked as shared, so that
+    restricted code cannot change, delete, copy or serialize it (see @ref sandbox_published_objects).  The publication
+    is the trusted build's, whoever calls get() first: the admission of the calling code does not apply to it, but the
+    value is checked as for a publication (an object or callback that records the provenance of a sandbox, of a class
+    that sandboxed code declared, or with origin restrictions is refused), and it waits for no lock.  If the
+    publication is refused, nothing is stored: the value stays unbuilt, the caller of get() that built it gets the
+    exception (\c SANDBOX-REGISTRATION-ERROR, or \c SANDBOX-REGISTRATION-BUSY for a lock that another thread held),
+    and the next caller builds it again.
+
+    The value of a private object (see isProcessShared()) is built as before and never frozen.
+
+    @param class_paths the classes whose objects are frozen, as class names or namespace paths resolved in the
+    calling code's %Program; an empty list turns the publication off (the value is stored as without this call);
+    classes are compared by class ID (see
+    @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()")
+
+    @throw UNKNOWN-CLASS a class path cannot be resolved
+    @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
+    isolation domain governs it
+    @throw LAZYSHAREDVALUE-PUBLICATION-ERROR the value is built or being built: the classes are set before the first
+    build
+
+    @par Example:
+    @code{.py}
+class MySchema {
+    private:internal {
+        static LazySharedValue schema = MySchema::makeSchema();
+    }
+
+    private:internal static LazySharedValue makeSchema() {
+        LazySharedValue rv(\MySchema::load());
+        rv.setPublicationClasses(("MySchemaNode",));
+        return rv;
+    }
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+nothing LazySharedValue::setPublicationClasses(list<string> class_paths) {
+    // the admission of a publication: not for restricted code or code under an isolation domain (qore#6945)
+    if (!qore_process_wide_registration_of_allowed(nullptr, 0)) {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code, or "
+            "that a sandbox with an isolation domain governs, cannot set the publication classes of a lazy shared "
+            "value: its value is shared by the code of every Program in the process");
+        return QoreValue();
+    }
+    std::vector<qore_classid_t> cids;
+    if (qore_resolve_publication_classes(class_paths, cids, xsink)) {
+        return QoreValue();
+    }
+    v->setPublicationClasses(cids, xsink);
+    return QoreValue();
 }
 
 //! Returns @ref True if the value is built as trusted code for every caller, @ref False for a private value
