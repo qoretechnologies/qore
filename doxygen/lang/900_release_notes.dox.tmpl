@@ -1735,6 +1735,18 @@
     and renaming atomically, so that of concurrent renames to one absent target exactly one succeeds
     (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
 
+    @par Unnamed Files
+    @ref Qore::File::openUnnamed() "File::openUnnamed()" creates an unnamed file in a directory (Linux), which
+    @ref Qore::File::linkUnnamed() "File::linkUnnamed()" links to an absent path atomically, so that a complete file can
+    be published where a sandbox policy allows creating but not deleting files (see @ref sandbox_unnamed_files;
+    <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
+    @par Filesystem Policy Query and the Mode of an Open File
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
+    whether the filesystem policy in force for it allows an access to a path, and
+    @ref Qore::File::chmod() "File::chmod()" sets the mode of an open file
+    (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
     file-system access of a call to a directory by real path, pinned against concurrent path changes, in addition to

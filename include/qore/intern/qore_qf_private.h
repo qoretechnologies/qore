@@ -199,6 +199,12 @@ struct qore_qf_private {
     //! the record of the open file description that the file shares with other File objects after
     //! File::redirect(), or nullptr if it shares none (qore#8338); protected by the lock
     QoreFileDescriptionShare* desc_share = nullptr;
+    //! an unnamed file opened with openUnnamed() that has not been linked to a name yet (qore#8259)
+    bool unnamed = false;
+    //! true if a sandbox filesystem policy governed the creation of the unnamed file (qore#8259)
+    bool unnamed_policy = false;
+    //! the canonical path of the directory of the unnamed file, if a policy governed its creation (qore#8259)
+    std::string unnamed_dir;
     const QoreEncoding* charset;
     //! what text read that is not valid in the encoding gives (the encoding_errors option; qore#6604)
     qore_encoding_errors_t encoding_errors = qore_encoding_errors_t::RAISE;
@@ -326,6 +332,9 @@ struct qore_qf_private {
     */
     DLLLOCAL int close_intern(bool detach = false) {
         filename.clear();
+        unnamed = false;
+        unnamed_policy = false;
+        unnamed_dir.clear();
         cwd_base.clear();
         decoder.reset();
         clearFifoEndRead();
@@ -422,6 +431,10 @@ struct qore_qf_private {
         }
         filename = file.filename;
         cwd_base = file.cwd_base;
+        // the descriptor refers to the other file now, which is unnamed only if the other file is (qore#8259)
+        unnamed = file.unnamed;
+        unnamed_policy = file.unnamed_policy;
+        unnamed_dir = file.unnamed_dir;
         // text from the new target starts in the initial shift state
         decoder.reset();
 
@@ -498,6 +511,64 @@ struct qore_qf_private {
     DLLLOCAL static int openPinned(QoreSandboxManager& sm, const char* fn, int oflags, int mode, int access_mode,
             ExceptionSink* xsink);
 #endif
+
+    //! opens an unnamed file in a directory (Linux O_TMPFILE; qore#8259)
+    /** The file has no name until linkUnnamed() gives it one; it disappears when it is closed without one.  The
+        sandbox filesystem policy must allow creating (and writing, with O_RDWR also reading) in the directory, which
+        is pinned against a concurrent change for the open
+
+        @param dir the directory of the file
+        @param flags O_WRONLY or O_RDWR
+        @param mode the mode of the file, to which the umask is applied
+        @param cs the encoding of the file, or nullptr to keep the current one
+        @param xsink for exceptions: FILE-OPEN2-ERROR, UNNAMED-FILE-UNSUPPORTED or a denial of the policy
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int openUnnamed(const char* dir, int flags, int mode, const QoreEncoding* cs, ExceptionSink* xsink);
+
+    //! gives the unnamed file opened with openUnnamed() a name, which must not exist (qore#8259)
+    /** The link is made atomically and never replaces an entry at the path (\c PATH-EXISTS-ERROR); the sandbox
+        filesystem policy must allow creating and writing the path, whose directory is pinned against a concurrent
+        change for the link
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int linkUnnamed(const char* path, ExceptionSink* xsink);
+
+    //! changes the mode of the open file (fchmod(); qore#8259)
+    /** Under a sandbox filesystem policy, the file must have a name that the policy allows writing, and the file that
+        the descriptor refers to must be one that the policy allows writing (q_check_opened_file_policy()), or it must
+        be an unnamed file that the code could link (checkUnnamedPolicy()); a file without either (a standard stream,
+        also one that another file was redirected to) is refused
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int chmod(int mode, ExceptionSink* xsink);
+
+    //! checks that the sandbox filesystem policy in force allows changing the attributes of the open file
+    /** For File::chmod() and File::chown(), which change the file that the descriptor refers to (qore#8259): the file
+        must have a name that the policy allows writing, and the file that the descriptor refers to must be one that
+        the policy allows writing (q_check_opened_file_policy()), or it must be an unnamed file without a name, also
+        none given through another object that shares its descriptor, that the code could link
+        (checkUnnamedPolicy()); a file without either (a standard stream, also one that another file was
+        redirected to) is refused.  Nothing is checked without a policy; must be called with the lock held
+
+        @param what the action, for the message (ex: \c "change the mode of")
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int checkAttributeChangePolicy(const char* what, ExceptionSink* xsink) const;
+
+    //! checks that code governed by a sandbox filesystem policy may act on the unnamed file (qore#8259)
+    /** The unnamed file must have been created by code that a policy governed, in a directory where the policy in
+        force now allows creating and writing files; must be called with the lock held
+
+        @param what the action, for the message (ex: \c "link the unnamed file to '/x'")
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int checkUnnamedPolicy(QoreSandboxManager& smgr, const char* what, ExceptionSink* xsink) const;
 
     DLLLOCAL int open(const char* fn, int flags, int mode, const QoreEncoding* cs, ExceptionSink* xsink = nullptr) {
         if (!fn || special_file)

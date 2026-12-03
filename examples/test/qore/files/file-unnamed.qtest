@@ -1,0 +1,1062 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - unnamed files (Linux O_TMPFILE, linkat() with AT_EMPTY_PATH and through /proc/self/fd) and their absence elsewhere, under the sandbox file-system policy
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# File::openUnnamed() creates an unnamed file in a directory, which File::linkUnnamed() gives a name that must not
+# exist, atomically and without replacing anything; an unnamed file that is not linked disappears when it is closed,
+# so nothing is left behind.  The sandbox file-system policy governs both steps: creating the file needs create and
+# write access to the directory, and the link is a creation of its path; no delete access is needed (qore#8259).
+# On systems without unnamed files, File::openUnnamed() raises UNNAMED-FILE-UNSUPPORTED and creates nothing.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class FileUnnamedTest
+
+class FileUnnamedTest inherits QUnit::Test {
+    private {
+        #! the test directory
+        string dir;
+
+        #! True if the system and the file system of the test directory support unnamed files
+        bool supported;
+
+        #! the error that File::openUnnamed() raised in the test directory, if unnamed files are not supported
+        *hash<ExceptionInfo> unsupported_ex;
+    }
+
+    #! the code of the sandbox: each operation returns "ok" or the error
+    const SandboxCode = '
+string sub run(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# creates an unnamed file in a directory, writes it and links it to a path
+string sub create(string dir, string path, string data) {
+    return run(sub () {
+        File f();
+        f.openUnnamed(dir, 0644);
+        f.write(data);
+        f.linkUnnamed(path);
+    });
+}
+# creates an unnamed file in a directory, writes it and links it to the first path that can be linked; returns the
+# result of each link
+list<string> sub create_retry(string dir, list<string> paths, string data) {
+    File f();
+    f.openUnnamed(dir, 0644);
+    f.write(data);
+    list<string> rv = ();
+    foreach string path in (paths) {
+        string r = run(sub () { f.linkUnnamed(path); });
+        rv += r;
+        if (r == "ok") {
+            break;
+        }
+    }
+    return rv;
+}
+string sub open_only(string dir) {
+    return run(sub () { File f(); f.openUnnamed(dir); });
+}
+bool sub allowed(string path, int modes) {
+    return SandboxManager::isFilesystemAccessAllowed(path, modes);
+}
+';
+
+    constructor() : QUnit::Test("File unnamed files", "1.0", \ARGV) {
+        addTestCase("an unnamed file is written and linked to its path", \basicTest());
+        addTestCase("an unnamed file opened for reading and writing", \readWriteTest());
+        addTestCase("an unnamed file that is not linked leaves nothing behind", \notLinkedTest());
+        addTestCase("an existing target is never replaced", \existingTargetTest());
+        addTestCase("the link through /proc/self/fd", \procFallbackTest());
+        addTestCase("a system or file system without unnamed files", \unsupportedTest());
+        addTestCase("the errors of the methods", \errorTest());
+        addTestCase("File::chmod() changes the mode of the open file", \chmodTest());
+        addTestCase("the sandbox file-system policy governs the creation and the link", \sandboxPolicyTest());
+        addTestCase("SandboxManager::isFilesystemAccessAllowed()", \accessQueryTest());
+        addTestCase("the directories are pinned against a concurrent change", \pinnedTest());
+        addTestCase("code restricted from the file system cannot use the methods", \restrictedTest());
+        addTestCase("a sandbox cannot link an unnamed file that it did not create", \lentTest());
+        addTestCase("File::chmod() under a policy refuses a file without a name", \chmodNoNameTest());
+        addTestCase("a file open for reading is linked only where the policy allows reading", \readWriteLinkTest());
+        addTestCase("File::chmod() checks the file that is open, not only its name", \chmodOpenFileTest());
+        addTestCase("a copy of an unnamed file that was linked through another object", \redirectCopyTest());
+        addTestCase("File::chmod() and File::chown() of a linked unnamed file under a policy", \linkedAttrTest());
+        addTestCase("a pending thread cancellation is not reported as a denial", \cancelTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("qore-file-unnamed-");
+        try {
+            File f();
+            f.openUnnamed(dir);
+            supported = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "UNNAMED-FILE-UNSUPPORTED") {
+                rethrow;
+            }
+            unsupported_ex = ex;
+        }
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    tearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_file_unnamed_mode", 0);
+            call_function("dbg_fs_swap_on_open", "", "");
+        }
+    }
+
+    basicTest() {
+        checkSupported();
+        string base = mkbase("basic");
+        string target = base + DirSep + "invoice.pdf";
+        File f();
+        f.openUnnamed(base, 0600);
+        assertEq(NOTHING, f.getFileName(), "an unnamed file has no name");
+        assertEq((), listNames(base), "an unnamed file is not visible in the directory");
+        string data = strmul("invoice data ", 10000);
+        f.write(data);
+        assertEq((), listNames(base), "a written unnamed file is not visible in the directory");
+        f.linkUnnamed(target);
+        assertEq(target, f.getFileName(), "the file has the name it was linked to");
+        assertEq(("invoice.pdf",), listNames(base), "the file is visible with its name only");
+        # the file stays open after the link
+        f.write("-end");
+        f.close();
+        assertEq(data + "-end", readFile(target), "the data is complete");
+        assertEq(0, hstat(target).mode & 0077, "the mode given (with the umask) is applied");
+        assertEq(1, hstat(target).nlink, "the file has one name");
+    }
+
+    readWriteTest() {
+        checkSupported();
+        string base = mkbase("rdwr");
+        File f();
+        f.openUnnamed(base, 0600, O_RDWR, "UTF-8");
+        f.write("read back");
+        f.setPos(0);
+        assertEq("read back", f.read(-1), "an unnamed file opened with O_RDWR can be read");
+        assertEq("UTF-8", f.getEncoding());
+        f.linkUnnamed(base + DirSep + "rw");
+        f.close();
+        assertEq("read back", readFile(base + DirSep + "rw"));
+    }
+
+    notLinkedTest() {
+        checkSupported();
+        string base = mkbase("notlinked");
+        {
+            File f();
+            f.openUnnamed(base);
+            f.write(strmul("x", 65536));
+            f.close();
+        }
+        assertEq((), listNames(base), "a closed unnamed file is gone");
+        {
+            File f();
+            f.openUnnamed(base);
+            f.write("released");
+            # released without close()
+        }
+        assertEq((), listNames(base), "a released unnamed file is gone");
+        # an unnamed file is closed when another file is opened with the object
+        File f();
+        f.openUnnamed(base);
+        f.write("replaced");
+        f.openUnnamed(base);
+        f.linkUnnamed(base + DirSep + "second");
+        f.close();
+        assertEq(("second",), listNames(base));
+        assertEq("", readFile(base + DirSep + "second"), "the second unnamed file has none of the first one's data");
+    }
+
+    existingTargetTest() {
+        checkSupported();
+        string base = mkbase("existing");
+        string file = base + DirSep + "file";
+        string sub_dir = base + DirSep + "dir";
+        string dangling = base + DirSep + "dangling";
+        string link = base + DirSep + "link";
+        writeFile(file, "kept");
+        mkdir(sub_dir);
+        list<string> targets = (file, sub_dir);
+        if (Option::HAVE_UNIX_FILEMGT) {
+            symlink(base + DirSep + "nowhere", dangling);
+            symlink(file, link);
+            targets += (dangling, link);
+        }
+        list<string> names = listNames(base);
+        hash<StatInfo> before = hstat(file);
+        File f();
+        f.openUnnamed(base);
+        f.write("new");
+        foreach string target in (targets) {
+            hash<ExceptionInfo> ex = catchErr(sub () { f.linkUnnamed(target); });
+            assertEq("PATH-EXISTS-ERROR", ex.err, target);
+            assertRegex("exists", ex.desc, target);
+        }
+        assertEq("kept", readFile(file), "the target's data is kept");
+        assertEq(before.inode, hstat(file).inode, "the target is the same file");
+        assertEq(1, hstat(file).nlink, "the target has no other name");
+        assertTrue(is_dir(sub_dir), "the directory is kept");
+        assertEq((), listNames(sub_dir), "nothing is linked into the directory");
+        if (Option::HAVE_UNIX_FILEMGT) {
+            assertEq("SYMBOLIC-LINK", hlstat(dangling).type, "the dangling link is kept");
+            assertFalse(exists hlstat(base + DirSep + "nowhere"), "the dangling link is not followed");
+            assertEq("SYMBOLIC-LINK", hlstat(link).type, "the link is kept");
+        }
+        assertEq(names, listNames(base), "nothing is created");
+        # the file is still unnamed and can be linked to an absent path
+        f.linkUnnamed(base + DirSep + "new");
+        f.close();
+        assertEq("new", readFile(base + DirSep + "new"));
+    }
+
+    procFallbackTest() {
+        checkSupported();
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("forcing the fallback needs a debug build of the library");
+        }
+        string base = mkbase("proc");
+        call_function("dbg_file_unnamed_mode", 1);
+        File f();
+        f.openUnnamed(base);
+        f.write("through proc");
+        writeFile(base + DirSep + "exists", "kept");
+        assertThrows("PATH-EXISTS-ERROR", \f.linkUnnamed(), base + DirSep + "exists");
+        assertEq("kept", readFile(base + DirSep + "exists"));
+        f.linkUnnamed(base + DirSep + "linked");
+        f.close();
+        assertEq("through proc", readFile(base + DirSep + "linked"), "the file of the descriptor is linked");
+        assertEq(("exists", "linked"), listNames(base));
+
+        # the fallback is needed, but /proc is not available: nothing is created
+        call_function("dbg_file_unnamed_mode", 3);
+        f.openUnnamed(base);
+        f.write("no proc");
+        hash<ExceptionInfo> ex = catchErr(sub () { f.linkUnnamed(base + DirSep + "noproc"); });
+        assertEq("UNNAMED-FILE-UNSUPPORTED", ex.err);
+        assertRegex("/proc/self/fd", ex.desc, "the error names the reason");
+        f.close();
+        assertEq(("exists", "linked"), listNames(base), "nothing is created");
+
+        # a target whose directory does not exist is an error of the target, not a missing privilege
+        f.openUnnamed(base);
+        ex = catchErr(sub () { f.linkUnnamed(base + DirSep + "missing" + DirSep + "x"); });
+        assertEq("FILE-LINK-ERROR", ex.err);
+        assertRegex("No such file or directory", ex.desc);
+        f.close();
+        assertEq(("exists", "linked"), listNames(base), "nothing is created");
+
+        # AT_EMPTY_PATH is used without the hook
+        call_function("dbg_file_unnamed_mode", 0);
+        f.openUnnamed(base);
+        f.write("by descriptor");
+        f.linkUnnamed(base + DirSep + "direct");
+        f.close();
+        assertEq("by descriptor", readFile(base + DirSep + "direct"));
+    }
+
+    unsupportedTest() {
+        string base = mkbase("unsupported");
+        if (!supported) {
+            # the real behavior of the system: on Linux, the file system of the test directory has no unnamed files
+            assertEq("UNNAMED-FILE-UNSUPPORTED", unsupported_ex.err);
+            assertRegex("unnamed file", unsupported_ex.desc);
+            if (PlatformOS != "Linux") {
+                assertRegex("only Linux", unsupported_ex.desc, "the error names the reason");
+            }
+            File f();
+            assertThrows("UNNAMED-FILE-UNSUPPORTED", \f.openUnnamed(), base);
+            assertEq((), listNames(base), "nothing is created");
+            # a file that is not unnamed is not linked
+            assertThrows("FILE-LINK-ERROR", \f.linkUnnamed(), base + DirSep + "x");
+            return;
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the system supports unnamed files, and simulating a file system without them needs a debug "
+                "build of the library");
+        }
+        call_function("dbg_file_unnamed_mode", 2);
+        File f();
+        hash<ExceptionInfo> ex = catchErr(sub () { f.openUnnamed(base); });
+        assertEq("UNNAMED-FILE-UNSUPPORTED", ex.err);
+        assertRegex("does not support unnamed files", ex.desc, "the error names the reason");
+        assertEq((), listNames(base), "nothing is created");
+        assertThrows("FILE-LINK-ERROR", "not been opened", \f.linkUnnamed(), base + DirSep + "x");
+        assertEq((), listNames(base), "nothing is created");
+
+        # a file that is open stays open when the unnamed file cannot be created
+        string prev = base + DirSep + "prev";
+        File g();
+        g.open2(prev, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        assertThrows("UNNAMED-FILE-UNSUPPORTED", \g.openUnnamed(), base);
+        assertTrue(g.isOpen(), "the previous file is still open");
+        assertEq(prev, g.getFileName(), "the previous file is still the file of the object");
+        g.write("still open");
+        g.close();
+        assertEq("still open", readFile(prev));
+    }
+
+    errorTest() {
+        string base = mkbase("errors");
+        File f();
+        assertThrows("FILE-LINK-ERROR", "not been opened", \f.linkUnnamed(), base + DirSep + "x");
+        assertThrows("FILE-OPEN2-ERROR", "O_WRONLY or O_RDWR", \f.openUnnamed(), (base, 0600, O_RDONLY));
+        assertThrows("FILE-OPEN2-ERROR", "O_WRONLY or O_RDWR", \f.openUnnamed(), (base, 0600, O_WRONLY | O_CREAT));
+        assertThrows("FILE-OPEN2-ERROR", "no directory", \f.openUnnamed(), "");
+        assertThrows("FILE-OPEN2-ERROR", \f.openUnnamed(), base + "\0x");
+        # a named file is not linked
+        writeFile(base + DirSep + "named", "named");
+        f.open2(base + DirSep + "named", O_RDONLY);
+        assertThrows("FILE-LINK-ERROR", "not an unnamed file", \f.linkUnnamed(), base + DirSep + "second-name");
+        f.close();
+        assertEq(1, hstat(base + DirSep + "named").nlink, "the named file has no new name");
+        if (!supported) {
+            assertEq(("named",), listNames(base));
+            return;
+        }
+        # a missing directory and a file that is not a directory
+        assertThrows("FILE-OPEN2-ERROR", "cannot create an unnamed file", \f.openUnnamed(), base + DirSep + "none");
+        assertThrows("FILE-OPEN2-ERROR", \f.openUnnamed(), base + DirSep + "named");
+        f.openUnnamed(base);
+        f.write("x");
+        assertThrows("FILE-LINK-ERROR", "no path", \f.linkUnnamed(), "");
+        assertThrows("FILE-LINK-ERROR", \f.linkUnnamed(), base + DirSep + "x\0y");
+        hash<ExceptionInfo> ex = catchErr(sub () { f.linkUnnamed(base + DirSep + "none" + DirSep + "x"); });
+        assertEq("FILE-LINK-ERROR", ex.err, "the directory of the target does not exist");
+        assertEq(ENOENT, ex.arg);
+        # a file is linked once
+        f.linkUnnamed(base + DirSep + "once");
+        assertThrows("FILE-LINK-ERROR", "not an unnamed file", \f.linkUnnamed(), base + DirSep + "twice");
+        f.close();
+        assertEq(("named", "once"), listNames(base), "nothing else is created");
+        # a target on another file system
+        *string other = otherFilesystemDir(base);
+        if (other) {
+            f.openUnnamed(base);
+            ex = catchErr(sub () { f.linkUnnamed(other + DirSep + "qore-unnamed-" + get_random_string(12)); });
+            assertEq("FILE-LINK-ERROR", ex.err);
+            assertEq(EXDEV, ex.arg);
+            assertRegex("another file system", ex.desc);
+            f.close();
+        }
+    }
+
+    chmodTest() {
+        if (!Option::HAVE_UNIX_FILEMGT) {
+            File f();
+            assertThrows("MISSING-FEATURE-ERROR", \f.chmod(), 0600);
+            return;
+        }
+        string base = mkbase("chmod");
+        File f();
+        assertThrows("FILE-CHMOD-ERROR", "not been opened", \f.chmod(), 0600);
+        writeFile(base + DirSep + "named", "named");
+        f.open2(base + DirSep + "named", O_RDONLY);
+        f.chmod(0604);
+        f.close();
+        assertEq(0604, hstat(base + DirSep + "named").mode & 0777, "the mode is set exactly");
+        if (!supported) {
+            return;
+        }
+        f.openUnnamed(base, 0600);
+        f.write("mode");
+        f.chmod(0647);
+        f.linkUnnamed(base + DirSep + "unnamed");
+        f.close();
+        assertEq(0647, hstat(base + DirSep + "unnamed").mode & 0777, "the mode of the unnamed file is set exactly");
+    }
+
+    sandboxPolicyTest() {
+        string base = mkbase("sandbox");
+        string allowed = base + DirSep + "allowed";
+        string create_only = base + DirSep + "create-only";
+        string read_only = base + DirSep + "read-only";
+        string denied = base + DirSep + "denied";
+        map mkdir($1), (allowed, create_only, read_only, denied);
+        string secret = create_only + DirSep + "secret";
+
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(allowed, QSEC_ALL);
+        manager.addFilesystemAllowedPath(create_only, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        manager.addFilesystemAllowedPath(read_only, QSEC_READ);
+        manager.addFilesystemDeniedPath(secret);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(SandboxCode, "sandbox");
+
+        if (!supported) {
+            # creating the file is checked first, also where the system has no unnamed files
+            assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_only", read_only));
+            assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("open_only", create_only));
+            map assertEq((), listNames($1), $1), (allowed, create_only, read_only, denied);
+            return;
+        }
+
+        # a directory where the policy allows creating and writing, but not deleting: the file is created and linked
+        string data = strmul("complete ", 5000);
+        assertEq("ok", sandbox.callFunction("create", create_only, create_only + DirSep + "f", data));
+        assertEq(data, readFile(create_only + DirSep + "f"), "the data is complete");
+        assertEq(("f",), listNames(create_only), "nothing else is left");
+        assertEq("ok", sandbox.callFunction("create", allowed, allowed + DirSep + "f", "all"));
+        # an existing target in a create-only directory
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", create_only, create_only + DirSep + "f", "new"));
+        assertEq(data, readFile(create_only + DirSep + "f"), "the existing file is kept");
+        assertEq(("f",), listNames(create_only), "nothing is left");
+
+        # creating the file needs create and write access to the directory
+        foreach string d in ((read_only, denied)) {
+            assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_only", d), d);
+            assertEq((), listNames(d), d + ": nothing is created");
+        }
+        # the link needs create access to the path: refused for a read-only or denied directory and for a denied
+        # path in a create-only directory, which leaves nothing behind; the file can then be linked elsewhere
+        assertEq(("FILESYSTEM-ACCESS-DENIED", "FILESYSTEM-ACCESS-DENIED", "FILESYSTEM-ACCESS-DENIED", "ok"),
+            sandbox.callFunction("create_retry", create_only, (read_only + DirSep + "g", denied + DirSep + "g",
+                secret, create_only + DirSep + "g"), "retried"));
+        assertEq((), listNames(read_only), "nothing is created in the read-only directory");
+        assertEq((), listNames(denied), "nothing is created in the denied directory");
+        assertFalse(exists hlstat(secret), "the denied path is not created");
+        assertEq("retried", readFile(create_only + DirSep + "g"));
+        assertEq(("f", "g"), listNames(create_only), "nothing else is left");
+        # a file created in one allowed directory can be linked in another one on the same file system
+        assertEq(("ok",), sandbox.callFunction("create_retry", allowed, (create_only + DirSep + "h",), "moved"));
+        assertEq("moved", readFile(create_only + DirSep + "h"));
+        assertEq(("f",), listNames(allowed), "nothing is left in the directory of the unnamed file");
+    }
+
+    accessQueryTest() {
+        string base = mkbase("query");
+        string allowed = base + DirSep + "allowed";
+        string create_only = base + DirSep + "create-only";
+        map mkdir($1), (allowed, create_only);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(allowed, QSEC_ALL);
+        manager.addFilesystemAllowedPath(create_only, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(SandboxCode, "sandbox");
+
+        string cpath = create_only + DirSep + ".x.tmp";
+        assertFalse(sandbox.callFunction("allowed", cpath, QSEC_DELETE), "no delete in the create-only directory");
+        assertTrue(sandbox.callFunction("allowed", cpath, QSEC_CREATE | QSEC_WRITE), "create in it");
+        assertFalse(sandbox.callFunction("allowed", cpath, QSEC_CREATE | QSEC_DELETE), "every mode must be allowed");
+        assertTrue(sandbox.callFunction("allowed", allowed + DirSep + "x", QSEC_DELETE), "delete in the other one");
+        assertFalse(sandbox.callFunction("allowed", base + DirSep + "elsewhere", QSEC_READ), "default deny");
+        assertFalse(sandbox.callFunction("allowed", "/", QSEC_READ), "default deny for the root directory");
+        # nothing is accessed or created
+        assertEq((), listNames(create_only));
+        assertEq((), listNames(allowed));
+        # code that no policy governs
+        assertTrue(SandboxManager::isFilesystemAccessAllowed(cpath, QSEC_ALL), "no policy");
+        # a capability confined to a directory
+        assertFalse(SandboxManager::callWithFilesystemRoot(allowed, QSEC_READ, bool sub () {
+            return SandboxManager::isFilesystemAccessAllowed(allowed + DirSep + "x", QSEC_DELETE);
+        }), "the confinement of the call applies");
+        # invalid arguments
+        assertThrows("SANDBOX-ARGUMENT-ERROR", \SandboxManager::isFilesystemAccessAllowed(), (cpath, 0));
+        assertThrows("SANDBOX-ARGUMENT-ERROR", \SandboxManager::isFilesystemAccessAllowed(), (cpath, 1 << 10));
+        assertThrows("SANDBOX-PATH-ERROR", \SandboxManager::isFilesystemAccessAllowed(), (cpath + "\0x", QSEC_READ));
+        assertThrows("SANDBOX-PATH-ERROR", \sandbox.callFunction(), ("allowed", cpath + "\0x", QSEC_READ));
+    }
+
+    pinnedTest() {
+        checkSupported();
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the replacement of the path needs dbg_fs_swap_on_open()");
+        }
+        string base = mkbase("pinned");
+        string allowed = base + DirSep + "allowed";
+        string real = allowed + DirSep + "real";
+        string link = allowed + DirSep + "dlink";
+        string outside = base + DirSep + "outside";
+        map mkdir($1), (allowed, real, outside);
+        symlink(real, link);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(SandboxCode, "sandbox");
+
+        # the directory of the target is replaced by a link to a directory outside after the check: the file is
+        # linked in the directory checked
+        call_function("dbg_fs_swap_on_open", link + DirSep + "*", outside);
+        assertEq("ok", sandbox.callFunction("create", real, link + DirSep + "f", "pinned"));
+        assertEq("pinned", readFile(real + DirSep + "f"), "the file is linked in the directory checked");
+        assertEq((), listNames(outside), "nothing is linked outside");
+
+        # the directory of the unnamed file is replaced by a link after the check: refused, nothing is created
+        call_function("dbg_fs_swap_on_open", real, outside);
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("open_only", real));
+        assertEq((), listNames(outside), "nothing is created outside");
+
+        # a link to the target appears after the check: it is not followed or replaced
+        string target = allowed + DirSep + "late";
+        call_function("dbg_fs_swap_on_open", target, outside + DirSep + "late");
+        assertEq("PATH-EXISTS-ERROR", sandbox.callFunction("create", allowed, target, "late"));
+        assertEq("SYMBOLIC-LINK", hlstat(target).type, "the link is kept");
+        assertEq((), listNames(outside), "the link is not followed");
+    }
+
+    restrictedTest() {
+        # the code is refused when it is parsed, with an error for each method or function
+        hash<string, string> codes = {
+            "File f(); f.openUnnamed(\"/nonexistent-qore-8259\");": "'File::openUnnamed\\(\\)'",
+            "File f(); f.linkUnnamed(\"/nonexistent-qore-8259/x\");": "'File::linkUnnamed\\(\\)'",
+            "File f(); f.chmod(0600);": "'File::chmod\\(\\)'",
+            "SandboxManager::isFilesystemAccessAllowed(\"/nonexistent-qore-8259\", QSEC_READ);":
+                "isFilesystemAccessAllowed",
+        };
+        foreach hash<auto> i in (codes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            string errs;
+            try {
+                p.parse("sub f() { " + i.key + " }", "restricted");
+            } catch (hash<ExceptionInfo> ex) {
+                for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                    errs += sprintf("%s: %s\n", e.err, e.desc);
+                }
+            }
+            assertRegex("PARSE-EXCEPTION: [^\n]*" + i.value + "[^\n]*functional domain: FILESYSTEM", errs, i.key);
+        }
+        # at run time, through a File object that unrestricted code lent
+        string base = mkbase("restricted");
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.parse("string sub run(object f, string op, string arg) { try { switch (op) { "
+            "case \"open\": f.openUnnamed(arg); break; case \"link\": f.linkUnnamed(arg); break; } return \"ok\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err; } }", "restricted-runtime");
+        File f();
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("run", f, "open", base), "openUnnamed() is refused");
+        if (supported) {
+            f.openUnnamed(base);
+            assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("run", f, "link", base + DirSep + "x"),
+                "linkUnnamed() is refused");
+            f.close();
+        }
+        assertEq((), listNames(base), "nothing is created");
+    }
+
+    lentTest() {
+        checkSupported();
+        string base = mkbase("lent");
+        string hidden = base + DirSep + "hidden";
+        string tenant = base + DirSep + "tenant";
+        map mkdir($1), (hidden, tenant);
+        string other = base + DirSep + "other";
+        mkdir(other);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(tenant, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse("string sub link(File f, string path) { try { f.linkUnnamed(path); return \"ok\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }\n"
+            "string sub chmod_file(File f, int mode) { try { f.chmod(mode); return \"ok\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }\n"
+            "string sub chown_file(File f, int gid) { try { f.chown(-1, gid); return \"ok\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }", "lent");
+        # the process's own group: a change that needs no privilege, so that only the policy can refuse it
+        int gid = getgid();
+        # trusted code writes data to an unnamed file opened for writing only, and lends it: the tenant cannot give
+        # the data a name that it can read
+        File f();
+        f.openUnnamed(hidden, 0600);
+        f.write("trusted data");
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*no filesystem policy governed",
+            sandbox.callFunction("link", f, tenant + DirSep + "trusted"));
+        # nor change the mode that the file gets when the trusted code links it
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*no filesystem policy governed",
+            sandbox.callFunction("chmod_file", f, 06777));
+        # or its owner
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the owner.*no filesystem policy governed",
+            sandbox.callFunction("chown_file", f, gid));
+        f.linkUnnamed(hidden + DirSep + "published");
+        f.close();
+        assertEq(0600, hstat(hidden + DirSep + "published").mode & 07777, "the mode is unchanged");
+        unlink(hidden + DirSep + "published");
+
+        # another sandbox, whose policy allows creating files in another directory, does the same
+        SandboxManager other_manager();
+        other_manager.setFilesystemDefaultPolicy(False);
+        other_manager.addFilesystemAllowedPath(other, QSEC_WRITE | QSEC_CREATE);
+        other_manager.addFilesystemAllowedPath(tenant, QSEC_WRITE | QSEC_CREATE);
+        Program other_sandbox(PO_NEW_STYLE);
+        other_sandbox.setSandboxManager(other_manager);
+        other_sandbox.parse("File sub open(string dir) { File f(); f.openUnnamed(dir); f.write(\"other data\"); "
+            "return f; }", "other");
+        File of = other_sandbox.callFunction("open", other);
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*directory that the file was created in",
+            sandbox.callFunction("link", of, tenant + DirSep + "other"));
+        int mode = of.hstat().mode & 07777;
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*directory that the file was created in",
+            sandbox.callFunction("chmod_file", of, 06777));
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the owner.*directory that the file was created in",
+            sandbox.callFunction("chown_file", of, gid));
+        assertEq(mode, of.hstat().mode & 07777, "the mode is unchanged");
+        assertEq((), listNames(tenant), "nothing is created");
+
+        # an unnamed file that the other sandbox created where the tenant may create files too can be linked
+        of = other_sandbox.callFunction("open", tenant);
+        assertEq("ok", sandbox.callFunction("chmod_file", of, 0640));
+        assertEq("ok", sandbox.callFunction("chown_file", of, gid));
+        assertEq("ok", sandbox.callFunction("link", of, tenant + DirSep + "shared"));
+        assertEq(0640, hstat(tenant + DirSep + "shared").mode & 07777);
+        assertEq("other data", readFile(tenant + DirSep + "shared"));
+        of.close();
+        assertEq((), listNames(hidden), "nothing is left in the directory of the unnamed files");
+        assertEq((), listNames(other), "nothing is left in the directory of the unnamed files");
+    }
+
+    #! a sandbox cannot change the mode of a file that has no name that its policy can check, such as the file of a
+    #! standard stream that a file of its own was redirected to; run in a child process whose stdout is a file of the
+    #! test, so that the test's own stdout is never changed
+    chmodNoNameTest() {
+        if (!Option::HAVE_UNIX_FILEMGT) {
+            testSkip("File::chmod() is not supported on this platform");
+        }
+        string base = mkbase("chmod-no-name");
+        string allowed = base + DirSep + "allowed";
+        mkdir(allowed);
+        string out = base + DirSep + "stdout";
+        string result = base + DirSep + "result";
+        string fixture = base + DirSep + "fixture.q";
+        writeFile(out, "");
+        chmod(out, 0600);
+        writeFile(fixture, "%new-style\n"
+            "SandboxManager sm();\n"
+            "sm.setFilesystemDefaultPolicy(False);\n"
+            "sm.addFilesystemAllowedPath(ARGV[0], QSEC_ALL);\n"
+            "Program p(PO_NEW_STYLE);\n"
+            "p.setSandboxManager(sm);\n"
+            # the file without a name is the write end of a pipe: the tenant cannot make a File share the open file
+            # description of stdout, as File::redirect() onto a standard stream is refused (qore#8338)
+            "p.parse(\"string sub run(bool own) { try { hash<PipeInfo> pi = File::getPipe(); File f = pi.write; "
+            "if (own) { f.chown(-1, getgid()); } else { f.chmod(0666); } return \\\"ok\\\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \\\": \\\" + ex.desc; } } "
+            "string sub redir(string path) { try { File f(); f.open2(path, O_CREAT | O_WRONLY, 0600); "
+            "f.redirect(stdout); f.chmod(0666); return \\\"ok\\\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \\\": \\\" + ex.desc; } }\", \"tenant\");\n"
+            "File r();\n"
+            "r.open2(ARGV[1], O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "r.write(p.callFunction(\"run\", False) + \"\\n\");\n"
+            "r.write(p.callFunction(\"run\", True) + \"\\n\");\n"
+            "r.write(p.callFunction(\"redir\", ARGV[0] + \"/x\") + \"\\n\");\n");
+        int rc = system(sprintf("'%s' '%s' '%s' '%s' > '%s'", TestInterpreter::qore_interpreter(), fixture, allowed,
+            result, out));
+        assertEq(0, rc, "the child ran");
+        list<string> results = readFile(result).split("\n");
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*no name that the security policy can be applied to",
+            results[0]);
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the owner.*no name that the security policy can be applied to",
+            results[1]);
+        # the redirect onto stdout, which would let chmod() reach the file of stdout, is refused first (qore#8338)
+        assertRegex("^SHARED-OBJECT-ERROR: .*File::redirect\\(\\)", results[2]);
+        assertEq(0600, hstat(out).mode & 07777, "the mode of the file of stdout is unchanged");
+    }
+
+    #! an unnamed file opened for reading and writing stays readable through the object at its new path, so the link
+    #! needs read access at the path too, as an open of the path for reading and writing would
+    readWriteLinkTest() {
+        checkSupported();
+        string base = mkbase("rw-link");
+        string rw = base + DirSep + "rw";
+        string wo = base + DirSep + "wo";
+        map mkdir($1), (rw, wo);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(rw, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        manager.addFilesystemAllowedPath(wo, QSEC_WRITE | QSEC_CREATE);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse("string sub link(string dir, int flags, string path) { try { File f(); "
+            "f.openUnnamed(dir, 0600, flags); f.write(\"data\"); f.linkUnnamed(path); return \"ok\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }", "rw-link");
+        # opened for reading and writing: refused where the policy does not allow reading, and nothing is created
+        assertRegex("^FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("link", rw, O_RDWR, wo + DirSep + "rw"));
+        assertEq((), listNames(wo), "nothing is created");
+        # opened for writing only: linked
+        assertEq("ok", sandbox.callFunction("link", rw, O_WRONLY, wo + DirSep + "wo"));
+        assertEq("data", readFile(wo + DirSep + "wo"));
+        # opened for reading and writing, where the policy allows reading: linked
+        assertEq("ok", sandbox.callFunction("link", rw, O_RDWR, rw + DirSep + "rw"));
+        assertEq("data", readFile(rw + DirSep + "rw"));
+        assertEq(("rw",), listNames(rw), "nothing else is left");
+    }
+
+    #! File::chmod() changes the file that the descriptor refers to, which the name it was opened with may no longer
+    #! reach: a file opened through a link in a writable directory, whose directory is then renamed and replaced, or
+    #! whose link is removed, must not let a sandbox change the mode of a file that its policy only allows reading
+    chmodOpenFileTest() {
+        if (!Option::HAVE_UNIX_FILEMGT) {
+            testSkip("File::chmod() is not supported on this platform");
+        }
+        string base = mkbase("chmod-open-file");
+        string ro = base + DirSep + "ro";
+        string rw = base + DirSep + "rw";
+        map mkdir($1), (ro, rw);
+        string secret = ro + DirSep + "secret";
+        writeFile(secret, "secret");
+        chmod(secret, 0640);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(ro, QSEC_READ);
+        manager.addFilesystemAllowedPath(rw, QSEC_ALL);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse('
+string sub swapped(string secret, string rw, *int gid) {
+    try {
+        # a directory of its own for each call
+        string d = rw + (exists gid ? "/owner" : "/mode");
+        mkdir(d);
+        mkdir(d + "/a");
+        string lnk = d + "/a/lnk";
+        symlink(secret, lnk);
+        File f();
+        f.open2(lnk, O_RDONLY);
+        # the name now reaches a file of the sandbox, the descriptor still the read-only file
+        rename(d + "/a", d + "/b");
+        mkdir(d + "/a");
+        File g();
+        g.open2(lnk, O_CREAT | O_WRONLY, 0600);
+        if (exists gid) {
+            f.chown(-1, gid);
+        } else {
+            f.chmod(0666);
+        }
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub removed(string secret, string rw, *int gid) {
+    try {
+        string lnk = rw + "/lnk2";
+        symlink(secret, lnk);
+        File f();
+        f.open2(lnk, O_RDONLY);
+        unlink(lnk);
+        if (exists gid) {
+            f.chown(-1, gid);
+        } else {
+            f.chmod(0606);
+        }
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub own(string rw) {
+    try {
+        File f();
+        f.open2(rw + "/own", O_CREAT | O_WRONLY, 0600);
+        f.chmod(0640);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+', "chmod-open-file");
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("swapped", secret, rw));
+        assertEq(0640, hstat(secret).mode & 07777, "the mode of the read-only file is unchanged");
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("removed", secret, rw));
+        assertEq(0640, hstat(secret).mode & 07777, "the mode of the read-only file is unchanged");
+        # File::chown() changes the file of the descriptor too (the process's own group, so that only the policy can
+        # refuse it)
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("swapped", secret, rw, getgid()));
+        assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("removed", secret, rw, getgid()));
+        # a file of its own
+        assertEq("ok", sandbox.callFunction("own", rw));
+        assertEq(0640, hstat(rw + DirSep + "own").mode & 07777);
+    }
+
+    #! File::redirect() makes a copy of an unnamed file that shares its descriptor; once the file was linked through
+    #! the original, the copy knows no name for it, and the rule of an unnamed file no longer applies to it: the file
+    #! may have been moved where the policy does not allow writing
+    redirectCopyTest() {
+        checkSupported();
+        string base = mkbase("redirect-copy");
+        string drop = base + DirSep + "drop";
+        string ro = base + DirSep + "ro";
+        map mkdir($1), (drop, ro);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(drop, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        manager.addFilesystemAllowedPath(ro, QSEC_READ);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse('
+File sub open_copy(string dir) {
+    File u();
+    u.openUnnamed(dir, 0600);
+    u.write("data");
+    # the copy needs a descriptor of its own, which redirect() makes refer to the file of the original
+    File g();
+    g.openUnnamed(dir);
+    g.redirect(u);
+    return g;
+}
+string sub link(File f, string path) {
+    try {
+        f.linkUnnamed(path);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+string sub attr(File f, bool own) {
+    try {
+        if (own) {
+            f.chown(-1, getgid());
+        } else {
+            f.chmod(0666);
+        }
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+', "redirect-copy");
+        # the copy of a file that has no name yet is an unnamed file that the sandbox could link
+        File g = sandbox.callFunction("open_copy", drop);
+        assertEq("ok", sandbox.callFunction("attr", g, False));
+        assertEq("ok", sandbox.callFunction("attr", g, True));
+        assertEq(0666, g.hstat().mode & 07777);
+        g.chmod(0600);
+
+        # the copy is linked; trusted code then moves the file where the sandbox may only read it
+        assertEq("ok", sandbox.callFunction("link", g, drop + DirSep + "x"));
+        rename(drop + DirSep + "x", ro + DirSep + "x");
+        # another copy, whose original was linked, still believes the file unnamed
+        File h = sandbox.callFunction("open_copy", drop);
+        File u();
+        u.openUnnamed(drop);
+        u.redirect(h);
+        u.linkUnnamed(drop + DirSep + "y");
+        rename(drop + DirSep + "y", ro + DirSep + "y");
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the mode.*no name that the security policy can be applied to",
+            sandbox.callFunction("attr", h, False));
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: .*change the owner.*no name that the security policy can be applied to",
+            sandbox.callFunction("attr", h, True));
+        assertEq(0600, hstat(ro + DirSep + "y").mode & 07777, "the mode of the moved file is unchanged");
+        # nor can the copy link the file again
+        assertRegex("^FILE-LINK-ERROR: .*has a name already", sandbox.callFunction("link", h, drop + DirSep + "z"));
+        assertEq((), listNames(drop), "nothing is created");
+        map $1.close(), (g, h, u);
+    }
+
+    #! a linked unnamed file is a file with a name: under a policy that allows writing at its name, its mode and owner
+    #! can be changed through the object that linked it, also after a link through /proc/self/fd
+    linkedAttrTest() {
+        checkSupported();
+        string base = mkbase("linked-attr");
+        string drop = base + DirSep + "drop";
+        string ro = base + DirSep + "ro";
+        map mkdir($1), (drop, ro);
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(drop, QSEC_ALL);
+        manager.addFilesystemAllowedPath(ro, QSEC_READ);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse('
+File sub create(string dir, string path) {
+    File f();
+    f.openUnnamed(dir, 0600);
+    f.write("data");
+    f.linkUnnamed(path);
+    return f;
+}
+string sub attr(File f, int mode) {
+    try {
+        f.chmod(mode);
+        f.chown(-1, getgid());
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+string sub trunc(string path) {
+    try {
+        File f();
+        f.open2(path, O_RDONLY | O_TRUNC);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+', "linked-attr");
+        list<int> modes = (0,);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # also linked through /proc/self/fd
+            modes += 1;
+        }
+        foreach int dbg_mode in (modes) {
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                call_function("dbg_file_unnamed_mode", dbg_mode);
+            }
+            string path = drop + DirSep + "x" + dbg_mode;
+            File f = sandbox.callFunction("create", drop, path);
+            # a file with the name that /proc/self/fd gives the linked file, which is another file
+            string decoy = drop + DirSep + "#" + f.hstat().inode + " (deleted)";
+            writeFile(decoy, "decoy");
+            chmod(decoy, 0600);
+            assertEq("ok", sandbox.callFunction("attr", f, 0640), "mode " + dbg_mode);
+            assertEq(0640, hstat(path).mode & 07777, "mode " + dbg_mode);
+            assertEq(0600, hstat(decoy).mode & 07777, "the other file is unchanged; mode " + dbg_mode);
+            # once the file is moved where the policy only allows reading, its name no longer reaches it
+            string moved = ro + DirSep + "x" + dbg_mode;
+            rename(path, moved);
+            assertRegex("^FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("attr", f, 0666), "mode " + dbg_mode);
+            assertEq(0640, hstat(moved).mode & 07777, "mode " + dbg_mode);
+            assertEq(0600, hstat(decoy).mode & 07777, "the other file is unchanged; mode " + dbg_mode);
+            assertEq("decoy", readFile(decoy));
+            unlink(decoy);
+            f.close();
+        }
+
+        # a file whose name ends like the name of a linked unnamed file in /proc/self/fd is reached by its name
+        string named = drop + DirSep + "y (deleted)";
+        writeFile(named, "data");
+        assertEq("ok", sandbox.callFunction("trunc", named));
+        assertEq("", readFile(named), "the file is truncated");
+    }
+
+    #! the policy check of an unnamed file raises a pending thread cancellation as it is, not as a denial: the check
+    #! of a composed policy (a Program that sandboxed code created with a manager of its own) is a cancellation point
+    cancelTest() {
+        checkSupported();
+        string base = mkbase("cancel");
+        SandboxManager outer_manager();
+        outer_manager.setFilesystemDefaultPolicy(False);
+        outer_manager.addFilesystemAllowedPath(base, QSEC_ALL);
+        SandboxManager inner_manager();
+        inner_manager.setFilesystemDefaultPolicy(False);
+        inner_manager.addFilesystemAllowedPath(base, QSEC_ALL);
+        Program outer(PO_NEW_STYLE);
+        outer.setSandboxManager(outer_manager);
+        outer.parse('
+Program sub make(SandboxManager sm, string src) {
+    Program p(PO_NEW_STYLE);
+    p.setSandboxManager(sm);
+    p.parse(src, "inner");
+    return p;
+}
+', "cancel-outer");
+        Program inner = outer.callFunction("make", inner_manager, '
+File sub open(string dir) {
+    File f();
+    f.openUnnamed(dir, 0600);
+    return f;
+}
+string sub chmod_file(File f) {
+    try {
+        f.chmod(0640);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+');
+        File f = inner.callFunction("open", base);
+        # without a cancellation, the change is allowed
+        assertEq("ok", inner.callFunction("chmod_file", f));
+        f.chmod(0600);
+        RWLock rwl();
+        rwl.writeLock();
+        Counter started(1);
+        Counter done(1);
+        *string rv;
+        int tid = background sub () {
+            on_exit done.dec();
+            # the request is still pending when the deferral ends, whenever it arrives
+            defer_thread_cancel(sub () {
+                started.dec();
+                rwl.readLock();
+                rwl.readUnlock();
+            });
+            rv = inner.callFunction("chmod_file", f);
+            clear_thread_cancel();
+        }();
+        started.waitForZero();
+        assertTrue(cancel_thread(tid, "unnamed policy"));
+        rwl.writeUnlock();
+        done.waitForZero();
+        assertEq("THREAD-CANCELLED", rv);
+        assertEq(0600, f.hstat().mode & 07777, "the mode is unchanged");
+        f.close();
+    }
+
+    #! skips the test if unnamed files are not supported here
+    private checkSupported() {
+        if (!supported) {
+            testSkip(sprintf("unnamed files are not supported here: %s", unsupported_ex.desc));
+        }
+    }
+
+    #! returns a directory on another file system than the given one where a file can be created, if any
+    private *string otherFilesystemDir(string base) {
+        int dev = hstat(base).dev;
+        foreach string d in (("/dev/shm", "/run/user/" + getuid(), "/var/tmp")) {
+            *hash<StatInfo> st = hstat(d);
+            if (st && st.type == "DIRECTORY" && st.dev != dev && is_writable(d)) {
+                return d;
+            }
+        }
+    }
+
+    private string mkbase(string name) {
+        string base = dir + DirSep + name;
+        mkdir(base);
+        return base;
+    }
+
+    private static hash<ExceptionInfo> catchErr(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was raised";
+    }
+
+    private static list<string> listNames(string path) {
+        Dir d();
+        d.chdir(path);
+        return sort(d.listNames() ?? ());
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+        f.close();
+    }
+
+    private static string readFile(string path) {
+        return ReadOnlyFile::readTextFile(path);
+    }
+}
