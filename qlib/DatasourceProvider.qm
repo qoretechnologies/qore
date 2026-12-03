@@ -50,6 +50,7 @@ module DatasourceProvider {
 
     Functions:
     - @ref DatasourceProvider::get_ds_string() "get_ds_string()"
+    - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()"
     - @ref DatasourceProvider::get_ds_hash() "get_ds_hash()"
 
     @subsection datasourceprovider_modules Datasource Provider Modules
@@ -104,6 +105,46 @@ public bool sub get_mod_caller_scoped() {
     module name and found in a directory of library code in the module path; an entry that is a path is loaded as a
     module of the calling code, restricted like it.
 
+    @subsubsection datasourceprovider_raw_datasources Datasource Provider Modules and the Raw Datasource Policy
+
+    A datasource that code creates from a datasource string is the choice of that code, also when the string comes
+    from @ref DatasourceProvider::get_ds_string() "get_ds_string()": code whose sandbox does not allow raw datasources
+    (see @ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()" and
+    @ref sandbox_raw_datasources) cannot open it (\c DATASOURCE-ACCESS-DENIED).
+    @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" also returns a
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" bound to the resolved string, whose
+    datasources are the host's choice, so that such code can use the host's datasource names; the snapshot creates
+    datasources only for that string and does not show it.  The snapshot is given only when all of these hold:
+    - the identifier has no driver (a datasource string with a driver is always the caller's choice)
+    - a datasource provider module resolved it that \c QORE_DATASOURCE_PROVIDERS named by its module name when the
+      process started, and that is library code: the host chose the module
+    - the module declares that the targets that it resolves are the host's choice, with a public function named as
+      given by @ref DatasourceProvider::HostTargetsProviderFunction "HostTargetsProviderFunction" that returns
+      @ref True "True" (see below); a module that resolves names for the calling code (see
+      @ref datasourceprovider_caller_scoped) promises only that the caller may use and read its datasources, not that
+      the host chose their targets
+    - the calling code is not restricted from the \c DATABASE domain (with
+      @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"; see
+      @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"): such code uses only the
+      datasources that its host gives it
+
+    The proof that makes the snapshot is created when the %DatasourceProvider module is initialized, which no sandbox
+    governs whatever code loads it first (see @ref sandbox_module_init); it is kept in the module and never returned.
+
+    A datasource provider module whose datasources are those that the host configured for it declares it as in this
+    example:
+    @code{.py}
+# declares that every datasource that the module resolves has a target that the host chose
+public bool sub get_mod_host_targets() {
+    return True;
+}
+    @endcode
+
+    @warning a module that declares it must be authoritative for its targets: it must resolve an identifier only to a
+    datasource of the host's configuration, never one that the calling code configured, nor build a target from the
+    identifier, which the caller chooses (a host name or a database name in it, for example), or the host's choice
+    would be the caller's
+
     Datasource provider modules declared in the \c "QORE_DATASOURCE_PROVIDERS" environment variable must
     be separated by the platform-specific @ref Qore::PathSep "PathSep" character as in the following
     examples:
@@ -126,6 +167,12 @@ $env:QORE_DATASOURCE_PROVIDERS="MyDatasourceProvider;OtherDatasourceProvider"
     @section datasourceproviderrelnotes Release Notes
 
     @subsection datasourceprovider_1_2 DatasourceProvider 1.2
+    - added @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()", which also returns a snapshot bound to a
+      datasource that a provider module that the host configured, and that declares that its targets are the host's
+      choice (@ref DatasourceProvider::HostTargetsProviderFunction "HostTargetsProviderFunction"), resolved, so that
+      code whose sandbox does not allow raw datasources can use the host's datasource names (see
+      @ref datasourceprovider_raw_datasources;
+      <a href="https://github.com/qoretechnologies/qore/issues/8361">issue 8361</a>)
     - code that may not receive the host's secrets (code that a sandbox governs, or code restricted from external
       information) gets the datasources of only the datasource provider modules that resolve names for the calling
       code themselves (see @ref datasourceprovider_caller_scoped): a lookup of any other datasource fails as for an
@@ -161,6 +208,28 @@ public namespace DatasourceProvider {
     */
     public const CallerScopedProviderFunction = "get_mod_caller_scoped";
 
+    #! The name of the function that declares that the targets of the datasources of a datasource provider module are the host's choice
+    /** A datasource provider module whose datasources are those that the host configured for it declares it with a
+        public function of this name that takes no argument and returns @ref True; only for such a module does
+        get_ds_string_ex() give a snapshot whose datasources are the host's choice (see
+        @ref datasourceprovider_raw_datasources)
+
+        @since DatasourceProvider 1.2 (qore#8361)
+    */
+    public const HostTargetsProviderFunction = "get_mod_host_targets";
+
+    #! The result of get_ds_string_ex()
+    /** @since DatasourceProvider 1.2 (qore#8361)
+    */
+    public hashdecl DatasourceStringInfo {
+        #! the datasource connection string, as get_ds_string() returns it
+        string ds;
+        #! a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" bound to \a ds, whose datasources
+        #! are the host's choice, if a datasource provider module that the host configured resolved the identifier
+        #! (see @ref datasourceprovider_raw_datasources); otherwise not set
+        *DatasourceCreatorSnapshot snapshot;
+    }
+
     #! Returns a datasource connection string
     /** @par Example:
         @code{.py}
@@ -192,46 +261,54 @@ string connstr = get_ds_string(str);
         @see @ref datasourceprovider_modules
      */
     public string sub get_ds_string(string str, *bool verbose) {
-        # check for a driver
-        bool driver = (str =~ /^.+:/);
-        # decided here, where the code that calls the module is the caller (qore#6844)
-        bool host = SandboxManager::callerMayReceiveHostSecrets();
+        *string mod;
+        bool host_targets;
+        return get_ds_string_intern(str, verbose, \mod, \host_targets);
+    }
 
-        # process datasource provider modules in declaration order
-        if (ENV.QORE_DATASOURCE_PROVIDERS) {
-            list<string> pl = ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep);
-            foreach string mod in (pl) {
-                try {
-                    *string rv = try_get_ds_string(mod, str, host);
-                    if (exists rv) {
-                        return rv;
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    # the stdout constant needs terminal I/O only when it is written, so that the module can be
-                    # loaded by code without it; such code gets no output (qore#6438)
-                    if (verbose && SandboxManager::isTerminalIoAllowed()) {
-                        # the text of a provider module's exception can show the datasource string, so the string
-                        # is masked in it (issue #6988)
-                        stdout.printf("%s: %s\n", ex.err, mask_ds_text(ex.desc, str));
-                    }
-                    # otherwise ignore exceptions
-                }
-            }
-            if (!driver) {
-                if (!host) {
-                    throw_unknown_ds(str);
-                }
-                throw "DATASOURCE-ERROR", sprintf("datasource identifier %y could not be matched to a known datasource; tried the following datasource provider modules: %y", get_ds_desc(str), pl);
-            }
-        }
+    #! Returns a datasource connection string and, for a name that a datasource provider module that the host configured resolved, a snapshot whose datasources are the host's choice
+    /** As get_ds_string(), and the result also has a
+        @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" bound to the string (see
+        @ref datasourceprovider_raw_datasources): a datasource that the snapshot creates
+        (@ref Qore::SQL::DatasourceCreatorSnapshot::newDatasource() "DatasourceCreatorSnapshot::newDatasource()") has
+        the resolved target, chosen by the host, so that code whose sandbox does not allow raw datasources (see
+        @ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()") can use it,
+        while a datasource that the code creates from the string is its own choice and is refused when it opens
 
-        if (!driver) {
-            if (!host) {
-                throw_unknown_ds(str);
-            }
-            throw "DATASOURCE-ERROR", sprintf("datasource identifier %y could not be matched to a known datasource; there is no driver specification in the string (ex: \"driver:...\") and no datasource provider modules are set in the QORE_DATASOURCE_PROVIDERS environment variable", get_ds_desc(str));
+        @par Example:
+        @code{.py}
+hash<DatasourceStringInfo> info = get_ds_string_ex(name);
+Datasource ds = info.snapshot ? info.snapshot.newDatasource() : new Datasource(info.ds);
+        @endcode
+
+        @param str the identifier or datasource connection string
+        @param verbose as for get_ds_string()
+
+        @return the datasource string, with the snapshot if the host configured the module that resolved it; see
+        @ref DatasourceProvider::DatasourceStringInfo "DatasourceStringInfo"
+
+        @throw DATASOURCE-ERROR as for get_ds_string()
+
+        @note the snapshot is given only for an identifier without a driver (a string with a driver is the caller's
+        choice) that a datasource provider module resolved, when the module is one that \c QORE_DATASOURCE_PROVIDERS
+        named when the process started, it is library code, and it declares that its targets are the host's choice
+        (@ref DatasourceProvider::HostTargetsProviderFunction "HostTargetsProviderFunction"), and only for code that
+        is not restricted from the \c DATABASE domain; otherwise \c snapshot is not set
+
+        @since DatasourceProvider 1.2 (qore#8361)
+    */
+    public hash<DatasourceStringInfo> sub get_ds_string_ex(string str, *bool verbose) {
+        *string mod;
+        bool host_targets;
+        string ds = get_ds_string_intern(str, verbose, \mod, \host_targets);
+        hash<DatasourceStringInfo> rv = <DatasourceStringInfo>{"ds": ds};
+        # a string with a driver is never bound: it is the caller's choice, whatever a module returns for it; nor are
+        # the targets of a module that does not declare them the host's; code restricted from the DATABASE domain uses
+        # only the datasources that its host gives it (qore#8320)
+        if (mod && host_targets && str !~ /^.+:/ && !SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            rv.snapshot = DatasourceProviderProgramLoader::bind(mod, ds);
         }
-        return str;
+        return rv;
     }
 
     #! Returns all datasource supported with their connection strings prefixed by \c "db://"
@@ -268,6 +345,53 @@ string connstr = get_ds_string(str);
 
 # private, non-exported namespace
 namespace Priv {
+    # returns the datasource string; sets resolved_by to the name of the module that resolved it, if any, and
+    # host_targets to whether that module declares that its targets are the host's choice (qore#8361)
+    string sub get_ds_string_intern(string str, *bool verbose, reference<*string> resolved_by,
+            reference<bool> host_targets) {
+        # check for a driver
+        bool driver = (str =~ /^.+:/);
+        # decided here, where the code that calls the module is the caller (qore#6844)
+        bool host = SandboxManager::callerMayReceiveHostSecrets();
+
+        # process datasource provider modules in declaration order
+        if (ENV.QORE_DATASOURCE_PROVIDERS) {
+            list<string> pl = ENV.QORE_DATASOURCE_PROVIDERS.split(PathSep);
+            foreach string mod in (pl) {
+                try {
+                    *string rv = try_get_ds_string(mod, str, host, \host_targets);
+                    if (exists rv) {
+                        resolved_by = mod;
+                        return rv;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    # the stdout constant needs terminal I/O only when it is written, so that the module can be
+                    # loaded by code without it; such code gets no output (qore#6438)
+                    if (verbose && SandboxManager::isTerminalIoAllowed()) {
+                        # the text of a provider module's exception can show the datasource string, so the string
+                        # is masked in it (issue #6988)
+                        stdout.printf("%s: %s\n", ex.err, mask_ds_text(ex.desc, str));
+                    }
+                    # otherwise ignore exceptions
+                }
+            }
+            if (!driver) {
+                if (!host) {
+                    throw_unknown_ds(str);
+                }
+                throw "DATASOURCE-ERROR", sprintf("datasource identifier %y could not be matched to a known datasource; tried the following datasource provider modules: %y", get_ds_desc(str), pl);
+            }
+        }
+
+        if (!driver) {
+            if (!host) {
+                throw_unknown_ds(str);
+            }
+            throw "DATASOURCE-ERROR", sprintf("datasource identifier %y could not be matched to a known datasource; there is no driver specification in the string (ex: \"driver:...\") and no datasource provider modules are set in the QORE_DATASOURCE_PROVIDERS environment variable", get_ds_desc(str));
+        }
+        return str;
+    }
+
     # returns the string given for messages: a datasource identifier as given, and the masked description of any
     # other string, such as a datasource string, which can have a user name, a password and a database name
     # (issue #6988)
@@ -306,6 +430,19 @@ namespace Priv {
         }
     }
 
+    # returns True if the module loaded in the Program declares that the targets of its datasources are the host's
+    # choice (qore#8361); fails closed as is_caller_scoped()
+    bool sub is_host_targets(Program p) {
+        if (!p.existsFunction(DatasourceProvider::HostTargetsProviderFunction)) {
+            return False;
+        }
+        try {
+            return p.callFunction(DatasourceProvider::HostTargetsProviderFunction) === True;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
     # creates the Programs of the datasource provider modules that the host configured with
     # QORE_DATASOURCE_PROVIDERS (qore#7860)
     /* A Program that module code creates while restricted code is on the call stack takes the restrictions of that
@@ -324,6 +461,21 @@ namespace Priv {
             static list<string> modules = DatasourceProviderProgramLoader::initModules();
             #! the trusted build capability, or nothing if it could not be created
             static *code build = DatasourceProviderProgramLoader::initBuild();
+            #! the proof of the host for the datasources of the modules that the process configured (qore#8361), or
+            #! nothing; never returned or passed to other code
+            static *object proof = DatasourceProviderProgramLoader::initProof();
+        }
+
+        #! returns a snapshot bound to the datasource string that the module resolved, whose datasources are the
+        #! host's choice, or nothing (qore#8361)
+        /** Only for a module that the trusted build loads (one that the process configured when the module was
+            initialized, which is library code): the host chose the module and so the targets that it resolves
+        */
+        static *DatasourceCreatorSnapshot bind(string mod, string ds) {
+            if (!proof || !build || !inlist(mod, modules)) {
+                return;
+            }
+            return proof.newSnapshot(ds);
         }
 
         #! returns a new Program with the datasource provider module loaded
@@ -361,6 +513,20 @@ namespace Priv {
                     \DatasourceProviderProgramLoader::buildIntern());
             } catch (hash<ExceptionInfo> ex) {
                 # no capability: the Program is created by the caller's code
+            }
+        }
+
+        #! creates the proof of the host (qore#8361): only with the trusted build capability, which only code that no
+        #! restricting sandbox governs can create, so that the proof is the host's, never that of sandboxed code that
+        #! loaded the module first; the class is created by name, so that the module can be loaded by any Program
+        private:internal static *object initProof() {
+            if (!build) {
+                return;
+            }
+            try {
+                return create_object("DatasourceCreatorProof");
+            } catch (hash<ExceptionInfo> ex) {
+                # no proof: the datasources of the modules are the caller's choice
             }
         }
 
@@ -410,11 +576,17 @@ namespace Priv {
     }
 
     # returns the datasource string from the module; for code that may not receive the host's secrets, only from a
-    # module that resolves names for the calling code, otherwise NOTHING
-    *string sub try_get_ds_string(string mod, string str, bool host) {
+    # module that resolves names for the calling code, otherwise NOTHING; sets host_targets to whether the module
+    # declares that its targets are the host's choice
+    *string sub try_get_ds_string(string mod, string str, bool host, reference<bool> host_targets) {
         # the script path appears in exception locations (issue #6988)
         *Program p = load_provider(mod, sprintf("Qore::DatasourceProvider(%s,%s)", mod, get_ds_desc(str)), host);
-        return p ? p.callFunction("get_mod_ds_string", str) : NOTHING;
+        if (!p) {
+            return;
+        }
+        *string rv = p.callFunction("get_mod_ds_string", str);
+        host_targets = exists rv && is_host_targets(p);
+        return rv;
     }
 
     # returns the datasource strings of the module; for code that may not receive the host's secrets, only those of

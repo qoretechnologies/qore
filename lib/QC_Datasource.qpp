@@ -2795,6 +2795,11 @@ bool Datasource::reportMutationStreamEnd(int consumed_bytes, bool ok = True) [fl
 
     A snapshot records only the code that creates it, and keeps the configuration that it was created with: code
     restricted from a functional domain creates only snapshots restricted from it, and a snapshot cannot be serialized.
+    A snapshot that a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" creates
+    (@ref Qore::SQL::DatasourceCreatorProof::newSnapshot() "DatasourceCreatorProof::newSnapshot()") records the code
+    that created the proof instead, also its raw datasource policy, so that trusted code can give code that only uses
+    a datasource one target of its choice (see @ref sandbox_raw_datasources); the snapshot does not show its
+    configuration.
 
     @since %Qore 3.0
 */
@@ -2952,5 +2957,45 @@ AbstractDatasource DatasourceCreatorProof::newPool(hash<auto> config) {
     }
     QoreObject* rv = new QoreObject(QC_DATASOURCEPOOL, getProgram());
     rv->setPrivate(CID_DATASOURCEPOOL, dsp);
+    return rv;
+}
+
+//! Returns a snapshot bound to one configuration, whose datasources are chosen by the code that created the proof
+/** Unlike the proof, the snapshot is not a capability for any target: it creates datasources only with the
+    configuration given here (see @ref Qore::SQL::DatasourceCreatorSnapshot::newDatasource()
+    "DatasourceCreatorSnapshot::newDatasource()", which takes none), and it does not show the configuration.  So
+    trusted code that resolves a configuration for other code (a datasource provider module that resolves a name: see
+    @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()") can give that code the snapshot: it can use the
+    resolved target under the raw datasource policy of the code that created the proof, and no other target.
+
+    @param config the configuration of the datasources, in the form of the
+    @ref Qore::SQL::Datasource::constructor(hash<auto>) "Datasource constructor" that takes a hash
+
+    @return a snapshot with the given configuration and the record of the code that created the proof
+
+    @since %Qore 3.0 (qore#8361)
+*/
+DatasourceCreatorSnapshot DatasourceCreatorProof::newSnapshot(hash<auto> config) {
+    QoreObject* rv = new QoreObject(QC_DATASOURCECREATORSNAPSHOT, getProgram());
+    rv->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
+        new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), p->getCreator()));
+    return rv;
+}
+
+//! Returns a snapshot bound to one configuration, whose datasources are chosen by the code that created the proof
+/** As @ref Qore::SQL::DatasourceCreatorProof::newSnapshot(hash<auto>) "newSnapshot(hash<auto>)", with a datasource
+    string
+
+    @param config the configuration of the datasources, as a datasource string, in the form of the
+    @ref Qore::SQL::Datasource::constructor(string) "Datasource constructor" that takes a string
+
+    @return a snapshot with the given configuration and the record of the code that created the proof
+
+    @since %Qore 3.0 (qore#8361)
+*/
+DatasourceCreatorSnapshot DatasourceCreatorProof::newSnapshot(string config) {
+    QoreObject* rv = new QoreObject(QC_DATASOURCECREATORSNAPSHOT, getProgram());
+    rv->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
+        new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), p->getCreator()));
     return rv;
 }
