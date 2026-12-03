@@ -8705,6 +8705,12 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         external information and sandboxed code get \c PERMISSION-DENIED, unless the host grants them with a policy
         barrier or a system-policy capability (qore#6844)
 
+        @warning the datasource that the resolver returns is the choice of the code that registered it, also when
+        sandboxed code restores the data (see @ref sandbox_raw_datasources): the resolver must be authoritative for
+        the target and must not copy the host name, the port or the database name from the masked configuration,
+        which comes from the serialized data and so from the caller; a resolver that passes them through connects the
+        host's credentials to a target that the caller chose (qore#8320)
+
         @param new_ds_resolve the callback, with the signature
         <tt>hash<auto>|string sub (string type, hash<auto> masked_config)</tt>, or @ref nothing to remove it
 

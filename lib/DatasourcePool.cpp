@@ -59,15 +59,27 @@ DatasourceConfig::DatasourceConfig(DBIDriver* n_driver, const char* n_user, cons
         opts(n_opts ? n_opts->hashRefSelf() : nullptr), q(n_q), arg(n_arg) {
 }
 
+// returns the first creator that is not a copier, or the first creator if all of them are copiers (qore#8320)
+static qore_ds_setter_t qore_ds_first_chooser(const std::vector<qore_ds_setter_t>& creators) {
+    assert(!creators.empty());
+    for (const qore_ds_setter_t& c : creators) {
+        if (!c->isCopier()) {
+            return c;
+        }
+    }
+    return creators.front();
+}
+
 DatasourceConfig::DatasourceConfig(DBIDriver* n_driver, qore_ds_copy_snapshot&& snap) :
         driver(n_driver), user(snap.pending.username), pass(snap.pending.password), db(snap.pending.dbname),
         encoding(snap.pending.db_encoding), host(snap.pending.hostname), port(snap.pending.port),
-        // the copier: the merge puts it first
-        opt_setter(snap.creators->front()),
+        // a value or option without a setter of its own was chosen by the creators of the original, not by the
+        // copier, which the raw datasource check skips (qore#8320)
+        opt_setter(qore_ds_first_chooser(*snap.creators)),
         creators(std::move(snap.creators)),
         opt_setters(std::move(snap.opts.getSetters())),
         opts(snap.opts.releaseOptions()), q(nullptr) {
-    assert(opt_setter->isCopier());
+    assert(opt_setter);
     for (unsigned i = 0; i < QDCP_COUNT; ++i) {
         param_setters[i] = std::move(snap.pending.setter[i]);
     }

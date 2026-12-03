@@ -1120,7 +1120,8 @@ DatasourcePool pool = cast<DatasourcePool>(ds.newPool(1, 5));
     @since %Qore 3.0
 */
 AbstractDatasource Datasource::newPool(softint min = 3, softint max = 10) [flags=NAMED_ARGS] {
-    if (min <= 0 || max < min || max > 0xffff) {
+    // the limit of the DatasourcePool constructor and of DatasourcePool::newPool() (DP_LIMIT)
+    if (min <= 0 || max < min || max > 0x7fffffff) {
         xsink->raiseException("DATASOURCEPOOL-CONSTRUCTOR-ERROR", "invalid pool limits: min must be > 0 and max >= "
             "min (min: %lld, max: %lld)", min, max);
         return QoreValue();

@@ -120,7 +120,8 @@ public:
 
     //! creates the configuration of a pool from the copy snapshot of a datasource (qore#8320)
     /** The values, the options and the code that set each of them, and the creators (the copier and the creators of
-        the datasource) are those of \a snap, which is taken; the copier is the fallback setter (\c opt_setter)
+        the datasource) are those of \a snap, which is taken; the first creator of the original that is not a copier is
+        the fallback setter (\c opt_setter)
     */
     DLLLOCAL DatasourceConfig(DBIDriver* n_driver, qore_ds_copy_snapshot&& snap);
 
