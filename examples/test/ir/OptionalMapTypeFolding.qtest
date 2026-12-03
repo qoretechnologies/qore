@@ -30,7 +30,8 @@ class OptionalMapTypeFoldingTest inherits QUnit::Test {
     constructor() : Test("Optional map element type folding", "1.0", \ARGV) {
         if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
             string var = PlatformOS == "Linux" ? "LD_LIBRARY_PATH" : "DYLD_LIBRARY_PATH";
-            setenv(var, lib_dir + (ENV{var} ? ":" + ENV{var} : ""));
+            *string old_paths = PlatformOS == "Linux" ? ENV.LD_LIBRARY_PATH : ENV.DYLD_LIBRARY_PATH;
+            setenv(var, lib_dir + (old_paths ? ":" + old_paths : ""));
         }
         addTestCase("Optional mapped values work in AST, IR and JIT", \modes());
         addTestCase("Optional mapped values work in source-stripped AOT", \compiled());
