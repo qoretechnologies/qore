@@ -3700,7 +3700,7 @@ namespace {
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc);
 }
 
-int qore_check_system_object_change(const char* what, ExceptionSink* xsink) {
+int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor) {
     assert(what);
     assert(xsink);
     // the rule of the process-wide settings (qore#7745): a change of a standard I/O object changes process state and
@@ -3709,6 +3709,13 @@ int qore_check_system_object_change(const char* what, ExceptionSink* xsink) {
     // initialization barrier for the code that loads library code
     if (!qore_process_wide_registration_decision(nullptr, 0, nullptr)) {
         return 0;
+    }
+    if (shared_descriptor) {
+        xsink->raiseException("SHARED-OBJECT-ERROR", "code that is restricted or acts for restricted code, or that a "
+            "sandbox with an isolation domain governs, cannot call %s() with a file whose descriptor shares the open "
+            "file description of a process-wide standard I/O object (see File::redirect()): the standard I/O objects "
+            "are shared by every Program of the process", what);
+        return -1;
     }
     xsink->raiseException("SHARED-OBJECT-ERROR", "code that is restricted or acts for restricted code, or that a "
         "sandbox with an isolation domain governs, cannot call %s() with a system constant object: the process-wide "

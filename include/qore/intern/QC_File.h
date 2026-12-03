@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -63,6 +63,30 @@ DLLLOCAL inline int check_terminal_io(const QoreObject* self, const char* m, Exc
 */
 DLLLOCAL inline int check_system_object_change(const QoreObject* self, const char* m, ExceptionSink* xsink) {
     return self->isSystemObject() ? qore_check_system_object_change(m, xsink) : 0;
+}
+
+//! Returns true if the descriptor of the file shares the open file description of a process-wide standard stream
+//! (qore#8338)
+/** The file shares it after File::redirect() onto a standard stream, or onto a File that shares one, or when a
+    standard stream was redirected onto a File whose description it shares
+*/
+DLLLOCAL bool qore_file_shares_standard_stream(const QoreFile& f);
+
+//! Refuses a call that acts on the open file description, the file or the terminal of a process-wide standard stream
+//! for code that check_system_object_change() refuses (qore#8338)
+/** Called by the methods of File and ReadOnlyFile that act on what the descriptor refers to rather than on the object
+    (its position, locks, owner, terminal attributes) and by File::redirect() for its target: they are refused for a
+    system object as by check_system_object_change(), and also for a File that shares the open file description of a
+    standard stream
+
+    @return 0 if the call is allowed, -1 (with SHARED-OBJECT-ERROR raised) if not
+*/
+DLLLOCAL inline int check_standard_stream_change(const QoreObject* self, const QoreFile& f, const char* m,
+        ExceptionSink* xsink) {
+    if (self->isSystemObject()) {
+        return qore_check_system_object_change(m, xsink);
+    }
+    return qore_file_shares_standard_stream(f) ? qore_check_system_object_change(m, xsink, true) : 0;
 }
 
 #endif // _QORE_CLASS_FILE_H

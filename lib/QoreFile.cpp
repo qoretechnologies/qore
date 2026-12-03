@@ -35,6 +35,7 @@
 #include "qore/intern/qore_qf_private.h"
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QC_FilePollOperation.h"
+#include "qore/intern/QC_File.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreIoClassesOps.h"
@@ -1914,6 +1915,12 @@ QoreHashNode* QoreFile::statvfs(ExceptionSink* xsink) const {
    return priv->statvfs(xsink);
 }
 #endif
+
+bool qore_file_shares_standard_stream(const QoreFile& f) {
+    const qore_qf_private* priv = qore_qf_private::get(f);
+    AutoLocker al(priv->m);
+    return priv->sharesStandardStream();
+}
 
 bool QoreFile::isTty() const {
     return priv->isTty();
