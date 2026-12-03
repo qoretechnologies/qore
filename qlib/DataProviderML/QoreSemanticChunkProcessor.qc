@@ -58,7 +58,7 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
         #! Constructor options
         const ConstructorOptions = {
             "text_field": <DataProviderOptionInfo>{
-                "display_name": "Text Field",
+                "display_name": "Text field",
                 "short_desc": "Which text field to chunk semantically",
                 "desc": "The name of the text field in each record to split into semantic "
                     "chunks. Each output record will contain the original record fields "
@@ -68,7 +68,7 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "input_field_names": True,
             },
             "tokenizer_config_path": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Config Location",
+                "display_name": "Tokenizer config location",
                 "short_desc": "Location of a HuggingFace tokenizer.json file",
                 "desc": "Location of a HuggingFace `tokenizer.json` file used for "
                     "token counting and sentence segmentation, read with "
@@ -82,7 +82,7 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "required": False,
             },
             "chunk_size": <DataProviderOptionInfo>{
-                "display_name": "Chunk Size",
+                "display_name": "Chunk size",
                 "short_desc": "Maximum tokens per chunk",
                 "desc": "Maximum number of tokens per semantic chunk. Semantic boundaries "
                     "are preferred, but chunks will not exceed this limit.",
@@ -91,7 +91,7 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "default_value": 512,
             },
             "chunk_overlap": <DataProviderOptionInfo>{
-                "display_name": "Chunk Overlap",
+                "display_name": "Chunk overlap",
                 "short_desc": "Token overlap between chunks",
                 "desc": "Number of overlapping tokens between consecutive chunks.",
                 "type": AbstractDataProviderTypeMap."int",
@@ -99,7 +99,7 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "default_value": 50,
             },
             "similarity_threshold": <DataProviderOptionInfo>{
-                "display_name": "Similarity Threshold",
+                "display_name": "Similarity threshold",
                 "short_desc": "Cosine similarity threshold for breakpoints",
                 "desc": "Cosine similarity threshold below which a semantic boundary is "
                     "detected. Lower values create fewer, larger chunks. Range: 0.0 to 1.0.",
@@ -108,7 +108,7 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "default_value": 0.5,
             },
             "segment_size": <DataProviderOptionInfo>{
-                "display_name": "Segment Size",
+                "display_name": "Segment size",
                 "short_desc": "Sentences per segment for similarity",
                 "desc": "Number of sentences grouped into each segment for embedding "
                     "similarity comparison. Larger values smooth out sentence-level noise.",
@@ -117,7 +117,7 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "default_value": 3,
             },
             "embedding_mode": <DataProviderOptionInfo>{
-                "display_name": "Embedding Mode",
+                "display_name": "Embedding mode",
                 "short_desc": "How to generate embeddings",
                 "desc": "The embedding backend mode for semantic similarity:\n"
                     "- `http` — Call an HTTP embedding endpoint\n"
@@ -127,12 +127,12 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "allowed_values": (
                     <AllowedValueInfo>{
                         "value": "http",
-                        "display_name": "HTTP Endpoint",
+                        "display_name": "HTTP endpoint",
                         "desc": "Call an OpenAI-compatible embedding API endpoint",
                     },
                     <AllowedValueInfo>{
                         "value": "onnx",
-                        "display_name": "Local ONNX Model",
+                        "display_name": "Local ONNX model",
                         "desc": "Run a local ONNX embedding model",
                     },
                 ),
@@ -145,14 +145,14 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "required": False,
             },
             "embedding_model": <DataProviderOptionInfo>{
-                "display_name": "Embedding Model",
+                "display_name": "Embedding model",
                 "short_desc": "Model name for the embedding endpoint",
                 "desc": "Model name to pass in the embedding request (e.g., `bge-m3`).",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": False,
             },
             "embedding_api_key": <DataProviderOptionInfo>{
-                "display_name": "Embedding API Key",
+                "display_name": "Embedding API key",
                 "short_desc": "API key for embedding authentication",
                 "desc": "Optional API key for authenticating with the embedding endpoint.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -160,7 +160,7 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "sensitive": True,
             },
             "embedding_model_path": <DataProviderOptionInfo>{
-                "display_name": "Embedding ONNX Model Path",
+                "display_name": "Embedding ONNX model path",
                 "short_desc": "Path to the ONNX embedding model",
                 "desc": "Filesystem path to the ONNX embedding model file. "
                     "Required for `onnx` mode unless `registry_model_name` is provided.",
@@ -168,28 +168,28 @@ public class QoreSemanticChunkProcessor inherits AbstractDataProviderMLProcessor
                 "required": False,
             },
             "registry_model_name": <DataProviderOptionInfo>{
-                "display_name": "Registry Model Name",
+                "display_name": "Registry model name",
                 "short_desc": "Registry package containing embedding artifacts",
                 "desc": "QoreModelRegistry model/package name containing `tokenizer.json` "
                     "and, for ONNX embedding mode, an ONNX embedding model artifact.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "registry_model_version": <DataProviderOptionInfo>{
-                "display_name": "Registry Model Version",
+                "display_name": "Registry model version",
                 "short_desc": "Registry model version or latest",
                 "desc": "Optional registry model version ID. Omit or use `latest` to load "
                     "the most recent package version.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "registry_model_artifact_name": <DataProviderOptionInfo>{
-                "display_name": "Registry ONNX Artifact",
+                "display_name": "Registry ONNX artifact",
                 "short_desc": "Named ONNX artifact in the package",
                 "desc": "Optional named ONNX artifact. Defaults to the package execution "
                     "entry artifact.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "registry_tokenizer_artifact_name": <DataProviderOptionInfo>{
-                "display_name": "Registry Tokenizer Artifact",
+                "display_name": "Registry tokenizer artifact",
                 "short_desc": "Named tokenizer.json artifact in the package",
                 "desc": "Optional tokenizer artifact name. Defaults to the package manifest's "
                     "`tokenizer.json` artifact.",

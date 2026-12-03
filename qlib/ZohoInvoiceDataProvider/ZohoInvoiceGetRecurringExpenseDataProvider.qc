@@ -40,7 +40,7 @@ public class ZohoInvoiceGetRecurringExpenseDataProvider inherits ZohoInvoiceData
         #! Constructor options
         const ConstructorOptions = BaseConstructorOptions + {
             "recurring_expense_id": <DataProviderOptionInfo>{
-                "display_name": "Recurring Expense ID",
+                "display_name": "Recurring expense ID",
                 "short_desc": "The recurring expense to retrieve",
                 "type": AbstractDataProviderType::get(SoftStringType),
                 "desc": "The ID of the recurring expense to retrieve",
@@ -51,7 +51,7 @@ public class ZohoInvoiceGetRecurringExpenseDataProvider inherits ZohoInvoiceData
         #! Request type
         const RequestType = new HashDataType("GetRecurringExpenseRequest", {
             "recurring_expense_id": {
-                "display_name": "Recurring Expense ID",
+                "display_name": "Recurring expense ID",
                 "type": SoftStringType,
                 "desc": "The ID of the recurring expense to retrieve",
             },

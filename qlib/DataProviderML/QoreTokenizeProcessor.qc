@@ -52,7 +52,7 @@ public class QoreTokenizeProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "text_field": <DataProviderOptionInfo>{
-                "display_name": "Text Field",
+                "display_name": "Text field",
                 "short_desc": "Which text field to tokenize",
                 "desc": "The name of the text field in each record to tokenize. The token count "
                     "is stored in a new field named `{text_field}_token_count`.",
@@ -61,7 +61,7 @@ public class QoreTokenizeProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "tokenizer_config_path": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Config Location",
+                "display_name": "Tokenizer config location",
                 "short_desc": "Location of a HuggingFace tokenizer.json file",
                 "desc": "The location of a HuggingFace `tokenizer.json` configuration "
                     "file, read with `FileLocationHandler::getTextFileFromLocation()` (a "
@@ -74,7 +74,7 @@ public class QoreTokenizeProcessor inherits AbstractDataProviderMLProcessor {
                 }),
             },
             "tokenizer_model_name": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Model Name",
+                "display_name": "Tokenizer model name",
                 "short_desc": "Registry model containing tokenizer.json",
                 "desc": "The QoreModelRegistry model/package name that contains a "
                     "`tokenizer.json` artifact. Use this when tokenizer files are registered "
@@ -82,21 +82,21 @@ public class QoreTokenizeProcessor inherits AbstractDataProviderMLProcessor {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "tokenizer_model_version": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Model Version",
+                "display_name": "Tokenizer model version",
                 "short_desc": "Registry model version or latest",
                 "desc": "Optional model version ID. Omit or use `latest` to load the most "
                     "recent registered tokenizer package.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "tokenizer_artifact_name": <DataProviderOptionInfo>{
-                "display_name": "Tokenizer Artifact Name",
+                "display_name": "Tokenizer artifact name",
                 "short_desc": "Named tokenizer artifact in the registry package",
                 "desc": "Optional named artifact to load. Defaults to the package manifest's "
                     "`tokenizer.json` artifact.",
                 "type": AbstractDataProviderTypeMap."string",
             },
             "add_special_tokens": <DataProviderOptionInfo>{
-                "display_name": "Add Special Tokens",
+                "display_name": "Add special tokens",
                 "short_desc": "Include special tokens like [CLS], [SEP]",
                 "desc": "Whether to include special tokens (such as `[CLS]` and `[SEP]`) in "
                     "the token count. Set to `True` to match the count that a model would "

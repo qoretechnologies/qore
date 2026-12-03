@@ -412,7 +412,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.emlw.short_desc": {
@@ -448,7 +448,7 @@
           "message": "受取人名"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X2NhcnJpZXI.display_name": {
-          "source": "Verify Carrier",
+          "source": "Verify carrier",
           "message": "配送業者を検証"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X2NhcnJpZXI.short_desc": {
@@ -516,7 +516,7 @@
           "message": "住所が住宅地の場合、`True` に設定します"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -528,7 +528,7 @@
           "message": "任意の配送業者施設識別子"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -540,7 +540,7 @@
           "message": "連邦納税者番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.c3RhdGVfdGF4X2lk.short_desc": {
@@ -572,7 +572,7 @@
           "message": "ZIP+4 確認 (USPS)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X3N0cmljdA.display_name": {
-          "source": "Verify Strict",
+          "source": "Verify strict",
           "message": "厳格な検証"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFkZHJlc3M.option.dmVyaWZ5X3N0cmljdA.short_desc": {
@@ -700,7 +700,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.emlw.short_desc": {
@@ -736,7 +736,7 @@
           "message": "受取人名"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X2NhcnJpZXI.display_name": {
-          "source": "Verify Carrier",
+          "source": "Verify carrier",
           "message": "配送業者を検証"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X2NhcnJpZXI.short_desc": {
@@ -804,7 +804,7 @@
           "message": "住所が住宅地の場合、`True` に設定します"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -816,7 +816,7 @@
           "message": "任意の配送業者施設識別子"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -828,7 +828,7 @@
           "message": "連邦納税者番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.c3RhdGVfdGF4X2lk.short_desc": {
@@ -860,7 +860,7 @@
           "message": "ZIP+4 確認 (USPS)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X3N0cmljdA.display_name": {
-          "source": "Verify Strict",
+          "source": "Verify strict",
           "message": "厳格な検証"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWFuZC12ZXJpZnktYWRkcmVzcw.option.dmVyaWZ5X3N0cmljdA.short_desc": {
@@ -964,7 +964,7 @@
           "message": "小包の重量（オンス）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBhcmNlbA.option.cHJlZGVmaW5lZF9wYWNrYWdl.display_name": {
-          "source": "Predefined Package",
+          "source": "Predefined package",
           "message": "定義済みパッケージ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBhcmNlbA.option.cHJlZGVmaW5lZF9wYWNrYWdl.short_desc": {
@@ -1156,7 +1156,7 @@
           "message": "新しい配送を作成します。レスポンスには `buy-shipment` を介してラベルを購入するために使用できる利用可能な配送料金のリストが含まれます。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "To Address",
+          "source": "To address",
           "message": "宛先住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.short_desc": {
@@ -1168,7 +1168,7 @@
           "message": "宛先住所 - 完全な住所オブジェクトまたは `id` による参照"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "差出人住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.short_desc": {
@@ -1360,7 +1360,7 @@
           "message": "差出人住所 - 完全な住所オブジェクトまたは `id` による参照"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -1492,7 +1492,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -1588,7 +1588,7 @@
           "message": "小包の長さ（インチ）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vs.field.cHJlZGVmaW5lZF9wYWNrYWdl.display_name": {
-          "source": "Predefined Package",
+          "source": "Predefined package",
           "message": "定義済みパッケージ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cGFyY2Vs.field.cHJlZGVmaW5lZF9wYWNrYWdl.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "文字列としての保険金額 (例: `\"100.00\"`)。ワンコール購入フローで使用されます。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.display_name": {
-          "source": "Return Address",
+          "source": "Return address",
           "message": "返送先住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "返送先住所 (返送配送用)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -1864,7 +1864,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -1936,7 +1936,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.cmV0dXJuX2FkZHJlc3M.field.emlw.short_desc": {
@@ -1984,7 +1984,7 @@
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.display_name": {
-          "source": "Buyer Address",
+          "source": "Buyer address",
           "message": "購入者住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.short_desc": {
@@ -1996,7 +1996,7 @@
           "message": "購入者住所（`to_address` と異なる場合）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -2128,7 +2128,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -2164,7 +2164,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.YnV5ZXJfYWRkcmVzcw.field.emlw.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.display_name": {
-          "source": "Customs Info",
+          "source": "Customs info",
           "message": "税関情報"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "国際配送用の税関情報"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfZXhwbGFuYXRpb24.display_name": {
-          "source": "Contents Explanation",
+          "source": "Contents explanation",
           "message": "内容物の説明"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfZXhwbGFuYXRpb24.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "内容物の自由形式の説明 (`contents_type` が `other` の場合に必須)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfdHlwZQ.display_name": {
-          "source": "Contents Type",
+          "source": "Contents type",
           "message": "内容物の種類"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y29udGVudHNfdHlwZQ.short_desc": {
@@ -2244,7 +2244,7 @@
           "message": "その他 (`contents_explanation` が必要)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19jZXJ0aWZ5.display_name": {
-          "source": "Customs Certify",
+          "source": "Customs certify",
           "message": "税関証明"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19jZXJ0aWZ5.short_desc": {
@@ -2256,7 +2256,7 @@
           "message": "税関申告を証明するには `True` に設定します"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19pdGVtcw.display_name": {
-          "source": "Customs Items",
+          "source": "Customs items",
           "message": "税関品目"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19pdGVtcw.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "輸出管理分類番号（ECCN）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "HS関税番号"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -2328,7 +2328,7 @@
           "message": "調和分類関税番号（6桁コード）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aWQ.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "通関品目ID"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.aWQ.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "品目の製造者"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "発送国"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "アイテムの原産国ISO 2文字国コード"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "印刷品目識別子"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0Q3VzdG9tc0l0ZW1JbnB1dFR5cGU6aGFzaDxhdXRvPiM1OGM4Y2I3M2Y5ODA2MWM0ZjI2MjI4OGQ1YWUzMTFhZmVkZDY4ZjQwN2Y3YjI1MmMxZmU1NWFlNjMyNTQwMzNm.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -2412,7 +2412,7 @@
           "message": "全アイテムの重量（オンス）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19zaWduZXI.display_name": {
-          "source": "Customs Signer",
+          "source": "Customs signer",
           "message": "税関署名者"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.Y3VzdG9tc19zaWduZXI.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "電子輸出情報（EEI）提出の引用、免責および除外ラベル（EEL）コード、または提出証明引用（PFC）番号のいずれか。2,500米ドル未満の輸出には `NOEEI 30.37(a)` を使用してください。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.aWQ.display_name": {
-          "source": "Customs Info ID",
+          "source": "Customs info ID",
           "message": "通関情報ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.aWQ.short_desc": {
@@ -2460,7 +2460,7 @@
           "message": "指定されている場合、既存の通関情報オブジェクトを参照します。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.display_name": {
-          "source": "Non-Delivery Option",
+          "source": "Non-delivery option",
           "message": "不達時オプション"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.short_desc": {
@@ -2480,7 +2480,7 @@
           "message": "放棄"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fY29tbWVudHM.display_name": {
-          "source": "Restriction Comments",
+          "source": "Restriction comments",
           "message": "制限コメント"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fY29tbWVudHM.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "制限に関する自由テキストコメント（該当する場合）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fdHlwZQ.display_name": {
-          "source": "Restriction Type",
+          "source": "Restriction type",
           "message": "制限タイプ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y3VzdG9tc19pbmZv.field.cmVzdHJpY3Rpb25fdHlwZQ.short_desc": {
@@ -2532,7 +2532,7 @@
           "message": "配送オプション (例: `delivery_confirmation`、`label_format`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkaXRpb25hbF9oYW5kbGluZw.display_name": {
-          "source": "Additional Handling",
+          "source": "Additional handling",
           "message": "追加の取り扱い"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkaXRpb25hbF9oYW5kbGluZw.short_desc": {
@@ -2544,7 +2544,7 @@
           "message": " `True` に設定して追加の手数料を指定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.display_name": {
-          "source": "Address Validation Level",
+          "source": "Address validation level",
           "message": "住所検証レベル"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "輸送品にアルコールが含まれる場合に `True` に設定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YmlsbGluZ19yZWY.display_name": {
-          "source": "Billing Reference",
+          "source": "Billing reference",
           "message": "請求参照"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YmlsbGluZ19yZWY.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "荷物の請求参照"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YnlfZHJvbmU.display_name": {
-          "source": "By Drone",
+          "source": "By drone",
           "message": "ドローンによる"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.YnlfZHJvbmU.short_desc": {
@@ -2592,7 +2592,7 @@
           "message": "ドローンによる配送の場合に `True` に設定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2FyYm9uX25ldXRyYWw.display_name": {
-          "source": "Carbon Neutral",
+          "source": "Carbon neutral",
           "message": "カーボンニュートラル"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2FyYm9uX25ldXRyYWw.short_desc": {
@@ -2604,7 +2604,7 @@
           "message": " `True` に設定してカーボンニュートラルな輸送を指定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.display_name": {
-          "source": "Carrier Notification Email",
+          "source": "Carrier notification email",
           "message": "運送業者通知メール"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.short_desc": {
@@ -2616,7 +2616,7 @@
           "message": "運送業者通知用のメールアドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.display_name": {
-          "source": "Carrier Notification SMS",
+          "source": "Carrier notification SMS",
           "message": "運送業者通知SMS"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.short_desc": {
@@ -2640,7 +2640,7 @@
           "message": " `True` に設定して証明郵便を指定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2FkZHJlc3NfaWQ.display_name": {
-          "source": "COD Address ID",
+          "source": "COD address ID",
           "message": "COD住所ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2FkZHJlc3NfaWQ.short_desc": {
@@ -2652,7 +2652,7 @@
           "message": "COD返品用の住所ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2Ftb3VudA.display_name": {
-          "source": "COD Amount",
+          "source": "COD amount",
           "message": "COD金額"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX2Ftb3VudA.short_desc": {
@@ -2664,7 +2664,7 @@
           "message": "代金引換金額（文字列、例: `\"100.00\"`）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX21ldGhvZA.display_name": {
-          "source": "COD Method",
+          "source": "COD method",
           "message": "COD方法"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29kX21ldGhvZA.short_desc": {
@@ -2688,7 +2688,7 @@
           "message": "Money Order"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29udGVudF9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Content Description",
+          "source": "Content description",
           "message": "コンテンツ説明"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.Y29udGVudF9kZXNjcmlwdGlvbg.short_desc": {
@@ -2712,7 +2712,7 @@
           "message": "ISO 4217 通貨コード"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.display_name": {
-          "source": "Delivery Confirmation",
+          "source": "Delivery confirmation",
           "message": "配達確認"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "安全なドロップをしない"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.display_name": {
-          "source": "Delivery Max Datetime",
+          "source": "Delivery max datetime",
           "message": "配達最大日時"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "受け入れ可能な最終配送日時"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.display_name": {
-          "source": "Delivery Min Datetime",
+          "source": "Delivery min datetime",
           "message": "配達最小日時"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "受け取り可能な最短日時（日時）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJvcG9mZl90eXBl.display_name": {
-          "source": "Dropoff Type",
+          "source": "Dropoff type",
           "message": "受け取りタイプ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJvcG9mZl90eXBl.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "ドロップボックスにドロップ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZQ.display_name": {
-          "source": "Dry Ice",
+          "source": "Dry ice",
           "message": "ドライアイス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZQ.short_desc": {
@@ -2832,7 +2832,7 @@
           "message": "輸送品にドライアイスが含まれる場合に `True` に設定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV9tZWRpY2Fs.display_name": {
-          "source": "Dry Ice Medical",
+          "source": "Dry ice medical",
           "message": "医療用ドライアイス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV9tZWRpY2Fs.short_desc": {
@@ -2844,7 +2844,7 @@
           "message": "ドライアイスが医療用の場合に `True` に設定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV93ZWlnaHQ.display_name": {
-          "source": "Dry Ice Weight",
+          "source": "Dry ice weight",
           "message": "ドライアイス重量"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHJ5X2ljZV93ZWlnaHQ.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "ドライアイス重量（オンス、文字列）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHV0eV9wYXltZW50.display_name": {
-          "source": "Duty Payment",
+          "source": "Duty payment",
           "message": "関税支払い"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZHV0eV9wYXltZW50.short_desc": {
@@ -2892,7 +2892,7 @@
           "message": "ISO 2文字国コード（`type` が `THIRD_PARTY` の場合に必須）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0UGF5bWVudFR5cGU6Kmhhc2g8YXV0bz4jMTBjNjFlMzk4MzI4YTJhY2ZlZTM2NThlMzMzMGM1MTJjOWQ1ODI4NDIxZWQ1NWMyNzM0ZjZmZjU3MDhlNDM0OQ.field.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFhOb2FYQnRaVzUwOkVhc3lQb3N0UGF5bWVudFR5cGU6Kmhhc2g8YXV0bz4jMTBjNjFlMzk4MzI4YTJhY2ZlZTM2NThlMzMzMGM1MTJjOWQ1ODI4NDIxZWQ1NWMyNzM0ZjZmZjU3MDhlNDM0OQ.field.cG9zdGFsX2NvZGU.short_desc": {
@@ -2932,7 +2932,7 @@
           "message": "配達時払い（FedEx専用）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZW5kX3NoaXBwZXJfaWQ.display_name": {
-          "source": "End Shipper ID",
+          "source": "End shipper ID",
           "message": "エンドシッパーID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZW5kX3NoaXBwZXJfaWQ.short_desc": {
@@ -2976,7 +2976,7 @@
           "message": "応答がない場合は空欄のままにする"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZnJlaWdodF9jaGFyZ2U.display_name": {
-          "source": "Freight Charge",
+          "source": "Freight charge",
           "message": "運賃"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.ZnJlaWdodF9jaGFyZ2U.short_desc": {
@@ -2988,7 +2988,7 @@
           "message": "運賃"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.display_name": {
-          "source": "Handling Instructions",
+          "source": "Handling instructions",
           "message": "取り扱い指示"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.short_desc": {
@@ -3124,7 +3124,7 @@
           "message": "ライター"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aG9sZF9mb3JfcGlja3Vw.display_name": {
-          "source": "Hold For Pickup",
+          "source": "Hold for pickup",
           "message": "店舗でのお引き取り用に保留"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aG9sZF9mb3JfcGlja3Vw.short_desc": {
@@ -3192,7 +3192,7 @@
           "message": "船積みまで無料"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
+          "source": "Invoice number",
           "message": "請求書番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.aW52b2ljZV9udW1iZXI.short_desc": {
@@ -3204,7 +3204,7 @@
           "message": "通関書類に印刷された請求書番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZGF0ZQ.display_name": {
-          "source": "Label Date",
+          "source": "Label date",
           "message": "ラベル日付"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZGF0ZQ.short_desc": {
@@ -3216,7 +3216,7 @@
           "message": "ラベルに印刷する日付"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZm9ybWF0.display_name": {
-          "source": "Label Format",
+          "source": "Label format",
           "message": "ラベルフォーマット"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfZm9ybWF0.short_desc": {
@@ -3244,7 +3244,7 @@
           "message": "Eltron EPL2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfc2l6ZQ.display_name": {
-          "source": "Label Size",
+          "source": "Label size",
           "message": "ラベルサイズ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGFiZWxfc2l6ZQ.short_desc": {
@@ -3268,7 +3268,7 @@
           "message": "4インチ × 5インチ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGl2ZV9hbmltYWw.display_name": {
-          "source": "Live Animal",
+          "source": "Live animal",
           "message": "生きた動物"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.bGl2ZV9hbmltYWw.short_desc": {
@@ -3328,7 +3328,7 @@
           "message": " `True` に設定して腐敗しやすい品物を指定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21heF9kYXRldGltZQ.display_name": {
-          "source": "Pickup Max Datetime",
+          "source": "Pickup max datetime",
           "message": "ピックアップ最大日時"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21heF9kYXRldGltZQ.short_desc": {
@@ -3340,7 +3340,7 @@
           "message": "最も遅い集荷日時"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21pbl9kYXRldGltZQ.display_name": {
-          "source": "Pickup Min Datetime",
+          "source": "Pickup min datetime",
           "message": "ピックアップ最小日時"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cGlja3VwX21pbl9kYXRldGltZQ.short_desc": {
@@ -3352,7 +3352,7 @@
           "message": "最も早い集荷日時"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzE.display_name": {
-          "source": "Print Custom 1",
+          "source": "Print custom 1",
           "message": "印刷カスタム1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzE.short_desc": {
@@ -3364,7 +3364,7 @@
           "message": "ラベルに印刷されるカスタムフィールド1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 1 Barcode",
+          "source": "Print custom 1 barcode",
           "message": "印刷カスタム1バーコード"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.short_desc": {
@@ -3376,7 +3376,7 @@
           "message": "カスタムフィールド1をバーコードとして印刷"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.display_name": {
-          "source": "Print Custom 1 Code",
+          "source": "Print custom 1 code",
           "message": "印刷カスタム1コード"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.short_desc": {
@@ -3388,7 +3388,7 @@
           "message": "カスタムコード1"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzI.display_name": {
-          "source": "Print Custom 2",
+          "source": "Print custom 2",
           "message": "印刷カスタム2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzI.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "ラベルに印刷されるカスタムフィールド2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 2 Barcode",
+          "source": "Print custom 2 barcode",
           "message": "カスタム2バーコードの印刷"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.short_desc": {
@@ -3412,7 +3412,7 @@
           "message": "カスタムフィールド2をバーコードとして印刷"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.display_name": {
-          "source": "Print Custom 2 Code",
+          "source": "Print custom 2 code",
           "message": "カスタム2コードの印刷"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.short_desc": {
@@ -3424,7 +3424,7 @@
           "message": "カスタムコード2"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzM.display_name": {
-          "source": "Print Custom 3",
+          "source": "Print custom 3",
           "message": "カスタム3の印刷"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzM.short_desc": {
@@ -3436,7 +3436,7 @@
           "message": "ラベルに印刷されるカスタムフィールド3"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 3 Barcode",
+          "source": "Print custom 3 barcode",
           "message": "カスタム3バーコードの印刷"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.short_desc": {
@@ -3448,7 +3448,7 @@
           "message": "カスタムフィールド3をバーコードとして印刷"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.display_name": {
-          "source": "Print Custom 3 Code",
+          "source": "Print custom 3 code",
           "message": "カスタム3コードの印刷"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.short_desc": {
@@ -3472,7 +3472,7 @@
           "message": " `True` に設定して登録郵便を指定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered Mail Amount",
+          "source": "Registered Mail amount",
           "message": "登録郵便の金額"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
@@ -3496,7 +3496,7 @@
           "message": " `True` に設定して返送領収書を要求する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c2F0dXJkYXlfZGVsaXZlcnk.display_name": {
-          "source": "Saturday Delivery",
+          "source": "Saturday delivery",
           "message": "土曜日配送"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c2F0dXJkYXlfZGVsaXZlcnk.short_desc": {
@@ -3508,7 +3508,7 @@
           "message": "`True` に設定して土曜日配達を指定する"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X2h1Yg.display_name": {
-          "source": "Smartpost Hub",
+          "source": "SmartPost hub",
           "message": "Smartpostハブ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X2h1Yg.short_desc": {
@@ -3520,7 +3520,7 @@
           "message": "FedEx SmartPost ハブID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X21hbmlmZXN0.display_name": {
-          "source": "Smartpost Manifest",
+          "source": "SmartPost manifest",
           "message": "Smartpostマニフェスト"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c21hcnRwb3N0X21hbmlmZXN0.short_desc": {
@@ -3532,7 +3532,7 @@
           "message": "FedEx SmartPost マニフェストID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.display_name": {
-          "source": "Special Rates Eligibility",
+          "source": "Special rates eligibility",
           "message": "特別料金の資格"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.b3B0aW9ucw.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.short_desc": {
@@ -3556,7 +3556,7 @@
           "message": " `True` に設定して電子取引書類を非表示にする"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.aXNfcmV0dXJu.display_name": {
-          "source": "Is Return",
+          "source": "Is return",
           "message": "返品フラグ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.aXNfcmV0dXJu.short_desc": {
@@ -3580,7 +3580,7 @@
           "message": "呼び出し元が指定したリファレンス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.display_name": {
-          "source": "Tax Identifiers",
+          "source": "Tax identifiers",
           "message": "納税者番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.short_desc": {
@@ -3612,7 +3612,7 @@
           "message": "受信者"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.aXNzdWluZ19jb3VudHJ5.display_name": {
-          "source": "Issuing Country",
+          "source": "Issuing country",
           "message": "発行国"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.aXNzdWluZ19jb3VudHJ5.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "税識別子値。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.dGF4X2lkX3R5cGU.display_name": {
-          "source": "Tax ID Type",
+          "source": "Tax ID type",
           "message": "税IDタイプ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.dGF4X2lkZW50aWZpZXJz.field.dGF4X2lkX3R5cGU.short_desc": {
@@ -3664,7 +3664,7 @@
           "message": "Eコマース用VAT（ノルウェー）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y2Fycmllcl9hY2NvdW50cw.display_name": {
-          "source": "Carrier Accounts",
+          "source": "Carrier accounts",
           "message": "配送業者アカウント"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXNoaXBtZW50.option.Y2Fycmllcl9hY2NvdW50cw.short_desc": {
@@ -3784,7 +3784,7 @@
           "message": "この金額で配送に保険を適用 (文字列、例: `\"100.00\"`)"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.Y2FyYm9uX29mZnNldA.display_name": {
-          "source": "Carbon Offset",
+          "source": "Carbon offset",
           "message": "カーボンオフセット"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.Y2FyYm9uX29mZnNldA.short_desc": {
@@ -3796,7 +3796,7 @@
           "message": "EasyPost のカーボンオフセット追加料金を適用するには `True` に設定します"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.ZW5kX3NoaXBwZXJfaWQ.display_name": {
-          "source": "End Shipper ID",
+          "source": "End shipper ID",
           "message": "エンドシッパーID"
         },
         "app.RWFzeVBvc3Q.action.YnV5LXNoaXBtZW50.option.ZW5kX3NoaXBwZXJfaWQ.short_desc": {
@@ -3856,7 +3856,7 @@
           "message": "ラベルを取得する配送"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LXNoaXBtZW50LWxhYmVs.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "ファイル形式"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LXNoaXBtZW50LWxhYmVs.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "配送業者の追跡コード用の新しいトラッカーを作成します。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXRyYWNrZXI.option.dHJhY2tpbmdfY29kZQ.display_name": {
-          "source": "Tracking Code",
+          "source": "Tracking code",
           "message": "追跡コード"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXRyYWNrZXI.option.dHJhY2tpbmdfY29kZQ.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "運送業者名（例：`USPS`、`UPS`）"
         },
         "app.RWFzeVBvc3Q.action.YnVsay1jcmVhdGUtdHJhY2tlcnM.option.dHJhY2tlcnM.field.dHJhY2tpbmdfY29kZQ.display_name": {
-          "source": "Tracking Code",
+          "source": "Tracking code",
           "message": "追跡コード"
         },
         "app.RWFzeVBvc3Q.action.YnVsay1jcmVhdGUtdHJhY2tlcnM.option.dHJhY2tlcnM.field.dHJhY2tpbmdfY29kZQ.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "追跡コードのスタンドアロン保険レコードを作成します。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "To Address",
+          "source": "To address",
           "message": "宛先住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.short_desc": {
@@ -4148,7 +4148,7 @@
           "message": "宛先住所（または `{id: adr_xxx}`）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -4208,7 +4208,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -4280,7 +4280,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -4316,7 +4316,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -4328,7 +4328,7 @@
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "差出人住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.short_desc": {
@@ -4340,7 +4340,7 @@
           "message": "差出人住所（または `{id: adr_xxx}`）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -4400,7 +4400,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -4472,7 +4472,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -4508,7 +4508,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -4520,7 +4520,7 @@
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dHJhY2tpbmdfY29kZQ.display_name": {
-          "source": "Tracking Code",
+          "source": "Tracking code",
           "message": "追跡コード"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWluc3VyYW5jZQ.option.dHJhY2tpbmdfY29kZQ.short_desc": {
@@ -4640,7 +4640,7 @@
           "message": "配送物の新規集荷をスケジュールします。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.display_name": {
-          "source": "Pickup Address",
+          "source": "Pickup address",
           "message": "集荷先住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.short_desc": {
@@ -4652,7 +4652,7 @@
           "message": "集荷先住所 - 完全な住所または住所参照"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -4712,7 +4712,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -4784,7 +4784,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -4820,7 +4820,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.YWRkcmVzcw.field.emlw.short_desc": {
@@ -4880,7 +4880,7 @@
           "message": "参照オブジェクトのID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWluX2RhdGV0aW1l.display_name": {
-          "source": "Min Datetime",
+          "source": "Min datetime",
           "message": "最小日時"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWluX2RhdGV0aW1l.short_desc": {
@@ -4892,7 +4892,7 @@
           "message": "集荷可能な最も早い日時 (ISO 8601)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWF4X2RhdGV0aW1l.display_name": {
-          "source": "Max Datetime",
+          "source": "Max datetime",
           "message": "最大日時"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.bWF4X2RhdGV0aW1l.short_desc": {
@@ -4904,7 +4904,7 @@
           "message": "集荷可能な最も遅い日時 (ISO 8601)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.aXNfYWNjb3VudF9hZGRyZXNz.display_name": {
-          "source": "Is Account Address",
+          "source": "Is account address",
           "message": "アカウント住所を使用"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.aXNfYWNjb3VudF9hZGRyZXNz.short_desc": {
@@ -4940,7 +4940,7 @@
           "message": "呼び出し元が指定したリファレンス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.Y2Fycmllcl9hY2NvdW50cw.display_name": {
-          "source": "Carrier Accounts",
+          "source": "Carrier accounts",
           "message": "配送業者アカウント"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXBpY2t1cA.option.Y2Fycmllcl9hY2NvdW50cw.short_desc": {
@@ -5084,7 +5084,7 @@
           "message": "新しい複数配送注文を作成します。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.display_name": {
-          "source": "To Address",
+          "source": "To address",
           "message": "宛先住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.short_desc": {
@@ -5096,7 +5096,7 @@
           "message": "宛先住所（または `{id: adr_xxx}`）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -5156,7 +5156,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -5228,7 +5228,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -5264,7 +5264,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.dG9fYWRkcmVzcw.field.emlw.short_desc": {
@@ -5276,7 +5276,7 @@
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.display_name": {
-          "source": "From Address",
+          "source": "From address",
           "message": "差出人住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.short_desc": {
@@ -5288,7 +5288,7 @@
           "message": "差出人住所（または `{id: adr_xxx}`）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -5348,7 +5348,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -5420,7 +5420,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -5456,7 +5456,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.ZnJvbV9hZGRyZXNz.field.emlw.short_desc": {
@@ -5492,7 +5492,7 @@
           "message": "配送業者名"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.c2hpcG1lbnRz.field.Y3VzdG9tc19pbmZv.display_name": {
-          "source": "Customs Info",
+          "source": "Customs info",
           "message": "税関情報"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.c2hpcG1lbnRz.field.Y3VzdG9tc19pbmZv.short_desc": {
@@ -5504,7 +5504,7 @@
           "message": "この輸送用の通関情報"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfZXhwbGFuYXRpb24.display_name": {
-          "source": "Contents Explanation",
+          "source": "Contents explanation",
           "message": "内容物の説明"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfZXhwbGFuYXRpb24.short_desc": {
@@ -5516,7 +5516,7 @@
           "message": "内容物の自由形式の説明 (`contents_type` が `other` の場合に必須)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfdHlwZQ.display_name": {
-          "source": "Contents Type",
+          "source": "Contents type",
           "message": "内容物の種類"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y29udGVudHNfdHlwZQ.short_desc": {
@@ -5560,7 +5560,7 @@
           "message": "その他 (`contents_explanation` が必要)"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19jZXJ0aWZ5.display_name": {
-          "source": "Customs Certify",
+          "source": "Customs certify",
           "message": "税関証明"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19jZXJ0aWZ5.short_desc": {
@@ -5572,7 +5572,7 @@
           "message": "税関申告を証明するには `True` に設定します"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19pdGVtcw.display_name": {
-          "source": "Customs Items",
+          "source": "Customs items",
           "message": "税関品目"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19pdGVtcw.short_desc": {
@@ -5632,7 +5632,7 @@
           "message": "輸出管理分類番号（ECCN）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "HS関税番号"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -5644,7 +5644,7 @@
           "message": "調和分類関税番号（6桁コード）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aWQ.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "通関品目ID"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.aWQ.short_desc": {
@@ -5668,7 +5668,7 @@
           "message": "品目の製造者"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "発送国"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -5680,7 +5680,7 @@
           "message": "アイテムの原産国ISO 2文字国コード"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "印刷品目識別子"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSXRlbUlucHV0VHlwZTpoYXNoPGF1dG8-IzU4YzhjYjczZjk4MDYxYzRmMjYyMjg4ZDVhZTMxMWFmZWRkNjhmNDA3ZjdiMjUyYzFmZTU1YWU2MzI1NDAzM2Y.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -5728,7 +5728,7 @@
           "message": "全アイテムの重量（オンス）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19zaWduZXI.display_name": {
-          "source": "Customs Signer",
+          "source": "Customs signer",
           "message": "税関署名者"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.Y3VzdG9tc19zaWduZXI.short_desc": {
@@ -5764,7 +5764,7 @@
           "message": "電子輸出情報（EEI）提出の引用、免責および除外ラベル（EEL）コード、または提出証明引用（PFC）番号のいずれか。2,500米ドル未満の輸出には `NOEEI 30.37(a)` を使用してください。"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.aWQ.display_name": {
-          "source": "Customs Info ID",
+          "source": "Customs info ID",
           "message": "通関情報ID"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.aWQ.short_desc": {
@@ -5776,7 +5776,7 @@
           "message": "指定されている場合、既存の通関情報オブジェクトを参照します。"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.display_name": {
-          "source": "Non-Delivery Option",
+          "source": "Non-delivery option",
           "message": "不達時オプション"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.bm9uX2RlbGl2ZXJ5X29wdGlvbg.short_desc": {
@@ -5796,7 +5796,7 @@
           "message": "放棄"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fY29tbWVudHM.display_name": {
-          "source": "Restriction Comments",
+          "source": "Restriction comments",
           "message": "制限コメント"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fY29tbWVudHM.short_desc": {
@@ -5808,7 +5808,7 @@
           "message": "制限に関する自由テキストコメント（該当する場合）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fdHlwZQ.display_name": {
-          "source": "Restriction Type",
+          "source": "Restriction type",
           "message": "制限タイプ"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RDdXN0b21zSW5mb0lucHV0VHlwZToqaGFzaDxhdXRvPiMwZmExODlhZjhkOGY1OTA3MDAyNTc5NzcyMzIxNDM0MDM1NDNjMzE3NGI1OGNjYjExODYyMjBkNGIzMDdmNjU3.field.cmVzdHJpY3Rpb25fdHlwZQ.short_desc": {
@@ -5848,7 +5848,7 @@
           "message": "配送ごとのオプション"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkaXRpb25hbF9oYW5kbGluZw.display_name": {
-          "source": "Additional Handling",
+          "source": "Additional handling",
           "message": "追加の取り扱い"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkaXRpb25hbF9oYW5kbGluZw.short_desc": {
@@ -5860,7 +5860,7 @@
           "message": " `True` に設定して追加の手数料を指定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.display_name": {
-          "source": "Address Validation Level",
+          "source": "Address validation level",
           "message": "住所検証レベル"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YWRkcmVzc192YWxpZGF0aW9uX2xldmVs.short_desc": {
@@ -5884,7 +5884,7 @@
           "message": "輸送品にアルコールが含まれる場合に `True` に設定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YmlsbGluZ19yZWY.display_name": {
-          "source": "Billing Reference",
+          "source": "Billing reference",
           "message": "請求参照"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YmlsbGluZ19yZWY.short_desc": {
@@ -5896,7 +5896,7 @@
           "message": "荷物の請求参照"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YnlfZHJvbmU.display_name": {
-          "source": "By Drone",
+          "source": "By drone",
           "message": "ドローンによる"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.YnlfZHJvbmU.short_desc": {
@@ -5908,7 +5908,7 @@
           "message": "ドローンによる配送の場合に `True` に設定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2FyYm9uX25ldXRyYWw.display_name": {
-          "source": "Carbon Neutral",
+          "source": "Carbon neutral",
           "message": "カーボンニュートラル"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2FyYm9uX25ldXRyYWw.short_desc": {
@@ -5920,7 +5920,7 @@
           "message": " `True` に設定してカーボンニュートラルな輸送を指定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.display_name": {
-          "source": "Carrier Notification Email",
+          "source": "Carrier notification email",
           "message": "運送業者通知メール"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fZW1haWw.short_desc": {
@@ -5932,7 +5932,7 @@
           "message": "運送業者通知用のメールアドレス"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.display_name": {
-          "source": "Carrier Notification SMS",
+          "source": "Carrier notification SMS",
           "message": "運送業者通知SMS"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y2Fycmllcl9ub3RpZmljYXRpb25fc21z.short_desc": {
@@ -5956,7 +5956,7 @@
           "message": " `True` に設定して証明郵便を指定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2FkZHJlc3NfaWQ.display_name": {
-          "source": "COD Address ID",
+          "source": "COD address ID",
           "message": "COD住所ID"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2FkZHJlc3NfaWQ.short_desc": {
@@ -5968,7 +5968,7 @@
           "message": "COD返品用の住所ID"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2Ftb3VudA.display_name": {
-          "source": "COD Amount",
+          "source": "COD amount",
           "message": "COD金額"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX2Ftb3VudA.short_desc": {
@@ -5980,7 +5980,7 @@
           "message": "代金引換金額（文字列、例: `\"100.00\"`）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX21ldGhvZA.display_name": {
-          "source": "COD Method",
+          "source": "COD method",
           "message": "COD方法"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29kX21ldGhvZA.short_desc": {
@@ -6004,7 +6004,7 @@
           "message": "Money Order"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29udGVudF9kZXNjcmlwdGlvbg.display_name": {
-          "source": "Content Description",
+          "source": "Content description",
           "message": "コンテンツ説明"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.Y29udGVudF9kZXNjcmlwdGlvbg.short_desc": {
@@ -6028,7 +6028,7 @@
           "message": "ISO 4217 通貨コード"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.display_name": {
-          "source": "Delivery Confirmation",
+          "source": "Delivery confirmation",
           "message": "配達確認"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfY29uZmlybWF0aW9u.short_desc": {
@@ -6080,7 +6080,7 @@
           "message": "安全なドロップをしない"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.display_name": {
-          "source": "Delivery Max Datetime",
+          "source": "Delivery max datetime",
           "message": "配達最大日時"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWF4X2RhdGV0aW1l.short_desc": {
@@ -6092,7 +6092,7 @@
           "message": "受け入れ可能な最終配送日時"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.display_name": {
-          "source": "Delivery Min Datetime",
+          "source": "Delivery min datetime",
           "message": "配達最小日時"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZGVsaXZlcnlfbWluX2RhdGV0aW1l.short_desc": {
@@ -6104,7 +6104,7 @@
           "message": "受け取り可能な最短日時（日時）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJvcG9mZl90eXBl.display_name": {
-          "source": "Dropoff Type",
+          "source": "Dropoff type",
           "message": "受け取りタイプ"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJvcG9mZl90eXBl.short_desc": {
@@ -6136,7 +6136,7 @@
           "message": "ドロップボックスにドロップ"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZQ.display_name": {
-          "source": "Dry Ice",
+          "source": "Dry ice",
           "message": "ドライアイス"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZQ.short_desc": {
@@ -6148,7 +6148,7 @@
           "message": "輸送品にドライアイスが含まれる場合に `True` に設定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV9tZWRpY2Fs.display_name": {
-          "source": "Dry Ice Medical",
+          "source": "Dry ice medical",
           "message": "医療用ドライアイス"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV9tZWRpY2Fs.short_desc": {
@@ -6160,7 +6160,7 @@
           "message": "ドライアイスが医療用の場合に `True` に設定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV93ZWlnaHQ.display_name": {
-          "source": "Dry Ice Weight",
+          "source": "Dry ice weight",
           "message": "ドライアイス重量"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHJ5X2ljZV93ZWlnaHQ.short_desc": {
@@ -6172,7 +6172,7 @@
           "message": "ドライアイス重量（オンス、文字列）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHV0eV9wYXltZW50.display_name": {
-          "source": "Duty Payment",
+          "source": "Duty payment",
           "message": "関税支払い"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZHV0eV9wYXltZW50.short_desc": {
@@ -6208,7 +6208,7 @@
           "message": "ISO 2文字国コード（`type` が `THIRD_PARTY` の場合に必須）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXltZW50VHlwZToqaGFzaDxhdXRvPiMxMGM2MWUzOTgzMjhhMmFjZmVlMzY1OGUzMzMwYzUxMmM5ZDU4Mjg0MjFlZDU1YzI3MzRmNmZmNTcwOGU0MzQ5.field.cG9zdGFsX2NvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXltZW50VHlwZToqaGFzaDxhdXRvPiMxMGM2MWUzOTgzMjhhMmFjZmVlMzY1OGUzMzMwYzUxMmM5ZDU4Mjg0MjFlZDU1YzI3MzRmNmZmNTcwOGU0MzQ5.field.cG9zdGFsX2NvZGU.short_desc": {
@@ -6248,7 +6248,7 @@
           "message": "配達時払い（FedEx専用）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZW5kX3NoaXBwZXJfaWQ.display_name": {
-          "source": "End Shipper ID",
+          "source": "End shipper ID",
           "message": "エンドシッパーID"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZW5kX3NoaXBwZXJfaWQ.short_desc": {
@@ -6292,7 +6292,7 @@
           "message": "応答がない場合は空欄のままにする"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZnJlaWdodF9jaGFyZ2U.display_name": {
-          "source": "Freight Charge",
+          "source": "Freight charge",
           "message": "運賃"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.ZnJlaWdodF9jaGFyZ2U.short_desc": {
@@ -6304,7 +6304,7 @@
           "message": "運賃"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.display_name": {
-          "source": "Handling Instructions",
+          "source": "Handling instructions",
           "message": "取り扱い指示"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aGFuZGxpbmdfaW5zdHJ1Y3Rpb25z.short_desc": {
@@ -6440,7 +6440,7 @@
           "message": "ライター"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aG9sZF9mb3JfcGlja3Vw.display_name": {
-          "source": "Hold For Pickup",
+          "source": "Hold for pickup",
           "message": "店舗でのお引き取り用に保留"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aG9sZF9mb3JfcGlja3Vw.short_desc": {
@@ -6508,7 +6508,7 @@
           "message": "船積みまで無料"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice Number",
+          "source": "Invoice number",
           "message": "請求書番号"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.aW52b2ljZV9udW1iZXI.short_desc": {
@@ -6520,7 +6520,7 @@
           "message": "通関書類に印刷された請求書番号"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZGF0ZQ.display_name": {
-          "source": "Label Date",
+          "source": "Label date",
           "message": "ラベル日付"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZGF0ZQ.short_desc": {
@@ -6532,7 +6532,7 @@
           "message": "ラベルに印刷する日付"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZm9ybWF0.display_name": {
-          "source": "Label Format",
+          "source": "Label format",
           "message": "ラベルフォーマット"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfZm9ybWF0.short_desc": {
@@ -6560,7 +6560,7 @@
           "message": "Eltron EPL2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfc2l6ZQ.display_name": {
-          "source": "Label Size",
+          "source": "Label size",
           "message": "ラベルサイズ"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGFiZWxfc2l6ZQ.short_desc": {
@@ -6584,7 +6584,7 @@
           "message": "4インチ × 5インチ"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGl2ZV9hbmltYWw.display_name": {
-          "source": "Live Animal",
+          "source": "Live animal",
           "message": "生きた動物"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.bGl2ZV9hbmltYWw.short_desc": {
@@ -6644,7 +6644,7 @@
           "message": " `True` に設定して腐敗しやすい品物を指定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21heF9kYXRldGltZQ.display_name": {
-          "source": "Pickup Max Datetime",
+          "source": "Pickup max datetime",
           "message": "ピックアップ最大日時"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21heF9kYXRldGltZQ.short_desc": {
@@ -6656,7 +6656,7 @@
           "message": "最も遅い集荷日時"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21pbl9kYXRldGltZQ.display_name": {
-          "source": "Pickup Min Datetime",
+          "source": "Pickup min datetime",
           "message": "ピックアップ最小日時"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cGlja3VwX21pbl9kYXRldGltZQ.short_desc": {
@@ -6668,7 +6668,7 @@
           "message": "最も早い集荷日時"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzE.display_name": {
-          "source": "Print Custom 1",
+          "source": "Print custom 1",
           "message": "印刷カスタム1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzE.short_desc": {
@@ -6680,7 +6680,7 @@
           "message": "ラベルに印刷されるカスタムフィールド1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 1 Barcode",
+          "source": "Print custom 1 barcode",
           "message": "印刷カスタム1バーコード"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfYmFyY29kZQ.short_desc": {
@@ -6692,7 +6692,7 @@
           "message": "カスタムフィールド1をバーコードとして印刷"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.display_name": {
-          "source": "Print Custom 1 Code",
+          "source": "Print custom 1 code",
           "message": "印刷カスタム1コード"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzFfY29kZQ.short_desc": {
@@ -6704,7 +6704,7 @@
           "message": "カスタムコード1"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzI.display_name": {
-          "source": "Print Custom 2",
+          "source": "Print custom 2",
           "message": "印刷カスタム2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzI.short_desc": {
@@ -6716,7 +6716,7 @@
           "message": "ラベルに印刷されるカスタムフィールド2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 2 Barcode",
+          "source": "Print custom 2 barcode",
           "message": "カスタム2バーコードの印刷"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfYmFyY29kZQ.short_desc": {
@@ -6728,7 +6728,7 @@
           "message": "カスタムフィールド2をバーコードとして印刷"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.display_name": {
-          "source": "Print Custom 2 Code",
+          "source": "Print custom 2 code",
           "message": "カスタム2コードの印刷"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzJfY29kZQ.short_desc": {
@@ -6740,7 +6740,7 @@
           "message": "カスタムコード2"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzM.display_name": {
-          "source": "Print Custom 3",
+          "source": "Print custom 3",
           "message": "カスタム3の印刷"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzM.short_desc": {
@@ -6752,7 +6752,7 @@
           "message": "ラベルに印刷されるカスタムフィールド3"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.display_name": {
-          "source": "Print Custom 3 Barcode",
+          "source": "Print custom 3 barcode",
           "message": "カスタム3バーコードの印刷"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfYmFyY29kZQ.short_desc": {
@@ -6764,7 +6764,7 @@
           "message": "カスタムフィールド3をバーコードとして印刷"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.display_name": {
-          "source": "Print Custom 3 Code",
+          "source": "Print custom 3 code",
           "message": "カスタム3コードの印刷"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cHJpbnRfY3VzdG9tXzNfY29kZQ.short_desc": {
@@ -6788,7 +6788,7 @@
           "message": " `True` に設定して登録郵便を指定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.display_name": {
-          "source": "Registered Mail Amount",
+          "source": "Registered Mail amount",
           "message": "登録郵便の金額"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.cmVnaXN0ZXJlZF9tYWlsX2Ftb3VudA.short_desc": {
@@ -6812,7 +6812,7 @@
           "message": " `True` に設定して返送領収書を要求する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c2F0dXJkYXlfZGVsaXZlcnk.display_name": {
-          "source": "Saturday Delivery",
+          "source": "Saturday delivery",
           "message": "土曜日配送"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c2F0dXJkYXlfZGVsaXZlcnk.short_desc": {
@@ -6824,7 +6824,7 @@
           "message": "`True` に設定して土曜日配達を指定する"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X2h1Yg.display_name": {
-          "source": "Smartpost Hub",
+          "source": "SmartPost hub",
           "message": "Smartpostハブ"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X2h1Yg.short_desc": {
@@ -6836,7 +6836,7 @@
           "message": "FedEx SmartPost ハブID"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X21hbmlmZXN0.display_name": {
-          "source": "Smartpost Manifest",
+          "source": "SmartPost manifest",
           "message": "Smartpostマニフェスト"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c21hcnRwb3N0X21hbmlmZXN0.short_desc": {
@@ -6848,7 +6848,7 @@
           "message": "FedEx SmartPost マニフェストID"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.display_name": {
-          "source": "Special Rates Eligibility",
+          "source": "Special rates eligibility",
           "message": "特別料金の資格"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RTaGlwbWVudE9wdGlvbnNUeXBlOipoYXNoPGF1dG8-Izk5MmI5MDExZjlkYzAyNTVjNTVlZThlNzA2MmZmOWVhOTg2NTdlNGRhOTE0YTMwMDQxYjI3YTE3NGUwMzQyMzA.field.c3BlY2lhbF9yYXRlc19lbGlnaWJpbGl0eQ.short_desc": {
@@ -6920,7 +6920,7 @@
           "message": "小包の長さ（インチ）"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXJjZWxJbnB1dFR5cGU6aGFzaDxhdXRvPiMwMTZmOWYwZTgwMmFlNTkyYTQ2NjE4MjhlM2UzMDNmN2EyZjE3YTA1NmI4ZmJhM2UzYTg4YzE5MzNiZTJhNzJl.field.cHJlZGVmaW5lZF9wYWNrYWdl.display_name": {
-          "source": "Predefined Package",
+          "source": "Predefined package",
           "message": "定義済みパッケージ"
         },
         "app.RWFzeVBvc3Q.type.YWN0aW9uOlkzSmxZWFJsTFc5eVpHVnk6RWFzeVBvc3RQYXJjZWxJbnB1dFR5cGU6aGFzaDxhdXRvPiMwMTZmOWYwZTgwMmFlNTkyYTQ2NjE4MjhlM2UzMDNmN2EyZjE3YTA1NmI4ZmJhM2UzYTg4YzE5MzNiZTJhNzJl.field.cHJlZGVmaW5lZF9wYWNrYWdl.short_desc": {
@@ -7124,7 +7124,7 @@
           "message": "配送業者サービスコード"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.display_name": {
-          "source": "Buyer Address",
+          "source": "Buyer address",
           "message": "購入者住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.short_desc": {
@@ -7136,7 +7136,7 @@
           "message": "購入者住所（`to_address` と異なる場合）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -7196,7 +7196,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -7268,7 +7268,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -7304,7 +7304,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.YnV5ZXJfYWRkcmVzcw.field.emlw.short_desc": {
@@ -7316,7 +7316,7 @@
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.display_name": {
-          "source": "Return Address",
+          "source": "Return address",
           "message": "返送先住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.short_desc": {
@@ -7328,7 +7328,7 @@
           "message": "返送先住所"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.display_name": {
-          "source": "Carrier Facility",
+          "source": "Carrier facility",
           "message": "配送業者施設"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.Y2Fycmllcl9mYWNpbGl0eQ.short_desc": {
@@ -7388,7 +7388,7 @@
           "message": "メール アドレス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.display_name": {
-          "source": "Federal Tax ID",
+          "source": "Federal tax ID",
           "message": "連邦納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.ZmVkZXJhbF90YXhfaWQ.short_desc": {
@@ -7460,7 +7460,7 @@
           "message": "州または都道府県コード (例: `CA`、`NY`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.display_name": {
-          "source": "State Tax ID",
+          "source": "State tax ID",
           "message": "州納税者ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.c3RhdGVfdGF4X2lk.short_desc": {
@@ -7496,7 +7496,7 @@
           "message": "住所の2行目（アパート、スイートなど）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.emlw.display_name": {
-          "source": "ZIP / Postal Code",
+          "source": "ZIP / postal code",
           "message": "郵便番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.cmV0dXJuX2FkZHJlc3M.field.emlw.short_desc": {
@@ -7520,7 +7520,7 @@
           "message": "呼び出し元が指定したリファレンス"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.aXNfcmV0dXJu.display_name": {
-          "source": "Is Return",
+          "source": "Is return",
           "message": "返品フラグ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.aXNfcmV0dXJu.short_desc": {
@@ -7532,7 +7532,7 @@
           "message": "返品注文の場合は `True` に設定します"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.Y2Fycmllcl9hY2NvdW50cw.display_name": {
-          "source": "Carrier Accounts",
+          "source": "Carrier accounts",
           "message": "配送業者アカウント"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLW9yZGVy.option.Y2Fycmllcl9hY2NvdW50cw.short_desc": {
@@ -7628,7 +7628,7 @@
           "message": "IDによって通関情報オブジェクトを取得します。"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pbmZvX2lk.display_name": {
-          "source": "Customs Info ID",
+          "source": "Customs info ID",
           "message": "通関情報ID"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pbmZvX2lk.short_desc": {
@@ -7664,7 +7664,7 @@
           "message": "EELコードまたは提出証明引用記号（Proof of Filing Citation）のいずれか。2,500米ドル未満の発送には `NOEEI 30.37(a)` を使用してください。"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfdHlwZQ.display_name": {
-          "source": "Contents Type",
+          "source": "Contents type",
           "message": "内容物の種類"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfdHlwZQ.short_desc": {
@@ -7708,7 +7708,7 @@
           "message": "その他 (`contents_explanation` が必要)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19jZXJ0aWZ5.display_name": {
-          "source": "Customs Certify",
+          "source": "Customs certify",
           "message": "税関証明"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19jZXJ0aWZ5.short_desc": {
@@ -7720,7 +7720,7 @@
           "message": "税関申告を証明するには `True` に設定します"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19zaWduZXI.display_name": {
-          "source": "Customs Signer",
+          "source": "Customs signer",
           "message": "税関署名者"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19zaWduZXI.short_desc": {
@@ -7732,7 +7732,7 @@
           "message": "税関申告を証明する人物の氏名"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.bm9uX2RlbGl2ZXJ5X29wdGlvbg.display_name": {
-          "source": "Non-Delivery Option",
+          "source": "Non-delivery option",
           "message": "不達時オプション"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.bm9uX2RlbGl2ZXJ5X29wdGlvbg.short_desc": {
@@ -7752,7 +7752,7 @@
           "message": "放棄"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fdHlwZQ.display_name": {
-          "source": "Restriction Type",
+          "source": "Restriction type",
           "message": "制限タイプ"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fdHlwZQ.short_desc": {
@@ -7780,7 +7780,7 @@
           "message": "衛生・植物検疫検査"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.display_name": {
-          "source": "Customs Items",
+          "source": "Customs items",
           "message": "税関品目"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.short_desc": {
@@ -7840,7 +7840,7 @@
           "message": "輸出管理分類番号（ECCN）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "HS関税番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -7852,7 +7852,7 @@
           "message": "調和分類関税番号（6桁コード）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aWQ.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "通関品目ID"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.aWQ.short_desc": {
@@ -7876,7 +7876,7 @@
           "message": "品目の製造者"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "発送国"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -7888,7 +7888,7 @@
           "message": "アイテムの原産国ISO 2文字国コード"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "印刷品目識別子"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y3VzdG9tc19pdGVtcw.field.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -7936,7 +7936,7 @@
           "message": "全アイテムの重量（オンス）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfZXhwbGFuYXRpb24.display_name": {
-          "source": "Contents Explanation",
+          "source": "Contents explanation",
           "message": "内容物の説明"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.Y29udGVudHNfZXhwbGFuYXRpb24.short_desc": {
@@ -7948,7 +7948,7 @@
           "message": "内容物の自由形式の説明 (`contents_type` が `other` の場合に必須)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fY29tbWVudHM.display_name": {
-          "source": "Restriction Comments",
+          "source": "Restriction comments",
           "message": "制限コメント"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaW5mbw.option.cmVzdHJpY3Rpb25fY29tbWVudHM.short_desc": {
@@ -7984,7 +7984,7 @@
           "message": "IDによって通関品目を取得します。"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaXRlbQ.option.Y3VzdG9tc19pdGVtX2lk.display_name": {
-          "source": "Customs Item ID",
+          "source": "Customs item ID",
           "message": "通関品目ID"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWN1c3RvbXMtaXRlbQ.option.Y3VzdG9tc19pdGVtX2lk.short_desc": {
@@ -8056,7 +8056,7 @@
           "message": "オンス単位の総重量"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.aHNfdGFyaWZmX251bWJlcg.display_name": {
-          "source": "HS Tariff Number",
+          "source": "HS tariff number",
           "message": "HS関税番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.aHNfdGFyaWZmX251bWJlcg.short_desc": {
@@ -8068,7 +8068,7 @@
           "message": "6桁のHS関税番号"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.b3JpZ2luX2NvdW50cnk.display_name": {
-          "source": "Origin Country",
+          "source": "Origin country",
           "message": "発送国"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.b3JpZ2luX2NvdW50cnk.short_desc": {
@@ -8128,7 +8128,7 @@
           "message": "輸出管理分類番号（ECCN）"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.display_name": {
-          "source": "Printed Commodity Identifier",
+          "source": "Printed commodity identifier",
           "message": "印刷品目識別子"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWN1c3RvbXMtaXRlbQ.option.cHJpbnRlZF9jb21tb2RpdHlfaWRlbnRpZmllcg.short_desc": {
@@ -8176,7 +8176,7 @@
           "message": "返金対象のラベルの配送業者名 (例: `USPS`、`UPS`、`FedEx`)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXJlZnVuZA.option.dHJhY2tpbmdfY29kZXM.display_name": {
-          "source": "Tracking Codes",
+          "source": "Tracking codes",
           "message": "追跡コード"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXJlZnVuZA.option.dHJhY2tpbmdfY29kZXM.short_desc": {
@@ -8440,7 +8440,7 @@
           "message": "結合ラベルを生成するバッチ"
         },
         "app.RWFzeVBvc3Q.action.YmF0Y2gtbGFiZWw.option.ZmlsZV9mb3JtYXQ.display_name": {
-          "source": "File Format",
+          "source": "File format",
           "message": "ファイル形式"
         },
         "app.RWFzeVBvc3Q.action.YmF0Y2gtbGFiZWw.option.ZmlsZV9mb3JtYXQ.short_desc": {
@@ -8548,7 +8548,7 @@
           "message": "Webhookコールバックを受信するURL"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.display_name": {
-          "source": "Webhook Secret",
+          "source": "Webhook secret",
           "message": "Webhookシークレット"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.short_desc": {
@@ -8560,7 +8560,7 @@
           "message": "Webhookペイロードの署名に使用されるオプションの共有シークレット (HMAC-SHA-256)"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "カスタムヘッダー"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.short_desc": {
@@ -8620,7 +8620,7 @@
           "message": "更新する Webhook"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.display_name": {
-          "source": "Webhook Secret",
+          "source": "Webhook secret",
           "message": "Webhookシークレット"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.d2ViaG9va19zZWNyZXQ.short_desc": {
@@ -8632,7 +8632,7 @@
           "message": "Webhook ペイロードの署名に使用されるオプションの共有シークレット"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.display_name": {
-          "source": "Custom Headers",
+          "source": "Custom headers",
           "message": "カスタムヘッダー"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLXdlYmhvb2s.option.Y3VzdG9tX2hlYWRlcnM.short_desc": {
@@ -8812,7 +8812,7 @@
           "message": "IDによって配送業者アカウントを取得します。"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.display_name": {
-          "source": "Carrier Account ID",
+          "source": "Carrier account ID",
           "message": "配送業者アカウントID"
         },
         "app.RWFzeVBvc3Q.action.Z2V0LWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.short_desc": {
@@ -8884,7 +8884,7 @@
           "message": "本番環境用の配送業者固有の認証情報ハッシュ。ほとんどの配送業者タイプで必須です（`custom_workflow` を除く）。構造は配送業者ごとに異なります。`type` を選択して、このフィールドに配送業者固有のスキーマを入力してください。\n\n**例 (UPS)**: `{\"account_number\": \"...\", \"user_id\": \"...\", \"password\": \"...\"}`"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.display_name": {
-          "source": "Test Credentials",
+          "source": "Test credentials",
           "message": "テスト認証情報"
         },
         "app.RWFzeVBvc3Q.action.Y3JlYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.short_desc": {
@@ -8908,7 +8908,7 @@
           "message": "既存の配送業者アカウントを更新します。配送業者アカウントを選択すると、`credentials` および `test_credentials` フィールドにその配送業者固有のスキーマが設定されます。"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.display_name": {
-          "source": "Carrier Account ID",
+          "source": "Carrier account ID",
           "message": "配送業者アカウントID"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.short_desc": {
@@ -8956,7 +8956,7 @@
           "message": "新しい本番環境の認証情報。配送業者固有のスキーマ。[配送業者タイプ](https://docs.easypost.com/docs/carrier-types) を参照してください。\n\n**例 (UPS)**: `{\"account_number\": \"...\", \"user_id\": \"...\"}`"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.display_name": {
-          "source": "Test Credentials",
+          "source": "Test credentials",
           "message": "テスト認証情報"
         },
         "app.RWFzeVBvc3Q.action.dXBkYXRlLWNhcnJpZXItYWNjb3VudA.option.dGVzdF9jcmVkZW50aWFscw.short_desc": {
@@ -8980,7 +8980,7 @@
           "message": "配送業者アカウントを削除します。"
         },
         "app.RWFzeVBvc3Q.action.ZGVsZXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.display_name": {
-          "source": "Carrier Account ID",
+          "source": "Carrier account ID",
           "message": "配送業者アカウントID"
         },
         "app.RWFzeVBvc3Q.action.ZGVsZXRlLWNhcnJpZXItYWNjb3VudA.option.Y2Fycmllcl9hY2NvdW50X2lk.short_desc": {

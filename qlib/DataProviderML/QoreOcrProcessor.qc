@@ -50,7 +50,7 @@ public class QoreOcrProcessor inherits AbstractDataProviderMLProcessor {
         #! Constructor options
         const ConstructorOptions = {
             "image_field": <DataProviderOptionInfo>{
-                "display_name": "Image Field",
+                "display_name": "Image field",
                 "short_desc": "Which field contains image binary data",
                 "desc": "The name of the field in each record containing the image "
                     "binary data (PNG, JPEG, TIFF, BMP, GIF) to OCR.",
@@ -59,7 +59,7 @@ public class QoreOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "input_field_names": True,
             },
             "ocr_mode": <DataProviderOptionInfo>{
-                "display_name": "OCR Mode",
+                "display_name": "OCR mode",
                 "short_desc": "How to perform OCR",
                 "desc": "The OCR backend mode:\n"
                     "- `native` — Use the local Tesseract OCR engine\n"
@@ -74,7 +74,7 @@ public class QoreOcrProcessor inherits AbstractDataProviderMLProcessor {
                     },
                     <AllowedValueInfo>{
                         "value": "http",
-                        "display_name": "HTTP Endpoint",
+                        "display_name": "HTTP endpoint",
                         "desc": "Call an HTTP OCR service",
                     },
                 ),
@@ -89,7 +89,7 @@ public class QoreOcrProcessor inherits AbstractDataProviderMLProcessor {
                 "default_value": "eng",
             },
             "tessdata_path": <DataProviderOptionInfo>{
-                "display_name": "Tessdata Path",
+                "display_name": "Tessdata path",
                 "short_desc": "Path to tessdata directory",
                 "desc": "Filesystem path to the tessdata directory containing Tesseract "
                     "trained models. Leave empty for the system default.",

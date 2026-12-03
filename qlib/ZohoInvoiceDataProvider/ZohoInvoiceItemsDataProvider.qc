@@ -82,7 +82,7 @@ public class ZohoInvoiceItemsDataProvider inherits ZohoInvoiceDataProviderBase {
                 "desc": "Page number for pagination",
             },
             "per_page": <DataProviderOptionInfo>{
-                "display_name": "Per Page",
+                "display_name": "Per page",
                 "short_desc": "Results per page",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "Number of results per page (max 200)",

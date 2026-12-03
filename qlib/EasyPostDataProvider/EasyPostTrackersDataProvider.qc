@@ -26,7 +26,7 @@ public class EasyPostTrackersDataProvider inherits EasyPostDataProviderBase {
                 "desc": "If supplied, retrieves the single tracker with this ID instead of listing.",
             },
             "tracking_codes": <DataProviderOptionInfo>{
-                "display_name": "Tracking Codes",
+                "display_name": "Tracking codes",
                 "short_desc": "Tracking codes to filter by",
                 "type": new ListDataType("EasyPostTrackingCodesList", SoftStringType, True),
                 "desc": "Filter trackers by carrier tracking codes (list of strings)",

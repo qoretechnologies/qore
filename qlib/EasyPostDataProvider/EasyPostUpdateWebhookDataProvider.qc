@@ -17,14 +17,14 @@ public class EasyPostUpdateWebhookRequestDataType inherits HashDataType {
                 "ref_data": "webhooks",
             },
             "webhook_secret": {
-                "display_name": "Webhook Secret",
+                "display_name": "Webhook secret",
                 "short_desc": "Shared secret",
                 "desc": "Optional shared secret used to sign webhook payloads",
                 "type": SoftStringOrNothingType,
                 "sensitive": True,
             },
             "custom_headers": {
-                "display_name": "Custom Headers",
+                "display_name": "Custom headers",
                 "short_desc": "Custom HTTP headers",
                 "desc": "Custom HTTP headers to send with webhook callbacks",
                 "type": new ListDataType("EasyPostUpdateWebhookHeaderList", new EasyPostCustomHeaderType(), True),

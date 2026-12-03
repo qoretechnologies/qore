@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de Zoho Invoice para facturación y cobros"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Zoho Invoice REST Connection",
+          "source": "Zoho Invoice REST connection",
           "message": "Conexión REST de Zoho Invoice"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {
