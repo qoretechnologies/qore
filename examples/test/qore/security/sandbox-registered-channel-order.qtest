@@ -12,14 +12,20 @@
 
 #! An object that a registered value holds is registered whether the walk reaches it first in a Queue's contents or not
 /** The contents of a Queue are channel data: a registration checks them but does not register them.  An object that
-    a Queue holds and that the value also holds outside the Queue (a member, a hash, a list) is part of the registered
-    graph, whatever the order in which the check reaches it: governed code cannot then attach its own objects to it.
+    a Queue holds and that the value also holds outside the Queue (a member, a hash, a list, a closure or a call
+    reference) is part of the registered graph, whatever the order in which the check reaches it: governed code cannot
+    then attach its own objects to it.
 */
 
 #! a class of the host that the governed Program uses
 class Model {
     public {
         auto v;
+    }
+
+    #! returns the object (the target of a call reference)
+    Model get() {
+        return self;
     }
 }
 
@@ -43,6 +49,11 @@ hash<auto> sub host_make() {
     Model m();
     q.push(m);
     return {"q": q, "m": m};
+}
+
+#! returns a closure whose only captured variable is the object (a closure made in a method would also capture self)
+code sub capture(Model m) {
+    return Model sub () { return m; };
 }
 
 class SandboxRegisteredChannelOrderTest inherits QUnit::Test {
@@ -72,12 +83,17 @@ string sub reg(string name) {
     }
 }
 
-#! attaches an object of the governed Program to the object at the given path of the registered value
+#! attaches an object of the governed Program to the object at the given path of the registered value; '()' calls
+#! the closure or call reference reached
 string sub attach(list<string> path) {
     try {
         auto v = get_given();
         foreach string k in (path) {
-            v = v{k};
+            if (k == '()') {
+                v = v();
+            } else {
+                v = v{k};
+            }
         }
         Model m = v;
         m.v = new Model();
@@ -100,6 +116,9 @@ hash<auto> sub make_detached() {
         addTestCase("governed: a hash first reached in a Queue", \governedTest(), "hash");
         addTestCase("governed: an object member reached after a Queue", \governedTest(), "member");
         addTestCase("governed: a Queue that holds itself, held by an object", \governedTest(), "cycle");
+        addTestCase("governed: a closure that captures the object, after a Queue", \governedTest(), "closure");
+        addTestCase("governed: a call reference to a method of the object, after a Queue", \governedTest(),
+            "call-ref");
         addTestCase("governed: the objects that an object first reached in a Queue holds", \depthTest());
         addTestCase("governed: a value that governed code made in callDetached()", \detachedTest());
         addTestCase("host: a Queue before the object", \hostTest());
@@ -139,6 +158,16 @@ hash<auto> sub make_detached() {
                 Holder holder();
                 holder.v = q;
                 return {"v": {"q": q, "holder": holder, "m": m, "r": control}, "path": ("m",)};
+            }
+            case "closure": {
+                # m is reached outside the Queue only as a captured variable of the closure
+                code c = capture(m);
+                return {"v": {"q": q, "c": c, "r": control}, "path": ("c", "()")};
+            }
+            case "call-ref": {
+                # m is reached outside the Queue only as the object of the call reference
+                code c = \m.get();
+                return {"v": {"q": q, "c": c, "r": control}, "path": ("c", "()")};
             }
         }
         throw "TEST-ERROR", kind;
