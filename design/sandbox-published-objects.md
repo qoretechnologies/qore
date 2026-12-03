@@ -183,6 +183,17 @@ does not act for restricted code), which the module shares, or do not register i
 afterwards does not help (its schema objects stay unshared and its methods run as the restricted Program), and
 `freezePublishedObjects()` refuses an object with the provenance of a sandbox.
 
+## Data provider and REST schema registries
+
+The process-wide data provider type cache, action catalog and REST codec registry publish the data provider types,
+fields and schema objects they hold. A codec replacement becomes visible after publication succeeds. The action
+catalog sets publication classes on its process-shared lazy values when it creates them. Private lazy values keep
+their existing ownership.
+
+A type build on a published REST schema holds the schema's build lock while resolving nested fields and recursive
+references. When the caller cannot publish, the transaction restores its cache writes before returning the private
+result. A later host build starts with the original cache and publishes its own response type.
+
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
 - `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in

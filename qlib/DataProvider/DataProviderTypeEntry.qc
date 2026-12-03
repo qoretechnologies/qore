@@ -146,9 +146,6 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             # every type and field that it holds must be marked: one that sandboxed code created cannot be, and its
             # creator could delete it from the cache (qore#7740)
             Priv::freeze_for_shared(type);
-            # every caller of the cache gets the type: it is marked as registered with what it holds, once it is
-            # frozen (qore#7882)
-            SandboxManager::checkProcessWideRegistrationOf("register a data provider type", type);
         }
     }
 
@@ -292,6 +289,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     */
     bool setType(AbstractDataProviderType type, bool locked = False) {
         checkChange();
+        if (shared) {
+            DataProvider::freezePublishedObjects(type);
+        }
         if (self.type) {
             if (self.type != type) {
                 throw "TYPE-ERROR", sprintf("%y already contains a type named %y; cannot set type %y", path,
@@ -320,6 +320,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     */
     *AbstractDataProviderType setOrReplaceType(AbstractDataProviderType type, *int id, *hash<auto> info) {
         checkChange();
+        if (shared) {
+            DataProvider::freezePublishedObjects((type, info));
+        }
         if (locked && type != self.type) {
             throw "TYPE-LOCK-ERROR", sprintf("type entry %y cannot be replaced, because it is locked", path);
         }

@@ -2159,7 +2159,11 @@ class MyProvider {
             throw "DATA-PROVIDER-LAZY-VALUE-ERROR", "the code that registers a lazy value cannot be identified";
         }
         # built on its first read; private for a module that sandboxed code loaded by its path (see LazySharedValue)
-        hash<auto> v = {"value": new LazySharedValue(builder), "owner": owner};
+        LazySharedValue value(builder);
+        if (value.isProcessShared()) {
+            value.setPublicationClasses(DataProvider::PublishedObjectClasses);
+        }
+        hash<auto> v = {"value": value, "owner": owner};
         int id;
         {
             AutoLock al(lazy_worker_lck);
@@ -3501,7 +3505,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     */
     static registerApp(hash<DataProviderAppInfo> app) [dom=PROCESS_CONTROL] {
         # an app name taken by restricted code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistrationOf("application", app.name ?? "", app);
+        DataProviderSandboxState::checkRegistrationAdmission("application", app.name ?? "", app);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerApp(app); });
@@ -3527,6 +3531,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::checkProcessingAndBilling("APP-ERROR", sprintf("application %y", app.name),
             app.processing, app.billing);
+        DataProvider::freezePublishedObjects(app);
         *string module_path = DataProviderActionCatalog::registrationModulePath();
 
         bool should_auto_register_generic_call = False;
@@ -4213,7 +4218,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     */
     static registerAction(hash<DataProviderActionInfo> action) [dom=PROCESS_CONTROL] {
         # an action registered by restricted code would be decided by the declarations of an app it does not own
-        DataProviderSandboxState::checkRegistrationOf("action", sprintf("%s/%s", action.app ?? "", action.action ?? ""),
+        DataProviderSandboxState::checkRegistrationAdmission("action", sprintf("%s/%s", action.app ?? "", action.action ?? ""),
             action);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
@@ -4249,6 +4254,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::checkProcessingAndBilling("ACTION-ERROR", sprintf("action %s/%s", action.app,
             action.action), action.processing, action.billing);
+        DataProvider::freezePublishedObjects(action);
         if (exists action.message_formats) {
             DataProviderMessageFormat::validate(action);
         }
@@ -5548,7 +5554,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     static registerAppFileApi(string app, hash<DataProviderFileApiInfo> info) [dom=PROCESS_CONTROL] {
         # restricted code would attach a file API to an app that it does not own
-        DataProviderSandboxState::checkRegistrationOf("file API", app, info);
+        DataProviderSandboxState::checkRegistrationAdmission("file API", app, info);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () {
@@ -5583,6 +5589,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
         }
 
+        DataProvider::freezePublishedObjects(info);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();

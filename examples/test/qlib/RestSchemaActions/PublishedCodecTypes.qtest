@@ -1,0 +1,108 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# A codec publishes its types to every caller of the registry (qore#6945).
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestSchemaActions
+%requires DataProvider
+%requires reflection
+%exec-class PublishedCodecTypesTest
+
+class PublishedCodecTypesTest inherits QUnit::Test {
+    private {
+        Program tenant;
+    }
+
+    constructor() : Test("publication of codec types", "1.0", \ARGV) {
+        tenant = new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse("%requires DataProvider
+%requires reflection
+DataProvider::HashDataType sub editable_copy(DataProvider::HashDataType published) {
+    DataProvider::HashDataType own = published.copy();
+    own.addField(new DataProvider::QoreDataField(\"private\", \"private\", Reflection::StringType));
+    return own;
+}
+class PrivateType inherits DataProvider::HashDataType {
+    *string getPath() {
+        throw \"UNEXPECTED-METHOD-CALL\", \"publication called the supplied type\";
+    }
+}
+DataProvider::HashDataType sub private_type() { return new PrivateType(); }
+", "codec-owner");
+
+        addTestCase("publishing a codec shares its type graph and preserves caller copies", \publishedTest());
+        addTestCase("type registration checks provenance before reading the object's path", \provenanceTest());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("a busy codec registration can be retried", \busyTest());
+        }
+        set_return_value(main());
+    }
+
+    publishedTest() {
+        string name = sprintf("q6945-%d", getpid());
+        HashDataType nested("nested");
+        QoreDataField field("child", "child", nested);
+        HashDataType root("root");
+        root.addField(field);
+        hash<RestSchemaWireCodecInfo> codec = RestSchemaActionCodecs::getCodecEx(RestSchemaActionCodecs::BooleanString);
+        codec.name = name;
+        codec.type = root;
+        RestSchemaActionCodecs::registerCodec(codec);
+        on_exit RestSchemaActionCodecs::deregisterCodec(name);
+        assertTrue(RestSchemaActionCodecs::getCodecEx(name).type === root);
+        assertTrue(SandboxManager::isSharedObject(root), "published type");
+        assertTrue(SandboxManager::isSharedObject(field), "nested field");
+        assertTrue(SandboxManager::isSharedObject(nested), "nested type");
+        HashDataType own = tenant.callFunction("editable_copy", root);
+        assertFalse(SandboxManager::isSharedObject(own), "the caller owns its copy");
+        assertTrue(own.getFields().hasKey("private"));
+        assertFalse(root.getFields().hasKey("private"));
+        HashDataType late("late");
+        root.addField(new QoreDataField("later", "later", late));
+        assertTrue(SandboxManager::isSharedObject(root.getFields().later), "added field is shared");
+        assertTrue(SandboxManager::isSharedObject(late), "added child type is shared");
+    }
+
+    busyTest() {
+        string name = sprintf("q6945-busy-%d", getpid());
+        hash<RestSchemaWireCodecInfo> codec = RestSchemaActionCodecs::getCodecEx(RestSchemaActionCodecs::BooleanString);
+        codec.name = name;
+        HashDataType original("original");
+        codec.type = original;
+        RestSchemaActionCodecs::registerCodec(codec);
+        on_exit RestSchemaActionCodecs::deregisterCodec(name);
+
+        HashDataType replacement("replacement");
+        codec.type = replacement;
+        {
+            Counter held(1);
+            Counter release(1);
+            int tid = background sub () {
+                call_function("dbg_with_object_storage_locked", replacement, sub () {
+                    held.dec();
+                    release.waitForZero(30s);
+                });
+            }();
+            on_exit {
+                release.dec();
+                thread_join(tid);
+            }
+            assertEq(0, held.waitForZero(30s), "the fixture holds the candidate's storage lock");
+            assertThrows("SANDBOX-REGISTRATION-BUSY", \RestSchemaActionCodecs::registerCodec(), (codec,));
+            assertTrue(RestSchemaActionCodecs::getCodecEx(name).type === original,
+                "the previous entry is still visible while the candidate is busy");
+        }
+        RestSchemaActionCodecs::registerCodec(codec);
+        assertTrue(RestSchemaActionCodecs::getCodecEx(name).type === replacement, "retry published the replacement");
+    }
+
+    provenanceTest() {
+        HashDataType candidate = tenant.callFunction("private_type");
+        string path = "test/qore-6945/provenance";
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerType(), (path, candidate));
+        assertNothing(DataProvider::getType(path));
+    }
+}

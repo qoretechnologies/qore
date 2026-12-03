@@ -137,7 +137,7 @@ public class HashDataType inherits QoreDataType {
         checkChange("fields");
         # a type that a frozen type holds is shared as well (qore#7728); one that cannot be is refused before it is
         # set (qore#7740)
-        if (default_other_field_type && frozen) {
+        if (default_other_field_type) {
             freezeHeld(default_other_field_type);
         }
         self.default_other_field_type = default_other_field_type;
@@ -553,9 +553,7 @@ node.setFields(fields);
     HashDataType setFields(hash<string, AbstractDataField> fields) {
         checkChange("fields");
         # the fields of a frozen type are shared as well (qore#7728)
-        if (frozen) {
-            map freezeHeld($1), fields.iterator();
-        }
+        map freezeHeld($1), fields.iterator();
         self.fields = fields;
         if (type == AutoHashType) {
             scanFieldsForRequired();
@@ -808,9 +806,7 @@ response.setFieldList((id_field, name_field));
     #! adds a field to the type
     private addFieldIntern(AbstractDataField field) {
         # a field added to a frozen type is shared as well (qore#7728)
-        if (frozen) {
-            freezeHeld(field);
-        }
+        freezeHeld(field);
         postProcessAddedField(fields{field.getName()} = field);
     }
 

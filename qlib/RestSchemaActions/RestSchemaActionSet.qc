@@ -163,7 +163,7 @@ public hashdecl RestSchemaActionSetOptionInfo {
     @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types", whose
     output types, and the checks of the manifest entries that shape them, are deferred to first use.
 */
-public class RestSchemaActionSet {
+public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
     public {
         #! The options of a set that builds its output types on first use
         /** @see @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types"

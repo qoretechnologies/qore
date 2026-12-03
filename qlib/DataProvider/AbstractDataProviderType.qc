@@ -1573,6 +1573,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         or field that it holds, cannot be marked as one, as sandboxed code created it
     */
     private freezeHeld(object held) {
+        if (SandboxManager::isSharedObject(self) && SandboxManager::isRegisteredObject(self)) {
+            DataProvider::freezePublishedObjects(held);
+        }
+        if (!frozen) {
+            return;
+        }
         if (SandboxManager::isSharedObject(self)) {
             Priv::freeze_for_shared(held);
         } else {

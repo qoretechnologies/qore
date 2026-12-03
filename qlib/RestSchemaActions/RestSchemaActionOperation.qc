@@ -57,7 +57,7 @@ public namespace RestSchemaActions {
     Rather than silently choose one, the collision is reported, and the manifest resolves it by renaming
     either side through a location-qualified overlay key (\c "body.id").
 */
-public class RestSchemaActionOperation {
+public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObject {
     public {
         #! The order in which transport locations contribute fields to the action request
         /** The host key comes first: it names the object the request is addressed to, and until it has a
@@ -1571,6 +1571,9 @@ public class RestSchemaActionOperation {
     private publishResponseValues(hash<auto> values) {
         # the types of a shared operation are shared with it (qore#7714); only code that may change it publishes them
         if (values.type && SandboxManager::isSharedObject(self)) {
+            if (SandboxManager::isRegisteredObject(self)) {
+                DataProvider::freezePublishedObjects(values.type);
+            }
             values.type.freeze();
         }
         response_type = values.type;

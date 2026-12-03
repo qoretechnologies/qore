@@ -84,6 +84,9 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     registerType(string path, AbstractDataProviderType type, bool locked = False, *bool set_rollback) {
         checkChange(path);
         list<string> type_path = DataProvider::getPathList(\path);
+        if (shared) {
+            DataProvider::freezePublishedObjects(type);
+        }
 
         if ((*string p = type.getPath()).val()) {
             if (p != path) {
@@ -135,6 +138,9 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     bool registerOrReplaceType(string path, AbstractDataProviderType type, *int id, *hash<auto> info) {
         checkChange(path);
         list<string> type_path = DataProvider::getPathList(\path);
+        if (shared) {
+            DataProvider::freezePublishedObjects((type, info));
+        }
 
         if ((*string p = type.getPath()).val()) {
             if (p != path) {

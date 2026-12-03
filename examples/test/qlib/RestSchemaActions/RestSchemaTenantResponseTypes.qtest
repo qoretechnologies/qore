@@ -79,6 +79,7 @@ class RestSchemaTenantResponseTypesTest inherits QUnit::Test {
         tenant.setSandboxManager(sm);
 
         addTestCase("the output type of an action", \outputTypeTest());
+        addTestCase("a published action set builds private and shared response types", \publishedTypeTest());
         addTestCase("the response conversions of an action", \conversionTest());
         addTestCase("the record type of a table", \recordTypeTest());
         set_return_value(main());
@@ -125,6 +126,28 @@ class RestSchemaTenantResponseTypesTest inherits QUnit::Test {
         RestSchemaActionOperation op2 = lazySet().getOperationEx("list-nodes");
         assertTrue(asTenant(op2, "getResponseType") !== asTenant(op2, "getResponseType"),
             "a tenant's type is not kept for the next tenant");
+    }
+
+    publishedTypeTest() {
+        RestSchemaActionSet aset = lazySet();
+        DataProvider::freezePublishedObjects(aset);
+        RestSchemaActionOperation op = aset.getOperationEx("list-nodes");
+        assertTrue(SandboxManager::isRegisteredObject(op), "the set published its operation");
+        assertTrue(SandboxManager::isSharedObject(aset.getSchema()), "the set published its schema");
+
+        auto own_schema = asTenant(aset.getSchema(), "copy");
+        assertFalse(SandboxManager::isSharedObject(own_schema), "a caller's schema copy stays private");
+        assertFalse(SandboxManager::isRegisteredObject(own_schema));
+        AbstractDataProviderType private_type = asTenant(op, "getResponseType");
+        assertTrue(op.isResponseTypePending(), "building the private type leaves the shared cache pending");
+        assertFalse(SandboxManager::isRegisteredObject(private_type));
+        assertFalse(SandboxManager::isSharedObject(private_type), "a private build stays editable");
+
+        AbstractDataProviderType kept = op.getResponseType();
+        assertTrue(kept !== private_type);
+        assertTrue(SandboxManager::isRegisteredObject(kept), "the lazy child is registered when attached");
+        assertTrue(SandboxManager::isSharedObject(kept), "the published child is shared");
+        assertTrue(asTenant(op, "getResponseType") === kept, "later reads see the published type");
     }
 
     conversionTest() {

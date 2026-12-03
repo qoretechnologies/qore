@@ -107,9 +107,21 @@ public hashdecl DataProviderFactoryModuleLoadFailureInfo {
     auto argument;
 }
 
+#! Base class for schema objects that a process-wide data provider catalog may publish
+/** REST schema modules use this base to identify the schema model to the DataProvider module. Publication examines
+    native member storage, so this class requires no callbacks and DataProvider does not load a schema module.
+    Private instances and per-Program caches are not published by construction.
+*/
+public class PublishedSchemaObject {
+}
+
 #! Data provider class
 public class DataProvider {
     public {
+        #! Base classes whose instances are shared when published in a process-wide data provider registry
+        const list<string> PublishedObjectClasses = ("DataProvider::AbstractDataProviderType",
+            "DataProvider::AbstractDataField", "DataProvider::PublishedSchemaObject");
+
         #! Map of known data provider factory names to modules
         const hash<string, string> FactoryMap = {
             # provided by the amqp module
@@ -1164,6 +1176,22 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         DataProviderSandboxState::checkSharedRegistrationOf(registry, what, name, value, removal);
     }
 
+    #! Protects the data types and fields a process-wide catalog entry publishes
+    /** Call after checking the registration and before invoking methods on supplied objects or storing the entry.
+        The native check examines member storage without dispatching to the supplied classes. A refusal leaves the
+        previous catalog entry in place. SANDBOX-REGISTRATION-BUSY is retryable.
+    */
+    static freezePublishedObjects(auto value) {
+        try {
+            SandboxManager::freezePublishedObjects(value, PublishedObjectClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", ex.desc;
+            }
+            rethrow;
+        }
+    }
+
     #! Returns True if the calling code may register the given value in a process-wide registry or cache
     /** The value-aware form of mayRegisterShared() (see checkSharedRegistrationOf())
 
@@ -1211,7 +1239,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     */
     static registerType(string path, AbstractDataProviderType type) [dom=PROCESS_CONTROL] {
         # a type path taken by restricted code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistrationOf("data provider type", path, type);
+        DataProviderSandboxState::checkRegistrationAdmission("data provider type", path, type);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () { DataProvider::registerType(path, type); });

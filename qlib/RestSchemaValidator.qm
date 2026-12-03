@@ -700,7 +700,7 @@ public namespace RestSchemaValidator {
 
         @since RestSchemaValidator 2.5
     */
-    public class AbstractObjectBase inherits Qore::Serializable {
+    public class AbstractObjectBase inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         public {
             #! Allows extensions to the schema
             /**
@@ -822,7 +822,7 @@ public namespace RestSchemaValidator {
     /** This class provides common validation constraint members shared by both
         Swagger 2.0 and OpenAPI 3.0 schema definitions.
     */
-    public class AbstractSchemaBase inherits Qore::Serializable {
+    public class AbstractSchemaBase inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         private {
             #! The compiled pattern (\c src: the pattern, \c re: its Regex), if any (qore#6603)
             transient *hash<auto> pattern_cache;
@@ -3592,7 +3592,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for parameter objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractParameterObject inherits Qore::Serializable {
+    public class AbstractParameterObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         public {
             #! The name of the parameter (case sensitive)
             /** - If @ref inLoc is \c "path", the \c name field MUST correspond to the
@@ -3749,7 +3749,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for response objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractResponseObject inherits Qore::Serializable {
+    public class AbstractResponseObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         public {
             #! A short description of the response
             /** GFM/CommonMark syntax can be used for rich text representation.
@@ -3773,7 +3773,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for the responses object shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractResponsesObject inherits Qore::Serializable {
+    public class AbstractResponsesObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         #! Returns the default response, if any
         abstract *AbstractResponseObject getDefaultResponse();
 
@@ -3785,7 +3785,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for path item objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractPathItemObject inherits Qore::Serializable {
+    public class AbstractPathItemObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         #! Returns the operation for the given HTTP method
         /** @param method the HTTP method name (case insensitive)
             @param path the path for error reporting
@@ -3810,7 +3810,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for operation objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractOperationObject inherits Qore::Serializable {
+    public class AbstractOperationObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
         public {
             #! The URI path for the operation
             string path;
@@ -3869,7 +3869,7 @@ public namespace RestSchemaValidator {
     }
 
     #! abstract REST schema validation classes
-    public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, Qore::Serializable {
+    public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, Qore::Serializable, DataProvider::PublishedSchemaObject {
         private:internal {
             #! Serializes the type builds of this schema; the thread holding it is the one building
             transient Mutex type_build_lock();
@@ -4169,6 +4169,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             Mutex build_lock = type_build_lock;
             build_lock.lock();
             on_exit build_lock.unlock();
+            # A caller that cannot publish may use a published schema to build a private type. Its nested
+            # cache writes are temporary, including placeholders needed to resolve recursive types during the build.
+            bool private_build = SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self)
+                && !SandboxManager::isProcessWideRegistrationAllowed();
             # the state of the build in progress is a cache of the schema
             return update_shared_cache(self, auto sub () {
                 ++type_build_id;
@@ -4181,6 +4185,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 }
                 try {
                     auto rv = build();
+                    if (private_build) {
+                        undoTypeBuildWrites(0);
+                        return rv;
+                    }
                     # the types and fields that a build of a shared schema cached are shared as the schema is, also
                     # when sandboxed code asked for them: sandboxed code cannot change them (qore#6843); those of the
                     # build of the tenant of an isolation domain in a schema that it owns belong to that tenant: they
