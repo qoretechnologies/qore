@@ -4219,6 +4219,69 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
     // true if an instruction has a handler: the graph has no exception edges, so it does not have every path to a
     // join, and a finite hash key, whose proof is the joins of a phi, is not projected
     bool has_exception_edges = false;
+    // the graph with the exception edges and the reachability of its blocks, built when a store_runs_before() check
+    // needs them
+    std::unique_ptr<QoreIRControlFlowGraph> exception_cfg;
+    std::unique_ptr<QoreIRBlockReachability> exception_reachability;
+    // true if \a store runs on every path to \a use: dominates() with exception edges and debugger flow requests
+    // (qore#8348)
+    /* dominates() is that of a graph without exception edges, and of blocks: an instruction before the store in its
+       block can raise an exception into a handler, whose end flows to the join after the try statement, which the
+       store's block still dominates.  A local declared without a value is safe from it only while the analyses count
+       the load of its declaration, which such a store does not dominate; ones that ignore that load use this check
+       instead.  The store's block must dominate the use's in the graph with exception edges, and no handler of an
+       instruction before the store, nor the path of a debugger's flow request that leaves the block before the
+       store, may reach the use without passing the store's block (whose entry leads to the store or back to those
+       paths); a handler that only ends the function, such as a cleanup that rethrows, does not.
+    */
+    auto store_runs_before = [&](const InstructionPosition& store, const InstructionPosition& use) -> bool {
+        if (store.block == use.block) {
+            return store.offset < use.offset;
+        }
+        const QoreIRControlFlowGraph* graph = &cfg;
+        if (has_exception_edges) {
+            if (!exception_cfg) {
+                exception_cfg = std::make_unique<QoreIRControlFlowGraph>(func, true);
+            }
+            graph = exception_cfg.get();
+        }
+        if (graph->cancelled || !graph->dominates(store.block, use.block)) {
+            return false;
+        }
+        const QoreIRBasicBlock* store_block = func.blocks[store.block].get();
+        const QoreIRBasicBlock* use_block = func.blocks[use.block].get();
+        // true if a path that leaves the store's block before the store into \a target can reach the use without
+        // passing the store's block again
+        auto bypasses = [&](const QoreIRBasicBlock* target) -> bool {
+            if (target == use_block || target == store_block) {
+                return true;
+            }
+            if (!exception_reachability) {
+                exception_reachability = std::make_unique<QoreIRBlockReachability>(func);
+            }
+            return exception_reachability->reachesAnyAvoiding(target, store_block, {use_block});
+        };
+        const auto& instructions = store_block->instructions;
+        for (size_t offset = 0; offset < store.offset; ++offset) {
+            const QoreIRInstruction* inst = instructions[offset].get();
+            const QoreIRBasicBlock* handler = inst->exception_target;
+            if (!handler && (inst->opcode == QoreIROpcode::Throw || inst->opcode == QoreIROpcode::Rethrow)) {
+                handler = static_cast<const QoreIRThrowInstruction*>(inst)->exception_target;
+            }
+            if (handler && bypasses(handler)) {
+                return false;
+            }
+        }
+        // the paths of the debugger's flow requests (a break, continue or return at a step event, in the debug IR of
+        // AOT code) that leave the block before the store
+        bool flow_bypasses = false;
+        qore_ir_visit_debug_flow_targets(*store_block, [&](size_t position, QoreIRBasicBlock* target) {
+            if (!flow_bypasses && position <= store.offset && bypasses(target)) {
+                flow_bypasses = true;
+            }
+        });
+        return !flow_bypasses;
+    };
     for (size_t block_id = 0; block_id < func.blocks.size(); ++block_id) {
         for (size_t offset = 0; offset < func.blocks[block_id]->instructions.size(); ++offset) {
             if (qore_ir_analysis_cancelled(check_count,
@@ -4332,12 +4395,19 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         if (!valid || !store) {
             continue;
         }
+        // the loads whose value something uses
+        std::vector<const InstructionPosition*> used_loads;
+        bool ignored_unused_load = false;
         for (const InstructionPosition& access : accesses) {
             if (qore_ir_analysis_cancelled(check_count,
                     "IR fixed-aggregate constant-local load analysis")) {
                 return {};
             }
-            if (access.inst->opcode != QoreIROpcode::LoadLocal || dominates(*store, access, true)) {
+            if (access.inst->opcode != QoreIROpcode::LoadLocal) {
+                continue;
+            }
+            if (dominates(*store, access, true)) {
+                used_loads.push_back(&access);
                 continue;
             }
             // a load whose value nothing uses, such as the load of a statement that only declares the local
@@ -4346,6 +4416,16 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             if (access.inst->exception_target || (load_uses != uses.end() && !load_uses->second.empty())) {
                 valid = false;
                 break;
+            }
+            ignored_unused_load = true;
+        }
+        // without that load, the store must run on every path to the other loads (see store_runs_before())
+        if (valid && ignored_unused_load) {
+            for (const InstructionPosition* load : used_loads) {
+                if (!store_runs_before(*store, *load)) {
+                    valid = false;
+                    break;
+                }
             }
         }
         if (valid) {
@@ -4605,6 +4685,25 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             } else {
                 invalid = true;
                 break;
+            }
+        }
+        // without the loads that nothing uses, the store must run on every path to the local's other accesses (see
+        // store_runs_before())
+        if (!invalid && store_pos && !unused_loads.empty()) {
+            for (const InstructionPosition* load_pos : load_positions) {
+                if (!store_runs_before(*store_pos, *load_pos)) {
+                    invalid = true;
+                    break;
+                }
+            }
+            auto path_operations = local_path_operations.find(local);
+            if (!invalid && path_operations != local_path_operations.end()) {
+                for (const InstructionPosition& path_pos : path_operations->second) {
+                    if (!store_runs_before(*store_pos, path_pos)) {
+                        invalid = true;
+                        break;
+                    }
+                }
             }
         }
         if (invalid || !store_pos || load_positions.empty()

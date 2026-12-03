@@ -21,7 +21,9 @@
     scalar replacement, and the analysis of string locals with one store that selects the key of a hash read, ignore
     such a load, which reads no value, and remove it with the local's other accesses: a hash or list assigned later
     is removed as when the local is declared with its value.  A load whose value is used (a read before the
-    assignment, on a path without it, or in the next iteration of a loop) still keeps the aggregate.  The scenario
+    assignment, on a path without it, or in the next iteration of a loop) still keeps the aggregate, as does a read
+    after a try statement whose exception can skip the assignment, whose block still dominates the read in the
+    graph without exception edges (indexTry, keyTry, listTry, hashTry).  The scenario
     must print in every tier and as a compiled executable what the AST tier prints, also for the top-level and
     handler locals that only their declaration references in the code that instantiates them; the optimizer's
     statistics and the LLVM IR of the compiled functions show which aggregates are removed.
@@ -45,14 +47,19 @@ class IRDeclaredLocalScalarReplacementTest inherits QUnit::Test {
             "reentered=unset,1,unset,2,unset,3\n"
             "constructed=5\n"
             "topLevel=5\n"
-            "handlerLocal=[0, 10, 20],[0, 10, 20];H\n";
+            "handlerLocal=[0, 10, 20],[0, 10, 20];H\n"
+            "indexTry=5,6\n"
+            "keyTry=null,6\n"
+            "listTry=-1,6\n"
+            "hashTry=-1,6\n"
+            "afterTry=7,8\n";
 
         #! the functions whose hash is replaced
-        const ReplacedHashes = ("rootLoop", "rootStraight", "blockAssigned");
+        const ReplacedHashes = ("rootLoop", "rootStraight", "blockAssigned", "afterTry");
         #! the functions whose list is replaced
         const ReplacedLists = ("rootList",);
         #! the functions whose hash must stay: it is read without a value
-        const Kept = ("readUnassigned", "readBeforeAssigned", "reentered");
+        const Kept = ("readUnassigned", "readBeforeAssigned", "reentered", "hashTry");
     }
 
     constructor() : QUnit::Test("IRDeclaredLocalScalarReplacementTest", "1.0", \ARGV) {

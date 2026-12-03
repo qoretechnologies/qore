@@ -129,6 +129,65 @@ int sub useShared(int v) {
     return shared + 1;
 }
 
+# an assignment in a try block that an exception before it skips: the local keeps the value of its declaration after
+# the try statement (h.x.y raises an exception for a string)
+int sub indexTry(int seed, hash<auto> h) {
+    list<int> values = (seed, seed + 1);
+    int idx;
+    try {
+        int q = h.x.y;
+        idx = 1;
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    return values[idx];
+}
+
+string sub keyTry(int seed, hash<auto> h) {
+    hash<string, int> pair = {"left": seed, "right": seed + 1};
+    string key;
+    try {
+        int q = h.x.y;
+        key = "right";
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    return sprintf("%y", pair{key});
+}
+
+int sub listTry(int seed, hash<auto> h) {
+    list<int> values;
+    try {
+        int q = h.x.y;
+        values = (seed, seed + 1);
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    return values[1] ?? -1;
+}
+
+int sub hashTry(int seed, hash<auto> h) {
+    hash<string, int> pair;
+    try {
+        int q = h.x.y;
+        pair = {"left": seed, "right": seed + 1};
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    return pair{"right"} ?? -1;
+}
+
+# a try statement after the assignments does not keep the hash (a constant key: a key that a phi selects is not
+# projected in a function with exception edges)
+int sub afterTry(int seed, hash<auto> h) {
+    hash<string, int> pair;
+    string key;
+    pair = {"left": seed, "right": seed + 1};
+    key = "right";
+    try {
+        int q = h.x.y;
+        seed += q;
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    return pair{key};
+}
+
 printf("rootLoop=%d\n", rootLoop(100, 7));
 printf("rootStraight=%d,%d\n", rootStraight(6), rootStraight(7));
 printf("blockAssigned=%d\n", blockAssigned(100, 7));
@@ -139,3 +198,10 @@ printf("reentered=%s\n", reentered(3));
 printf("constructed=%d\n", constructed(5));
 printf("topLevel=%d\n", useShared(4));
 printf("handlerLocal=%s,%s\n", handlerLocal(False), handlerLocal(True));
+hash<auto> fails = {"x": {"y": "a"}};
+hash<auto> passes = {"x": {"y": 1}};
+printf("indexTry=%d,%d\n", indexTry(5, fails), indexTry(5, passes));
+printf("keyTry=%s,%s\n", keyTry(5, fails), keyTry(5, passes));
+printf("listTry=%d,%d\n", listTry(5, fails), listTry(5, passes));
+printf("hashTry=%d,%d\n", hashTry(5, fails), hashTry(5, passes));
+printf("afterTry=%d,%d\n", afterTry(6, fails), afterTry(7, passes));
