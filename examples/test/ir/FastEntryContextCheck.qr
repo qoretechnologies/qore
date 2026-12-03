@@ -152,12 +152,60 @@ if (ARGV[0] == "fast-entries" && Option::HAVE_LIBRARY_DEBUGGING) {
         measure("plain.method", auto sub () { return p.callFunction("call_make", maker, 5); });
     }
 
-    # 3b. Sandboxed Program (refused -> delta == 0)
+    # 3b. Sandboxed Program whose objects were created inside the sandbox (both sandbox_provenance and isSandboxed(pgm)
+    # refuse the fast entry -> delta == 0)
     {
         Program s = tenant("fe-a", "fe-sandbox");
         object maker = s.callFunction("mk_maker");
         s.callFunction("warm", maker);
         measure("sandbox.method", auto sub () { return s.callFunction("call_make", maker, 5); });
+    }
+
+    # 3b-bis. Isolated isSandboxed(pgm) check: object created BEFORE setSandboxManager() has NO sandbox_provenance.
+    # Before attaching the SandboxManager, same-Program typed-receiver and self-method calls take the fast entry
+    # (delta == 1 and delta == 3). After setSandboxManager(), only isSandboxed(pgm) refuses them (delta == 0).
+    {
+        Program sp(PO_MODERN);
+        sp.parse("%modern
+class CleanBox {
+    private {
+        int base = 1;
+    }
+    final int val(int n) {
+        return n + base;
+    }
+    final int twice(int n) {
+        return val(n) + val(n);
+    }
+}
+CleanBox sub mk_box() {
+    return new CleanBox();
+}
+int sub call_val(CleanBox b, int n) {
+    return b.val(n);
+}
+int sub call_twice(CleanBox b, int n) {
+    return b.twice(n);
+}
+int sub warm_box(CleanBox b) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_val(b, i) + call_twice(b, i);
+    }
+    return sum;
+}
+", "clean-sandbox");
+        object clean_obj = sp.callFunction("mk_box");
+        sp.callFunction("warm_box", clean_obj);
+        measure("sandbox.clean_before_method", auto sub () { return sp.callFunction("call_val", clean_obj, 5); });
+        measure("sandbox.clean_before_self", auto sub () { return sp.callFunction("call_twice", clean_obj, 5); });
+
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("fe-is-sandboxed");
+        sp.setSandboxManager(sm);
+        measure("sandbox.clean_method", auto sub () { return sp.callFunction("call_val", clean_obj, 5); });
+        measure("sandbox.clean_self", auto sub () { return sp.callFunction("call_twice", clean_obj, 5); });
     }
 
     # 3c. Cross-Program: class defined in host Program, imported into child Program (refused -> delta == 0)
@@ -279,7 +327,10 @@ object sub mk() {
         sbox.callFunction("warm_box", sb_obj);
         measure("sandbox.self", auto sub () { return sbox.callFunction("call_twice", sb_obj, 5); });
 
-        # Cross-Program caller: typed-receiver call (cross -> def) and inherited self-method call (ChildBox in cross -> HostBox::val in def)
+        # Cross-Program caller: typed-receiver call (cross -> def) and inherited self-method call (ChildBox in cross ->
+        # HostBox::val in def). Refused before qore_get_method_pgm_context() by pgm != uvb->pgm (and class-identity /
+        # compile-time eligibility); owner != pgm in qore_rt_try_enter_native_method_object_jit() is a defensive guard
+        # because every Qore user method's uvb->pgm equals its defining class's spgm.
         Program cross = def.callFunction("make_cross_caller");
         object child_box = cross.callFunction("mk_child");
         cross.callFunction("warm_box", own_box, child_box);
@@ -293,7 +344,9 @@ object sub mk() {
     }
 
     # 3e. Deleted-source Program: class imported from a child Program that is then deleted (refused -> delta == 0,
-    # runtime path raises PROGRAM-ERROR)
+    # runtime path raises PROGRAM-ERROR). In qore_rt_try_enter_native_method_object_jit(), pgm != uvb->pgm (and
+    # class-identity) refuses this before holder.sourceDeleted(); holder.sourceDeleted() is a defensive guard because
+    # pgm == uvb->pgm implies spgm == current, which hits getSourceProgramForCallImpl()'s fast path directly.
     {
         Program src(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
         src.parse("%modern
