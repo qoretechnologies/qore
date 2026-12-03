@@ -56,11 +56,11 @@ class CountingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController
 
     handleAcceptResult(hash<SocketPollResultInfo> result, Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
-            string http_version, string owner) {
+            string http_version, string owner, int registration = 0) {
         results.inc();
         errors.push(result.ex.err ?? "none");
         HttpServerAsyncIo::HttpAsyncSocketIoController::handleAcceptResult(result, listener, target, ssl, cert, key,
-            http_version, owner);
+            http_version, owner, registration);
     }
 }
 
