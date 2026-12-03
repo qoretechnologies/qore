@@ -7397,6 +7397,9 @@ QoreValue reference_fast_read(const lvalue_ref& lr, const ClosureVarValue& cvv, 
     the same order, and the read runs no code and reads no context.  The variable is read here only if:
     - the VarRefNode is not a declaration (VarRefNode::isGlobalDecl()): a declaration can also assign the variable
       when it is evaluated, as the constructor call of a VarRefNewObjectNode does (\our Foo x())
+    - its evaluation has no effect (ParseNode::has_effect()): a node whose evaluation runs code before it reads the
+      variable, such as the AOTGlobalVarRefInitNode that a qcc executable has for such a declaration (qore#8291),
+      which is not a declaration, is evaluated
     - the variable is neither imported nor thread_local (Var::referenceFastReadable()); Var::eval() of such a variable
       does not depend on the Program that the thread runs
     - the variable holds neither a reference nor a weak reference (Var::referenceFastRead())
@@ -7418,7 +7421,7 @@ QORE_INTERN_NOINLINE QoreValue reference_fast_read_global(const lvalue_ref& lr, 
         bool& needs_deref, bool& read, ExceptionSink* xsink) {
     assert(v.getType() == VT_GLOBAL);
     const Var* var = v.ref.var;
-    if (v.isGlobalDecl() || !var->referenceFastReadable()) {
+    if (v.isGlobalDecl() || v.has_effect() || !var->referenceFastReadable()) {
         read = false;
         return QoreValue();
     }
