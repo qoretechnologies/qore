@@ -1716,6 +1716,27 @@ public:
     //! the part of checkFastCallEntry() for an object that is not OS_OK
     DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static int checkFastCallEntrySlow(int st);
 
+    //! Returns true if a call of a method of the object from \a caller_pgm that enters another Program must take the
+    //! generic call path
+    /** Such a call of a capability (\c capability_origin) from code that can be restricted marks the context that it
+        enters as a grant (ProgramThreadCountContextHelper::set()), whose frame snapshots the runtime parse options
+        override of the call (the restrictions of a sandboxed caller): the generic call path (CodeEvaluationHelper)
+        sets the override before the frame, but the fast method paths of the JIT runtime and the IR interpreter set it
+        after they have entered the Program, so the override's new generation would count the caller's restrictions
+        inside the frame, and the method would lend nothing (fails closed).  These paths therefore leave such calls to
+        the generic path (qore#7052, qore#5719).  In a process where no Program ever had a restriction, nothing is
+        lent (qore_program_restrictions_seen), calls within a Program never read the flag, and the calls that need no
+        frame (the host's own calls, calls from module code: qore_lent_method_fast_call_needs_frame(), out of line)
+        keep the fast paths.  The test of the calling code is made before the Program is entered, as set() makes it
+        after the entry; if the entry made a frame needed that this test did not find, the call would only fail
+        closed.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool fastMethodCallMayEnterCapability(const QoreObject* obj,
+            const QoreProgram* caller_pgm) {
+        return qore_program_restrictions_seen.load(std::memory_order_relaxed) && obj->priv->capability_origin
+            && qore_lent_method_fast_call_needs_frame(caller_pgm);
+    }
+
     //! takes a reference to the object for a call that runs without one if the object has been deleted
     /** For a call of a closure created in a method: the closure keeps its object through a weak reference, and a
         call of it runs whether or not the object has been deleted (issue #1303); the closure's code raises

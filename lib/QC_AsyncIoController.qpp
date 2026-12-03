@@ -38,6 +38,7 @@
 #include "qore/intern/CallReferenceNode.h"
 
 #include <atomic>
+#include <climits>
 
 extern qore_classid_t CID_QUEUE;
 extern qore_classid_t CID_ASYNCIOCONTROLLER;
@@ -726,6 +727,13 @@ static nothing AsyncIoController::wakeSocket(AbstractPollableIoObjectBase[Abstra
     waiting for handler threads that are waiting for onComplete() to
     signal their done counter.
 
+    Called in a callback, the flush does not wait for that callback, which ends only when the flush has returned, nor
+    for the callbacks that flush at the same time.  Nor does the flush wait for a callback that waits in
+    @ref waitOutsideCallback() for the work of the calling thread: such a callback counts as done for the flushes of
+    that thread only, and resumes when its wait has ended, which can be after the flush has returned; so when the
+    flush returns, every callback has returned except those that flush and those that wait for the work of the calling
+    thread
+
     @since %Qore 3.0
 */
 static nothing AsyncIoController::flushCallbacks() {
@@ -737,6 +745,111 @@ static nothing AsyncIoController::flushCallbacks() {
     ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
     ReferenceHolder<QoreObject> obj_holder(obj, xsink);
     ctrl->flushCallbacks();
+}
+
+//! Returns @ref True "True" if the calling thread runs a callback of the global singleton that a flush waits for
+/** A callback (the completion of an operation, its cancellation, a timer) runs on a callback worker, and
+    @ref flushCallbacks() called by another thread waits for it to return.  Code that can run in a callback and must
+    wait for work that flushes the callbacks (for example the stop of a server that another thread is stopping) waits
+    with @ref waitOutsideCallback(), naming the thread that does that work; otherwise the flush waits for the callback,
+    which waits for the flush.  A task submitted with @ref submitTask(), which no flush waits for, is not a callback.
+
+    @return @ref True "True" if the calling thread runs a callback of the global singleton that
+    @ref flushCallbacks() waits for, @ref False "False" if not
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::inCallback() {
+    QoreObject* obj;
+    AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
+    if (!ctrl) {
+        return false;
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
+    ReferenceHolder<QoreObject> obj_holder(obj, xsink);
+    return ctrl->inCallback();
+}
+
+//! Calls code during which the flushes of the callbacks of the global singleton made by one thread do not wait for the callback that the calling thread runs
+/** For code that runs in a callback and must wait for work of another thread that flushes the callbacks, for example
+    the destructor of an object whose stop runs in another thread: the stop's @ref flushCallbacks() would wait for the
+    callback, which would wait for the stop.  While \a wait runs, @ref flushCallbacks() and, for the owner of the
+    callback's operation or timer, @ref flushCallbacksByOwner(), called by the thread \a flusher_tid, do not wait for
+    the callback: it counts as done for them, and resumes when \a wait has returned, which can be after such a flush
+    has returned.  The flushes of every other thread still wait for the callback, so that no other teardown returns
+    while the callback is suspended and can resume into what that teardown frees.  The work of \a flusher_tid must
+    therefore not rely on the callback having ended: it must be the work that the callback waits for, and the wait
+    must not end before that work no longer uses what the callback goes on to use.
+
+    A flush of another thread that the work of \a flusher_tid waits for (for example a stop that it joins in another
+    thread) still waits for the callback, which waits for that work: the threads then wait for each other, as without
+    this method.
+
+    Nested calls for the same thread count once; a nested call for another thread adds that thread.  Outside a
+    callback (in a thread that runs no callback that @ref flushCallbacks() waits for, see @ref inCallback(), as in a
+    task of @ref submitTask()) and for the calling thread itself, the code is just called, so that code that can run in
+    a callback or elsewhere can call it in either case.  The callback is waited for again when \a wait returns, or
+    raises an exception (as when the thread is cancelled), which this method raises then.
+
+    The thread \a flusher_tid skips the callback in all its flushes while \a wait runs, also in flushes made by code
+    that it runs for another teardown (a hook, a log appender or a destructor that the stop runs).  The thread is
+    identified by its TID only: if it ends before \a wait has returned (in the moment between waking the callback and
+    the end of the wait) and a new thread gets the same TID, a flush of the new thread can skip the callback until the
+    wait has ended.
+
+    The method requires the \c THREAD_CONTROL functional domain: restricted code (@ref Qore::PO_NO_THREAD_CONTROL)
+    cannot exempt its callbacks from the flushes of other code; module code running for a restricted caller can, for
+    the code of its own Program (as with defer_thread_cancel())
+
+    @par Example:
+    @code{.py}
+# the callback waits for the stop that the thread stop_tid runs, which flushes the callbacks
+AsyncIoController::waitOutsideCallback(stop_tid, sub () {
+    m.lock();
+    on_exit m.unlock();
+    while (stopping) {
+        cond.wait(m);
+    }
+});
+    @endcode
+
+    @param flusher_tid the TID of the thread whose flushes do not wait for the callback while \a wait runs
+    @param wait the code to call
+    @param ... the arguments for \a wait
+
+    @return the return value of \a wait
+
+    @throw ASYNCIOCONTROLLER-WAIT-ERROR \a flusher_tid is not a valid thread ID (it is not positive, or it is greater
+    than the largest thread ID)
+
+    @since %Qore 3.0
+*/
+static auto AsyncIoController::waitOutsideCallback(int flusher_tid, code wait, ...)
+        [dom=THREAD_CONTROL;flags=MODULE_OWNED] {
+    // a TID is a positive int: a larger value would be truncated to another thread's TID
+    if (flusher_tid <= 0 || flusher_tid > INT_MAX) {
+        xsink->raiseException("ASYNCIOCONTROLLER-WAIT-ERROR", "AsyncIoController::waitOutsideCallback(): "
+            "flusher_tid " QLLD " is not a valid thread ID (1 - %d)", flusher_tid, INT_MAX);
+        return QoreValue();
+    }
+    // checked before the wait starts
+    if (qore_check_module_owned_code(wait, QDOM_THREAD_CONTROL, "AsyncIoController::waitOutsideCallback()",
+            "run outside the flushes of other threads", xsink)) {
+        return QoreValue();
+    }
+    QoreObject* obj;
+    AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
+    if (!ctrl) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
+    ReferenceHolder<QoreObject> obj_holder(obj, xsink);
+    ReferenceHolder<QoreListNode> vargs(xsink);
+    // the arguments after the code, if any
+    if (num_args(args) > 2) {
+        vargs = args->copyListFrom(2);
+    }
+    return ctrl->waitOutsideCallback(static_cast<int>(flusher_tid), wait, *vargs, xsink);
 }
 
 //! Waits for in-flight callbacks tagged with the given owner to drain
@@ -753,6 +866,9 @@ static nothing AsyncIoController::flushCallbacks() {
 
     Code that is sandboxed, or acts for sandboxed code, discards only the callbacks of the operations of its own
     application (see @ref cancelByOwner()); the callbacks of other code's operations with the owner run
+
+    A callback with the owner that waits in @ref waitOutsideCallback() for the work of the calling thread is not waited
+    for: it resumes when its wait has ended, which can be after this call has returned.
 
     @param owner the owner identifier to wait for
 

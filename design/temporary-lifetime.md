@@ -31,7 +31,7 @@ producer of a fresh list or hash literal, which no weak reference can designate,
 its consumer (`qore_ir_fuse_aggregate_return_projections()`).  A cancellation leaves the function valid: the removal
 completes for the captures already chosen, a projection whose rewrite is being prepared restores the facts that the
 preparation set, and the rewrite, once started, completes.  A debug build stops an analysis operation at its n-th check
-with `QORE_DEBUG_IR_ANALYSIS_CANCEL="<operation>:<n>"` (`examples/test/ir/AggregateProjectionCancellation.qtest`).
+with `QORE_DEBUG_IR_ANALYSIS_CANCEL="<operation>:<n>"` (`examples/test/ir/AggregateProjectionCancellation.qc`).
 
 Only a value defined again for each execution of the call is released by it.  Loop-invariant code motion moves a read
 of a local or a parameter that a loop does not write (`qore_ir_is_hoistable_query_load()`) to the preheader of the

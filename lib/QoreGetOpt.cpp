@@ -3,7 +3,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -36,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 QoreGetOpt::~QoreGetOpt() {
    getopt_node_list_t::iterator i;
@@ -63,7 +64,8 @@ QoreGetOptNode* QoreGetOpt::find(char opt) const {
    return 0;
 }
 
-int QoreGetOpt::add(const char* name, char short_opt, const char* long_opt, qore_type_t argtype, int option) {
+int QoreGetOpt::add(const char* name, char short_opt, const char* long_opt, qore_type_t argtype, int option,
+        const char* description) {
    // check input for validity
    if (!name || !name[0])
       return QGO_ERR_NO_NAME;
@@ -77,7 +79,7 @@ int QoreGetOpt::add(const char* name, char short_opt, const char* long_opt, qore
    if (long_opt && find(long_opt))
       return QGO_ERR_DUP_LONG_OPT;
 
-   QoreGetOptNode* n = new QoreGetOptNode(name, short_opt, long_opt, argtype, option);
+   QoreGetOptNode* n = new QoreGetOptNode(name, short_opt, long_opt, argtype, option, description);
    if (short_opt)
       short_map[short_opt] = n;
    if (long_opt)
@@ -331,4 +333,149 @@ QoreHashNode* QoreGetOpt::parse(QoreListNode* l, bool modify, ExceptionSink* xsi
     }
     //printd(5, "QoreGetOpt::parse() returning h=%p (size %d)\n", h, h->size());
     return h;
+}
+
+// returns the name of the value of an option of the given type in a usage text (qore#1664)
+static const char* getopt_usage_value_name(qore_type_t t) {
+    switch (t) {
+        case NT_STRING: return "STRING";
+        case NT_INT: return "INT";
+        case NT_FLOAT: return "FLOAT";
+        case NT_BOOLEAN: return "BOOL";
+        case NT_DATE: return "DATE";
+        case NT_HASH: return "HASH";
+    }
+    return "VALUE";
+}
+
+// returns the number of characters of a UTF-8 string (its columns in a usage text)
+static size_t getopt_usage_columns(const std::string& str) {
+    size_t n = 0;
+    for (unsigned char c : str) {
+        // continuation bytes are not counted
+        if ((c & 0xc0) != 0x80) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+std::string QoreGetOpt::getUsage(int width) const {
+    assert(width >= QGO_USAGE_MIN_WIDTH);
+    // the option column of each option: "  -v, --verbose", "  --url=STRING", "  -o[=INT]..."
+    std::vector<std::string> opts;
+    opts.reserve(node_list.size());
+    size_t opt_width = 0;
+    for (getopt_node_list_t::const_iterator i = node_list.begin(), e = node_list.end(); i != e; ++i) {
+        const QoreGetOptNode* n = *i;
+        std::string opt = "  ";
+        if (n->short_opt) {
+            opt += '-';
+            opt += n->short_opt;
+        }
+        if (!n->long_opt.empty()) {
+            if (n->short_opt) {
+                opt += ", ";
+            }
+            opt += "--";
+            opt += n->long_opt;
+        }
+        if (n->argtype != -1) {
+            const char* vn = getopt_usage_value_name(n->argtype);
+            // a value of a long option is given after "=", of a short option after the option or as the next
+            // argument
+            const char* sep = n->long_opt.empty() ? " " : "=";
+            if (n->option & QGO_OPT_MANDATORY) {
+                opt += sep;
+                opt += vn;
+            } else {
+                opt += '[';
+                if (!n->long_opt.empty()) {
+                    opt += '=';
+                }
+                opt += vn;
+                opt += ']';
+            }
+        }
+        // an option that can be given more than once
+        if (n->option & (QGO_OPT_LIST | QGO_OPT_ADDITIVE)) {
+            opt += "...";
+        }
+        size_t w = getopt_usage_columns(opt);
+        if (w > opt_width) {
+            opt_width = w;
+        }
+        opts.push_back(std::move(opt));
+    }
+
+    // the descriptions start two columns after the longest option, at most at two fifths of the width; an option
+    // that is longer than that has its description on the next line
+    size_t desc_col = opt_width + 2;
+    size_t max_col = static_cast<size_t>(width) * 2 / 5;
+    if (desc_col > max_col) {
+        desc_col = max_col;
+    }
+    size_t avail = static_cast<size_t>(width) - desc_col;
+
+    std::string rv;
+    size_t idx = 0;
+    for (getopt_node_list_t::const_iterator i = node_list.begin(), e = node_list.end(); i != e; ++i, ++idx) {
+        const QoreGetOptNode* n = *i;
+        const std::string& opt = opts[idx];
+        rv += opt;
+        if (n->description.empty()) {
+            rv += '\n';
+            continue;
+        }
+        size_t col = getopt_usage_columns(opt);
+        if (col + 2 > desc_col) {
+            rv += '\n';
+            col = 0;
+        }
+        // the description's words, wrapped at the width; a newline in the description starts a new line, and a word
+        // that is longer than the room for the description is not broken
+        bool line_start = true;
+        size_t line_cols = 0;
+        const std::string& d = n->description;
+        size_t p = 0;
+        while (p < d.size()) {
+            if (d[p] == '\n') {
+                rv += '\n';
+                col = 0;
+                line_start = true;
+                line_cols = 0;
+                ++p;
+                continue;
+            }
+            if (d[p] == ' ' || d[p] == '\t' || d[p] == '\r') {
+                ++p;
+                continue;
+            }
+            size_t end = p;
+            while (end < d.size() && d[end] != ' ' && d[end] != '\t' && d[end] != '\r' && d[end] != '\n') {
+                ++end;
+            }
+            std::string word = d.substr(p, end - p);
+            size_t wcols = getopt_usage_columns(word);
+            if (!line_start && line_cols + 1 + wcols > avail) {
+                rv += '\n';
+                col = 0;
+                line_start = true;
+                line_cols = 0;
+            }
+            if (line_start) {
+                rv.append(desc_col - col, ' ');
+                col = desc_col;
+            } else {
+                rv += ' ';
+                ++line_cols;
+            }
+            rv += word;
+            line_cols += wcols;
+            line_start = false;
+            p = end;
+        }
+        rv += '\n';
+    }
+    return rv;
 }

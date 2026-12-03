@@ -75,6 +75,14 @@ public:
 
     DLLLOCAL int64 read(void *ptr, int64 limit, ExceptionSink *xsink) override;
     DLLLOCAL int64 peek(ExceptionSink *xsink) override;
+
+    //! reads the data in the pipe without waiting: 0 with no data or at the end of the stream
+    DLLLOCAL int64 readNonBlock(void *ptr, int64 limit, ExceptionSink *xsink) override;
+
+    //! reads with a timeout: a negative timeout waits as read() does, 0 does not wait, and a positive timeout waits
+    //! for data until it elapses (whatever the pipe's own timeout is); 0 with no data or at the end of the stream
+    DLLLOCAL int64 readWithTimeout(void *ptr, int64 limit, int64 timeout_ms, ExceptionSink *xsink) override;
+
     DLLLOCAL void finishClose();
     DLLLOCAL void reportError(const QoreHashNode* ex) { pipe->reportError(ex); }
     DLLLOCAL virtual const char *getName() override {
@@ -86,6 +94,9 @@ protected:
 
 private:
     SimpleRefHolder<StreamPipe> pipe;
+
+    //! copies up to limit bytes from the pipe, which has data, and wakes the writer; the pipe's mutex is held
+    DLLLOCAL int64 copyOut(void *ptr, int64 limit);
 };
 
 /**

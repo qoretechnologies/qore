@@ -16,7 +16,7 @@
 %exec-class ModuleFactoryInheritedOptionsTest
 
 #! A module constructs a class of another module through reflection whatever Program loaded each of them
-/** A user module's Program inherits the parse options of the Program that loads it first, including explicitly-allowed
+/** A user module's Program inherited the parse options of the Program that loaded it first, including explicitly-allowed
     options such as \c PO_ALLOW_INJECTION.  The cross-Program reflection check refused a call from code lacking one of
     the target Program's explicitly-allowed options, so a factory module (like \c DataProvider) that was loaded before
     its application enabled injection could not construct the provider class of a module loaded afterwards by another
@@ -31,9 +31,9 @@
     one on the call chain: a closure of a restricted Program called back by module code for a privileged Program is
     judged as the restricted Program, and so is a chain of modules called by a restricted Program.  Module code
     running for no application (on a thread the module started, or in its init closure) is judged by the strict
-    comparison of its own Program with the target.  Inherited options only narrow what a
-    module may do: a module loaded first by a restricted Program without injection has its restrictions and no
-    injection, even when the application calling it has injection.
+    comparison of its own Program with the target.  Since qore#6874 a library module inherits no options from the
+    Program loading it (the probe and target modules allow injection themselves), so a module loaded first by a
+    restricted Program without injection has its own options, as when another Program loaded it first.
 
     Each case runs the same script with the source modules and with the modules AOT-compiled with
     <tt>--compile-module</tt>, in every execution mode, and expects the given output.
@@ -60,11 +60,12 @@ get_create: \"Impl\"
 sibling: REFLECTION-ACCESS-ERROR
 ";
 
-        #! the probe module loaded first by a restricted Program without injection, called by one with injection
-        const ExpectedNarrowOutput = "host: INVALID-FUNCTION-ACCESS
-inject: INVALID-FUNCTION-ACCESS
-host: INVALID-FUNCTION-ACCESS
-inject: INVALID-FUNCTION-ACCESS
+        #! the probe module, which allows injection itself, loaded first by a restricted Program without injection and
+        #! called by one with injection: a library module has its own options (qore#6874)
+        const ExpectedNarrowOutput = "host: host
+inject: no error
+host: host
+inject: no error
 ";
 
         #! reflection from module code for a privileged and a restricted application
@@ -116,14 +117,14 @@ sandboxed sibling direct: INVALID-FUNCTION-ACCESS
         addTestCase("a Program without injection still cannot construct a class of an unrelated Program with it",
             \testRefused());
 
-        addTestCase("a module loaded first by a restricted Program without injection has its restrictions",
+        addTestCase("a library module loaded first by a restricted Program without injection has its own options",
             \testNarrowed());
-        addTestCase("a Program without injection cannot call into a module that inherited injection with reflection, "
+        addTestCase("a Program without injection cannot call into a module that allows injection with reflection, "
             "nor directly if it is sandboxed",
             \testReflectedCall());
         addTestCase("module reflection is judged by the nearest application, or strictly without one",
             \testChain());
-        addTestCase("a module's init runs with the restrictions it inherited from the restricted Program loading it",
+        addTestCase("a library module's init runs with its own options when a restricted Program loads it first",
             \testInitNarrowed());
 
         set_return_value(main());
@@ -173,6 +174,8 @@ public class Caller {
     #! the target module, which registers its class with ChainReflect when it is loaded
     private string chainTargetModuleCode() {
         return "%modern
+# the module allows injection itself: a library module inherits no options from the Program loading it (qore#6874)
+%allow-injection
 %requires ChainReflect
 %requires reflection
 
@@ -311,6 +314,8 @@ public string sub initResult() {
     #! a module whose class methods (which run in the module's Program) use builtins with functional domains
     private string probeModuleCode() {
         return "%modern
+# the module allows injection itself: a library module inherits no options from the Program loading it (qore#6874)
+%allow-injection
 
 module InheritedProbe {
     version = \"1.0\";
@@ -691,8 +696,8 @@ for (int i = 0; i < 2; ++i) {
 
     testInitNarrowed() {
         compileModules();
-        checkAllModes("init-narrow.q", initNarrowScript(), "restricted loader init: INVALID-FUNCTION-ACCESS
-seen by an unrestricted Program: INVALID-FUNCTION-ACCESS
+        checkAllModes("init-narrow.q", initNarrowScript(), "restricted loader init: host
+seen by an unrestricted Program: host
 ");
     }
 }

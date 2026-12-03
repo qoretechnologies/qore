@@ -66,6 +66,11 @@
 #endif
 #include "qore/intern/QoreSandboxProvenance.h"
 
+#if defined(DEBUG) && !defined(_Q_WINDOWS)
+#include <mutex>
+#include <string>
+#endif
+
 #ifndef _Q_WINDOWS
 // gets the status of a path that the sandbox policy allowed, pinned against a concurrent change (qore#7518)
 static int sandbox_pinned_stat(QoreSandboxManagerHelper& smh, const char* path, bool follow, struct stat& sbuf,
@@ -176,6 +181,38 @@ static bool q_same_file(const struct stat& a, const struct stat& b) {
    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
+#ifdef DEBUG
+namespace {
+// the test hook of the hard-link fallback of rename_no_replace(), armed for one call (qore#8210)
+struct QoreDbgRenameNoReplaceHook {
+   // true if the hook is armed
+   bool armed = false;
+   // the error of the removal of the source, or 0 to remove it
+   int unlink_errno = 0;
+   // the path of the file that replaces the link made at the target name, or empty for none
+   std::string replacement;
+};
+
+std::mutex qore_dbg_rename_no_replace_lock;
+QoreDbgRenameNoReplaceHook qore_dbg_rename_no_replace_hook;
+
+// takes the armed hook, which disarms it
+QoreDbgRenameNoReplaceHook qore_dbg_rename_no_replace_take() {
+   std::lock_guard<std::mutex> l(qore_dbg_rename_no_replace_lock);
+   QoreDbgRenameNoReplaceHook rv = std::move(qore_dbg_rename_no_replace_hook);
+   qore_dbg_rename_no_replace_hook = QoreDbgRenameNoReplaceHook();
+   return rv;
+}
+}
+
+void qore_dbg_rename_no_replace_fallback(int unlink_errno, const char* replacement) {
+   std::lock_guard<std::mutex> l(qore_dbg_rename_no_replace_lock);
+   qore_dbg_rename_no_replace_hook.armed = true;
+   qore_dbg_rename_no_replace_hook.unlink_errno = unlink_errno;
+   qore_dbg_rename_no_replace_hook.replacement = replacement ? replacement : "";
+}
+#endif
+
 // renames an entry without replacing the target (qore#8069): with the atomic call of the system, or, where it is not
 // supported, a regular file with a hard link that is made with the target name and the removal of the source
 static void q_renameat_no_replace_intern(const char* fname, int odirfd, const char* oname, int ndirfd,
@@ -186,6 +223,9 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
    // case or Unicode normalization.  The rename is refused before the system is called, so nothing is changed and
    // the result is the same on every platform: macOS renameatx_np(RENAME_EXCL) would report success for a name
    // renamed to itself without changing anything, and would rename an entry to another case of its name
+#ifdef DEBUG
+   QoreDbgRenameNoReplaceHook dbg_hook = qore_dbg_rename_no_replace_take();
+#endif
    struct stat pre_src, pre_tgt;
    if (!fstatat(odirfd, oname, &pre_src, AT_SYMLINK_NOFOLLOW) && !fstatat(ndirfd, nname, &pre_tgt, AT_SYMLINK_NOFOLLOW)
          && q_same_file(pre_src, pre_tgt)) {
@@ -193,7 +233,18 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
          source_path->c_str(), target_path->c_str());
       return;
    }
-   if (!q_renameat_no_replace(odirfd, oname, ndirfd, nname)) {
+   int rc;
+#ifdef DEBUG
+   if (dbg_hook.armed) {
+      // the test hook: the call is not supported, as on a file system without it
+      errno = ENOSYS;
+      rc = -1;
+   } else
+#endif
+   {
+      rc = q_renameat_no_replace(odirfd, oname, ndirfd, nname);
+   }
+   if (!rc) {
       // the names did not name one file before the call (one of them did not exist then, as another process created
       // it concurrently): a call that succeeds while the source name still names the file that the target name
       // names did not move the file away from the source name, as a rename must, and is not reported as success; it
@@ -252,18 +303,62 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
          target_path->c_str());
       return;
    }
-   if (unlinkat(odirfd, oname, 0)) {
-      int uerr = errno;
-      // the source cannot be removed: the link made is removed again, so that nothing is changed
-      unlinkat(ndirfd, nname, 0);
-      xsink->raiseErrnoException("RENAME-ERROR", uerr, "%s('%s', '%s') failed: the source cannot be removed",
-         fname, source_path->c_str(), target_path->c_str());
+   int urc;
+#ifdef DEBUG
+   if (dbg_hook.unlink_errno) {
+      // the test hook: the source cannot be removed
+      errno = dbg_hook.unlink_errno;
+      urc = -1;
+   } else
+#endif
+   {
+      urc = unlinkat(odirfd, oname, 0);
    }
+   if (!urc) {
+      return;
+   }
+   int uerr = errno;
+#ifdef DEBUG
+   if (!dbg_hook.replacement.empty()) {
+      // the test hook: another file replaces the link made at the target name, as another process could do
+      if (renameat(AT_FDCWD, dbg_hook.replacement.c_str(), ndirfd, nname)) {
+         xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s'): the test hook cannot replace the target",
+            fname, source_path->c_str(), target_path->c_str());
+         return;
+      }
+   }
+#endif
+   // the source cannot be removed: the link made is removed again, so that nothing is changed, but only while the
+   // target name still names the file that was linked (qore#8210): another process can have replaced it with a file
+   // of its own since the link was made, and that file is never removed.  POSIX has no removal of a name that is
+   // conditional on the file that it names, so a replacement made between the check and the removal is still
+   // removed; such a replacement replaces the name that the link made, as only an operation that replaces an
+   // existing name can (a process that creates a file without replacing one finds the name taken), and the window is
+   // the few instructions between the two calls.  The file linked is the source's file checked before the link: if
+   // the source name was changed to another file before the link was made, the link is left as well
+   struct stat cur;
+   if (fstatat(ndirfd, nname, &cur, AT_SYMLINK_NOFOLLOW) || !q_same_file(cur, sbuf)) {
+      xsink->raiseErrnoException("RENAME-ERROR", uerr, "%s('%s', '%s') failed: the source cannot be removed, and "
+         "the target was not removed again, as it no longer names the source's file", fname, source_path->c_str(),
+         target_path->c_str());
+      return;
+   }
+   if (unlinkat(ndirfd, nname, 0)) {
+      int rerr = errno;
+      xsink->raiseErrnoException("RENAME-ERROR", uerr, "%s('%s', '%s') failed: the source cannot be removed, and "
+         "the link made at the target cannot be removed again (%s)", fname, source_path->c_str(),
+         target_path->c_str(), strerror(rerr));
+      return;
+   }
+   xsink->raiseErrnoException("RENAME-ERROR", uerr, "%s('%s', '%s') failed: the source cannot be removed",
+      fname, source_path->c_str(), target_path->c_str());
 }
 #endif
 
-// renames a path, optionally without replacing the target (qore#8069); rename() and rename_no_replace() make the
-// same checks of the sandbox filesystem policy, so that neither gives restricted code more reach than the other
+// renames a path, optionally without replacing the target (qore#8069); both need delete access to the source, which
+// the rename removes, and create access to the target; a rename that can replace the target also needs delete access
+// to it, while a no-replace rename never deletes or replaces the target, so it needs no delete access to it
+// (qore#8211)
 static void q_rename_path(const char* fname, const QoreStringNode* source_path, const QoreStringNode* target_path,
       bool no_replace, ExceptionSink* xsink) {
    if (source_path->empty()) {
@@ -283,13 +378,14 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
 
    // Check sandbox security restrictions
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+   // the access needed to the target: create, and delete only if the rename can replace an existing target
+   int target_mode = no_replace ? QSEC_CREATE : (QSEC_CREATE | QSEC_DELETE);
    if (smh) {
       // Need delete access to source
       if (!smh->checkFilesystemAccess(source_path->c_str(), QSEC_DELETE, xsink)) {
          return;
       }
-      // Need create and delete access to destination (delete because rename can overwrite existing files)
-      if (!smh->checkFilesystemAccess(target_path->c_str(), QSEC_CREATE | QSEC_DELETE, xsink)) {
+      if (!smh->checkFilesystemAccess(target_path->c_str(), target_mode, xsink)) {
          return;
       }
    }
@@ -300,7 +396,7 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
    if (smh) {
       QoreSandboxPinnedPath spin, tpin;
       if (q_sandbox_pin_path(*smh.get(), source_path->c_str(), QSEC_DELETE, true, spin, xsink)
-            || q_sandbox_pin_path(*smh.get(), target_path->c_str(), QSEC_CREATE | QSEC_DELETE, true, tpin, xsink)) {
+            || q_sandbox_pin_path(*smh.get(), target_path->c_str(), target_mode, true, tpin, xsink)) {
          if (!*xsink) {
             xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
                source_path->getBuffer(), target_path->getBuffer());
@@ -910,7 +1006,10 @@ nothing rename(string source_path, string target_path) [flags=NAMED_ARGS;dom=FIL
       any other type of file (a directory, for example) cannot be renamed atomically then and is refused with
       \c RENAME-UNSUPPORTED, as is a regular file on a file system without hard links; the rename is never made
       without the atomic check, and an \c EINVAL of the rename itself (a directory renamed into itself, for
-      example) is raised as \c RENAME-ERROR
+      example) is raised as \c RENAME-ERROR; if the source cannot be removed after the link was made, the link is
+      removed again, so that nothing is changed, but only while the target still names the source's file: a file
+      that another process put at the target in the meantime is never removed, and the \c RENAME-ERROR raised says
+      that the target was not removed again
 
     The rename is refused with \c PATH-EXISTS-ERROR, without changing anything, when the target already names the
     source's file: a path renamed to itself, a name renamed to another name of the same file (a hard link), and on a
@@ -919,9 +1018,11 @@ nothing rename(string source_path, string target_path) [flags=NAMED_ARGS;dom=FIL
     target name exists for the file system.  The result is the same on every platform.
     @ref Qore::rename() "rename()" still makes such a change
 
-    The function is subject to the same @ref Qore::SandboxManager "sandbox" filesystem policy checks as
-    @ref Qore::rename() "rename()": it needs delete access to the source and create and delete access to the target,
-    and the entries are renamed in the directories that the policy checked
+    The function is subject to the @ref Qore::SandboxManager "sandbox" filesystem policy: it needs delete access to
+    the source, which it removes, and create access to the target, and the entries are renamed in the directories
+    that the policy checked.  Unlike @ref Qore::rename() "rename()", which also needs delete access to the target as
+    it can replace an existing target, it needs no delete access to the target, as it never deletes or replaces it:
+    a policy that allows only creating files in a directory allows renaming a file into it with this function
 
     @param source_path the path to rename
     @param target_path the new path, which must not exist

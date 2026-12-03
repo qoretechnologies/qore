@@ -14,7 +14,7 @@ prompt% qore -X '2004-02-29Z - 1Y'
 
     @section date_time_arithmetic_days Adding and Subtracting Days
 
-    Adding or subtracting days means adding or subtracting 24h periods; i.e. you will get the same time in the result of subtracting days, for example:
+    Adding or subtracting days gives the same local time of day on the target day where it exists (see @ref date_calendar_arithmetic_local_time), for example:
 
     @verbatim
 prompt% qore -X '2004-02-29T10:15:00Z - 10D'
@@ -71,7 +71,7 @@ True@endverbatim
 
     The components of a @ref relative_dates "relative date" do not all behave the same way when added to an absolute date:
     |!Components|!Behavior|!Meaning
-    |years, months, days|calendar arithmetic|the wall-clock time of day is preserved; the elapsed time actually represented varies
+    |years, months, days|calendar arithmetic|the wall-clock time of day is preserved (see @ref date_calendar_arithmetic_local_time for gaps and overlaps); the elapsed time actually represented varies
     |hours, minutes, seconds, microseconds|absolute arithmetic|a fixed elapsed duration is added
 
     Because a day is a <b>calendar</b> component and not a synonym for 24 hours, adding \c 92D across a daylight savings time transition preserves the time of day and therefore advances the clock by 2209 hours, while adding \c 2208h advances it by exactly 2208 hours:
@@ -84,9 +84,132 @@ printf("%y\n", v + 2208h);  # 2026-10-25 08:07:39 +01:00  <- exactly 2208 hours 
 
     Months vary in length as well, so \c 3M spans 89 to 92 days depending on the starting date, plus or minus an hour if a DST transition falls in the interval.
 
+    @anchor date_calendar_arithmetic_local_time
+    The calendar components are added to the local date of the value (with the day of the month reduced to the last day
+    of the target month, as described in @ref date_time_arithmetic_adding_years_months), and the local time of day of the
+    value on the target day is then converted to a date as described in @ref date_local_time_conversion: a local time
+    that exists on the target day is kept, and a local time that a transition skips or repeats on the target day is
+    resolved as for the same local time given to @ref Qore::TimeZone::date(string) "TimeZone::date()".  The time
+    components of the same relative date (hours, minutes, seconds and microseconds) are then added as elapsed time to
+    that result; subtraction subtracts the calendar components first in the same way:
+    @code{.py}
+const Fmt = "YYYY-MM-DD HH:mm:SS Z (z)";
+TimeZone ny("America/New_York");
+# the clock is set forward from 02:00 EST to 03:00 EDT on 2026-03-08
+printf("%s\n", (ny.date("2026-03-07T03:30:00") + 1D).format(Fmt));           # 2026-03-08 03:30:00 -04:00 (EDT)
+# 02:30 does not exist on 2026-03-08: resolved as ny.date("2026-03-08T02:30:00")
+printf("%s\n", (ny.date("2026-03-07T02:30:00") + 1D).format(Fmt));           # 2026-03-08 01:30:00 -05:00 (EST)
+# 01:30 EST on the target day, then 30 minutes of elapsed time
+printf("%s\n", (ny.date("2026-03-07T02:30:00") + (1D + 30m)).format(Fmt));   # 2026-03-08 03:00:00 -04:00 (EDT)
+# the clock is set back from 02:00 EDT to 01:00 EST on 2026-11-01: 01:30 occurs twice, the later one is given
+printf("%s\n", (ny.date("2026-10-31T01:30:00") + 1D).format(Fmt));           # 2026-11-01 01:30:00 -05:00 (EST)
+    @endcode
+
     @note Any value that must represent a fixed elapsed duration — a timeout, a retry interval, or a window checked against a service's maximum-interval limit — should be expressed in hours or seconds, never in days or months.  A limit written as \c 3M silently exceeds a 92-day server-side cap in a DST-observing time zone while working correctly in \c UTC, which presents as an intermittent failure of the remote service.
 
     A date literal written with a fixed UTC offset (<tt>2026-07-25T09:07:39+02:00</tt>) carries no time zone rules and therefore shows no DST effect at all; a test built from such literals will not reproduce what the same code does with a value obtained from @ref Qore::now() "now()" in a DST-observing zone.  Build the date from a @ref Qore::TimeZone "TimeZone" object (<tt>tz.date("20260725090739")</tt>) so that it carries its zone and behaves the same way in any CI time zone.
+
+    @anchor date_local_time_conversion
+    @subsection date_time_arithmetic_local_time Converting Local Times to Dates
+
+    A date given as a local time without a UTC offset (an @ref absolute_dates "absolute date literal", a string parsed by
+    @ref Qore::date(string) "date()" or @ref Qore::TimeZone::date(string) "TimeZone::date()", or a local epoch offset
+    as with @ref Qore::date_us() "date_us()") is converted to the instant with that local time in its time zone.
+
+    A local time that a transition skips (in a gap, when the clock is set forward) has no such instant, and a local
+    time that a transition repeats (in an overlap, when the clock is set back) has two; both are resolved with the UTC
+    offset on one side of the transition, chosen by the standard UTC offset of the zone (the standard time offset of its
+    current time zone rule, or of its last standard time type), which is read first:
+    - in a zone whose standard UTC offset is its winter offset (most zones, ex: \c Europe/Prague or
+      \c America/New_York), a local time in a gap is moved back by the length of the gap, and a local time in an
+      overlap gives the later occurrence
+    - in a zone whose standard UTC offset is its summer offset (ex: \c Europe/Dublin, where winter time is a negative
+      daylight saving time, or \c America/Asuncion, whose standard offset is its former summer offset), a local time
+      in a gap is moved forward by the length of the gap, and a local time in an overlap gives the earlier occurrence
+
+    @code{.py}
+const Fmt = "YYYY-MM-DD HH:mm:SS Z (z)";
+TimeZone prague("Europe/Prague");
+# the clock is set forward from 02:00 CET to 03:00 CEST on 2026-03-29
+printf("%s\n", prague.date("2026-03-29T02:30:00").format(Fmt));    # 2026-03-29 01:30:00 +01:00 (CET)
+# the clock is set back from 03:00 CEST to 02:00 CET on 2026-10-25
+printf("%s\n", prague.date("2026-10-25T02:30:00").format(Fmt));    # 2026-10-25 02:30:00 +01:00 (CET)
+TimeZone dublin("Europe/Dublin");
+# the clock is set forward from 01:00 GMT to 02:00 IST on 2026-03-29
+printf("%s\n", dublin.date("2026-03-29T01:30:00").format(Fmt));    # 2026-03-29 02:30:00 +01:00 (IST)
+    @endcode
+
+    To get a given occurrence of a local time, or the first instant after a gap, use @ref <date>::truncate() "truncate()"
+    (see @ref date_truncation_and_rounding) or arithmetic with absolute components from a date whose UTC offset is
+    known.
+
+    @anchor date_truncation_and_rounding
+    @section date_time_arithmetic_truncation Truncating and Rounding Date/Time Values
+
+    <date>::truncate() returns a date truncated to the start of a unit, and <date>::round() returns a date rounded to
+    the nearest start of a unit, where a date exactly at the midpoint is rounded up; the unit is given as a member of
+    the @ref Qore::DateUnit "DateUnit" enum:
+    |!Unit|!Start of the unit|!Rounded up from
+    |@ref Qore::DateUnit "DateUnit::Microsecond"|the date itself|-
+    |@ref Qore::DateUnit "DateUnit::Millisecond"|the millisecond|500 microseconds
+    |@ref Qore::DateUnit "DateUnit::Second"|the second|500 milliseconds
+    |@ref Qore::DateUnit "DateUnit::Minute"|the minute|30 seconds
+    |@ref Qore::DateUnit "DateUnit::Hour"|the hour|30 minutes
+    |@ref Qore::DateUnit "DateUnit::Day"|midnight|the midpoint of the day (\c 12:00 for a day of 24 hours)
+    |@ref Qore::DateUnit "DateUnit::Week"|Monday at midnight (an <a href="http://en.wikipedia.org/wiki/ISO_week_date">ISO-8601 week</a>)|the midpoint of the week (Thursday at \c 12:00 for a week of 168 hours)
+    |@ref Qore::DateUnit "DateUnit::Month"|the first day of the month at midnight|the midpoint of the month (ex: <tt>Jan 16 12:00</tt>, <tt>Apr 16 00:00</tt>, <tt>Feb 15 00:00</tt> in a common year and <tt>Feb 15 12:00</tt> in a leap year)
+    |@ref Qore::DateUnit "DateUnit::Year"|January 1 at midnight|the midpoint of the year (<tt>Jul 2 12:00</tt> in a common year, <tt>Jul 2 00:00</tt> in a leap year)
+
+    @par Example:
+    @code{.py}
+# hourly buckets of event counts for a report, in the reporting time zone
+TimeZone tz("Europe/Prague");
+hash<string, int> per_hour;
+foreach date event_time in (event_times) {
+    ++per_hour{tz.date(event_time).truncate(DateUnit::Hour).format("YYYY-MM-DD HH:mm Z")};
+}
+
+# the start of the month and of the next month for a monthly invoice period
+date period_start = tz.date(now()).truncate(DateUnit::Month);
+date period_end = period_start + 1M;
+    @endcode
+
+    An @ref absolute_dates "absolute date" is truncated and rounded in the local time of its own
+    @ref time_zones "time zone", so that \c DateUnit::Day gives local midnight, and the result has the same time zone.
+    Truncation is always toward the past, also for dates before 1970: <tt>1969-12-31T23:59:59.5Z</tt> truncated to
+    \c DateUnit::Second gives <tt>1969-12-31T23:59:59Z</tt>.  A result outside the
+    @ref date_time_arithmetic_range "range of absolute dates" raises an \c INVALID-DATE exception.
+
+    At a transition between standard time and daylight saving time, the start of a unit is an instant at or before
+    the date whose local time is the start of the unit:
+    - for \c DateUnit::Hour and smaller units, the latest such instant, so that each occurrence of an hour that is
+      repeated when the clock is set back is an hour of its own (in \c Europe/Prague, <tt>02:30 CEST</tt> truncates to
+      <tt>02:00 CEST</tt> and <tt>02:30 CET</tt> to <tt>02:00 CET</tt> on the day when the clock is set back)
+    - for \c DateUnit::Day and larger units, the earliest such instant, so that a day whose midnight is repeated
+      starts with the first midnight
+    - if the local time of the start does not exist, because the clock is set forward over it, the unit starts with
+      the first instant after the gap: in \c America/Havana, where the clock is set forward from \c 00:00 to \c 01:00,
+      the day starts at <tt>01:00 CDT</tt>
+
+    @ref <date>::midnight() "<date>::midnight()" and @ref Qore::get_midnight() "get_midnight()" give the start of the
+    day in the same way as \c DateUnit::Day (without an exception for a day that starts before the
+    @ref date_time_arithmetic_range "range of absolute dates").
+
+    Rounding compares the elapsed time from the start of the unit and to the first start of a unit after the date, so
+    that a day of 23 hours (when the clock is set forward) is rounded up from <tt>12:30</tt> local time and a day of 25
+    hours (when the clock is set back) from <tt>11:30</tt> local time, and that in \c Europe/Prague <tt>02:45 CEST</tt>
+    is rounded to <tt>02:00 CET</tt>, 15 minutes later, on the day when the clock is set back.
+
+    A @ref relative_dates "relative date" has no time zone and no fixed calendar:
+    - truncation removes the components smaller than the unit (toward zero); the hours, minutes, seconds and
+      microseconds are truncated as one duration, so <tt>(-1h - 59m).truncate(DateUnit::Hour)</tt> gives \c -1h;
+      \c DateUnit::Week raises a \c DATE-UNIT-ERROR exception, as a relative date has no week component
+    - rounding can only use \c DateUnit::Hour or a smaller unit: the hours, minutes, seconds and microseconds are
+      rounded as one duration, a duration exactly at the midpoint away from zero, and the years, months and days are
+      not changed (hours are not carried into days); \c DateUnit::Day, \c DateUnit::Week, \c DateUnit::Month and
+      \c DateUnit::Year raise a \c DATE-UNIT-ERROR exception, as relative days, months and years have no fixed length
+
+    @since %Qore 3.0
 
     @section date_time_arithmetic_leap_years Leap Years and the Gregorian Calendar
 

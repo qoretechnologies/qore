@@ -131,8 +131,9 @@ Tests whose expectations change:
 
 - `stop()` drains: it stops accepting, sends GOAWAY on HTTP/2 and HTTP/3, sends `Connection: close` on HTTP/1.1 and
   closes idle connections, waits event-driven for at most `drain_timeout` (default 5s), then tears down.
-- `stopNoWait()` starts the same drain in the background; `waitStop(t)` bounds it. The Qorus shutdown
-  (`stopNoWait()` + `waitStop(t)`) keeps working unchanged, verified with a Qorus-style shutdown test.
+- `stopNoWait()` starts the same drain in the background. `waitStop(t)` bounds the caller's wait: it returns -1 if
+  listeners are still running when the timeout expires, and the shutdown goes on. The Qorus shutdown (`stopNoWait()`
+  + `waitStop(t)`) keeps working unchanged, verified with a Qorus-style shutdown test.
 - `stopImmediate()` is today's immediate stop (GOAWAY, then abort). A separate method is used rather than a boolean
   argument, to match the existing stop()/stopNoWait()/waitStop() naming.
 - `drain_timeout` replaces `quic_drain_timeout`; the old name stays as a deprecated alias.
@@ -342,23 +343,111 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   that a stop of the listener returns only after the close; the request is not handled); the
   exception is then raised as before. Nothing is carried in the work item (a member or a key in it was measured at
   +18.5k and +5.5k Ir per pool request).
-- a stopped controller keeps no connection for another request (qore#8088). The result of an HTTP/1.1 request that
-  is handled after the stop (a request that stopped the controller in its handler, or a task of a pool that outlived
-  the stop) is still answered, as `stop()` clears its `stopping` flag when it returns, but `has_been_stopped` (set
-  until `start()`) makes it close its connection after the response, as during a drain (`closesAfterResult()`,
-  `Connection: close`); `addIdleConnection()` keeps no idle connection, and a delayed response is sent at once. The
-  operations that send that response and lingering-close its connection hold the controller until their
-  completions have run (qore#6967). A stop of the stopped controller, and its destructor (whose `stop()` finds
-  `pool_stopped` set), cancel them and close their connections (`cancelLeftConnections()`, which flushes the
-  callbacks, so their completions have run when the stop returns) and keep `stopping` set until `start()`, so that
-  nothing is registered after them and no operation completes into a deleted controller (`repeated_stops` keeps the
-  flag set also when such a stop runs in another thread while the first stop ends); a result handled after such a
-  stop is not answered: its connection is closed. Before, such a result registered its keep-alive connection and its
+- a stopped controller keeps no connection for another request (qore#8088). After the first stop of the
+  controller, an ordinary HTTP/1.1 result (a request that stopped the controller in its handler, or a task of a pool
+  that outlived the stop) may still send its final response, with `Connection: close`: `stop()` clears its `stopping`
+  flag when it returns, but `has_been_stopped` (set until `start()`) makes the result close its connection after the
+  response, as during a drain (`closesAfterResult()`); `addIdleConnection()` keeps no idle connection, and a delayed
+  response is sent at once. A WebSocket or SSE result is refused instead, and a submission that passed its stopping
+  check before a stop is waited for by the stop (both qore#8097, below). The operations that send that response and
+  lingering-close its connection hold the controller until their completions have run (qore#6967). A repeated stop
+  (a stop of the stopped controller, as by its destructor, whose `stop()` finds `pool_stopped` set) cancels the
+  connections that it finds and closes them (`cancelLeftConnections()`), and keeps `stopping` set until `start()`,
+  even if the first stop returns later (`repeated_stops`), so that nothing is registered after it and no operation
+  completes into a deleted controller; a result handled after a repeated stop is not answered: its connection is
+  closed. `cancelLeftConnections()` flushes the cancellation callbacks (`AsyncIoController::flushCallbacks()`,
+  `QoreCallDispatcher::waitForIdle()`): a caller outside the callback dispatcher waits for all counted callbacks; a
+  callback of the dispatcher excludes itself, and the other callbacks that wait in a flush at the same time, from
+  its wait (qore#6508, qore#7509). Before, such a result registered its keep-alive connection and its
   fused send+read operation in the stopped controller, which no later stop cancelled: the connection stayed open
-  after the stop and the deletion of the controller. Not covered: a WebSocket or SSE result handled after the stop
-  (a queued task of the pool that `stopWait()` runs) is registered and served until a stop of the stopped controller
-  or its deletion cancels it; and, as in the full stop's second pass, a submission that passed the `stopping` check
-  just before the flag was set can submit its operation after the cancellation of a stop of the stopped controller.
+  after the stop and the deletion of the controller.
+- a stopped controller serves no stream (qore#8097): a WebSocket or SSE request handled after the stop (a task of the
+  pool that was queued at the stop, which the pool's `stopWait()` runs after `stop()` returned) is refused, as
+  `registerH1WebSocketConnection()` and the streaming path of `handleRequestResult()` check `has_been_stopped` too:
+  the connection is closed (a WebSocket connection after its `101` response), the WebSocket operation is completed so
+  that its handler does not wait for it, and the SSE stream's close callback runs (`dispatchSseStreamEnd()`), as a
+  stop ends the streams that it finds.
+- the stopping check of a connection operation and its submission are atomic with respect to a stop (qore#8097):
+  `submitConnectionOp()`, and `handleIdleDataReady()` for `submitConnectionOpUnlocked()`, count a submission that
+  passes the check in `submitting` under the lock of the check, and `submitCountedConnectionOp()` ends the count when
+  the operation is submitted (or the submission fails); every stop, after it set its flag under the lock, waits for
+  the count (`waitConnectionSubmissions()`) before it cancels the connections' operations. An operation is thus either
+  refused by the check or submitted before the cancellation, which cancels it: none is submitted after a stop
+  cancelled the connection's operations and closed its socket, or into a deleted controller (the destructor's stop
+  waits too). A stop that a submission runs in its own thread (from code that the submission calls), of any
+  controller, releases the counts of the thread's submissions while it runs (the thread-local list
+  `submitting_conn_counts`, which `stop()` (in `stopDeferred()`) decrements on entry and increments again when it
+  returns, with
+  `releaseThreadSubmissions()` and `restoreThreadSubmissions()`; the list is cleared meanwhile, so that a stop or wait
+  nested in the stop, such as a destructor that the stop runs, releases nothing twice): the thread makes
+  no submission until its stop has returned, so no stop's wait for submissions waits for a thread whose own stop
+  waits, whether for a submission (two stops in submissions of each other's controllers) or for the controller's
+  handler pool (a stop in a pool task waits for the pool's other active tasks, `peers.waitForZero()`). A submission
+  whose count was released while code that it called ran (the thread-local count of releases,
+  `submission_releases`, changed) makes the stopping check again under the controller's lock before it submits the
+  operation, as the controller may have been stopped meanwhile (by that code or by another thread), and the stop
+  dropped the connection's entry and closed its socket: if `stopping` or `has_been_stopped` is set, or the controller
+  was started again after such a stop (the stop set `stop_gen` to the run that it stopped, which is not less than the
+  `start_gen` that the submission read under the lock of its stopping check, where it was counted, also when a
+  `start()` ran while the stop waited for the submission; a `start()` of the running controller claims no stop, and
+  the submission is made), the submission is refused as one that finds the controller stopping
+  (`refuseReleasedSubmission()`: the entry is removed, the socket closed, a stream operation completed and an SSE
+  stream ended). The re-check is static and takes the
+  controller (`*HttpAsyncSocketIoController`), as no method of a deleted controller can be called: when the
+  controller was deleted meanwhile (by that code, whose `delete` runs the destructor's stop, or by another thread),
+  it is no value for the class-typed parameter (a deleted object is no value for a class type, qore#7760), or, if it
+  is deleted after the call, its lock and members raise `OBJECT-ALREADY-DELETED`; the submission is then refused with
+  the connection closed once without the controller
+  (`closeRefusedConnection()`); the destructor's stop dropped the entry and reported the end of an SSE stream, whose
+  end is reported once in any case (its close callback is taken). Another error of the re-check's lock (such as a
+  cancellation) is raised after the connection is closed as by a refusal, so that a handler that waits for its stream
+  operation resumes. No operation is thus registered after a stop, after a restart that followed it, or into a deleted
+  controller. The count of the submission is ended exactly once on every path (after the refusal or the submission,
+  or in the handler of an exception, which then raises it again). The re-check is defensive: in a build of the
+  library without debugging, no code that can stop a controller runs between the count's push and the operation's
+  `controller.submit()` in `submitConnectionOpIntern()` but a logger's appenders, on paths that return without a
+  submission (an unknown state, a missing stream operation), or for the trace of `QORE_HTTP_ACCEPT_TRACE` (debugging
+  code only); the test hook (`dbgSetConnectionSubmitHook()`) runs there only in a debug build of the library. A stop
+  in the code that runs after `controller.submit()` (a logger's appenders) finds the operation registered and cancels
+  it with the connection's other operations (by owner), as it cancels every operation submitted before it. The
+  release removes only the wait for submissions from a cycle of waits; concurrent stops of a
+  controller, such as one in a callback of the async I/O controller and one in a pool task, do not wait for each
+  other because the second joins the first (`joinStop()`, qore#8109: a stop in a callback returns at once, and a
+  stop in a pool task no longer counts as an active task of the pool). A wait that is interrupted (the stopping
+  thread is cancelled) is logged, and the stop goes on with its other steps, each of which handles its own error (in
+  a cancelled thread these are interrupted too, as before). Other submissions of the controller (accepts, TLS
+  handshakes) are covered by the stop's cancellation by listener and its second pass, as before.
+- the wait for submissions and the joined stops (qore#8097 with qore#8109, qore#8182 and qore#8206). A stop that
+  starts while another thread stops the running controller joins that stop (`joinStop()`: it returns when the stop
+  in progress has ended, at once in a callback of the async I/O controller, and the destructor, also in a callback,
+  waits outside the flushes of the stop's thread with `AsyncIoController::waitOutsideCallback()`); a stop of the
+  stopped controller joins it too. The combined rule:
+  - every stop waits for the counted submissions after it took the controller's lock (the stop of the running
+    controller after it set `stopping`, a stop of the stopped controller after it set it again, a joining stop before
+    it waits for the stop in progress), so a destructor that joins a stop in progress returns only when no
+    submission that passed its check before is pending, except one of its own thread;
+  - a stop releases the thread's submission counts for its whole run, including its wait in `joinStop()`, and the
+    controller's `waitForStopInProgress()`, with which an `HttpServer` destructor (or a stop with `wait_in_progress`)
+    waits for the server's stop in progress, releases them while it waits too: that stop stops the controller and
+    waits for its submissions, so a destructor of the server in a submission (in code that the submission calls)
+    would otherwise wait for the stop while the stop waited for the destructor's thread;
+  - a stop of an `HttpServer` made in a submission (`stop()`, `stopImmediate()`, or a destructor that runs the stop)
+    releases them for its whole run (`HttpServer::stopIntern()` calls `runStop()` through the controller's nodoc
+    static `callWithThreadSubmissionsReleased()`): the stop flushes the callbacks and waits for its listeners before
+    it stops its controller, and a flush would otherwise wait for a callback whose stop of the submission's controller
+    waits for the submission;
+  - the wait for submissions forms no cycle with the flushes of the callbacks made by the thread of a stop in progress
+    (`waitOutsideCallback()` exempts a callback only from that thread's flushes): the submission itself waits for no
+    callback, stop or task of the handler pool (it takes the controller's lock and submits the operation), and code
+    that it calls (a destructor, a log appender, the test hook) holds no count while it stops a controller or a
+    server or waits for a server's stop in progress (above); a stop in a callback that joins a stop in progress thus
+    still returns without waiting for that stop, after the bounded wait for the submissions.  Other waits of code
+    that a submission calls are that code's own: a wait for a callback that waits for the submission's controller
+    to stop waits for itself;
+  - the stop of the running controller still ends with its last access to the controller (`stop_running` cleared and
+    broadcast; `HttpServer::runStop()` clears `stopping` in its first-declared `on_exit` block, qore#8206); the release
+    of the submission counts is restored after it, in the stopping thread, on the thread's own references to the
+    Counters, which do not access the controller, so a destructor that the end of the stop wakes can free it.
 - a task that is still queued when the controller stops is run: the controller stops its pool with `stopWait()`,
   whose manager gives every queued task to a worker and, when no worker can be started (a thread limit), waits and
   retries instead of cancelling (`ThreadPool::worker()` leaves its loop on a failed start only with `stopflag`, which
@@ -444,7 +533,7 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
 The HTTP/2 and HTTP/3 tasks set `running_stream_conn` and clear it in their existing cleanup.
 
 `removeListener()` also ends the drain of the listener (`listener_drains` is decremented and `draining` recomputed) and
-releases its `h3_token`; `stop()` of the controller releases every `h3_token` and resets the flags. An HTTP/3
+releases its `h3_token`; `stop()` of the controller releases every `h3_token` and resets the drain flags. An HTTP/3
 listener's `h3_token` is released by `endH3Drain()` when its operation ends, which runs while some drain runs or an
 HTTP/3 listener stopped accepting (`h3_stop_tokens`).
 
@@ -467,9 +556,28 @@ another thread, restarts the controller, or deletes it (qore#7784). It deletes t
 thread uses it: the task of the request that stopped the controller handles that request's result after its handler
 returned, with the controller's lock, and a deletion while another thread holds the lock (the deleting destructor's
 own `stop()` releases it to a waiting thread just before the lock is destroyed) raises `LOCK-ERROR` in the deleting
-thread; the test waits for that request's count to end first, and checks that no result is being handled when the
-controller is deleted (qore#8079).
+thread (qore#8079). The test makes two distinct observations, not a general guarantee that a stop of the controller
+joins every outstanding pool task: it records request B's dispatch count immediately after `ctl.stop()` returns,
+before any subsequent pool action; and, before it deletes the controller, it waits for request A's dispatch count to
+reach zero and checks that no request result is being handled at the deletion.
 `examples/test/qlib/HttpServer/HttpServerStoppedControllerRegister.qtest` stops the controller in a request's handler
 and checks that the request is answered with `Connection: close`, that a later stop of the stopped controller, or its
 deletion, leaves no connection and no I/O operation (`getListenerConnectionCount()`,
 `AsyncIoController::getCacheSize()`), and that a restarted controller keeps connections again (qore#8088).
+`examples/test/qlib/HttpServer/HttpServerStoppedControllerStreamSubmit.qtest` runs a WebSocket and an SSE request that
+were queued in the held pool after a request stopped the controller, and holds the submission of a request's result
+after its stopping check (`HttpAsyncSocketIoController::dbgSetConnectionSubmitHook()`) while the controller is
+deleted, whose stop waits for it (`HttpAsyncSocketIoController::dbgSetStopSubmitWaitHook()`, qore#8097); it also
+checks that a first stop waits for a pending submission, that stops in submissions of each other's controllers and a
+stop in a pool task with a stop in the submission that it waits for all return, and that an `HttpServer` deleted or
+stopped in a submission while the submission's controller is stopped by another thread or a callback returns
+(qore#8097 with qore#8109); after each of those stops the submission is refused, its connection closed and no
+operation left. Two tests call code in the submission (in a pool task) that deletes its controller (`delete`, so the
+submission resumes on the deleted controller) and that stops and starts the controller again: the submission is
+refused, as the test hook of the refusal reports (`HttpAsyncSocketIoController::dbgSetSubmissionRefusedHook()`, with
+whether the controller was deleted), its connection closed, no operation is submitted after the stop (none completes
+without the connection's entry, which the debug log reports) and, on the restarted controller, the request's result is
+handled without an error (the result hook is not called with a deleted controller). A third stops another controller in
+the submission (which releases its count) and starts its own running controller: the submission is made and the
+request answered. The tests check that no operation is left only after the refusal hook (or the request's result hook)
+has run for the held submission, when no operation can be submitted for its connection any more.

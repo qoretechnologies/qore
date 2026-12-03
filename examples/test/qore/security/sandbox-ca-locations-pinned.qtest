@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - CA certificate files read through descriptors (opened-file check, pinned directory listing)
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The CA certificates that sandboxed code gives are read from the files that the sandbox file-system policy checked:

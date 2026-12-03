@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # A data type, field or REST schema that code no sandbox governs created, which every Program of the process can
 # share, cannot be changed by sandboxed code; a type that sandboxed code created can be (qore#6843); see
-# shared-type-objects.qtest
+# SharedTypeObjects.qc
 
 %modern
 %enable-all-warnings

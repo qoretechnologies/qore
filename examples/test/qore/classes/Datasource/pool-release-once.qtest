@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires dbitest
+
+%exec-class DatasourcePoolReleaseOnceTest
+
+#! the connection of a DatasourcePool that a thread holds is released exactly once (qore#8226)
+/** The recovery code of an application that runs in a mutation observer when the connection of a call is lost (ex: it
+    rolls the request's transaction back through the pool) releases the thread's connection; the call that was
+    interrupted then ended by releasing it again, with no connection allocated to the thread: an assertion in a debug
+    build, and a read of the end of the thread map in a release build.  A release of a connection that the thread no
+    longer holds is a no-op.
+*/
+public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
+    public {
+        const OpInfo = <SqlMutationInfo>{
+            "op_id": "op-8226",
+            "path_id": "orders.insert",
+            "op_code": 7,
+            "effect": SQL_MUTATION_EFFECT_MAY_GROW,
+            "max_growth_bytes": 1048576,
+        };
+
+        # the debug fault boundary after the statement was executed; mirrors SQL_MUTATION_FAULT_AFTER_EXEC of
+        # include/qore/intern/SqlMutationContext.h, which is compiled only in debug builds
+        const FaultAfterExec = 1;
+    }
+
+    private {
+        DatasourcePool dsp;
+        #! the number of the observer's recovery calls
+        int recoveries = 0;
+        #! what the recovery does through the pool: "rollback", "commit", "rollback-open-fails" (the connection cannot
+        #! be opened again) or "none"
+        string recovery = "rollback";
+        #! the exception that the recovery raised, if any
+        *hash<ExceptionInfo> recovery_ex;
+    }
+
+    constructor() : Test("DatasourcePoolReleaseOnceTest", "1.0", \ARGV) {
+        addTestCase("a lost connection whose recovery releases the thread's connection", \recoveryRollbackTest());
+        addTestCase("a lost connection whose recovery commits through the pool", \recoveryCommitTest());
+        addTestCase("a lost connection whose recovery cannot reopen the connection", \recoveryOpenFailsTest());
+        addTestCase("a lost connection of a statement whose recovery cannot reopen the connection",
+            \statementRecoveryOpenFailsTest());
+        addTestCase("a lost connection with no recovery", \noRecoveryTest());
+        addTestCase("the pool is usable after a recovery", \poolUsableTest());
+        set_return_value(main());
+    }
+
+    #! the observer: on the outcome of the lost connection, the recovery runs through the pool
+    *hash<SqlMutationDecisionInfo> event(hash<SqlMutationEventInfo> ev) {
+        if (ev.event == SQL_MUTATION_EVENT_POST_EXEC && ev.outcome == SQL_MUTATION_OUTCOME_LOST_CONNECTION
+            && recovery != "none") {
+            ++recoveries;
+            try {
+                if (recovery == "rollback-open-fails") {
+                    Qore::DbiTest::fail_next_open();
+                    dsp.rollback();
+                } else if (recovery == "rollback") {
+                    dsp.rollback();
+                } else {
+                    dsp.commit();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                recovery_ex = ex;
+            }
+        }
+        return NOTHING;
+    }
+
+    #! creates the pool, or skips the test if the dbitest driver is not available
+    private init(string rec) {
+        recoveries = 0;
+        recovery = rec;
+        remove recovery_ex;
+        # a request that no open consumed does not fail the open of this test
+        Qore::DbiTest::fail_next_open(False);
+        try {
+            dsp = new DatasourcePool("dbitest:u/p@db{min=1,max=2}");
+            dsp.getServerVersion();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("dbitest driver not available: " + ex.err + ": " + ex.desc);
+        }
+        dsp.setMutationObserver(\event(), SQL_MUTATION_MASK_ALL);
+    }
+
+    #! arms the abort of the next call and runs it; the call raises the abort's exception
+    private abortedExec() {
+        SqlMutationDeclaration decl(dsp, OpInfo);
+        try {
+            call_function("dbg_ds_arm_connection_abort", dsp, OpInfo.op_id, FaultAfterExec);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
+                testSkip("debug build required for dbg_ds_arm_connection_abort()");
+            }
+            rethrow;
+        }
+        assertThrows("DBI:DBG:CONNECTION-ABORTED", \dsp.exec(), "insert into t values (1)");
+    }
+
+    recoveryRollbackTest() {
+        init("rollback");
+        abortedExec();
+        assertEq(1, recoveries);
+        assertNothing(recovery_ex, "the recovery's call through the pool did not fail");
+        assertFalse(dsp.inTransaction(), "no connection is allocated to the thread");
+    }
+
+    #! the recovery's call finds the connection of the interrupted call closed, and fails to open it again: it releases
+    #! the connection, which the interrupted call does not release again
+    recoveryOpenFailsTest() {
+        init("rollback-open-fails");
+        abortedExec();
+        assertEq(1, recoveries);
+        assertEq("DBI-TEST-OPEN-ERROR", recovery_ex.err, "the recovery's call through the pool failed to open");
+        assertFalse(dsp.inTransaction(), "no connection is allocated to the thread");
+        # the pool's connection was released once: a thread can still allocate it
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        dsp.rollback();
+    }
+
+    #! the statement of a pool releases the connection with the same rule
+    statementRecoveryOpenFailsTest() {
+        init("rollback-open-fails");
+        SQLStatement stmt(dsp);
+        stmt.prepare("insert into t values (%v)");
+        stmt.bind(1);
+        SqlMutationDeclaration decl(dsp, OpInfo);
+        try {
+            call_function("dbg_ds_arm_connection_abort", dsp, OpInfo.op_id, FaultAfterExec);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
+                testSkip("debug build required for dbg_ds_arm_connection_abort()");
+            }
+            rethrow;
+        }
+        assertThrows("DBI:DBG:CONNECTION-ABORTED", \stmt.exec());
+        assertEq(1, recoveries);
+        assertFalse(dsp.inTransaction(), "no connection is allocated to the thread");
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        dsp.rollback();
+    }
+
+    recoveryCommitTest() {
+        init("commit");
+        abortedExec();
+        assertEq(1, recoveries);
+        assertNothing(recovery_ex, "the recovery's call through the pool did not fail");
+        assertFalse(dsp.inTransaction());
+    }
+
+    noRecoveryTest() {
+        init("none");
+        abortedExec();
+        assertEq(0, recoveries);
+        assertFalse(dsp.inTransaction(), "the interrupted call released the connection");
+    }
+
+    poolUsableTest() {
+        init("rollback");
+        abortedExec();
+        # the connection that was released is acquired again, and released again
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        dsp.rollback();
+        assertFalse(dsp.inTransaction());
+    }
+}

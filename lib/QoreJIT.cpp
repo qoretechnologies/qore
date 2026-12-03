@@ -38,6 +38,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <unistd.h>
+#include <array>
+#include <memory>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Support/Error.h>
@@ -47,6 +49,8 @@
 #include <llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h>
 #include <llvm/ExecutionEngine/Orc/TargetProcess/JITLoaderGDB.h>
 #include <llvm/Passes/PassBuilder.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/Metadata.h>
 #ifdef DEBUG
 // qore_jit_dbg_pipeline_uninitialized_level()
 #include <llvm/IR/IRBuilder.h>
@@ -1076,6 +1080,43 @@ int QoreJIT::getEffectiveJITOptLevel(const QoreProgram* pgm) {
     return pgm ? pgm->getJitOptimizationLevel() : getJITOptLevel();
 }
 
+//! Returns true if the JIT emits debug information for debuggers (QORE_JIT_DEBUG_INFO, qore#8142)
+/** Off by default: the DWARF of the code and its registration with the GDB JIT interface cost compile time
+    (debug-value tracking in code generation) and memory, and only a debugger attached to the process uses them.
+    Read once, when the JIT is initialized.
+*/
+static bool qore_jit_emit_debug_info() {
+    static const bool emit = []() -> bool {
+        QoreEnvironmentValue env_holder("QORE_JIT_DEBUG_INFO");
+        const char* env = env_holder.c_str();
+        return env && *env && strcmp(env, "0");
+    }();
+    return emit;
+}
+
+//! the name of the module flag that holds the JIT optimization level of a module (see QoreFrameCheckCompiler)
+static constexpr const char* QORE_JIT_OPT_LEVEL_FLAG = "qore.jit.opt.level";
+
+//! Records the JIT optimization level of a module for its code generation (see QoreFrameCheckCompiler)
+static void qore_jit_set_module_opt_level(llvm::Module& module, int opt_level) {
+    if (opt_level < 0) {
+        opt_level = 0;
+    } else if (opt_level > 3) {
+        opt_level = 3;
+    }
+    module.setModuleFlag(llvm::Module::Warning, QORE_JIT_OPT_LEVEL_FLAG, static_cast<uint32_t>(opt_level));
+}
+
+//! Returns the JIT optimization level of a module, or 3 if it has none (see qore_jit_set_module_opt_level())
+static int qore_jit_get_module_opt_level(const llvm::Module& module) {
+    if (auto* level = llvm::mdconst::extract_or_null<llvm::ConstantInt>(
+            module.getModuleFlag(QORE_JIT_OPT_LEVEL_FLAG))) {
+        uint64_t v = level->getZExtValue();
+        return v > 3 ? 3 : static_cast<int>(v);
+    }
+    return 3;
+}
+
 //! Run LLVM optimization passes on a module before JIT compilation
 /** @param module the module to optimize
     @param opt_level the optimization level
@@ -1084,6 +1125,9 @@ int QoreJIT::getEffectiveJITOptLevel(const QoreProgram* pgm) {
     interrupted.
 */
 static void optimizeModule(llvm::Module& module, int opt_level, const std::atomic<bool>* detached) {
+    // the code generation of the module follows its optimization level (see QoreFrameCheckCompiler), also at level 0,
+    // where no IR pass runs (qore#8142)
+    qore_jit_set_module_opt_level(module, opt_level);
     if (opt_level <= 0) {
         return;
     }
@@ -1289,12 +1333,21 @@ namespace {
 //! thunk that checks the stack for its frame (see QoreIRFrameCheck, qore#6414)
 class QoreFrameCheckCompiler : public llvm::orc::IRCompileLayer::IRCompiler {
 public:
-    QoreFrameCheckCompiler(std::unique_ptr<llvm::TargetMachine> tm)
-            : llvm::orc::IRCompileLayer::IRCompiler(llvm::orc::irManglingOptionsFromTargetOptions(tm->Options)),
-            tm(std::move(tm)) {
+    //! the number of JIT optimization levels (0 - 3)
+    static constexpr int NUM_LEVELS = 4;
+
+    //! the target machines by JIT optimization level; levels with the same code generation level share one
+    using level_tms_t = std::array<std::shared_ptr<llvm::TargetMachine>, NUM_LEVELS>;
+
+    QoreFrameCheckCompiler(level_tms_t tms)
+            : llvm::orc::IRCompileLayer::IRCompiler(llvm::orc::irManglingOptionsFromTargetOptions(
+                tms[NUM_LEVELS - 1]->Options)),
+            tms(std::move(tms)) {
     }
 
     llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> operator()(llvm::Module& m) override {
+        // the code generation level follows the module's optimization level (qore#8142)
+        llvm::TargetMachine* tm = tms[qore_jit_get_module_opt_level(m)].get();
         llvm::SmallVector<char, 0> obj;
         std::string error;
         bool ok = QoreIRFrameCheck::emit(m, [&](llvm::Module& mod, std::string& err) {
@@ -1317,17 +1370,50 @@ public:
     }
 
 private:
-    std::unique_ptr<llvm::TargetMachine> tm;
+    level_tms_t tms;
 };
 
-//! creates the compiler of the JIT's modules (QoreFrameCheckCompiler)
+//! the code generation level of the JIT's target machine builder: the highest level that the JIT uses
+/** CodeGenOptLevel::Default, or None where the LLVM 20 workaround in QoreJIT::initialize() requires it
+*/
+static llvm::CodeGenOptLevel qore_jit_base_codegen_level = llvm::CodeGenOptLevel::Default;
+
+//! returns the code generation level of a JIT optimization level (qore#8142)
+/** Level 0 generates code without optimization (fast instruction selection and register allocation), level 1 with
+    less; levels 2 and 3 use the base level.  No level exceeds the base level.
+*/
+static llvm::CodeGenOptLevel qore_jit_codegen_level(int opt_level) {
+    llvm::CodeGenOptLevel level = opt_level <= 0 ? llvm::CodeGenOptLevel::None
+        : (opt_level == 1 ? llvm::CodeGenOptLevel::Less : qore_jit_base_codegen_level);
+    return static_cast<int>(level) < static_cast<int>(qore_jit_base_codegen_level) ? level
+        : qore_jit_base_codegen_level;
+}
+
+//! creates the compiler of the JIT's modules (QoreFrameCheckCompiler), with a target machine per code generation level
 static llvm::Expected<std::unique_ptr<llvm::orc::IRCompileLayer::IRCompiler>> qore_jit_create_compiler(
         llvm::orc::JITTargetMachineBuilder jtmb) {
-    auto tm = jtmb.createTargetMachine();
-    if (!tm) {
-        return tm.takeError();
+    QoreFrameCheckCompiler::level_tms_t tms;
+    for (int i = 0; i < QoreFrameCheckCompiler::NUM_LEVELS; ++i) {
+        llvm::CodeGenOptLevel cg = qore_jit_codegen_level(i);
+        // a level with the code generation level of a lower one shares its target machine
+        for (int j = 0; j < i; ++j) {
+            if (qore_jit_codegen_level(j) == cg) {
+                tms[i] = tms[j];
+                break;
+            }
+        }
+        if (tms[i]) {
+            continue;
+        }
+        llvm::orc::JITTargetMachineBuilder level_jtmb = jtmb;
+        level_jtmb.setCodeGenOptLevel(cg);
+        auto tm = level_jtmb.createTargetMachine();
+        if (!tm) {
+            return tm.takeError();
+        }
+        tms[i] = std::shared_ptr<llvm::TargetMachine>(std::move(*tm));
     }
-    return std::make_unique<QoreFrameCheckCompiler>(std::move(*tm));
+    return std::make_unique<QoreFrameCheckCompiler>(std::move(tms));
 }
 
 //! Deregisters the debug objects of removed JIT code from the GDB JIT interface (qore#5772)
@@ -1470,6 +1556,7 @@ bool QoreJIT::initialize(std::string& error) {
         return false;
     }
     jtmb->setCodeGenOptLevel(llvm::CodeGenOptLevel::None);
+    qore_jit_base_codegen_level = llvm::CodeGenOptLevel::None;
     auto jit_or_err = llvm::orc::LLJITBuilder()
         .setJITTargetMachineBuilder(std::move(*jtmb))
         .setCompileFunctionCreator(qore_jit_create_compiler)
@@ -1490,7 +1577,10 @@ bool QoreJIT::initialize(std::string& error) {
     // allowing debuggers to see symbols and source locations in JIT-compiled code.
     // Requires GDB 7.0+ or LLDB with jit-loader.gdb plugin enabled.
     // Thread-safe: compile_mutex serializes all JIT compilations.
-    if (auto err = llvm::orc::enableDebuggerSupport(*jit)) {
+    // only with QORE_JIT_DEBUG_INFO set (qore#8142)
+    if (!qore_jit_emit_debug_info()) {
+        // no debugger support: the code has no debug information
+    } else if (auto err = llvm::orc::enableDebuggerSupport(*jit)) {
         // Non-fatal: JIT works fine without debugger support
         printd(1, "QoreJIT::init() WARNING: failed to enable debugger support: %s\n",
             llvm::toString(std::move(err)).c_str());
@@ -2190,6 +2280,8 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
         if (symbol_name) {
             lowering.setSymbolName(*symbol_name);
         }
+        // debug information only with QORE_JIT_DEBUG_INFO set (qore#8142)
+        lowering.setEmitDebugInfo(qore_jit_emit_debug_info());
         if (!lowering.lowerFunction(func, *module, error)) {
             return false;
         }
@@ -2444,6 +2536,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     for (const auto& callee : callees) {
         BatchCalleeInfo info;
         info.name = callee.ir_func->name;
+        info.pgm = callee.pgm;
         info.approach_b_eligible = callee.approach_b_eligible;
         info.num_params = callee.num_params;
         auto summary = effect_summaries.find(callee.variant);
@@ -2521,8 +2614,30 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     }
     if (rewrite_root
             && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_AGGREGATE_RETURN_PROJECTION")) {
+        // Only fuse aggregate-return projections for callees in the root function's own Program (qore#8246):
+        // a cross-Program callee that has approach_b_eligible for its own same-Program callers must still
+        // enter its Program when called from root_func.
+        const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>* root_proj_callees
+            = &batch_callee_map;
+        std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> filtered_root_callees;
+        bool has_cross_pgm_fast = false;
+        for (const auto& kv : batch_callee_map) {
+            if (kv.second.approach_b_eligible && (!root_func.pgm || kv.second.pgm != root_func.pgm)) {
+                has_cross_pgm_fast = true;
+                break;
+            }
+        }
+        if (has_cross_pgm_fast) {
+            filtered_root_callees = batch_callee_map;
+            for (auto& kv : filtered_root_callees) {
+                if (!root_func.pgm || kv.second.pgm != root_func.pgm) {
+                    kv.second.approach_b_eligible = false;
+                }
+            }
+            root_proj_callees = &filtered_root_callees;
+        }
         size_t projections = qore_ir_fuse_batch_aggregate_return_projections(
-            *rewrite_root, batch_callee_map);
+            *rewrite_root, *root_proj_callees);
         // the projected values can show that a local that a store was taken to give a reference is given none
         if (projections) {
             rewrite_root->refineReferenceLocalsFromFacts();
@@ -2665,17 +2780,22 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     llvm::Function::Create(fn_type, llvm::Function::ExternalLinkage,
             root_func.name, *module);
 
-    // Create shared debug info for all functions in this batch module
+    // Create shared debug info for all functions in this batch module, if debug information is emitted
+    // (QORE_JIT_DEBUG_INFO, qore#8142)
+    const bool emit_debug_info = qore_jit_emit_debug_info();
     llvm::DIBuilder di_builder(*module);
-    auto* di_file = di_builder.createFile("<jit-batch>", ".");
-    auto* di_cu = di_builder.createCompileUnit(
-        llvm::dwarf::DW_LANG_lo_user, di_file, "Qore JIT Batch", false, "", 0);
-    if (!module->getModuleFlag("Dwarf Version")) {
-        module->addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
-    }
-    if (!module->getModuleFlag("Debug Info Version")) {
-        module->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
-                llvm::DEBUG_METADATA_VERSION);
+    llvm::DICompileUnit* di_cu = nullptr;
+    if (emit_debug_info) {
+        auto* di_file = di_builder.createFile("<jit-batch>", ".");
+        di_cu = di_builder.createCompileUnit(
+            llvm::dwarf::DW_LANG_lo_user, di_file, "Qore JIT Batch", false, "", 0);
+        if (!module->getModuleFlag("Dwarf Version")) {
+            module->addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
+        }
+        if (!module->getModuleFlag("Debug Info Version")) {
+            module->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                    llvm::DEBUG_METADATA_VERSION);
+        }
     }
 
     auto lower_fast_entry = [&](const BatchCallee& callee, const BatchCalleeInfo& callee_info,
@@ -2724,7 +2844,10 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
             fast_lowering.setDeoptCounter(callee.deopt_counter);
         }
         fast_lowering.setBatchCallees(&batch_callee_map);
-        fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
+        fast_lowering.setEmitDebugInfo(emit_debug_info);
+        if (emit_debug_info) {
+            fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
+        }
         fast_lowering.setFastEntryMode(fast_name, &param_map, &param_kind_map,
             nullptr, callee_info.return_kind, sig->getReturnTypeInfo(), sig->getParseLocation());
         return fast_lowering.lowerFunction(*callee.ir_func, *module, error);
@@ -2740,7 +2863,10 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
             }
             // Callees also get the batch map so they can call each other directly
             lowering.setBatchCallees(&batch_callee_map);
-            lowering.setSharedDebugInfo(&di_builder, di_cu);
+            lowering.setEmitDebugInfo(emit_debug_info);
+            if (emit_debug_info) {
+                lowering.setSharedDebugInfo(&di_builder, di_cu);
+            }
             if (!lowering.lowerFunction(*callee.ir_func, *module, error)) {
                 if (qore_check_cancel(nullptr, "JIT batch lowering fallback")) {
                     return false;
@@ -2803,7 +2929,10 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
             lowering.setDeoptCounter(root_deopt_counter);
         }
         lowering.setBatchCallees(&batch_callee_map);
-        lowering.setSharedDebugInfo(&di_builder, di_cu);
+        lowering.setEmitDebugInfo(emit_debug_info);
+        if (emit_debug_info) {
+            lowering.setSharedDebugInfo(&di_builder, di_cu);
+        }
         if (!lowering.lowerFunction(root_func, *module, error)) {
             return false;
         }

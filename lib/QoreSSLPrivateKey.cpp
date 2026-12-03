@@ -3,7 +3,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -72,7 +72,7 @@ QoreSSLPrivateKey::QoreSSLPrivateKey(const char* fn, const char* pp, ExceptionSi
 }
 
 QoreSSLPrivateKey::QoreSSLPrivateKey(const BinaryNode* bin, ExceptionSink* xsink) : priv(new qore_sslpk_private(0)) {
-    OPENSSL_CONST unsigned char* p = (OPENSSL_CONST unsigned char* )bin->getPtr();
+    const unsigned char* p = (const unsigned char*)bin->getPtr();
     priv->pk = d2i_AutoPrivateKey(0, &p, (int)bin->size());
     if (!priv->pk) {
         long e = ERR_get_error();
@@ -116,12 +116,10 @@ BinaryNode* QoreSSLPrivateKey::getDER(ExceptionSink* xsink) const {
 
 const char* QoreSSLPrivateKey::getType() const {
     switch (EVP_PKEY_base_id(priv->pk)) {
-#ifndef OPENSSL_NO_RSA
         case EVP_PKEY_RSA:
             return "RSA";
         case EVP_PKEY_RSA2:
             return "RSA2";
-#endif
 #ifndef OPENSSL_NO_DSA
         case EVP_PKEY_DSA:
             return "DSA";

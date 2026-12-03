@@ -1885,7 +1885,8 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
             if (fbh.elideElements(str, count, size())) {
                 break;
             }
-            str.sprintf("%s: ", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(": ");
             if (hi.get().getAsString(str, foff, xsink))
                 return -1;
             if (!hi.last())
@@ -1914,7 +1915,8 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
             ++count;
             if (indent > 0)
                 str.addch(' ', indent);
-            str.sprintf("%s:", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(':');
             if (q_yaml_block_entry_value(str, hi.get(), foff - 2, xsink)) {
                 return -1;
             }

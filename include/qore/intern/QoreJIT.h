@@ -616,6 +616,7 @@ struct AOTGlobalIntInfo {
 struct BatchCalleeInfo {
     std::string name;                    //!< Standard entry function name
     std::string call_ref_path;           //!< Canonical Qore function path for exact call-reference dispatch
+    QoreProgram* pgm = nullptr;          //!< Owning Program of the callee variant (qore#8246)
     bool single_variant_function = false; //!< True when call_ref_path names exactly one function variant
     bool approach_b_eligible = false;    //!< True if fast entry exists
     //! True if the callee has a reference parameter fast entry (issue #7271)
@@ -899,6 +900,7 @@ public:
         const QoreIRFunction* ir_func;
         void* deopt_counter;
         const AbstractQoreFunctionVariant* variant;
+        QoreProgram* pgm = nullptr;          //!< Owning Program of the callee variant (qore#8246)
         bool approach_b_eligible = false;    //!< True if callee can use direct LLVM arg passing
         unsigned num_params = 0;             //!< Number of parameters (for fast entry signature)
         bool batch_only = false;              //!< Do not publish or promote this internal callee

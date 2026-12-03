@@ -168,6 +168,10 @@ private:
 DLLEXPORT extern const QoreEnumDecl* enumHTTP2Mode;
 DLLEXPORT extern const QoreEnumDecl* enumHTTP3Mode;
 DLLEXPORT extern const QoreEnumDecl* enumExecMode;
+//! the Qore::DateUnit enum (qore#2947)
+/** @since %Qore 3.0
+*/
+DLLEXPORT extern const QoreEnumDecl* enumDateUnit;
 
 //! allows for temporary storage of a QoreEnumDecl pointer
 /** @since %Qore 3.0

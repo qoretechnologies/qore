@@ -1,0 +1,171 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# HttpClientStreamHandle::readData() of an HTTP/3 stream returns the end of the stream only for the real end: an item
+# of the stream that carries no data, status, headers or end of the stream (one with an empty body, or with none) is
+# returned as it is, as with HTTP/1.1 and HTTP/2, and the data that follows it is read; it was returned as the end of
+# the stream, and the reader lost the rest of the stream (qoretechnologies/qore#8179).  The HTTP/3 client poll
+# operation sends no such item today (its items carry the status and the headers), so the items are dispatched by it
+# with the debug hook dbg_http3_client_inject_bodiless_items().
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientStreamBodilessItemTest
+
+#! an interactive stream request that answers each message of the client with "pong:<message>"
+class PingStreamRequest inherits HttpServer::AbstractStreamRequest {
+    private {
+        list<binary> replies();
+    }
+
+    constructor(HttpServer::HttpListenerInterface listener, HttpServer::AbstractHttpRequestHandler handler,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, auto body)
+            : HttpServer::AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+    }
+
+    bool wantsInteractiveStreaming() {
+        return True;
+    }
+
+    bool needsContentEncoding() {
+        return False;
+    }
+
+    private hash<HttpServer::HttpHandlerResponseInfo> getResponseHeaderMessageImpl() {
+        return <HttpServer::HttpHandlerResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/octet-stream"},
+        };
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+        if (v.data) {
+            replies += binary("pong:") + v.data;
+        }
+    }
+
+    private auto sendImpl() {
+        if (replies) {
+            return shift replies;
+        }
+    }
+}
+
+class PingStreamHandler inherits HttpServer::AbstractHttpRequestHandler {
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    private HttpServer::AbstractStreamRequest getStreamRequestImpl(HttpServer::HttpListenerInterface listener,
+            Qore::Socket s, hash<auto> cx, hash<auto> hdr, *data body) {
+        return new PingStreamRequest(listener, self, s, cx, hdr, body);
+    }
+
+    hash<HttpServer::HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(500, "unexpected non-streaming dispatch");
+    }
+}
+
+class HttpClientStreamBodilessItemTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+
+        #! a bound that only guards against a hang
+        const HangGuard = 20s;
+    }
+
+    constructor() : QUnit::Test("HttpClientStreamBodilessItem", "1.0") {
+        addTestCase("an HTTP/3 stream item without data is not the end of the stream", \bodilessItemTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelInfo())});
+        server.setHandler("ping", "/ping", NOTHING, new PingStreamHandler());
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem), "enable_h3": True}).port;
+        server.waitForAsyncIo();
+        url = "https://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! reads the events of a stream until body data, the end of the stream or an error
+    /** @return the events read, the last of which is the data, the end or the error
+    */
+    private list<auto> readToData(HttpClientIo::HttpClientStreamHandle st) {
+        list<auto> events = ();
+        while (True) {
+            auto d = st.readData(HangGuard);
+            if (!exists d) {
+                throw "TEST-ERROR", sprintf("no event within %y; events read: %y", HangGuard, events);
+            }
+            events += d;
+            if (d.typeCode() != NT_HASH || d.end_stream || d.error) {
+                return events;
+            }
+        }
+    }
+
+    bodilessItemTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http3_client_inject_bodiless_items())");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": 15s,
+            "request_timeout": 30s,
+        });
+        on_exit delete mgr;
+
+        HttpClientIo::HttpClientStreamHandle st = mgr.acquireStream(url);
+        st.startStreaming("POST", "/ping", {"Content-Type": "application/octet-stream"}, True);
+        # the server sent only its response headers
+        assertEq(200, st.readData(HangGuard).status_code, "the headers come first");
+
+        # the next body data of the stream is preceded by an item with an empty body and an item with no body
+        call_function("dbg_http3_client_inject_bodiless_items", True);
+        on_exit call_function("dbg_http3_client_inject_bodiless_items", False);
+        st.sendData(binary("1"));
+        list<auto> events = readToData(st);
+        # the operation dispatched the items
+        assertFalse(call_function("dbg_http3_client_inject_bodiless_items", False), "the items were dispatched");
+        assertEq(3, events.size(), sprintf("the two items and then the data: %y", events));
+        for (int i = 0; i < 2; ++i) {
+            auto e = events[i];
+            assertEq(NT_HASH, e.typeCode(), sprintf("item %d is returned as a hash", i));
+            assertFalse(e.end_stream ?? False, sprintf("item %d is not the end of the stream", i));
+            assertFalse(exists e.error, sprintf("item %d is not an error", i));
+        }
+        assertEq(binary(), events[0].body, "the first item has an empty body");
+        assertFalse(exists events[1].body, "the second item has no body");
+        assertEq(binary("pong:1"), events[2], "the data after the items is read");
+
+        # the stream goes on, and ends
+        st.sendData(binary("2"));
+        assertEq((binary("pong:2"),), readToData(st), "the next data");
+        st.writesDone();
+        list<auto> end = readToData(st);
+        assertEq(1, end.size(), sprintf("the end: %y", end));
+        assertTrue(end[0].typeCode() == NT_HASH && end[0].end_stream, "the end of the stream");
+        assertThrows("HTTPCLIENT-STREAM-CLOSED", \st.readData(), 0, "a read after the end");
+    }
+}

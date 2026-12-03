@@ -49,6 +49,7 @@
 #include <unordered_set>
 #include <vector>
 #include <qore/QoreParseOptions.h>
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/QoreCallTargetCheckCache.h"
 #include "qore/intern/qore_aot_deps.h"
@@ -611,20 +612,40 @@ struct QoreAOTContext {
     void allocate() {
         if (num_locals > 0) {
             locals = static_cast<LocalVar**>(calloc(num_locals, sizeof(LocalVar*)));
+            if (!locals) {
+                throw std::bad_alloc();
+            }
         }
         if (num_globals > 0) {
             globals = static_cast<Var**>(calloc(num_globals, sizeof(Var*)));
+            if (!globals) {
+                throw std::bad_alloc();
+            }
         }
         if (num_exprs > 0) {
             exprs = static_cast<uint64_t*>(calloc(num_exprs, sizeof(uint64_t)));
+            if (!exprs) {
+                throw std::bad_alloc();
+            }
+#ifdef DEBUG
+            if (qore_dbg_aot_parse_ref_alloc_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
             call_targets = new QoreAOTCallTarget[num_exprs]();
         }
         if (num_regex_cases > 0) {
             regex_cases = static_cast<CaseNodeRegex**>(calloc(num_regex_cases, sizeof(CaseNodeRegex*)));
+            if (!regex_cases) {
+                throw std::bad_alloc();
+            }
         }
         if (num_lv_path_insts > 0) {
             lv_path_insts = static_cast<QoreIRLValuePathInstruction**>(
                 calloc(num_lv_path_insts, sizeof(QoreIRLValuePathInstruction*)));
+            if (!lv_path_insts) {
+                throw std::bad_alloc();
+            }
         }
     }
 };

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - libprotobuf nested message conversion and its limits as built on macOS
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

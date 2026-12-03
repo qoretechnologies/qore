@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - cancellation of async I/O operations by key and owner across Programs and sandboxes
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

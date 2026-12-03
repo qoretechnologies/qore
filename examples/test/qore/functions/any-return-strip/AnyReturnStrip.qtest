@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the native fast-entry code generation and linking of qcc executables
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
 

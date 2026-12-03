@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the registration of an async I/O operation's wait for an EventNotifier or a File with the event loop (epoll, kqueue) while the object is being deleted
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

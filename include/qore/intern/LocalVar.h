@@ -1064,8 +1064,16 @@ public:
         the thread's variable when one exists must use tryEval() instead.
     */
     DLLLOCAL QoreValue eval(bool& needs_deref, ExceptionSink* xsink) const {
+        return evalInline(needs_deref, xsink);
+    }
+
+    //! eval(), inlined explicitly into the AST interpreter's read of a local variable (VarRefNode::evalRaw()), on the
+    //! hot path of every expression that reads one: GCC's decision to inline eval() and tryEval() there depended on
+    //! the size of the libqore unit (qore#8024; tools/hot-inlining.txt); not used by the other callers, so that their
+    //! code does not grow
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue evalInline(bool& needs_deref, ExceptionSink* xsink) const {
         bool found;
-        QoreValue rv = tryEval(needs_deref, xsink, found);
+        QoreValue rv = tryEvalInline(needs_deref, xsink, found);
         if (!found && !*xsink) {
             assert(!needs_deref);
             raiseNotInstantiated(xsink);
@@ -1080,6 +1088,12 @@ public:
         the current thread, otherwise true
     */
     DLLLOCAL QoreValue tryEval(bool& needs_deref, ExceptionSink* xsink, bool& found) const {
+        return tryEvalInline(needs_deref, xsink, found);
+    }
+
+    //! tryEval(), inlined explicitly into eval() and evalInline(); a closure-bound variable is read out of line
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue tryEvalInline(bool& needs_deref, ExceptionSink* xsink, bool& found)
+            const {
         found = true;
         if (is_self || (name == "self")) {
             if (QoreObject* obj = runtime_get_stack_object()) {
@@ -1098,7 +1112,12 @@ public:
             }
             return val->eval(needs_deref, xsink);
         }
+        return tryEvalClosure(needs_deref, xsink, found);
+    }
 
+    //! tryEval() of a closure-bound variable
+    DLLLOCAL QORE_INTERN_NOINLINE QoreValue tryEvalClosure(bool& needs_deref, ExceptionSink* xsink, bool& found)
+            const {
         ClosureVarValue* val = findClosureVarValue();
         if (!val && !thread_has_runtime_closure_env()) {
             // Lazily instantiate when NOT inside a closure body (AOT mode skips closure-use var

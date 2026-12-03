@@ -433,6 +433,17 @@ public:
     */
     DLLEXPORT int64 getCodeFlags() const;
 
+    //! returns flags common to the variants that a caller may see
+    /** As getCodeFlags(), but a user variant that a user module does not export is excluded when the export
+        boundary of \a pgm applies to \a caller (see QoreReflectionCaller::canSeeVariant()).
+
+        @param pgm the Program where the function is defined
+        @param caller the code inspecting the function
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int64 getCodeFlags(const QoreProgram* pgm, const class QoreReflectionCaller& caller) const;
+
 private:
     //! not implemented
     DLLLOCAL QoreExternalFunction();
@@ -803,6 +814,17 @@ DLLEXPORT bool qore_parse_options_allow_domain(const QoreParseOptions& po, int64
     @since %Qore 3.0
 */
 DLLEXPORT int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, ExceptionSink* xsink);
+
+//! Returns the description of functional domains for the error of code that may not use them
+/** Each domain is named with the parse option that restricts it, or that has to allow it, for example
+    \c "FILESYSTEM (restricted by PO_NO_FILESYSTEM)" or \c "DEBUGGER (requires PO_ALLOW_DEBUGGER)", as the errors of
+    the sandboxing restrictions name them (qore#152)
+
+    @param domain the functional domain bits (\c QDOM_*) to describe, normally those that the code may not use
+
+    @since %Qore 3.0
+*/
+DLLEXPORT std::string qore_describe_functional_domains(int64 domain);
 
 //! Returns the namespace in a Program's namespace tree that corresponds to a namespace, or nullptr if there is none
 /** A class, typed hash or enum declared in one Program and inherited by or imported into another keeps referring

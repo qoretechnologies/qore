@@ -69,6 +69,7 @@ private:
 };
 
 class AbstractSmartLock;
+class QoreProgram;
 
 #ifdef DEBUG
 //! a QCF_NO_DOMAIN_THROW violation aborts the process (the default)
@@ -172,6 +173,34 @@ DLLLOCAL extern std::atomic<qore_dbg_file_read_ready_hook_t> qore_dbg_file_read_
 typedef void (*qore_dbg_reference_lvalue_hook_t)(int64 value);
 DLLLOCAL extern std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference_lvalue_hook;
 
+//! called once a thread that runs code of another Program holds a Program for a call of its code, before the code
+//! runs: by ProgramThreadCountContextHelper::set() once the thread is counted in the Program, and by
+//! QoreNativeCallProgramPin::pin(); called with no lock held; set by dbg_hold_program_entry()
+typedef void (*qore_dbg_program_entry_hook_t)(QoreProgram* pgm);
+DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook;
+
+//! called by QoreProgramLookupEntry::enter() once a dynamic method lookup has entered a Program with its thread count,
+//! before the lookup; called with no lock held; raises no exception; set by dbg_delete_program_at_lookup_entry(),
+//! which deletes the Program there, so that the thread's release of the entry completes the deletion (qore#8207)
+typedef void (*qore_dbg_lookup_entry_hook_t)(QoreProgram* pgm);
+DLLLOCAL extern std::atomic<qore_dbg_lookup_entry_hook_t> qore_dbg_lookup_entry_hook;
+
+//! called right before a thread takes a counted entry into another Program (ProgramThreadCountContextHelper::
+//! setOtherProgram() before pp->incThreadCount(), and QoreNativeCallProgramPin::pinOther() before
+//! pp->enterWithoutContext()); called with no lock held; set by dbg_hold_program_entry_before_count() (qore#8252)
+DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_before_count_hook;
+
+//! called by the fast paths of native code that call a closure when they read the signature of the closure's code
+//! (closureDirectArgsNeedNoBinding() in JITRuntime.cpp), with the Program of the code; set by dbg_hold_program_entry()
+typedef void (*qore_dbg_program_code_read_hook_t)(const QoreProgram* pgm);
+DLLLOCAL extern std::atomic<qore_dbg_program_code_read_hook_t> qore_dbg_program_code_read_hook;
+
+//! called by qore_stop_module_uncounted_entries() when it waits for a thread to leave the Programs of the modules
+//! that it entered without their thread counts; called with no lock held; set by
+//! dbg_stop_module_uncounted_entries_async()
+typedef void (*qore_dbg_module_uncounted_stop_wait_hook_t)();
+DLLLOCAL extern std::atomic<qore_dbg_module_uncounted_stop_wait_hook_t> qore_dbg_module_uncounted_stop_wait_hook;
+
 //! called by qore_removed_object_needs_scan() after it has compared the sets of a removed object and of the object
 //! that it was removed from, before it reads the set; set by dbg_hold_removed_object_scan() (#6792)
 typedef void (*qore_dbg_removed_object_scan_hook_t)();
@@ -217,6 +246,12 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_h2_fail_next_submit;
 /** @param fn the name being opened; the link is replaced only if it is the name given to dbg_fs_swap_on_open()
 */
 DLLLOCAL void qore_dbg_fs_swap_on_open(const char* fn);
+
+//! Debug-only test hook: a reader of a StreamPipe input stream starts (\a start) or ends a wait for data (qore#8159)
+/** Called with the pipe's mutex held, right before the wait releases it and right after it took it again: a writer
+    that dbg_stream_pipe_wait_readers() released takes the mutex only once the reader waits
+*/
+DLLLOCAL void qore_dbg_stream_pipe_reader_waits(bool start);
 
 //! the stateless resets that the QUIC listeners of the process sent and that its QUIC clients received (qore#6931);
 //! see dbg_quic_stateless_reset_counts()
@@ -292,9 +327,18 @@ DLLLOCAL size_t qore_dbg_registered_qore_ops();
 //! Returns True if dbg_http3_client_hide_error() makes the HTTP/3 client poll operations report no error
 DLLLOCAL bool qore_dbg_h3_client_error_hidden();
 
+//! Returns True once after dbg_http3_client_inject_bodiless_items() armed it: the HTTP/3 client poll operation that
+//! calls it dispatches two items without data, status or end before the next body data of a streamed response
+//! (qore#8179)
+DLLLOCAL bool qore_dbg_h3_client_take_bodiless_items();
+
 //! Counts a call of Socket::isHttp2() made off the I/O thread that queried the TLS state with a poll operation, as no
 //! negotiation result was recorded (qore#7223); read with dbg_is_http2_poll_count()
 DLLLOCAL void qore_dbg_note_is_http2_poll();
+
+//! Returns true once for each of the RST_STREAM submissions of an ended HTTP/2 response body that
+//! dbg_h2_fail_rst_submits() makes fail (qore#7280)
+DLLLOCAL bool qore_dbg_h2_take_rst_submit_failure();
 
 //! Returns the bytes of progress that dbg_quic_simulate_stream_progress() adds to the acknowledged byte count of a
 //! stream for this read of the count (0 when no progress is simulated for the stream)
@@ -400,6 +444,12 @@ DLLLOCAL bool qore_dbg_hash_foreign_member_hash();
 //! returns the sites of keyed containers recorded by QORE_KEYED_HASH_SITE(): site -> the hash of the probe of its
 //! hasher (qore#7750)
 DLLLOCAL std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites();
+
+//! the debug table of the sites of the smart locks held exclusively (qore#8166) in a child created with fork(): kept
+//! when no other thread holds its lock, and, when another thread holds it, the lock is free and the table empty (the
+//! old one abandoned, still reachable) in the child, and the parent's table is unchanged; returns 0 if so, or a mask
+//! of the checks that failed
+DLLLOCAL int qore_dbg_ut_fork_smart_lock_sites();
 
 //! notes that thread \a tid starts waiting on a lock, for dbg_lock_wait_wait(); called by VLock::waitOn()
 DLLLOCAL void qore_dbg_note_lock_wait(const AbstractSmartLock* asl, int tid);
@@ -521,6 +571,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! HttpClientConnectionManagerBase::acquireConnectionImpl() was called to acquire a connection for a request, before
     //! it checks whether the manager is shut down or retired (qore#7741)
     AcquireStart,
+    //! an HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and
+    //! is about to close the stream's channel (the I/O thread, or for an HTTP/3 response that arrived before its
+    //! request was registered, the thread that registered it; qore#8145)
+    StreamEndClose,
     //! the number of hold points
     Count,
 };

@@ -263,17 +263,29 @@ struct qore_list_private {
     }
 
     //! copies the entries to \a l, a new list, and returns it
-    /** The storage of the copy is allocated before any entry is copied (copyIntern()): if it cannot be allocated
-        (std::bad_alloc), the new list, which is empty then, is released before the exception goes on (qore#7950)
+    /** If the copy fails (std::bad_alloc: the storage of the copy, or the copy of a container that a weak reference
+        designates, after other entries were copied), the new list and the values it took are released before the
+        exception goes on (releaseFailedCopy(); qore#7950, qore#8117)
     */
     DLLLOCAL QoreListNode* fillCopy(QoreListNode* l) const {
         try {
             copyIntern(*l->priv);
         } catch (...) {
-            l->deref(nullptr);
+            releaseFailedCopy(l);
             throw;
         }
         return l;
+    }
+
+    //! releases \a l, a new list whose copy failed
+    /** Its entries are this list's values or copies of them, which no other value holds, so releasing them runs no
+        destructor of this list's values; a destructor of a copied value, if one could run, would raise its exception
+        in the local sink, which is cleared, as the copy's own exception goes on (qore#7950, qore#8117)
+    */
+    DLLLOCAL static void releaseFailedCopy(QoreListNode* l) {
+        ExceptionSink xsink;
+        l->deref(&xsink);
+        xsink.clear();
     }
 
     //! A copy of a freed list cannot be changed either (qore#7163)
@@ -301,19 +313,15 @@ struct qore_list_private {
             return l;
         }
         QoreListNode* l = new QoreListNode;
-        // the new list is released if the copy fails (std::bad_alloc), also when the copy of a typed entry fails after
-        // other entries were copied: its entries are this list's values or copies of them, which no other value
-        // holds, so releasing them runs no destructor of this list's values (qore#7950)
+        // the new list, and the values it took, are released if the copy fails (std::bad_alloc), also when the copy of
+        // a typed entry fails after other entries were copied (releaseFailedCopy(); qore#7950, qore#8117)
         try {
             l->priv->reserve(length);
             for (size_t i = 0; i < length; ++i) {
                 l->priv->pushIntern(copy_strip_complex_types(entry[i]));
             }
         } catch (...) {
-            ExceptionSink xsink;
-            l->deref(&xsink);
-            // a destructor of a copied value, if one could run, would raise its exception here
-            xsink.clear();
+            releaseFailedCopy(l);
             throw;
         }
         copyFreedState(*l->priv);
@@ -991,7 +999,9 @@ struct qore_list_private {
         return rv;
     }
 
-    DLLLOCAL QoreValue& getEntryReference(size_t num) {
+    //! inlined explicitly: the IR interpreter's stores to list elements call it, and GCC's decision to inline it
+    //! there depended on the size of the libqore unit (qore#8024)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue& getEntryReference(size_t num) {
         if (num >= length) {
             resize(num + 1);
         }

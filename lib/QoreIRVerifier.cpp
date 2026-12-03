@@ -4453,6 +4453,22 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
     // Store total local count for Phase 4 optimization (selective reload skip)
     total_local_count = all_locals.size();
 
+    // the parameters that nothing in the function can reach (qore#8015): every way that the function reaches a local
+    // is in the sets above, and a function that the walks cannot decide about has none
+    unreferenced_param_locals.clear();
+    if (!has_delegate_to_ast && !unknown_node_found && !reference_created) {
+        for (const auto& [idx, param] : param_local_vars) {
+            const void* key = reinterpret_cast<const void*>(param);
+            if (idx >= 0 && param && !param->closureUse() && !param->isTopLevel() && !all_locals.count(key)
+                    && !ast_referenced_locals.count(key) && !cow_container_locals.count(key)
+                    && !lvalue_path_locals.count(key) && !stored_locals.count(key)
+                    && !weak_store_locals.count(key)) {
+                unreferenced_param_locals.insert(key);
+            }
+        }
+    }
+    unreferenced_params_computed = true;
+
     // If the function has delegate-to-AST statements, ALL locals are AST-visible
     // because the AST execution could access any local through the thread-local stack.
     if (has_delegate_to_ast) {

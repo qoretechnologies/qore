@@ -20,6 +20,7 @@ public class DigestTest inherits QUnit::Test {
         addTestCase("Test MD5 Digest", \md5Test());
         addTestCase("Test SHA1 Digest", \sha1Test());
         addTestCase("Test RIPEMD160 Digest", \ripemd160Test());
+        addTestCase("Test MDC2 Digest", \mdc2Test());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -43,7 +44,15 @@ public class DigestTest inherits QUnit::Test {
         if (!HAVE_MD2) {
             testSkip("No support for MD2");
         }
+        if (!has_digest(CRYPTO_DIGEST_MD2)) {
+            # MD2 is in OpenSSL's legacy provider, which is not available at runtime
+            assertThrows("MD2-DIGEST-ERROR", \MD2(), (str,));
+            assertThrows("MD2-DIGEST-ERROR", \MD2_bin(), (str,));
+            return;
+        }
         testAssertion("MD2 digest", \MD2(), (str,), new TestResultValue("349ea9f6c9681278cf86955dabd72d31"));
+        # issue #8217: MD2_bin() returns the MD2 digest
+        assertEq(<349ea9f6c9681278cf86955dabd72d31>, MD2_bin(str));
 
         assertEq(<349ea9f6c9681278cf86955dabd72d31>, digest("md2", str));
     }
@@ -70,5 +79,32 @@ public class DigestTest inherits QUnit::Test {
         testAssertion("RIPEMD-160 digest", \RIPEMD160(), (str,), new TestResultValue("8f32702e0146d5db6145f36271a4ddf249c087ae"));
 
         assertEq(<8f32702e0146d5db6145f36271a4ddf249c087ae>, digest("ripemd160", str));
+    }
+
+    mdc2Test() {
+        # issue #8217: HAVE_MDC2 and the MDC2 functions reflect the OpenSSL support
+        if (!HAVE_MDC2) {
+            # OpenSSL was built without MDC2
+            assertFalse(has_digest(CRYPTO_DIGEST_MDC2));
+            assertThrows("MISSING-FEATURE-ERROR", \MDC2(), (str,));
+            assertThrows("MISSING-FEATURE-ERROR", \MDC2_bin(), (str,));
+            return;
+        }
+        if (!has_digest(CRYPTO_DIGEST_MDC2)) {
+            # MDC2 is in OpenSSL's legacy provider, which is not available at runtime
+            assertThrows("MDC2-DIGEST-ERROR", \MDC2(), (str,));
+            assertThrows("MDC2-DIGEST-ERROR", \MDC2_bin(), (str,));
+            return;
+        }
+        # known MDC2 test vectors
+        assertEq("000ed54e093d61679aefbeae05bfe33a", MDC2("The quick brown fox jumps over the lazy dog"));
+        assertEq("4517036cf97b2407d6fe22aa5ab878a3", MDC2("hello"));
+        assertEq("02ba385c649ee90735d346cbd80486b4", MDC2(str));
+        assertEq("02ba385c649ee90735d346cbd80486b4", MDC2(binary(str)));
+        assertEq(<000ed54e093d61679aefbeae05bfe33a>, MDC2_bin("The quick brown fox jumps over the lazy dog"));
+        assertEq(<02ba385c649ee90735d346cbd80486b4>, MDC2_bin(str));
+        assertEq(<02ba385c649ee90735d346cbd80486b4>, MDC2_bin(binary(str)));
+        assertEq(<02ba385c649ee90735d346cbd80486b4>, digest("mdc2", str));
+        assertEq(MDC2_bin(str), digest(CRYPTO_DIGEST_MDC2, str));
     }
 }

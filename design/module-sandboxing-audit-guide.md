@@ -257,6 +257,14 @@ application's sandbox even though the I/O executes in the module's program.
   rule costs unrestricted code one relaxed load of a process-wide flag (`qore_sandboxed_code_active()`, set once code
   in the process is sandboxed) on the null path.  Debug builds can drop the resolved policy of the calling thread with
   `dbg_sandbox_drop_policy()` (`examples/test/qore/security/sandbox-policy-lookup-fail-closed.qtest`).
+  The deny-all manager is created once, before the gate of sandboxed code (`qore_sandboxed_code_present`) first
+  opens (`qore_sandbox_prepare_deny_all()`, called by `qore_program_private::setSandboxedFlag()` and first thing by
+  `setOwnSandboxManager()`), so the lookup, which runs inside a policy check, only takes a reference and never
+  allocates; a failure to create it fails the operation that sandboxes the Program with `std::bad_alloc` before the
+  gate opens (qore#8286).  It is not created at library initialization: a manager's constructor marks the process as
+  one with sandboxed code, which would take the trusted fast paths from every process (qore#7374).  Debug builds
+  show it with `dbg_sandbox_deny_all_state()` and fail its creation with `dbg_sandbox_deny_all_fail()` and
+  `dbg_sandbox_deny_all_fail_set_manager()` (`examples/test/qore/security/sandbox-deny-all-eager.qtest`).
   Every place that resolves a policy without the helper applies the same rule
   (`qore_sandbox_policy_fail_closed()`): a capture of the sandbox (`QoreSandboxCapture`, the context that a thread,
   task or operation continues), the creator policy of a Program that the code creates, and the policy that a

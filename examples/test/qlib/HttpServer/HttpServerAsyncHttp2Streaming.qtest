@@ -539,7 +539,8 @@ class HttpServerAsyncHttp2StreamingTest inherits QUnit::Test {
         # Clean up temp files
         if (mTmpDir) {
             Dir d();
-            if (d.chdir(mTmpDir) == 0) {
+            # Dir::chdir() returns True when the directory can be opened
+            if (d.chdir(mTmpDir)) {
                 foreach string f in (d.listFiles()) {
                     unlink(mTmpDir + "/" + f);
                 }

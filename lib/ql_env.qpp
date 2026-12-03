@@ -80,6 +80,40 @@
 nothing getenv() [flags=NOOP;dom=EXTERNAL_INFO] {
 }
 
+//! Returns a copy of the environment of the process as it was when the %Qore library was initialized
+/** The library copies the environment once, when it is initialized (before any module is loaded and before any
+    %Qore code runs; in the \c qore program and in executables built by \c qcc, the environment that the process was
+    started with), and never changes
+    the copy: changes made to the environment later with @ref Qore::setenv() "setenv()",
+    @ref Qore::unsetenv() "unsetenv()" or by native code are not in it, and changing the hash returned changes neither
+    the copy nor the environment.  Use it for settings that code running later must not be able to change; use
+    @ref Qore::getenv() "getenv()" for the current environment.
+
+    @return a hash of the environment variables at library initialization (name: value); a name that the environment
+    held more than once has the value of its first entry, which the C library's \c getenv() returns
+
+    @par Example:
+    @code{.py}
+*string setting = get_startup_environment().APP_SETTING;
+    @endcode
+
+    @note
+    - unlike the \c ENV hash (see @ref special_variables), which each @ref Qore::Program "Program" gets a copy of
+      and which its code can change, the library's copy is the same for all code in the process and cannot be
+      changed
+    - binary modules read the same copy with the C++ functions \c qore_get_startup_environment() and
+      \c qore_get_startup_environment_value()
+
+    @see @ref Qore::getenv() "getenv()"
+
+    @since %Qore 3.0
+ */
+hash<string, string> get_startup_environment() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INFO] {
+   const QoreHashNode* env = qore_get_startup_environment();
+   // the caller gets a copy of its own, so the library's copy is never shared with code that could change it
+   return env ? env->copy() : new QoreHashNode(stringTypeInfo);
+}
+
 //! Sets an environment variable to a value
 /**
     @param name the name of the environment variable

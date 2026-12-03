@@ -1,0 +1,143 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires ConnectionProvider
+%requires HttpServer
+%requires RestClient
+%requires SqlUtil
+
+%exec-class PrivilegedClassMembersTest
+
+#! The members and methods that a subclass of a privileged class can reach, and nothing else can (qore#7046)
+/** A class that holds privileges (connections and their credentials, HTTP listeners, REST clients, database tables)
+    can be inherited by restricted code, whose subclass reaches every member and method variant of the class that is
+    not \c private:internal: the \c public ones, which any code can reach, and the \c private (\c private:hierarchy)
+    ones, which only the class hierarchy can.  This test lists the latter of each class of \c Classes and fails when
+    one is added, removed or changed: a new one needs a decision, to declare it \c private:internal (when it is a
+    helper of the class) or to add it to \c privileged-class-members.txt (when it is meant for subclasses).
+
+    Run the test with \c QORE_PRIVILEGED_MEMBERS_UPDATE=1 to rewrite the list from the classes.
+*/
+public class PrivilegedClassMembersTest inherits QUnit::Test {
+    public {
+        #! the privileged classes whose members reachable only by the class hierarchy are listed
+        const Classes = (
+            "ConnectionProvider::AbstractConnection",
+            "HttpServer::HttpServer",
+            "RestClient::RestClient",
+            "SqlUtil::AbstractTable",
+        );
+
+        #! the list
+        const ListFile = "privileged-class-members.txt";
+
+        #! the header of the list
+        const ListHeader = "# The members and method variants of the privileged classes that only their class hierarchy reaches
+# (private:hierarchy), one per line; checked by privileged-class-members.qtest (qore#7046).  A new one needs a
+# decision: declare it private:internal (a helper of the class), or add it here (meant for subclasses).
+";
+    }
+
+    constructor() : QUnit::Test("PrivilegedClassMembers", "1.0") {
+        addTestCase("the members that only the hierarchy of a privileged class reaches are the listed ones",
+            \listTest());
+        addTestCase("the listing sees the declarations of a class", \listingTest());
+        addTestCase("a member that is added or removed is reported", \compareTest());
+        set_return_value(main());
+    }
+
+    #! returns the members and method variants of the class that only its hierarchy reaches, one line each
+    static list<string> getHierarchyOnly(string name) {
+        Class cls = Class::forName(name);
+        list<string> rv = ();
+        foreach AbstractClassMember m in (cls.getMembers()) {
+            if (m.getAccessModifierString() == "private") {
+                rv += sprintf("%s member %s", name, m.getName());
+            }
+        }
+        foreach AbstractMethod m in (cls.getMethods()) {
+            foreach AbstractMethodVariant v in (m.getVariants()) {
+                if (v.getAccessModifierString() == "private") {
+                    rv += sprintf("%s method %s(%s)", name, m.getName(), v.getParamString());
+                }
+            }
+        }
+        return sort(rv);
+    }
+
+    listTest() {
+        list<string> current = ();
+        foreach string name in (Classes) {
+            current += PrivilegedClassMembersTest::getHierarchyOnly(name);
+        }
+        string path = get_script_dir() + ListFile;
+        if (ENV.QORE_PRIVILEGED_MEMBERS_UPDATE) {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(ListHeader + (foldl $1 + $2, (map $1 + "\n", current)));
+            testSkip("the list was rewritten: " + path);
+        }
+        hash<auto> diff = PrivilegedClassMembersTest::compare(current, ReadOnlyFile::readTextFile(path));
+        assertEq((), diff.added, "members or method variants that only the class hierarchy reaches were added to a "
+            "privileged class: declare each private:internal, or add it to " + ListFile + " if subclasses need it");
+        assertEq((), diff.removed, "listed members or method variants are gone or are no longer reachable only by the "
+            "class hierarchy: remove them from " + ListFile);
+    }
+
+    #! compares the current lines with the text of the list: returns the lines added and removed
+    static hash<auto> compare(list<string> current, string text) {
+        list<string> listed = select text.split("\n"), $1 && $1 !~ /^#/;
+        hash<string, bool> lh = map {$1: True}, listed;
+        hash<string, bool> ch = map {$1: True}, current;
+        return {
+            "added": (select current, !lh{$1}) ?? (),
+            "removed": (select listed, !ch{$1}) ?? (),
+        };
+    }
+
+    compareTest() {
+        string text = "# a comment\nC member a\nC method m()\n\n";
+        assertEq({"added": (), "removed": ()}, PrivilegedClassMembersTest::compare(("C method m()", "C member a"),
+            text));
+        assertEq({"added": ("C member b",), "removed": ()},
+            PrivilegedClassMembersTest::compare(("C member a", "C member b", "C method m()"), text));
+        assertEq({"added": (), "removed": ("C method m()",)}, PrivilegedClassMembersTest::compare(("C member a",),
+            text));
+        assertEq({"added": ("C method m(int i)",), "removed": ("C method m()",)},
+            PrivilegedClassMembersTest::compare(("C member a", "C method m(int i)"), text));
+    }
+
+    # the listing sees members and method variants of each access, so that the list above means something
+    listingTest() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS);
+        p.parse("class ListingSubject {
+    public { int pub; }
+    private { int hier; }
+    private:internal { int internal; }
+    pubMethod() {}
+    private hierMethod(int i) {}
+    private hierMethod(string s) {}
+    private:internal internalMethod() {}
+}", "listing");
+        Class cls = Class::forName(p, "ListingSubject");
+        list<string> found = ();
+        foreach AbstractClassMember m in (cls.getMembers()) {
+            found += m.getName() + " " + m.getAccessModifierString();
+        }
+        foreach AbstractMethod m in (cls.getMethods()) {
+            foreach AbstractMethodVariant v in (m.getVariants()) {
+                found += sprintf("%s(%s) %s", m.getName(), v.getParamString(), v.getAccessModifierString());
+            }
+        }
+        # "private" is private:hierarchy
+        assertEq(("hier private", "hierMethod(int i) private",
+            "hierMethod(string s) private", "internal private:internal",
+            "internalMethod() private:internal", "pub public", "pubMethod() public"), sort(found));
+    }
+}

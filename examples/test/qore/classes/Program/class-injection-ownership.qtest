@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - sandboxed Programs and qcc-compiled class ownership checks
 
 %modern
 %allow-injection

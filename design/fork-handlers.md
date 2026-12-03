@@ -89,6 +89,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1600 | the creation of the secret key of the keyed hashes (`hash_process_key`, qore#7750): taken when the key is first needed, under any lock above (an insert into a hash can need it); the random bytes are read before it is taken, so its holder only stores the key | ACQUIRE | — |
 | 1610 | the registry of the keyed hash sites of debug builds (`dbg_keyed_hash_sites`, qore#7750): taken when a container with a keyed hash is constructed | ACQUIRE | allocation tracking |
+| 1620 | the table of the sites of the smart locks held exclusively, of debug builds (`dbg_smart_lock_sites`, qore#8166): taken at each exclusive grab and release of a smart lock (`Mutex`, an `RWLock`'s write lock, the gates of synchronized code), which the error of a lock deleted while another thread holds it names; it is taken with the smart lock's own lock held, so a prepare handler that waited for it would leave that lock held in the child: the child tries it, keeps the table if it is free (no thread was changing it at the fork), and otherwise creates it again and abandons the table, which stays reachable | RESET | allocation tracking |
 | 1900 | debug output (`printd()`) | ACQUIRE | allocation tracking |
 | 1950 | allocation tracking (only with `ENABLE_ALLOC_TRACKING`) | ACQUIRE | — |
 
@@ -307,6 +308,15 @@ starts such an initialization then blocks inside the guard.
 
 Besides the locks:
 
+- **Scan completion waits**: the process-wide scan wait mutex and its condition variable (`scan_done_wait()` in
+  `lib/RSet.cpp`, rank 1000, `"scan_done_wait"`) are registered before threads start and recreated in the child.
+  Registration has no function-local static initialization guard, and the state stays alive during process exit.
+  Without it, a child created while a scan of another thread waited on the condition inherited that thread's waiter,
+  and glibc's broadcast waits until the waiters of the group it closes have left, so the child's second wake-up of a
+  waiting scan waited forever; a child created while another thread held the mutex waited forever for it.  As with
+  other collector locks, this does not make a copied object whose r-section is held by a vanished parent thread
+  usable in the child.  `examples/test/qore/misc/fork-scan-done-wait.qtest` forks while a scan waits on the condition
+  (`dbg_wait_scan_done_waiters()`, debug builds) and while another thread holds the mutex.
 - **Thread list**: only the forking thread's entry is kept; the entries of the other threads are freed (their
   thread data is not, since Programs can still refer to it), with their cancellation state, wait registrations
   and wakeup descriptors.

@@ -4856,7 +4856,10 @@ void Http2Session::endSendRateWaitUnlocked(int32_t stream_id) {
 }
 
 void Http2Session::updateActiveInputStreams() {
-    has_active_input_streams_.store(!stream_input_streams_.empty() || !bound_bodies.empty(), std::memory_order_release);
+    // a pending error that ends the connection keeps the connection's processing of its bodies active, which raises it
+    // (qore#7280)
+    has_active_input_streams_.store(!stream_input_streams_.empty() || !bound_bodies.empty()
+        || !deferred_bound_error.empty(), std::memory_order_release);
 }
 
 void Http2Session::addBoundBody(int32_t stream_id) {
@@ -4942,6 +4945,10 @@ int Http2Session::getInputStreamPollTimeoutMs() const {
         return -1;
     }
     std::lock_guard<std::recursive_mutex> lg(m);
+    // an error that ends the connection is raised by the connection's operation at once (qore#7280)
+    if (!deferred_bound_error.empty()) {
+        return 0;
+    }
     if (!pump_bound_set) {
         return -1;
     }
@@ -4980,7 +4987,14 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
         if (iit != stream_input_streams_.end()) {
             iit->second.eof = true;
         }
-        if (submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr)) {
+        bool rst_failed;
+#ifdef DEBUG
+        // tests simulate a reset that nghttp2 cannot submit (out of memory)
+        rst_failed = qore_dbg_h2_take_rst_submit_failure() || submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr);
+#else
+        rst_failed = submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr);
+#endif
+        if (rst_failed) {
             // without the reset, the data provider would end the body without its data: the connection is ended
             bound_bodies.erase(stream_id);
             updateActiveInputStreams();
@@ -5017,8 +5031,52 @@ void Http2Session::endBoundBody(int32_t stream_id, const char* reason, Exception
     }
 }
 
+void Http2Session::endRateEndedBodiesWithoutBufferedEnd() {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    if (rate_ended_bodies.empty()) {
+        return;
+    }
+    QoreStringMaker reason("the client took less than the minimum rate of %lld bytes/s",
+        (long long)pump_send_rate.getMinRate());
+    // the bodies left for the connection's operation
+    std::vector<int32_t> left;
+    std::vector<int32_t> ended;
+    ended.swap(rate_ended_bodies);
+    for (int32_t stream_id : ended) {
+        auto i = bound_bodies.find(stream_id);
+        if (i == bound_bodies.end()) {
+            continue;
+        }
+        if (i->second.end_pos_set || i->second.reset_pending) {
+            left.push_back(stream_id);
+            continue;
+        }
+        ExceptionSink end_xsink;
+        endBoundBody(stream_id, reason.c_str(), &end_xsink);
+        if (end_xsink) {
+            // the RST_STREAM could not be submitted: the connection's operation ends the connection
+            QoreStringValueHelper desc(end_xsink.getExceptionDesc());
+            if (deferred_bound_error.empty()) {
+                deferred_bound_error = desc->c_str();
+            }
+            end_xsink.clear();
+        }
+    }
+    rate_ended_bodies.insert(rate_ended_bodies.end(), left.begin(), left.end());
+    // the connection's operation processes its bodies, and so raises a pending error, while this is set
+    updateActiveInputStreams();
+}
+
 void Http2Session::checkInputStreamSendBound(ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lg(m);
+    // an error found outside the connection's operation ends the connection now (qore#7280)
+    if (!deferred_bound_error.empty()) {
+        if (!*xsink) {
+            xsink->raiseException("HTTP2-SEND-BOUND-ERROR", "%s", deferred_bound_error.c_str());
+        }
+        deferred_bound_error.clear();
+        updateActiveInputStreams();
+    }
     if (!pump_bound_set && send_rate_waiters.empty() && rate_ended_bodies.empty()) {
         return;
     }

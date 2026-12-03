@@ -1,0 +1,76 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+#! module for module-code-ir-tier.qtest: module code that calls other module code (qore#5719)
+/** Its functions and methods are lowered to IR on their first call, so that every call runs on the IR tier from the
+    first call, as a script's own code, which is lowered when its Program is committed
+*/
+
+%modern
+
+module TierMod {
+    version = "1.0";
+    desc = "module code IR tier test module";
+    author = "Qore Technologies";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+# a function of the module that only module code calls
+int sub g(int x) {
+    return x + 1;
+}
+
+# a class of the module that only module code uses
+class D {
+    static int m(int x) {
+        return x + 1;
+    }
+
+    int om(int x) {
+        return x + 2;
+    }
+}
+
+public namespace TierMod {
+    #! calls a function of the module n times
+    public int sub loop_f(int n) {
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            s = g(s);
+        }
+        return s;
+    }
+
+    #! calls a static method of the module n times
+    public int sub loop_m(int n) {
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            s = D::m(s);
+        }
+        return s;
+    }
+
+    #! calls a method of an object of a class of the module n times
+    public int sub loop_o(int n) {
+        D d();
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            s = d.om(s);
+        }
+        return s;
+    }
+
+    #! a function whose first calls two threads make at the same time (pair.q)
+    public int sub pair_f(int x) {
+        return x * 3;
+    }
+
+    #! a public class of the module, whose method the script calls
+    public class C {
+        int pm(int x) {
+            return loop_f(x) * 2;
+        }
+    }
+}

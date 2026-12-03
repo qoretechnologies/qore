@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket connections over TLS on HTTP/1.1, HTTP/2 and HTTP/3 (QUIC), and their reconnect
 
 /*  WebSocketSendDataOnConnection.qtest Copyright 2026 Qore Technologies, s.r.o.
 

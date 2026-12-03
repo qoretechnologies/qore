@@ -106,6 +106,12 @@ constexpr int64_t QORE_IR_NO_DEFERRED_ELEMENT = INT64_MIN;
     attached such a call is made by the runtime call path, which does.  The check is debug support that costs
     performance, so it is emitted only in code compiled with debugging (qcc -g).
 */
+//! Returns true while the AOT compilation of this thread links an executable statically with libqore (qcc -S)
+/** Native code then references the runtime helpers that it declares weakly otherwise strongly, as a weak reference does
+    not take an object out of the static archive (qore#5567)
+*/
+DLLLOCAL bool qore_aot_compile_static_link();
+
 enum class AOTDebuggerChecks : uint8_t {
     //! code compiled without debugging: no call checks; a debugger can miss the entry and exit of its calls
     None,
@@ -258,6 +264,14 @@ public:
     //! Return a batch callee through the dependency-recording lookup.
     const BatchCalleeInfo* getBatchCallee(
         const AbstractQoreFunctionVariant* variant) const;
+
+    //! Returns true when calling \a callee from the function currently being lowered crosses a Program boundary
+    //! (or either Program is unknown), so a same-Program fast entry cannot be called without entering the callee's
+    //! Program (qore#8246; #8208 extends this branch for cross-Program direct fast entries).
+    bool batchCalleeNeedsProgramEntry(const BatchCalleeInfo& callee) const {
+        QoreProgram* caller_pgm = current_ir_func ? current_ir_func->pgm : nullptr;
+        return !caller_pgm || !callee.pgm || caller_pgm != callee.pgm;
+    }
 
     //! Set fast entry mode for Approach B: parameters are passed as LLVM function
     //! arguments instead of being loaded from the thread-local variable stack.
@@ -1008,26 +1022,86 @@ private:
     };
     //! the calls of qore_rt_cleanup_run_frame() that release temporaries at the exits of the function being lowered
     std::vector<ExitCleanupCall> exit_cleanup_calls;
+    //! the tables of the calls of exit_cleanup_calls that release only the entries of their run whose slots may hold a
+    //! value (gateExitCleanupCalls()), made by finalizeCleanupFrame() with the other tables
+    std::vector<CleanupFrameTable> exit_cleanup_subtables;
 
-    //! Replaces the calls of exit_cleanup_calls with the inline release of their entries, if that is cheap enough
-    /** At an exit, the call reads every entry of its table, about 18 instructions for each temporary, also at a
-        return taken before any temporary holds a value, while the inline sequence of a promoted slot folds away
-        there; but the slots that a table covers are slots of the cleanup frame, in memory, so the inline sequence
-        is a gain only when no other code reads the tables (qore#7905).  The calls are therefore emitted at the exits
-        of a function with 32 or more temporaries, which bounds the code of a function with many exits
-        (qore#5989), and replaced here, once the function is lowered, when they are the only code that reads
-        invoke_cleanup_table and exit_temp_cleanup_table (no qore_rt_cleanup_release_frame_slots() call of an
-        exception edge does), the inline sequences, one release for each entry of each call, do not exceed
-        getCleanupPhiBudget() (0 replaces them in any case), the function is no initializer (of a constant, a
-        static or global variable or a module), which runs once, and the function is optimized: a function compiled
-        without optimization (getBigFunctionThreshold()) keeps every instruction of the inline sequences, and their
-        blocks must not make it one.  The tables are then not made, and SROA promotes the slots.
+    //! Decides the form of the calls of exit_cleanup_calls once the function is lowered: gated, or replaced with the
+    //! inline release of their entries
+    /** The calls are emitted at the exits of a function with 32 or more temporaries, which bounds the code of a
+        function with many exits (qore#5989).  At an exit, a call reads every entry of its table, about 8
+        instructions for an empty slot, also at a return taken before any temporary holds a value; the inline
+        sequence of a promoted slot folds away there (qore#7905), but it makes the slots SSA values merged at every
+        exit, with a call site for each release, whose register allocation makes the compile time grow with exits x
+        temporaries (qore#8197).  So by default (getExitCleanupInlineCap() is 0) the calls stay and
+        gateExitCleanupCalls() removes, guards and narrows them (kept=gated), as it does for the calls that a
+        function keeps for their releases (budget, big-fn).
+
+        The calls are replaced with the inline sequences only when their releases are at most
+        getExitCleanupInlineCap(), they are the only code that reads invoke_cleanup_table and
+        exit_temp_cleanup_table (no qore_rt_cleanup_release_frame_slots() call of an exception edge does), the
+        inline sequences do not exceed getCleanupPhiBudget() (0: no limit), the function is no initializer (of a
+        constant, a static or global variable or a module), which runs once, and the function is optimized: a
+        function compiled without optimization (getBigFunctionThreshold()) keeps every instruction of the inline
+        sequences, and their blocks must not make it one.  The tables are then not made, and SROA promotes the
+        slots.
 
         QORE_IR_OPT_STATS prints the choice for each function (temp-exit-cleanup), with the reason that a function
-        keeps the calls: budget, init, other-reads, optnone, big-fn (the inline sequences would make it optnone),
-        slot (a slot that is no entry-block alloca of the function) or cancelled.
+        keeps the calls: gated, budget, init, other-reads, optnone, big-fn (the inline sequences would make it
+        optnone), slot (a slot that is no entry-block alloca of the function) or cancelled, and what the gating did
+        (gated, removed, flagged, narrowed, frame-writes) or why it did not (gate-fail).
     */
     void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
+
+    //! The result of gateExitCleanupCalls()
+    struct ExitCleanupGating {
+        //! true if the calls were gated; false if they stay as they are
+        bool gated = false;
+        //! the calls removed: no temporary of the function can hold a value at their exits
+        size_t removed = 0;
+        //! the calls made conditional on the flag that a temporary has held a value
+        size_t flagged = 0;
+        //! the calls that stay (with or without the flag) that release only the entries of their run whose slots
+        //! may hold a value, with a table of their own (exit_cleanup_subtables)
+        size_t narrowed = 0;
+        //! the instructions that use the cleanup frame other than the calls (the runtime helpers that read and write
+        //! its slots by their indexes), each of which can put a value in every slot
+        size_t frame_writes = 0;
+        //! why the calls stay as they are, if they do: other-reads (other code reads the tables), init (an
+        //! initializer), optnone, local (an entry without a slot), address-used (the address of a slot in a
+        //! constant expression) or cancelled
+        const char* fail = nullptr;
+    };
+
+    //! Removes or guards the calls of \a calls whose exits no temporary may hold a value at (qore#8197)
+    /** A call of qore_rt_cleanup_run_frame() reads every entry of its table, also at an exit taken before any
+        temporary of the function held a value (an early return, ex: AbstractHttpRequestHandler::authenticateRequest()
+        on its hot path), while the inline release of the slots that #7905 put in its place makes them SSA values
+        merged at every exit, whose register allocation is what the compile time of a large function grows with.
+        This keeps the calls and the slots in memory, and decides for each call with a forward data flow over the
+        CFG, for each slot of the two tables, of whether it may hold a value (on some path) and must (on every path):
+        a store of a constant NOTHING into a slot empties it, and any other instruction that uses its address can put
+        a value in it (a store of anything else into it, or any other use of its address: anything written through
+        it is written after that instruction, so a store of NOTHING empties only a slot whose address escaped
+        nowhere), as can every instruction that uses the cleanup frame other than the calls, in every slot (the
+        runtime helpers that write slots by their indexes).  A call where none of the slots of the entries that it releases may
+        hold a value is removed; a call where one must stays; the others run only if an i8 flag, cleared at the entry
+        and set by each instruction that can put a value in a slot, is set.  A call that stays releases only the
+        entries of its run whose slots may hold a value there, in their order, with a table of their own
+        (exit_cleanup_subtables), when they are fewer: the call reads every entry of its table, about 8 instructions
+        for an empty slot.
+
+        The calls stay as they are (gated is false) when the address of a slot is in a constant expression, an entry
+        of a table has no slot, or the analysis is cancelled; no call is flagged when their two blocks each would make
+        the function one compiled without optimization (getBigFunctionThreshold()).
+        @param big_fn_threshold the threshold of getBigFunctionThreshold(), or 0 if none
+    */
+    ExitCleanupGating gateExitCleanupCalls(llvm::Function* llvm_func, const std::vector<ExitCleanupCall>& calls,
+        size_t big_fn_threshold);
+
+    //! Returns the most inline releases of the calls of a function that inlineExitCleanupCalls() puts in their place
+    //! instead of gating them (QORE_JIT_EXIT_CLEANUP_INLINE_CAP; 0, the default, gates every call)
+    static size_t getExitCleanupInlineCap();
 
     //! Returns the number of LLVM blocks from which a function is compiled without optimization
     //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is
@@ -2052,6 +2126,33 @@ private:
     //! and releases the boxed result if it was converted
     llvm::Value* emitFallbackResultToFastReturnKind(llvm::Module& module, const BatchCalleeInfo& callee_info,
             llvm::Value* fallback_result);
+
+    //! Emits the call of a static method of the Program through its fast entry (qore#5697) while no debugger is
+    //! attached to any Program, and through the runtime, which reports the call to a debugger, while one is
+    /** The fast entry has no debugger hooks, so a call made through it in code that was already running when a
+        debugger attached would give the debugger no events for the call or its callee's statements.
+
+        @param module the module that the call is emitted into
+        @param llvm_func the function that the call is emitted into
+        @param callee_info the fast entry of the static method (jitStaticMethodFastEntry())
+        @param method the static method
+        @param variant the variant of the static method
+        @param raw_args the arguments as the call's code has them
+        @param raw_arg_ids the IR value IDs of \a raw_args
+        @param boxed_args the boxed arguments, where the call's code has boxed them (a null element is boxed from
+        the raw argument when the call goes through the runtime)
+        @param arg_cleanups the cleanups of the temporary arguments that the call gives, if \a has_arg_cleanups
+        @param has_arg_cleanups true if the call gives temporary arguments to the callee
+        @param nargs the number of arguments
+        @param error set to the error message if the call cannot be emitted
+
+        @return the result in the return ABI of the fast entry, or nullptr if there is an error
+    */
+    llvm::Value* emitJitDebuggerGuardedStaticCall(llvm::Module& module, llvm::Function* llvm_func,
+            const BatchCalleeInfo& callee_info, const QoreMethod* method,
+            const AbstractQoreFunctionVariant* variant, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Value* arg_cleanups, bool has_arg_cleanups, int nargs, std::string& error);
 
     // Emit an imported pure scalar leaf body. Returns nullptr when the summary
     // is absent, disabled, or not valid for the supplied native arguments.
@@ -3163,13 +3264,17 @@ private:
     // Emit the in-place debug-step hook (issue #5352) at a DebugBlock (synthetic=true,
     // block-entry → dbgSyntheticBlockStep) or DebugStatement (synthetic=false,
     // per-statement → dbgStep) instruction.  Gated by an inline attached-debugger check so
-    // non-debug JIT execution pays at most one predictable not-taken branch.  No-op in AOT mode.
+    // non-debug JIT execution pays at most one predictable not-taken branch.  In AOT mode, only code compiled with
+    // debugging has a hook (emitAOTDebugStepHook(), qore#5567).
     // \a folded_host is the operation that keeps the step event \a inst (qore_ir_folded_debug_step()), whose
     // location the runtime location is when the hook runs: the hook then makes the event in the statement's location,
     // as the hook of a DebugStatement instruction does, and gives the operation its own location back if it starts on
     // another line.
     void emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
             const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host = nullptr);
+    //! The step hook of a statement of AOT native code compiled with debugging (qore#5567)
+    void emitAOTDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
+            const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host);
     //! Stores \a loc as the runtime location of the frame, without the line check of emitRuntimeLocationUpdate()
     void emitRuntimeLocationStore(const QoreProgramLocation* loc);
 
@@ -3307,8 +3412,8 @@ private:
         The function being lowered runs in that context when it is a plain function, as each call path into its body
         establishes it; methods, closures (which run in the context they were created in) and top-level code can run
         with an object or a class.  The callee of a closure runs in the caller's context, as it was created there; AOT
-        code calls the fast entries of methods with the context that they establish, and JIT batches take no method
-        callees.
+        code calls the fast entries of methods with the context that they establish, and JIT batches take the static
+        methods of their Program, which run in the context of their class (qore#5697).
     */
     bool nativeCallNeedsFunctionContext(const AbstractQoreFunctionVariant* callee) const;
     //! Emits the switch to the context of a plain function for a direct call of its fast entry
@@ -3317,7 +3422,23 @@ private:
         @return the call of the switch, which the caller removes if the call is replaced by a summary of the body
         that does not observe the context
     */
-    llvm::CallInst* emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func);
+    llvm::CallInst* emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func,
+            const qore_class_private* cls = nullptr);
+    //! Returns the batch callee that JIT code calls through its fast entry for a call of a static method, or nullptr
+    //! if the call is made through the runtime (qore#5697)
+    /** The call takes the fast entry only if the method is a user static method of a batch callee with a fast entry
+        whose arguments need no binding (qore_ir_fast_entry_args_need_no_binding(): the types of the arguments are
+        accepted unchecked by the parameters, so that neither a conversion, nor the widening of a container, nor a
+        check of a type, nor the marking of a real reference that the binding makes is skipped) and need no check for
+        NOTHING (fastEntryNativeArgsNeedNothingGuard()); every other call is made through the runtime, which binds the
+        arguments.
+        @param inst the call instruction, whose operands from \a arg_start are the arguments
+        @param variant the variant of the static method that the call resolves to
+        @param expr the expression of the call
+        @param call_gives_args true if the call gives temporary arguments to the callee (callGivesArgs())
+    */
+    const BatchCalleeInfo* jitStaticMethodFastEntry(const QoreIRInstruction* inst, int arg_start, int nargs,
+            const AbstractQoreFunctionVariant* variant, const QoreValue& expr, bool call_gives_args) const;
     //! Emits the restoration of the context replaced by emitPushNativeFunctionContext()
     void emitPopNativeFunctionContext(llvm::Module& module);
 

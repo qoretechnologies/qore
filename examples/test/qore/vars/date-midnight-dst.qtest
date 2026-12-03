@@ -1,0 +1,284 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - system zoneinfo regions and their daylight saving time transitions at midnight
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DateMidnightDstTest
+
+#! tests <date>::midnight() and get_midnight() in time zones whose clock is changed at midnight (qore#8165)
+class DateMidnightDstTest inherits QUnit::Test {
+    public {
+        #! the format of the results: the local time with microseconds and the UTC offset
+        const Fmt = "YYYY-MM-DDTHH:mm:SS.xxZ";
+
+        #! the format of a local calendar day
+        const DayFmt = "YYYY-MM-DD";
+
+        #! zones whose clock has been changed at midnight, with the years swept for their transitions
+        const MidnightZones = (
+            # CST/CDT: set forward from 00:00 to 01:00, set back from 01:00 to 00:00 (midnight occurs twice)
+            ("zone": "America/Havana", "years": (2023, 2024)),
+            # set forward from 00:00 to 01:00 in September, set back from 00:00 to 23:00 in April
+            ("zone": "America/Santiago", "years": (2022, 2023)),
+            ("zone": "Asia/Beirut", "years": (2021, 2022)),
+            ("zone": "America/Asuncion", "years": (2022, 2023)),
+            # Brazil had daylight saving time until 2019
+            ("zone": "America/Sao_Paulo", "years": (2017, 2018)),
+            ("zone": "America/Campo_Grande", "years": (2017, 2018)),
+            # until 2022
+            ("zone": "Asia/Damascus", "years": (2020, 2021)),
+            # set back from 01:00 to 00:00 (midnight occurs twice) until 2021 (permanent +03 since October 2022)
+            ("zone": "Asia/Amman", "years": (2020, 2021)),
+            # set forward from 00:00 to 01:00, set back from 01:00 to 00:00
+            ("zone": "Atlantic/Azores", "years": (2023, 2024)),
+            # Havana before 1970: the transitions of 1965 - 1969 were at midnight as well
+            ("zone": "America/Havana", "years": (1966, 1967)),
+        );
+
+        #! the transitions at midnight that each sweep must find, as "<zone> <day after the transition>" strings, to
+        #! show that the sweep covers every kind of transition: set forward over midnight, set back to midnight, and set
+        #! back from midnight to 23:00 (the hour before midnight occurs twice)
+        const RequiredDays = (
+            "America/Havana 2024-03-10", "America/Havana 2024-11-03",
+            "America/Santiago 2022-09-11", "America/Santiago 2023-04-01", "Asia/Beirut 2022-03-27",
+            "Asia/Beirut 2022-10-29", "America/Asuncion 2023-10-01", "America/Sao_Paulo 2018-11-04",
+            "America/Sao_Paulo 2018-02-17", "Asia/Amman 2021-10-29", "Atlantic/Azores 2024-03-31",
+            "Atlantic/Azores 2024-10-27", "America/Havana 1966-10-01",
+        );
+    }
+
+    private {
+        TimeZone utc("UTC");
+        TimeZone prague("Europe/Prague");
+        TimeZone havana("America/Havana");
+    }
+
+    constructor() : QUnit::Test("DateMidnightDstTest", "1.0") {
+        addTestCase("the clock set forward over midnight", \forwardOverMidnight());
+        addTestCase("the clock set back to midnight", \backToMidnight());
+        addTestCase("sweep of the days around transitions at midnight", \sweep());
+        addTestCase("zones without transitions at midnight", \ordinaryZones());
+        addTestCase("dates before 1970", \negativeEpochs());
+        addTestCase("relative dates", \relativeDates());
+        addTestCase("dates at the limits of the range", \limits());
+        set_return_value(main());
+    }
+
+    #! checks midnight() and get_midnight() of a value against the expected local time and UTC offset
+    private checkMidnight(string expected, date d, string msg) {
+        assertEq(expected, d.midnight().format(Fmt), msg + " midnight()");
+        assertEq(expected, get_midnight(d).format(Fmt), msg + " get_midnight()");
+        # the time zone is kept
+        assertEq(d.info().zone.region(), d.midnight().info().zone.region(), msg + " zone");
+        assertEq(d.info().zone.region(), get_midnight(d).info().zone.region(), msg + " get_midnight() zone");
+    }
+
+    #! checks that midnight() and get_midnight() give the first instant of the local day of the value
+    /** The first instant of the day is independent of the implementation: it is at or before the value, has the
+        same local day, and the microsecond before it is on an earlier local day
+    */
+    private checkFirstInstant(date d, string msg) {
+        date m = d.midnight();
+        assertEq(m, get_midnight(d), msg + " get_midnight()");
+        # midnight() shares the implementation of truncate(DateUnit::Day): this guards against the two diverging
+        assertEq(m, d.truncate(DateUnit::Day), msg + " truncate(DateUnit::Day)");
+        string day = d.format(DayFmt);
+        assertEq(day, m.format(DayFmt), msg + " local day");
+        assertTrue(m <= d, msg + " not after the value");
+        assertTrue((m - 1us).format(DayFmt) < day, msg + " the microsecond before is on an earlier day");
+        assertEq(d.info().zone.region(), m.info().zone.region(), msg + " zone");
+    }
+
+    forwardOverMidnight() {
+        # America/Havana: 2024-03-10 00:00 CST -> 01:00 CDT (05:00Z): the day has no midnight and starts at 01:00
+        date d = havana.date("2024-03-10T12:00:00");
+        checkMidnight("2024-03-10T01:00:00.000000-04:00", d, "Havana 2024-03-10");
+        assertEq(2024-03-10T05:00:00Z, d.midnight());
+        # the first instant of the day is its own midnight
+        checkMidnight("2024-03-10T01:00:00.000000-04:00", havana.date(2024-03-10T05:00:00Z), "Havana 01:00 CDT");
+        checkMidnight("2024-03-10T01:00:00.000000-04:00", havana.date("2024-03-10T23:59:59.999999"),
+            "Havana 2024-03-10 last instant");
+        # the days before and after are unchanged
+        checkMidnight("2024-03-09T00:00:00.000000-05:00", havana.date("2024-03-09T23:59:59.999999"),
+            "Havana 2024-03-09");
+        checkMidnight("2024-03-11T00:00:00.000000-04:00", havana.date("2024-03-11T00:00:00"), "Havana 2024-03-11");
+
+        # America/Santiago: 2022-09-11 00:00 -04 -> 01:00 -03
+        TimeZone santiago("America/Santiago");
+        checkMidnight("2022-09-11T01:00:00.000000-03:00", santiago.date("2022-09-11T08:00:00"), "Santiago");
+        # Asia/Beirut: 2022-03-27 00:00 EET -> 01:00 EEST
+        TimeZone beirut("Asia/Beirut");
+        checkMidnight("2022-03-27T01:00:00.000000+03:00", beirut.date("2022-03-27T18:00:00"), "Beirut");
+        # America/Asuncion: 2023-10-01 00:00 -04 -> 01:00 -03
+        TimeZone asuncion("America/Asuncion");
+        checkMidnight("2023-10-01T01:00:00.000000-03:00", asuncion.date("2023-10-01T01:00:00"), "Asuncion");
+        # America/Sao_Paulo: 2018-11-04 00:00 -03 -> 01:00 -02
+        TimeZone sao_paulo("America/Sao_Paulo");
+        checkMidnight("2018-11-04T01:00:00.000000-02:00", sao_paulo.date("2018-11-04T23:00:00"), "Sao Paulo");
+    }
+
+    backToMidnight() {
+        # America/Havana: 2024-11-03 01:00 CDT -> 00:00 CST (05:00Z): midnight occurs twice; the day starts at the
+        # first
+        date d = havana.date("2024-11-03T12:00:00");
+        checkMidnight("2024-11-03T00:00:00.000000-04:00", d, "Havana 2024-11-03");
+        assertEq(2024-11-03T04:00:00Z, d.midnight());
+        # in the second midnight hour as well
+        checkMidnight("2024-11-03T00:00:00.000000-04:00", havana.date(2024-11-03T05:30:00Z), "Havana second hour");
+        checkMidnight("2024-11-03T00:00:00.000000-04:00", havana.date(2024-11-03T05:00:00Z),
+            "Havana second midnight");
+        checkMidnight("2024-11-03T00:00:00.000000-04:00", havana.date(2024-11-03T04:59:59.999999Z),
+            "Havana first hour");
+        # the days before and after are unchanged
+        checkMidnight("2024-11-02T00:00:00.000000-04:00", havana.date(2024-11-03T03:59:59Z), "Havana 2024-11-02");
+        checkMidnight("2024-11-04T00:00:00.000000-05:00", havana.date("2024-11-04T12:00:00"), "Havana 2024-11-04");
+
+        # Atlantic/Azores: 2024-10-27 01:00 +00 -> 00:00 -01 (01:00Z)
+        TimeZone azores("Atlantic/Azores");
+        checkMidnight("2024-10-27T00:00:00.000000+00:00", azores.date("2024-10-27T12:00:00"), "Azores");
+        # Asia/Amman: 2021-10-29 01:00 EEST -> 00:00 EET (21:00Z)
+        TimeZone amman("Asia/Amman");
+        checkMidnight("2021-10-29T00:00:00.000000+03:00", amman.date("2021-10-29T12:00:00"), "Amman");
+
+        # America/Santiago: 2023-04-02 00:00 -03 -> 2023-04-01 23:00 -04: the hour before midnight occurs twice;
+        # 2023-04-02 has one midnight, and 2023-04-01 has 25 hours
+        TimeZone santiago("America/Santiago");
+        checkMidnight("2023-04-02T00:00:00.000000-04:00", santiago.date("2023-04-02T12:00:00"), "Santiago 04-02");
+        checkMidnight("2023-04-01T00:00:00.000000-03:00", santiago.date(2023-04-02T03:30:00Z), "Santiago 04-01");
+    }
+
+    #! returns the days around each transition of the zone in the given years at which the local day changes
+    private list<date> transitionDays(TimeZone tz, int y0, int y1, reference<hash<string, bool>> found) {
+        list<date> rv = ();
+        date end = tz.date(sprintf("%04d-01-01T00:00:00", y1 + 1));
+        date t = tz.date(sprintf("%04d-01-01T00:00:00", y0));
+        int off = t.info().utc_secs_east;
+        for (; t < end; t += 1h) {
+            int noff = t.info().utc_secs_east;
+            if (noff == off) {
+                continue;
+            }
+            # the transition is in the hour before t; find its exact instant
+            date lo = t - 1h;
+            date hi = t;
+            while ((hi - lo) > 1s) {
+                date mid = lo + seconds((hi - lo).durationSeconds() / 2);
+                if (mid.info().utc_secs_east == off) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            off = noff;
+            # a transition at midnight: the local day before and after it differ (set forward over midnight), the local
+            # time after it is 00:00 (set back to midnight), or the local time before it is the last second of the day
+            # (set back from midnight to 23:00, so that the hour before midnight occurs twice)
+            string before = lo.format(DayFmt);
+            string after = hi.format(DayFmt);
+            if (before == after && hi.format("HH:mm:SS") != "00:00:00" && lo.format("HH:mm:SS") != "23:59:59") {
+                continue;
+            }
+            found{tz.region() + " " + after} = True;
+            # the day before, the transition day and the day after, at instants of interest
+            foreach date x in ((hi - 1D - 12h, lo, lo - 1h, hi, hi + 30m, hi + 1h, hi + 12h, hi + 1D, hi + 1D + 12h)) {
+                rv += x;
+            }
+            # every hour of the transition days
+            for (date h = hi - 26h; h < hi + 26h; h += 1h) {
+                rv += h;
+            }
+        }
+        return rv;
+    }
+
+    sweep() {
+        hash<string, bool> found();
+        foreach hash<auto> zi in (MidnightZones) {
+            TimeZone tz(zi.zone);
+            list<date> days = transitionDays(tz, zi.years[0], zi.years[1], \found);
+            assertTrue(days.size() > 0, sprintf("%s %y has transitions at midnight", zi.zone, zi.years));
+            foreach date d in (days) {
+                checkFirstInstant(d, sprintf("%s %s", zi.zone, d.format(Fmt)));
+            }
+            # and every 7 hours of the years swept (7 and 24 are coprime: every hour of the day is checked)
+            date end = tz.date(sprintf("%04d-01-01T00:00:00", zi.years[1] + 1));
+            for (date d = tz.date(sprintf("%04d-01-01T00:00:00", zi.years[0])); d < end; d += 7h) {
+                checkFirstInstant(d, sprintf("%s %s", zi.zone, d.format(Fmt)));
+            }
+        }
+        foreach string day in (RequiredDays) {
+            assertTrue(found{day}, day + " found by the sweep");
+        }
+    }
+
+    ordinaryZones() {
+        # UTC
+        checkMidnight("2024-05-17T00:00:00.000000+00:00", utc.date("2024-05-17T13:47:29.123456"), "UTC");
+        checkMidnight("2024-05-17T00:00:00.000000+00:00", utc.date("2024-05-17T00:00:00"), "UTC midnight");
+        checkMidnight("2024-02-29T00:00:00.000000+00:00", utc.date("2024-02-29T23:59:59.999999"), "UTC leap day");
+
+        # Europe/Prague: the transitions are at 02:00 and 03:00, so every day has one midnight
+        checkMidnight("2024-03-31T00:00:00.000000+01:00", prague.date("2024-03-31T12:00:00"), "Prague spring");
+        checkMidnight("2024-10-27T00:00:00.000000+02:00", prague.date("2024-10-27T12:00:00"), "Prague autumn");
+        checkMidnight("2024-10-27T00:00:00.000000+02:00", prague.date(2024-10-27T01:30:00Z), "Prague repeated");
+        checkMidnight("2024-07-01T00:00:00.000000+02:00", prague.date("2024-07-01T08:00:00"), "Prague summer");
+
+        # every 5 hours of a year: the result is the instant with the local time 00:00 on the same day
+        foreach TimeZone tz in ((utc, prague, new TimeZone("America/New_York"), new TimeZone("Asia/Kolkata"))) {
+            for (date d = tz.date("2024-01-01T00:00:00"); d < tz.date("2025-01-01T00:00:00"); d += 5h) {
+                date m = d.midnight();
+                string msg = sprintf("%s %s", tz.region(), d.format(Fmt));
+                assertEq(d.format(DayFmt) + "T00:00:00.000000", m.format("YYYY-MM-DDTHH:mm:SS.xx"), msg);
+                checkFirstInstant(d, msg);
+            }
+        }
+    }
+
+    negativeEpochs() {
+        checkMidnight("1969-12-31T00:00:00.000000+00:00", utc.date("1969-12-31T23:59:59.999999"), "UTC 1969");
+        checkMidnight("1900-01-01T00:00:00.000000+00:00", utc.date("1900-01-01T00:00:00"), "UTC 1900");
+        checkMidnight("-0044-03-15T00:00:00.000000+00:00", utc.date("-0044-03-15T12:00:00"), "UTC 44 BC");
+        checkMidnight("1960-06-15T00:00:00.000000+01:00", prague.date("1960-06-15T18:00:00"), "Prague 1960");
+
+        # America/Havana 1966-05-29 00:00 CST -> 01:00 CDT: the day has no midnight
+        checkMidnight("1966-05-29T01:00:00.000000-04:00", havana.date("1966-05-29T12:00:00"), "Havana 1966 forward");
+        checkMidnight("1966-05-28T00:00:00.000000-05:00", havana.date("1966-05-28T12:00:00"), "Havana 1966-05-28");
+        # 1966-10-02 00:00 CDT -> 1966-10-01 23:00 CST: 1966-10-01 has 25 hours and 1966-10-02 one midnight
+        checkMidnight("1966-10-01T00:00:00.000000-04:00", havana.date(1966-10-02T04:30:00Z), "Havana 1966-10-01");
+        checkMidnight("1966-10-02T00:00:00.000000-05:00", havana.date("1966-10-02T12:00:00"), "Havana 1966-10-02");
+    }
+
+    relativeDates() {
+        # the time is removed; the years, months and days are kept
+        assertEq(2D, (2D + 5h + 7m + 9s + 11us).midnight());
+        assertEq(1Y + 2M + 3D, get_midnight(1Y + 2M + 3D + 23h));
+        assertEq(0s, (5h).midnight());
+        assertEq(-2D, (-2D - 5h).midnight());
+        assertTrue((2D + 5h).midnight().relative());
+    }
+
+    limits() {
+        # the first instant of the range of an absolute date
+        date min = utc.date("-2147483647-01-01T00:00:00Z");
+        checkMidnight(min.format(Fmt), min, "UTC min");
+        # the last instant of the range
+        date max = utc.date("2147483646-12-31T23:59:59.999999Z");
+        checkMidnight("2147483646-12-31T00:00:00.000000+00:00", max, "UTC max");
+        TimeZone east("Etc/GMT-14");
+        checkMidnight("2147483647-01-01T00:00:00.000000+14:00", east.date(max), "GMT-14 max");
+        # a zone with a UTC offset at the first instant: its local day starts before the range of an absolute date,
+        # where truncate(DateUnit::Day) raises an exception; midnight() raises none and gives local midnight, as before
+        TimeZone west("Etc/GMT+11");
+        date wmin = west.date(min);
+        checkMidnight("-2147483648-12-31T00:00:00.000000-11:00", wmin, "GMT+11 min");
+        assertThrows("INVALID-DATE", "date truncation overflow", \wmin.truncate(), DateUnit::Day);
+        checkMidnight("-2147483647-01-01T00:00:00.000000+14:00", east.date(min), "GMT-14 min");
+        # a date after the range (the date parser accepts the largest year)
+        checkMidnight("2147483647-06-01T00:00:00.000000+00:00", utc.date("2147483647-06-01T12:34:56Z"), "wide");
+    }
+}

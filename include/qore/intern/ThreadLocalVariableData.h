@@ -112,16 +112,19 @@ public:
             uninstantiate(xsink);
     }
 
+    //! returns the next entry of the stack
+    /** @throw std::bad_alloc if a new block cannot be allocated; the stack is then unchanged
+    */
     DLLLOCAL LocalVarValue* instantiate() {
-        if (curr->pos == QORE_THREAD_STACK_BLOCK) {
-            if (curr->next) {
-                curr = curr->next;
-            } else {
-                curr->next = new Block(curr);
-                curr = curr->next;
-            }
+        Block* b = curr;
+        if (__builtin_expect(b->pos == QORE_THREAD_STACK_BLOCK, 0)) {
+            // a spare block or a new one; out of line (qore#8106)
+            b = nextBlock();
         }
-        return &curr->var[curr->pos++];
+        // an unsigned index: GCC computes the entry's address once then, not again for each use of it
+        unsigned p = b->pos;
+        b->pos = p + 1;
+        return b->var + p;
     }
 
     DLLLOCAL void uninstantiate(ExceptionSink* xsink) {
@@ -135,14 +138,9 @@ public:
     }
 
     DLLLOCAL void uninstantiateIntern() {
-        if (!curr->pos) {
-            if (curr->next) {
-                //printf("this %p: del curr: %p, curr->next: %p\n", this, curr, curr->next);
-                delete curr->next;
-                curr->next = 0;
-            }
-            assert(curr->prev);
-            curr = curr->prev;
+        if (__builtin_expect(!curr->pos, 0)) {
+            // keeps the block left as a spare block; out of line (qore#8106)
+            prevBlock();
         }
         --curr->pos;
     }
@@ -194,15 +192,29 @@ public:
         return nullptr;
     }
 
+    //! pushes a frame boundary marker
+    /** @throw std::bad_alloc if the record of the marker or its entry cannot be allocated; the stack is then unchanged
+        (qore#8106)
+    */
     DLLLOCAL void pushFrameBoundary() {
+        // the record of the marker, for an O(1) lookup at pop time, is added first and the marker's entry next, either
+        // of which can fail; the frame count is incremented once both are in place
+        frame_marker_stack.push_back({nullptr, 0});
+        LocalVarValue* v;
+        try {
+            v = instantiate();
+        } catch (...) {
+            frame_marker_stack.pop_back();
+#ifdef DEBUG
+            qore_dbg_note_stack_block_failure(QDSBF_LOCAL_FRAME_BOUNDARY);
+#endif
+            throw;
+        }
         ++frame_count;
-        LocalVarValue* v = instantiate();
         v->setFrameBoundary();
         v->frame_marker_id = frame_count;  // Store the frame count this marker belongs to
-
-        // Record the exact location of this marker for O(1) lookup at pop time
-        // Note: instantiate() incremented curr->pos, so the marker is at curr->pos - 1
-        frame_marker_stack.push_back({curr, (int)curr->pos - 1});
+        // instantiate() incremented curr->pos, so the marker is at curr->pos - 1
+        frame_marker_stack.back() = {curr, (int)curr->pos - 1};
     }
 
     DLLLOCAL void popFrameBoundary() {

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - sandbox file-system policy and the system-policy capability that reads the index files
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -48,13 +47,13 @@ bool sub read_dir(string dir) {
 }
 ";
 
-        #! the child: the module is loaded first by code restricted with PO_NO_UNCONTROLLED_APIS, so it has no
+        #! the child: the module is loaded with PO_NO_UNCONTROLLED_APIS added to its options by a module parse option
+        #! mask (a library module does not inherit the restrictions of the Program loading it: qore#6874), so it has no
         #! capability to read the index for sandboxed code; a sandboxed reader reads first, then a trusted one
         const ChildSource = "%new-style
 %require-types
 %strict-args
-Program loader(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
-loader.loadModule(\"ProviderIndexUtil\");
+load_module_masked(\"ProviderIndexUtil\", 0, PO_NO_UNCONTROLLED_APIS);
 string code = \"%new-style
 *string sub app_desc(string app) { return ProviderIndexUtil::tryGetAppInfo(app).desc; }
 \";

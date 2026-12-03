@@ -76,9 +76,11 @@ for (int i = 0; i < 5; ++i) {
             assertEq(0, r.rc, mode + ": " + r.out);
             assertEq((map "30", xrange(5)), (select r.stdout.split("\n"), $1), mode + ": results");
             if (mode == "jit" || mode == "tiered") {
-                # the method and the static method that run() calls are compiled to native code
+                # the method and the static method that run() calls are compiled to native code: the method on its own,
+                # the static method as a member of the batch of run(), whose fast entry run() calls (qore#5697)
                 foreach string callee in ("m", "s") {
-                    string pattern = "^\\[BG-JIT\\] compiled '" + callee + "@[0-9_]+' and promoted to JIT tier$";
+                    string pattern = "^\\[BG-JIT\\] (compiled '" + callee + "@[0-9_]+' and promoted to JIT tier"
+                        "|batch-promoted callee '" + callee + "@[0-9_]+' to JIT tier)$";
                     assertTrue(boolean(select r.trace, regex($1, pattern)),
                         sprintf("%s: %s() compiled to native code; trace: %y", mode, callee, r.trace));
                 }

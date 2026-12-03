@@ -393,7 +393,8 @@ l50Xb2GWQesIt9k5jF5IOw==
     globalTearDown() {
         if (mTmpDir) {
             Dir d();
-            if (d.chdir(mTmpDir) == 0) {
+            # Dir::chdir() returns True when the directory can be opened
+            if (d.chdir(mTmpDir)) {
                 foreach string f in (d.listFiles()) {
                     try { unlink(mTmpDir + "/" + f); } catch () {}
                 }

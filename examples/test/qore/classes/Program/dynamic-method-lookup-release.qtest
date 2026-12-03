@@ -1,0 +1,328 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DynamicMethodLookupReleaseTest
+
+#! the class context of call_object_method() calls on objects of classes of other Programs that inherit it
+/** in the code of this class, call_object_method() makes the call with qore_class_private::evalMethodFromCaller(),
+    which looks the method up without the class context, and again with it if the first lookup found no method
+*/
+public class LookupCallerBase {
+    static auto callByName(object o, string m) {
+        return call_object_method(o, m);
+    }
+}
+
+public class DynamicMethodLookupReleaseTest inherits QUnit::Test {
+    constructor() : Test("DynamicMethodLookupReleaseTest", "1.0") {
+        addTestCase("call_object_method() from a class context under an isolation refusal",
+            \callerContextIsolationTest());
+        addTestCase("a lookup that fails releases the last reference to a deleted Program after its error",
+            \failedLookupLastReferenceTest());
+        addTestCase("a call that adopts the lookup entry releases the last reference to a deleted Program",
+            \adoptedCallLastReferenceTest());
+        addTestCase("an isolation-refused lookup releases the last reference to a deleted Program after its error",
+            \isolationRefusedLastReferenceTest());
+        addTestCase("a call that adopts the lookup entry leaves no entry pending while it runs",
+            \adoptedEntryNotPendingTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> getEntryStats(Program p) {
+%ifdef QoreDebug
+        return dbg_get_program_entry_stats(ProgramControl::resolveProgramId(p.getProgramId()));
+%else
+        return {"entries": -1, "exits": -1, "context_switches": -1};
+%endif
+    }
+
+    #! a Program of a tenant of the given isolation domain
+    private static Program isolationTenant(string domain) {
+        SandboxManager m();
+        m.setUncontrolledApiPolicy(True);
+        m.setIsolationDomain(domain);
+        Program p(PO_MODERN);
+        p.setSandboxManager(m);
+        p.parse("
+            class Maker inherits LookupCallerBase {
+                string make() { return \"made\"; }
+                static string smake() { return \"smade\"; }
+            }
+            object sub mk_maker() { return new Maker(); }
+            auto sub call(code c, *softlist<auto> args) { return call_function_args(c, args); }
+        ", "tenant-" + domain);
+        return p;
+    }
+
+    #! a Program whose objects are called by name from this Program
+    private static Program target() {
+        Program p(PO_MODERN);
+        p.parse("
+            class Base {
+                string bm() { return \"base\"; }
+            }
+            class Target inherits private Base {
+                constructor() {}
+                string get() { return \"got\"; }
+                private string priv() { return \"priv\"; }
+            }
+            # a class with a destructor, which cannot run once the Program is deleted
+            class TargetD inherits Target {
+                destructor() {}
+            }
+            # a class whose methods return whether a lookup entry is pending on the thread while they run
+            class Probe inherits LookupCallerBase {
+                bool pending() { return dbg_has_pending_program_entry(); }
+                static bool spending() { return dbg_has_pending_program_entry(); }
+            }
+            object sub mk_target() { return new Target(); }
+            object sub mk_target_d() { return new TargetD(); }
+            object sub mk_probe() { return new Probe(); }
+        ", "target");
+        return p;
+    }
+
+    #! runs the call in a trusted build that a Program of isolation domain "a" calls
+    /** @return the result or the error, and whether a lookup entry was pending in the build after the call
+    */
+    private static hash<auto> callInBuild(Program a, code f, object o) {
+        code build = SandboxManager::createTrustedBuildCall(hash<auto> sub (code call, object obj) {
+            hash<auto> rv;
+            try {
+                rv.value = call(obj);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+%ifdef QoreDebug
+            rv.pending = dbg_has_pending_program_entry();
+%endif
+            return rv;
+        });
+        return a.callFunction("call", build, (f, o));
+    }
+
+    callerContextIsolationTest() {
+%ifdef QoreDebug
+        # qore#8174 + qore#8207: in a trusted build that sandboxed code of isolation domain "a" called, code of a class
+        # context that the object's class (of a Program of domain "b") inherits calls a method by name with
+        # call_object_method(); evalMethodFromCaller() looks it up without the class context and, if that finds no
+        # method, again with it: each lookup enters b without context, and a refused lookup leaves b with as many exits
+        # as entries, no context switch and no pending lookup entry, on the first (uncached) call and on warm ones
+        Program a = isolationTenant("a");
+        Program b = isolationTenant("b");
+        object maker = b.callFunction("mk_maker");
+
+        # case: (name, method name, expected error, expected value, minimum number of entries of b)
+        list<list<auto>> cases = (
+            # the first lookup finds the method and refuses it
+            ("method", "make", "SANDBOX-ISOLATION-ERROR", NOTHING, 1),
+            ("static method", "smake", "SANDBOX-ISOLATION-ERROR", NOTHING, 1),
+            # the first lookup finds nothing and raises the refusal
+            ("missing method", "nosuch", "SANDBOX-ISOLATION-ERROR", NOTHING, 1),
+            # both lookups find no method and allow the pseudo-method, which is called as outside the build
+            ("pseudo-method", "className", NOTHING, "Maker", 2),
+        );
+        foreach list<auto> c in (cases) {
+            for (int i = 0; i < 3; ++i) {
+                string msg = sprintf("%s (call %d)", c[0], i + 1);
+                hash<auto> before = getEntryStats(b);
+                hash<auto> rv = callInBuild(a, auto sub (object o) {
+                    return LookupCallerBase::callByName(o, c[1]);
+                }, maker);
+                if (c[2]) {
+                    assertEq(c[2], rv.err, msg + ": refused");
+                } else {
+                    assertEq(NOTHING, rv.err, msg + ": no error");
+                    assertEq(c[3], rv.value, msg + ": value");
+                }
+                assertFalse(rv.pending, msg + ": no pending lookup entry in the build");
+                assertFalse(dbg_has_pending_program_entry(), msg + ": no pending lookup entry after the build");
+                hash<auto> after = getEntryStats(b);
+                int entries = after.entries - before.entries;
+                assertEq(entries, after.exits - before.exits, msg + ": entries == exits");
+                assertEq(0, after.context_switches - before.context_switches, msg + ": no context switch");
+                assertTrue(entries >= c[4], sprintf("%s: the lookups entered b (%d >= %d)", msg, entries, c[4]));
+            }
+        }
+        # the same calls outside a build are made, as before
+        assertEq("made", LookupCallerBase::callByName(maker, "make"));
+        assertEq("Maker", LookupCallerBase::callByName(maker, "className"));
+        hash<auto> s = getEntryStats(b);
+        assertEq(s.entries, s.exits, "b: entries == exits");
+%else
+        testSkip("requires a debug build");
+%endif
+    }
+
+    #! deletes the Program at the entry of the next lookup into it, and makes the call by name
+    /** The deletion is deferred until the thread leaves the Program, so the release of the lookup entry (or of the call
+        that adopts it) completes it and then releases the last reference to the Program (qore#8207)
+    */
+    private hash<auto> callDeletingAtLookup(Program p, code call, object o) {
+        hash<auto> rv;
+%ifdef QoreDebug
+        dbg_delete_program_at_lookup_entry(p);
+        on_exit dbg_take_lookup_entry_delete();
+        try {
+            rv.value = call(o);
+        } catch (hash<ExceptionInfo> ex) {
+            rv.err = ex.err;
+            rv.desc = ex.desc;
+        }
+        rv.deleted = dbg_take_lookup_entry_delete();
+        rv.pending = dbg_has_pending_program_entry();
+%endif
+        return rv;
+    }
+
+    #! checks that the Program was deleted at the lookup entry and that its deletion has completed
+    private checkDeleted(hash<auto> rv, auto p, object o, string msg, bool destructor = False) {
+        assertTrue(rv.deleted, msg + ": the Program was deleted at the lookup entry");
+        assertFalse(rv.pending, msg + ": no pending lookup entry");
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { p.getProgramId(); }, NOTHING, msg + ": Program object deleted");
+        # the deletion completed when the thread left the Program: its classes' code cannot run anymore
+        assertThrows("PROGRAM-ERROR", sub () { o.get(); }, NOTHING, msg + ": Program cleared");
+        if (destructor) {
+            # nor can the destructor of the object
+            assertThrows("PROGRAM-ERROR", sub () { delete o; }, NOTHING, msg + ": destructor refused");
+        }
+    }
+
+    failedLookupLastReferenceTest() {
+%ifdef QoreDebug
+        # an inaccessible method or an explicit constructor or destructor call raises its error while the lookup holds
+        # the entry and the reference to the Program, and releases them afterwards (qore#8207): the release completes
+        # the deletion and releases the last reference to the Program, which clears it.  The exit of a class whose
+        # Program has already been deleted (PROGRAM-ERROR) is not covered: it is taken before the lookup enters the
+        # Program, without a reference to it
+        # case: (name, call, expected error, expected description substring, factory)
+        list<list<auto>> cases = (
+            ("private method", auto sub (object o) { return o.priv(); }, "METHOD-IS-PRIVATE", "Target::priv",
+                "mk_target"),
+            ("private method by call_object_method()", auto sub (object o) { return call_object_method(o, "priv"); },
+                "METHOD-IS-PRIVATE", "Target::priv", "mk_target"),
+            ("method of a privately inherited class", auto sub (object o) { return o.bm(); },
+                "BASE-CLASS-IS-PRIVATE", "bm\\(\\)", "mk_target"),
+            ("explicit constructor call", auto sub (object o) { return call_object_method(o, "constructor"); },
+                "ILLEGAL-EXPLICIT-METHOD-CALL", "constructor", "mk_target"),
+            ("explicit destructor call", auto sub (object o) { return call_object_method(o, "destructor"); },
+                "ILLEGAL-EXPLICIT-METHOD-CALL", "destructor", "mk_target_d"),
+        );
+        foreach list<auto> c in (cases) {
+            Program p = target();
+            object o = p.callFunction(c[4]);
+            # warm the call site with another Program, so that the call below is not its first
+            {
+                Program w = target();
+                object wo = w.callFunction(c[4]);
+                assertThrows(c[2], sub () { c[1](wo); }, NOTHING, c[0] + ": warm-up");
+            }
+            hash<auto> rv = callDeletingAtLookup(p, c[1], o);
+            assertEq(c[2], rv.err, c[0] + ": error");
+            assertRegex(c[3], rv.desc, c[0] + ": description");
+            checkDeleted(rv, p, o, c[0], c[4] == "mk_target_d");
+        }
+%else
+        testSkip("requires a debug build");
+%endif
+    }
+
+    adoptedCallLastReferenceTest() {
+%ifdef QoreDebug
+        # a call that adopts the lookup entry runs the method in the Program, whose deletion is completed when the call
+        # leaves it; the dispatch entry releases the last reference to the Program after the call
+        list<list<auto>> cases = (
+            ("method", auto sub (object o) { return o.get(); }),
+            ("method by call_object_method()", auto sub (object o) { return call_object_method(o, "get"); }),
+        );
+        foreach list<auto> c in (cases) {
+            Program p = target();
+            object o = p.callFunction("mk_target");
+            hash<auto> rv = callDeletingAtLookup(p, c[1], o);
+            assertEq(NOTHING, rv.err, c[0] + ": no error");
+            assertEq("got", rv.value, c[0] + ": value");
+            checkDeleted(rv, p, o, c[0]);
+        }
+%else
+        testSkip("requires a debug build");
+%endif
+    }
+
+    isolationRefusedLastReferenceTest() {
+%ifdef QoreDebug
+        # qore#8174 + qore#8207: in a trusted build that sandboxed code of isolation domain "a" called, a refused lookup
+        # raises the refusal, which reads the Program and the class, while it holds the entry, and releases it after
+        # the namespace lock: the release completes the deletion and releases the last reference to the Program
+        list<list<auto>> cases = (
+            ("method", auto sub (object o) { return o.make(); }, "SANDBOX-ISOLATION-ERROR", NOTHING),
+            ("missing method", auto sub (object o) { return o.nosuch(); }, "SANDBOX-ISOLATION-ERROR", NOTHING),
+            ("call_object_method() from a class context", auto sub (object o) {
+                return LookupCallerBase::callByName(o, "make"); }, "SANDBOX-ISOLATION-ERROR", NOTHING),
+            ("pseudo-method", auto sub (object o) { return o.className(); }, NOTHING, "Maker"),
+        );
+        Program a = isolationTenant("a");
+        foreach list<auto> c in (cases) {
+            Program b = isolationTenant("b");
+            object maker = b.callFunction("mk_maker");
+            hash<auto> rv = callDeletingAtLookup(b, hash<auto> sub (object o) { return callInBuild(a, c[1], o); },
+                maker);
+            assertEq(NOTHING, rv.err, c[0] + ": the build returned");
+            hash<auto> brv = rv.value;
+            if (c[2]) {
+                assertEq(c[2], brv.err, c[0] + ": refused");
+            } else {
+                assertEq(NOTHING, brv.err, c[0] + ": no error");
+                assertEq(c[3], brv.value, c[0] + ": value");
+            }
+            assertTrue(rv.deleted, c[0] + ": the Program was deleted at the lookup entry");
+            assertFalse(brv.pending, c[0] + ": no pending lookup entry in the build");
+            assertFalse(rv.pending, c[0] + ": no pending lookup entry after the build");
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { b.getProgramId(); }, NOTHING,
+                c[0] + ": Program object deleted");
+            assertThrows("PROGRAM-ERROR", sub () { maker.make(); }, NOTHING, c[0] + ": Program cleared");
+        }
+%else
+        testSkip("requires a debug build");
+%endif
+    }
+
+    adoptedEntryNotPendingTest() {
+%ifdef QoreDebug
+        # qore#8207: a call by name on an object of another Program enters the Program once, for the lookup, and the
+        # call adopts that entry: no entry is left pending on the thread while the method runs, nor after it, and the
+        # Program is entered and left once, with one context switch, on the first (uncached) call and on warm ones
+        Program p = target();
+        object o = p.callFunction("mk_probe");
+        list<list<auto>> cases = (
+            ("method", auto sub (object o) { return o.pending(); }),
+            ("static method through the object", auto sub (object o) { return o.spending(); }),
+            ("call_object_method()", auto sub (object o) { return call_object_method(o, "pending"); }),
+            ("call_object_method() from a class context", auto sub (object o) {
+                return LookupCallerBase::callByName(o, "pending"); }),
+        );
+        foreach list<auto> c in (cases) {
+            for (int i = 0; i < 3; ++i) {
+                string msg = sprintf("%s (call %d)", c[0], i + 1);
+                hash<auto> before = getEntryStats(p);
+                assertFalse(c[1](o), msg + ": no pending lookup entry while the method runs");
+                assertFalse(dbg_has_pending_program_entry(), msg + ": no pending lookup entry after the call");
+                hash<auto> after = getEntryStats(p);
+                assertEq(1, after.entries - before.entries, msg + ": one entry");
+                assertEq(1, after.exits - before.exits, msg + ": one exit");
+                assertEq(1, after.context_switches - before.context_switches, msg + ": one context switch");
+            }
+        }
+%else
+        testSkip("requires a debug build");
+%endif
+    }
+}

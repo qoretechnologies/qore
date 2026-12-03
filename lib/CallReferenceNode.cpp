@@ -1164,7 +1164,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_call_ref_eval_as_creator(const q
 }
 
 // the Program of a method call reference is a tagged pointer, whose low bit is a flag
-static_assert(alignof(QoreProgram) > 1, "a QoreProgram pointer must have its low bit free");
+static_assert(alignof(QoreProgram) > 2, "a QoreProgram pointer must have its two low bits free");
 
 RunTimeResolvedMethodReferenceNode::RunTimeResolvedMethodReferenceNode(const QoreProgramLocation* loc,
         QoreObject* n_obj, const QoreMethod* n_method)
@@ -1198,13 +1198,15 @@ void RunTimeResolvedMethodReferenceNode::init(QoreProgram* creator) {
     QoreProgram* opgm = qore_object_private::get(*obj)->pgm;
     // created in the object's own Program, the usual case, or a user method: the reference runs there, as before,
     // and needs no reference of its own to the Program (the object holds one)
+    // the class context of a creator whose source Program can restrict a lent domain (qore#8007): see PGM_LENT_CTX
+    const uintptr_t lent_ctx = qc != qore_no_class_ctx() && qc->lent_gate ? PGM_LENT_CTX : 0;
     if (creator == opgm || qore_method_private::get(*method)->isUniquelyUser()) {
-        pgm_ref = reinterpret_cast<uintptr_t>(opgm);
+        pgm_ref = reinterpret_cast<uintptr_t>(opgm) | lent_ctx;
         return;
     }
     // a builtin method of a reference created with no Program runs with none
     if (!creator) {
-        pgm_ref = 0;
+        pgm_ref = lent_ctx;
         return;
     }
     // a builtin method runs in the Program of the code that creates the reference, not in the object's: a builtin
@@ -1213,7 +1215,22 @@ void RunTimeResolvedMethodReferenceNode::init(QoreProgram* creator) {
     // Program with its parse options and so as code of that Program; a weak reference, as a strong one could cause
     // a recursive reference
     creator->depRef();
-    pgm_ref = reinterpret_cast<uintptr_t>(creator) | PGM_CREATOR;
+    pgm_ref = reinterpret_cast<uintptr_t>(creator) | PGM_CREATOR | lent_ctx;
+}
+
+template <typename F>
+QORE_INTERN_NOINLINE QoreValue RunTimeResolvedMethodReferenceNode::evalFlagged(RuntimeConfig& rc, F f) const {
+    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_FLAGS);
+    if ((pgm_ref & PGM_CREATOR) && pgm_ctx == rc_get_current_program(rc)) {
+        pgm_ctx = nullptr;
+    }
+    // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
+    if ((pgm_ref & PGM_LENT_CTX) && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
+        return qore_call_ref_eval_as_creator(qc, [&] () {
+            return f(pgm_ctx);
+        });
+    }
+    return f(pgm_ctx);
 }
 
 RunTimeResolvedMethodReferenceNode::~RunTimeResolvedMethodReferenceNode() {
@@ -1221,7 +1238,7 @@ RunTimeResolvedMethodReferenceNode::~RunTimeResolvedMethodReferenceNode() {
     // released here and not in derefImpl(), which keeps the dereference of the usual reference, which holds no
     // Program, free of an extra call; the weak reference only keeps the Program's memory
     if (pgm_ref & PGM_CREATOR) {
-        reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_CREATOR)->depDeref();
+        reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_FLAGS)->depDeref();
     }
     if (qc != qore_no_class_ctx()) {
         const_cast<qore_class_private*>(qc)->deref(false, false, false);
@@ -1268,17 +1285,23 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* 
     // a Program, so it runs as a direct call there does, with the runtime parse options in effect; called from
     // another Program, it runs in the creating Program with its parse options, as a static method call reference
     // does (StaticMethodCallReferenceNode)
-    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
-    if (pgm_ref & PGM_CREATOR) {
-        pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_CREATOR);
-        if (pgm_ctx == rc_get_current_program(rc)) {
-            pgm_ctx = nullptr;
+    // the flags are tested in the value loaded for the Program, which is masked in place: a reference without them
+    // pays nothing more
+    uintptr_t pgm_val = pgm_ref;
+    if (pgm_val & PGM_FLAGS) [[unlikely]] {
+        pgm_val &= ~PGM_LENT_CTX;
+        // a reference to a builtin method of an object of another Program, and the reference of the code of a class
+        // whose source Program restricted a lent domain (PGM_LENT_CTX: \a qc has a gate; qore#8007), are called out
+        // of line
+        if ((pgm_val & PGM_CREATOR)
+                || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                    && qc->lent_gate->load(std::memory_order_relaxed))) {
+            return evalFlagged(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
+                return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pc);
+            });
         }
     }
-    // the call is the creator's (qore#8007)
-    return qore_call_ref_eval_as_creator(qc, [&] () {
-        return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pgm_ctx);
-    });
+    return qore_method_private::eval(*method, xsink, rc, obj, args, qc, reinterpret_cast<QoreProgram*>(pgm_val));
 }
 
 QoreValue RunTimeResolvedMethodReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
@@ -1292,17 +1315,23 @@ QoreValue RunTimeResolvedMethodReferenceNode::execValueTmpArgs(QoreListNode* arg
     if (checkObject(xsink)) {
         return QoreValue();
     }
-    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
-    if (pgm_ref & PGM_CREATOR) {
-        pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_CREATOR);
-        if (pgm_ctx == rc_get_current_program(rc)) {
-            pgm_ctx = nullptr;
+    // the flags are tested in the value loaded for the Program, which is masked in place: a reference without them
+    // pays nothing more
+    uintptr_t pgm_val = pgm_ref;
+    if (pgm_val & PGM_FLAGS) [[unlikely]] {
+        pgm_val &= ~PGM_LENT_CTX;
+        // a reference to a builtin method of an object of another Program, and the reference of the code of a class
+        // whose source Program restricted a lent domain (PGM_LENT_CTX: \a qc has a gate; qore#8007), are called out
+        // of line
+        if ((pgm_val & PGM_CREATOR)
+                || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                    && qc->lent_gate->load(std::memory_order_relaxed))) {
+            return evalFlagged(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
+                return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pc);
+            });
         }
     }
-    // the call is the creator's (qore#8007)
-    return qore_call_ref_eval_as_creator(qc, [&] () {
-        return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pgm_ctx);
-    });
+    return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, reinterpret_cast<QoreProgram*>(pgm_val));
 }
 
 QoreValue RunTimeResolvedMethodReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names,
@@ -1318,18 +1347,25 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchNamed(const QoreListNode* 
         return QoreValue();
     }
     // the Program of the call as for a call with positional arguments (see dispatchValue())
-    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
-    if (pgm_ref & PGM_CREATOR) {
-        pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_CREATOR);
-        if (pgm_ctx == rc_get_current_program(rc)) {
-            pgm_ctx = nullptr;
+    // the flags are tested in the value loaded for the Program, which is masked in place: a reference without them
+    // pays nothing more
+    uintptr_t pgm_val = pgm_ref;
+    if (pgm_val & PGM_FLAGS) [[unlikely]] {
+        pgm_val &= ~PGM_LENT_CTX;
+        // a reference to a builtin method of an object of another Program, and the reference of the code of a class
+        // whose source Program restricted a lent domain (PGM_LENT_CTX: \a qc has a gate; qore#8007), are called out
+        // of line
+        if ((pgm_val & PGM_CREATOR)
+                || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                    && qc->lent_gate->load(std::memory_order_relaxed))) {
+            return evalFlagged(rc, [this, xsink, &rc, args, policy, &arg_names] (QoreProgram* pc) {
+                return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr,
+                    arg_names, policy, pc);
+            });
         }
     }
-    // the call is the creator's (qore#8007)
-    return qore_call_ref_eval_as_creator(qc, [&] () {
-        return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr, arg_names,
-            policy, pgm_ctx);
-    });
+    return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr, arg_names,
+        policy, reinterpret_cast<QoreProgram*>(pgm_val));
 }
 
 QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
@@ -1353,17 +1389,23 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreLis
     // a Program, so it runs as a direct call there does, with the runtime parse options in effect; called from
     // another Program, it runs in the creating Program with its parse options, as a static method call reference
     // does (StaticMethodCallReferenceNode)
-    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
-    if (pgm_ref & PGM_CREATOR) {
-        pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_CREATOR);
-        if (pgm_ctx == rc_get_current_program(rc)) {
-            pgm_ctx = nullptr;
+    // the flags are tested in the value loaded for the Program, which is masked in place: a reference without them
+    // pays nothing more
+    uintptr_t pgm_val = pgm_ref;
+    if (pgm_val & PGM_FLAGS) [[unlikely]] {
+        pgm_val &= ~PGM_LENT_CTX;
+        // a reference to a builtin method of an object of another Program, and the reference of the code of a class
+        // whose source Program restricted a lent domain (PGM_LENT_CTX: \a qc has a gate; qore#8007), are called out
+        // of line
+        if ((pgm_val & PGM_CREATOR)
+                || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                    && qc->lent_gate->load(std::memory_order_relaxed))) {
+            return evalFlagged(rc, [this, xsink, &rc, args, policy] (QoreProgram* pc) {
+                return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pc);
+            });
         }
     }
-    // the call is the creator's (qore#8007)
-    return qore_call_ref_eval_as_creator(qc, [&] () {
-        return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pgm_ctx);
-    });
+    return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, reinterpret_cast<QoreProgram*>(pgm_val));
 }
 
 QoreProgram* RunTimeResolvedMethodReferenceNode::getProgram() const {
@@ -1544,8 +1586,9 @@ QoreValue RunTimeObjectMethodReferenceNode::evalInContext(F f) const {
     // direct call (qore#7220)
     // so does the call of the code of a class whose source Program restricted a lent domain, which is checked as the
     // creator's call (qore#8007)
-    if ((missing || !qc || lookup_without_ctx || (__builtin_expect(qore_owner_rules_present.load(
-                std::memory_order_relaxed), 0) && qore_call_ref_lent_ctx(qc)))
+    if (ctx_check && (missing || !qc || lookup_without_ctx
+            || (lent_ctx && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                && qc->lent_gate->load(std::memory_order_relaxed)))
             && qc != runtime_get_class()) {
         ClassOnlySubstitutionHelper csh(qc);
         return f();
@@ -1565,6 +1608,9 @@ RunTimeObjectMethodReferenceNode::RunTimeObjectMethodReferenceNode(const QorePro
     // (n_missing) is looked up as before
     lookup_without_ctx = qc && !n_missing
         && !qore_class_private::runtimeCheckPrivateClassAccess(*n_obj->getClass(), qc);
+    // the class context of a creator whose source Program can restrict a lent domain (qore#8007)
+    lent_ctx = qc && qc->lent_gate;
+    ctx_check = missing || !qc || lookup_without_ctx || lent_ctx;
     // the restrictions that a call of the reference is checked against: those of the creating context (#5803)
     captureCreatorParseOptions();
     printd(5, "RunTimeObjectMethodReferenceNode::RunTimeObjectMethodReferenceNode() this: %p obj: %p (method: %s " \
@@ -1663,7 +1709,9 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchNamed(const QoreListNode* ar
     // with), whose variants the names are bound to; a methodGate() method takes
     // its arguments by position
     const qore_class_private* cls = qore_class_private::get(*qore_object_private::get(*obj)->theclass);
-    const QoreMethod* m = cls->getMethodForEval(method.c_str(), obj->getProgram(), getLookupContext(), xsink);
+    QoreMethodDispatchEntry dispatch_entry(xsink);
+    const QoreMethod* m = cls->getMethodForEval(method.c_str(), obj->getProgram(), getLookupContext(), xsink,
+        &dispatch_entry, pgm_ctx);
     if (*xsink) {
         return QoreValue();
     }
@@ -1703,10 +1751,14 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchNamed(const QoreListNode* ar
     }
     // with no class context, only the public variants of the method, as for a call with positional arguments
     // the call is the creator's (qore#8007)
-    return qore_call_ref_eval_as_creator(qc, [&] () {
-        return qore_method_private::evalNamed(*m, xsink, rc, obj, args, false, qc ? qc : qore_no_class_ctx(), nullptr,
-            nullptr, arg_names, policy, pgm_ctx);
-    });
+    if (lent_ctx) {
+        return qore_call_ref_eval_as_creator(qc, [&] () {
+            return qore_method_private::evalNamed(*m, xsink, rc, obj, args, false, qc ? qc : qore_no_class_ctx(),
+                nullptr, nullptr, arg_names, policy, pgm_ctx);
+        });
+    }
+    return qore_method_private::evalNamed(*m, xsink, rc, obj, args, false, qc ? qc : qore_no_class_ctx(), nullptr,
+        nullptr, arg_names, policy, pgm_ctx);
 }
 
 QoreValue RunTimeObjectMethodReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
@@ -1742,6 +1794,11 @@ QoreProgram* RunTimeObjectMethodReferenceNode::getProgram() const {
 
 const QoreMethod* RunTimeObjectMethodReferenceNode::findMethod() const {
     return obj ? obj->getClass()->findMethod(method.c_str()) : nullptr;
+}
+
+// the checks of a fast call are those of any call of the reference (checkObject(), inline above; qore#5725)
+int RunTimeResolvedMethodReferenceNode::checkObjectForFastCall(ExceptionSink* xsink) const {
+    return checkObject(xsink);
 }
 
 int RunTimeObjectMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
@@ -2605,6 +2662,10 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         parse_error(*loc, "explicit type arguments are not supported in the call reference '\\%s()' to a method; "
             "call the method, or reference a function", scope->ostr);
         return -1;
+    }
+    // a call reference that names a deprecated class (qore#95)
+    if (qc && scope->size() > 1) {
+        qore_class_private::get(*qc)->parseCheckDeprecated(loc);
     }
     // a reference to a function defined in a namespace
     auto make_function_ref = [&](const FunctionEntry* fe) -> int {

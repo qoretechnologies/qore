@@ -226,10 +226,10 @@ debug watcher: pw | dw
 ";
 
         const SandboxError = "CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to "
-            "the 'Guarded' class";
+            "the 'Guarded' class; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)";
 
         const DebuggerError = "CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to "
-            "the 'Watcher' class";
+            "the 'Watcher' class; functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)";
 
         #! a C++ host that registers the objects in a Program with the requested restrictions and execution mode
         const HostCode = "#include <qore/Qore.h>

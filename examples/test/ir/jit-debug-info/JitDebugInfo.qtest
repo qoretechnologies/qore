@@ -1,0 +1,81 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class JitDebugInfoTest
+
+#! The JIT emits debug information only with QORE_JIT_DEBUG_INFO, and its code generation follows its optimization level
+/** Debug information (DWARF and the registration of the code with the GDB JIT interface for debuggers) is off by
+    default, as it costs compile time and memory and only a debugger attached to the process uses it; setting
+    QORE_JIT_DEBUG_INFO to a value other than 0 turns it on.  The code generation level follows QORE_JIT_OPT_LEVEL
+    (none at 0, less at 1), and the code computes the same result at every level (qore#8142).
+*/
+class JitDebugInfoTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("JIT debug info and code generation levels", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_THRESHOLD=1 "
+            "QORE_JIT_SYNC_COMPILE=1", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/JitDebugInfo.qr";
+
+        addTestCase("debug information is off by default", \debugInfoTest());
+        addTestCase("the same result at every optimization level", \levelTest());
+        set_return_value(main());
+    }
+
+    #! runs the script in JIT mode with the given environment; returns its output lines
+    private list<string> run(string extra_env) {
+        string out = ExecModeHarness::run(sprintf("env %s %s %s --exec-mode=jit %s", extra_env, env, qore_bin, script));
+        return out =~ x/^([^\n]+)$/gm;
+    }
+
+    #! returns the number of debugger entries that the script reported
+    private static int entries(list<string> lines) {
+        foreach string line in (lines) {
+            # "0" is a valid count, so the match is tested with exists
+            *string n = (line =~ x/^entries: ([0-9]+)$/)[0];
+            if (exists n) {
+                return n.toInt();
+            }
+        }
+        throw "TEST-ERROR", sprintf("no entry count in %y", lines);
+    }
+
+    debugInfoTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_jit_debugger_entry_count() requires library debugging");
+        }
+        # the default: the variable is removed from the environment that the test inherits
+        list<string> lines = run("-u QORE_JIT_DEBUG_INFO");
+        assertEq("result: 319", lines[0], "default");
+        assertEq(0, JitDebugInfoTest::entries(lines), "no debugger entries by default");
+        lines = run("QORE_JIT_DEBUG_INFO=0");
+        assertEq(0, JitDebugInfoTest::entries(lines), "no debugger entries with QORE_JIT_DEBUG_INFO=0");
+        lines = run("QORE_JIT_DEBUG_INFO=1");
+        assertEq("result: 319", lines[0], "QORE_JIT_DEBUG_INFO=1");
+        assertGt(0, JitDebugInfoTest::entries(lines), "the code is registered for debuggers with QORE_JIT_DEBUG_INFO=1");
+    }
+
+    levelTest() {
+        for (int level = 0; level <= 3; ++level) {
+            foreach string debug in (("0", "1")) {
+                list<string> lines = run(sprintf("QORE_JIT_OPT_LEVEL=%d QORE_JIT_DEBUG_INFO=%s", level, debug));
+                assertEq("result: 319", lines[0], sprintf("level %d debug info %s", level, debug));
+            }
+        }
+    }
+}

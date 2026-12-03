@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - AOT code generation and linking of the compiled child program
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -96,7 +95,8 @@ class RuntimeRestrictionConstructionTest inherits QUnit::Test {
             }
             foreach string cls in ("W", "WC", "M", "MC") {
                 rv += sprintf("%s: create_object %s: CREATE-OBJECT-ERROR: current Program sandboxing "
-                    "restrictions do not allow access to the '%s' class\n", label, cls, cls);
+                    "restrictions do not allow access to the '%s' class; functional domain: NETWORK (restricted by "
+                    "PO_NO_NETWORK)\n", label, cls, cls);
             }
         }
         foreach hash<auto> i in (ModuleCases.pairIterator()) {

@@ -95,7 +95,14 @@ A background compile lowers the IR of the Programs whose code it compiles (the r
 callees) in the compiler thread.  `QoreJIT::enqueueBgCompile()` accepts the work only when the Program of every
 IR function is known (`QoreIRFunction::pgm` and `pgm_id`, or the Program of its variant and the ID recorded with it,
 `UserVariantBase::pgm_id`, for IR built by AOT code), still has a reference, and does not wait for its compiles (`qore_program_private::bg_compile_closed`, set by
-`QoreJIT::waitForBgCompileQueue(QoreProgram*)` under the queue lock before the Program's data is deleted).
+`QoreJIT::waitForBgCompileQueue(QoreProgram*)` under the queue lock before the Program's data is deleted).  The
+drain comes before the first of the Program's data is deleted, its constants: in
+`qore_program_private::waitForTerminationAndClear()` once its threads have ended, without `plock` (a compile does not
+take it; the threads that enter the Program meanwhile are waited for again before the constants are cleared), and
+again at the start of `del()`, which then normally finds nothing to wait for.  The lowering reads the Program's data,
+such as its constants and global variables, so they are deleted only after the drain
+(`constant-teardown-bg-compile.qtest` stops a compile at the start of its lowering, deletes the Program, and checks
+that its constant and global variable are alive while the teardown waits).
 `qore_program_private::runWithRegisteredPrograms()` looks the Programs up by ID (`QoreIRFunction::pgm_id`) in
 `programid_to_program_map` under its read lock, so a Program is told from a later one at the same address.  The
 Programs found are stored in the work (`BgCompileWork::pgms`) and decide which work the deletion of a Program

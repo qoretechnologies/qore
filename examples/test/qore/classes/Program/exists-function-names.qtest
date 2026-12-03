@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ExistsFunctionNamesTest
+
+#! a function of the host that is imported into the Program under a qualified name
+int sub custom(*int v) {
+    return 7;
+}
+
+#! Program::existsFunction() resolves a name as Program::callFunction() does (qore#8293)
+/** An unqualified name, a name with a namespace path (a function of a namespace of the Program, a builtin function
+    of the Qore namespace) and the qualified name of an imported function exist exactly when the call methods can call
+    them; a name that they cannot call does not exist.  The caller's lexical policy is the call methods' as well: a
+    caller parsed with %broken-namespace-resolution gets the same answers as its calls.
+*/
+class ExistsFunctionNamesTest inherits QUnit::Test {
+    public {
+        #! the names that callFunction() can call in the Program, with their values
+        const Callable = {
+            "plain": 1,
+            "Mine::abs": 6,
+            "Mine::Inner::deep": 3,
+            "Qore::abs": 5,
+            "abs": 5,
+            "FromImport::custom": 7,
+        };
+
+        #! names that callFunction() cannot call in the Program
+        const NotCallable = ("Mine::nothere", "Nowhere::abs", "nothere", "Mine::Inner::abs", "Mine::",
+            "FromImport::nothere", "Qore::nothere");
+
+        #! the code of a caller parsed with %broken-namespace-resolution (which %modern does not allow): what its calls
+    #! and existsFunction() give
+        const BrokenCaller = "%new-style
+%require-types
+%broken-namespace-resolution
+hash<auto> sub check(Program p, list<string> names) {
+    hash<auto> h;
+    foreach string n in (names) {
+        bool called;
+        try {
+            p.callFunctionArgs(n, -5);
+            called = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != \"NO-FUNCTION\") {
+                rethrow;
+            }
+            called = False;
+        }
+        h{n} = {\"exists\": p.existsFunction(n), \"called\": called};
+    }
+    return h;
+}
+";
+    }
+
+    constructor() : QUnit::Test("Program::existsFunction() names", "1.0") {
+        addTestCase("unqualified, qualified and imported names", \testNames());
+        addTestCase("names that cannot be called", \testNotCallable());
+        addTestCase("a caller with %broken-namespace-resolution", \testBrokenCaller());
+        addTestCase("exists_function() in the Program", \testFunctionExists());
+        set_return_value(main());
+    }
+
+    testNames() {
+        Program p = program();
+        foreach hash<auto> i in (Callable.pairIterator()) {
+            assertEq(i.value, p.callFunctionArgs(i.key, -5), "callFunction: " + i.key);
+            assertTrue(p.existsFunction(i.key), "existsFunction: " + i.key);
+        }
+    }
+
+    testNotCallable() {
+        Program p = program();
+        foreach string n in (NotCallable) {
+            assertThrows("NO-FUNCTION", \p.callFunction(), (n,), "callFunction: " + n);
+            assertFalse(p.existsFunction(n), "existsFunction: " + n);
+        }
+    }
+
+    testBrokenCaller() {
+        Program p = program();
+        Program caller(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        caller.parse(BrokenCaller, "broken-caller");
+        hash<auto> h = caller.callFunction("check", p, keys Callable + NotCallable);
+        foreach hash<auto> i in (h.pairIterator()) {
+            assertEq(i.value.called, i.value.exists, "%broken-namespace-resolution caller: " + i.key);
+            assertEq(Callable.hasKey(i.key), i.value.exists, "%broken-namespace-resolution caller exists: " + i.key);
+        }
+    }
+
+    #! exists_function(), which uses the same lookup in the Program of the calling code
+    testFunctionExists() {
+        Program p = program();
+        foreach string n in (keys Callable) {
+            assertTrue(p.callFunction("fe", n), "exists_function: " + n);
+        }
+        foreach string n in (NotCallable) {
+            assertFalse(p.callFunction("fe", n), "exists_function: " + n);
+        }
+    }
+
+    #! a Program with functions in namespaces, the builtin functions of Qore, and a function imported under a
+    #! qualified name
+    private Program program() {
+        Program p(PO_NEW_STYLE);
+        p.parsePending("namespace Mine { int sub abs(int v) { return v + 11; } namespace Inner { int sub deep(int v) "
+            "{ return v + 8; } } } int sub plain(*int v) { return 1; } bool sub fe(string n) { "
+            "return exists_function(n); }", "names");
+        p.importFunction("custom", "FromImport::custom");
+        p.parseCommit();
+        return p;
+    }
+}

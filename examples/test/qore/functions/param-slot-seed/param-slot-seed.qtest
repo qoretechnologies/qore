@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ParamSlotSeedTest
+
+#! Tests the reads of parameters bound on the runtime stack (qore#8274)
+/** The IR interpreter fills the slots of the parameters that its loads read from their slots when a frame whose
+    parameters are bound on the runtime stack starts (functions with reference parameters, calls through call
+    references, calls with default arguments).  ParamSlotSeed.q reads such parameters: references to globals that a
+    callee changes between two reads, references to locals read, written through and read again, untyped references,
+    plain parameters assigned and read, containers changed in the callee, parameters captured by closures, recursion,
+    default arguments, loops, on_exit handlers, object parameters deleted and assigned (with their destructors' order),
+    exceptions, references given on to other functions, methods, static methods, call references, repeated calls and
+    threads.  Its output must be the one in ParamSlotSeed.expected, which the AST interpreter prints, in every
+    execution mode, on the IR tier, in the IR interpreter without the filling (QORE_DISABLE_IR_SEED_PARAM_SLOTS) and in
+    programs compiled with qcc -O0 and -O3.
+*/
+class ParamSlotSeedTest inherits QUnit::Test {
+    public {
+        const Fixture = "ParamSlotSeed";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+    }
+
+    constructor() : QUnit::Test("parameter slot seeding", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected(), ExecModeHarness::run(command(execution_mode)));
+            });
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected(), ExecModeHarness::run_ir_tier(command("tiered")));
+        });
+        addTestCase("IR without slot seeding", sub () {
+            assertEq(expected(), ExecModeHarness::run("QORE_DISABLE_IR_SEED_PARAM_SLOTS=1 " + command("ir")));
+        });
+        addTestCase("qcc -O0", sub () { checkQcc(0); });
+        addTestCase("qcc -O3", sub () { checkQcc(3); });
+
+        set_return_value(main());
+    }
+
+    private string path() {
+        return get_script_dir() + "/" + Fixture + ".q";
+    }
+
+    private string expected() {
+        return ReadOnlyFile::readTextFile(get_script_dir() + "/" + Fixture + ".expected");
+    }
+
+    private string command(string mode) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(path()));
+    }
+
+    private string qccBin() {
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        return is_file(qcc_bin) ? qcc_bin : "qcc";
+    }
+
+    #! compiles the fixture with qcc and compares the output of the program
+    private checkQcc(int opt) {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string program = dir + "/" + Fixture.lwr();
+        string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qccBin()), opt, shellQuote(program),
+            shellQuote(path())));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        # the program runs in its default environment; a warning of the module loader on stderr is not its output
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq(expected(), r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

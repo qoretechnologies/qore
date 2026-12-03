@@ -654,6 +654,16 @@ Why:
   debugger attached to a Program into which such code is registered gets one warning for the Program
   (`qore_aot_note_code_without_debugging()`; module code runs in the module's own Program, so the modules of a
   debugger itself give none).
+- code compiled with debugging (`AOTDebuggerChecks::All`) keeps every call of a function or method that a debugger
+  can step into at every optimization level (qore#7697): a call that the guard of qore#7676 could report is gone once
+  native code folds it into its consumer, replaces it with a projection of the value that it returns or inlines the
+  summary of an object method, and a debugger attached while the caller runs then misses its events.  The fusion and
+  projection passes of `compileNamespaceFunctions()` (`keep_calls_for_debugger`: fresh list size and hash key folds,
+  aggregate and object scalar projections, boxed return parameter fold, collection, int-to-string measure and string
+  producer/consumer fusions) and the getter, set-get, compound-get and method summary imports of the lowering
+  (`QoreIRToLLVM.cpp`) are not made for it, so only code compiled with `-g` pays for them; code compiled without `-g`
+  is unchanged.  `aot-debugger-events.qtest` compares the events of `fused-call-debugger.qr` at every level with the
+  AST interpreter's.
 
 A request at a step event of code without paths:
 | Code | Return | Break or continue |

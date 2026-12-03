@@ -1,0 +1,25 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the module of CallRefAdmission.q: its functions run in the module's Program, also when the script calls them through
+# references that it made (qore#5725)
+
+%modern
+
+module CallRefAdmissionModule {
+    version = "1.0";
+    desc = "functions called through references for the tests of qore#5725";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace CallRefAdmissionModule {
+    public int sub f(int x) {
+        return x + 1;
+    }
+
+    public auto sub fu(auto x) {
+        return x + 1;
+    }
+}

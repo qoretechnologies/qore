@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - method calls and member accesses of qcc-compiled module code (a module dylib)
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -614,7 +613,9 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
 
     #! the borrowers restricted once their classes are declared, in a child in which no Program was restricted before
     lateTest() {
-        string out = backquote(sprintf("LENT_PRIVATE_ACCESS_LATE=1 '%s' --enable-debug '%s' 2>&1",
+        # the child runs all of its cases, whatever cases this process selects
+        string out = backquote(sprintf("env -u QUNIT_INCLUDE -u QUNIT_EXCLUDE -u QUNIT_SHARD "
+            "LENT_PRIVATE_ACCESS_LATE=1 '%s' --enable-debug '%s' 2>&1",
             TestInterpreter::qore_interpreter(), get_script_path()));
         assertRegex("Ran 4 test cases, 4 succeeded", out, "the borrowers restricted later");
     }

@@ -1,0 +1,58 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A library module that keeps container Programs for its callers and parses their code in them (qore#7916); see
+# uncontrolled-api-library-trust-lock.qtest
+
+%modern
+# a library module is parsed with its own options (qore#6874), so the module gives itself what its own code needs: it
+# applies library modules to the containers it keeps (Program::loadApplyToUserModule()), an injection, and
+# %no-child-restrictions lets it create the containers with PO_ALLOW_REPARSE, so that a module can be applied to a
+# container after its callers' code was parsed in it
+%allow-injection
+%no-child-restrictions
+
+module UncontrolledApiTrustCache {
+    version = "1.0";
+    desc = "test library module that keeps container Programs for its callers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace UncontrolledApiTrustCache {
+public class UncontrolledApiTrustCache {
+    public {
+        #! the containers by name; the test uses them from one thread
+        static hash<string, Program> pgms;
+    }
+
+    #! creates the container with the given name for the caller
+    static create(string name) {
+        UncontrolledApiTrustCache::pgms{name} = new Program(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+    }
+
+    #! parses the caller's code in the container and returns a call reference to its function
+    static code parseRef(string name, string func, string src) {
+        Program p = UncontrolledApiTrustCache::pgms{name};
+        p.parse(src, "trust-cache-" + name);
+        return p.getCallReference(func);
+    }
+
+    #! returns the container
+    static Program get(string name) {
+        return UncontrolledApiTrustCache::pgms{name};
+    }
+
+    #! applies a library module to the container; the container then belongs to the module
+    static apply(string name, string mod, bool priv) {
+        Program p = remove UncontrolledApiTrustCache::pgms{name};
+        if (priv) {
+            p.loadApplyToPrivateUserModule(mod);
+        } else {
+            p.loadApplyToUserModule(mod, True);
+        }
+    }
+}
+}

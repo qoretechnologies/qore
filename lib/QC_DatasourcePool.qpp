@@ -44,6 +44,8 @@ DLLLOCAL extern QoreClass* QC_SQLSTATEMENT;
 
 #define DP_MIN 3
 #define DP_MAX 10
+// the largest minimum or maximum number of connections of a pool
+static constexpr int64 DP_LIMIT = 0x7fffffff;
 
 static const char *DSPC_ERR = "DATASOURCEPOOL-CONSTRUCTOR-ERROR";
 
@@ -101,8 +103,11 @@ static void dsp_constructor_hash(const QoreHashNode* opts, QoreObject* self, Que
       return;
    }
 
-   // get options
-   int min = 0, max = 0;
+   // get options; a "min" or "max" option of zero or one that is not given takes its default, which depends on
+   // the other one: a default minimum is never more than the maximum, and a default maximum never less than the
+   // minimum, so the pool cannot open more connections than it has room for (qore#8316)
+   int64 min = 0, max = 0;
+   bool has_min = false, has_max = false;
 
    QoreValue p = opts->getKeyValue("options");
    const QoreHashNode* opt_hash;
@@ -114,38 +119,56 @@ static void dsp_constructor_hash(const QoreHashNode* opts, QoreObject* self, Que
 
       opt_hash = p.get<const QoreHashNode>();
 
-      min = (int)opt_hash->getKeyValueExistence("min", found, xsink).getAsBigInt();
-      if (*xsink)
+      min = opt_hash->getKeyValueExistence("min", found, xsink).getAsBigInt();
+      if (*xsink) {
          return;
+      }
       if (found) {
          if (min < 0) {
-            xsink->raiseException(DSPC_ERR, "minimum connections must be > 0 (value given: %d)", min);
+            xsink->raiseException(DSPC_ERR, "minimum connections must be > 0 (value given: " QLLD ")", min);
             return;
          }
+         if (min > DP_LIMIT) {
+            xsink->raiseException(DSPC_ERR, "minimum connections must be <= " QLLD " (value given: " QLLD ")",
+               DP_LIMIT, min);
+            return;
+         }
+         // an explicit minimum of zero means the default
+         has_min = min > 0;
       }
 
-      max = (int)opt_hash->getKeyValueExistence("max", found, xsink).getAsBigInt();
-      if (*xsink)
+      max = opt_hash->getKeyValueExistence("max", found, xsink).getAsBigInt();
+      if (*xsink) {
          return;
-      if (found) {
-         if (max < min) {
-            xsink->raiseException(DSPC_ERR, "maximum connections must be >= min(%d) (value given: %d)", min, max);
-            return;
-         }
-         if (!max) {
-            xsink->raiseException(DSPC_ERR, "maximum connections must be > 0 (value given: %d)", max);
-            return;
-         }
       }
-   }
-   else
+      if (found) {
+         if (has_min && max < min) {
+            xsink->raiseException(DSPC_ERR, "maximum connections must be >= min(" QLLD ") (value given: " QLLD ")",
+               min, max);
+            return;
+         }
+         if (max <= 0) {
+            xsink->raiseException(DSPC_ERR, "maximum connections must be > 0 (value given: " QLLD ")", max);
+            return;
+         }
+         if (max > DP_LIMIT) {
+            xsink->raiseException(DSPC_ERR, "maximum connections must be <= " QLLD " (value given: " QLLD ")",
+               DP_LIMIT, max);
+            return;
+         }
+         has_max = true;
+      }
+   } else {
       opt_hash = nullptr;
+   }
 
-   if (!min)
-      min = DP_MIN;
-
-   if (!max)
-      max = DP_MAX;
+   if (!has_min) {
+      min = (has_max && max < DP_MIN) ? max : DP_MIN;
+   }
+   if (!has_max) {
+      max = min > DP_MAX ? min : DP_MAX;
+   }
+   assert(min > 0 && min <= max && max <= DP_LIMIT);
 
    SimpleRefHolder<DatasourcePool> ds(new DatasourcePool(xsink, db_driver,
       has_user ? user.c_str() : nullptr, has_pass ? pass.c_str() : nullptr, has_db ? db.c_str() : nullptr,
@@ -265,8 +288,8 @@ qclass DatasourcePool [dom=DATABASE; arg=DatasourcePool* ds; ns=Qore::SQL; vpare
     @param database The database name for the new connection. Also see Datasource::setDBName() for a method that allows this parameter to be set after the constructor.
     @param encoding The database-specific name of the @ref character_encoding "character encoding" to use for the new connection. Also see Datasource::setDBCharset() for a method that allows this parameter to be set after the constructor. If no value is passed for this parameter, then the database character encoding corresponding to the @ref default_encoding "default character encoding" will be used instead.
     @param host The host name for the new connection. Also see Datasource::setHostName() for a method that allows this parameter to be set after the constructor.
-    @param min_connections The minimum number of connections in the pool (this number of connections is opened in the constructor)
-    @param max_connections The maximum number of connections in the pool (not more than this number of connections will be opened)
+    @param min_connections The minimum number of connections in the pool (this number of connections is opened in the constructor); must be greater than zero and not greater than \a max_connections; the default of 3 applies like any value given, so a \a max_connections below 3 needs a \a min_connections as well
+    @param max_connections The maximum number of connections in the pool (not more than this number of connections will be opened); must not be less than \a min_connections or greater than 2147483647
     @param port The port number for the new connection. Also see Datasource::setPort() for a method that allows this parameter to be set after the constructor.
     @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown; passing @ref nothing will clear any event queue
     @param argument an optional argument to be included in the \c arg key of datasource events
@@ -358,6 +381,14 @@ DatasourcePool::constructor(string driver, *string username, *string password, *
       return;
    }
 
+   // the values are kept as unsigned int: a larger value would be truncated, and the pool could then open more
+   // connections than it has room for (qore#8316)
+   if (max_connections > DP_LIMIT) {
+      xsink->raiseException(DSPC_ERR, "maximum connections must be <= " QLLD " (value given: " QLLD ")", DP_LIMIT,
+         max_connections);
+      return;
+   }
+
    if (port < 0) {
       xsink->raiseException(DSPC_ERR, "port value must be zero (meaning use the default port) or positive (value given: " QLLD ")", port);
       return;
@@ -419,9 +450,26 @@ DatasourcePool::constructor(string description, *Qore::Thread::Queue[Queue] queu
     - \c charset: (@ref string_or_nothing_type "*string") The database-specific name of the character encoding to use for the new connection. Also see DatasourcePool::setDBCharset() for a method that allows this parameter to be set after the constructor. If no value is passed for this parameter, then the database character encoding corresponding to the default character encoding for the %Qore process will be used instead.
     - \c host: (@ref string_or_nothing_type "*string") The host name for the new connection
     - \c port: (@ref softint_type "softint") The port number for the new connection
-    - \c options: (@ref hash_type "hash") An optional hash having \c "min" and \c "max" keys giving the minimum and maximum number of connections in the pool, respectively; all other options will be passed to the database driver
+    - \c options: (@ref hash_type "hash") An optional hash having \c "min" and \c "max" keys giving the minimum and maximum number of connections in the pool, respectively; all other options will be passed to the database driver; see @ref datasourcepool_min_max "DatasourcePool minimum and maximum connections" for their defaults
     @param queue An optional @ref Qore::Thread::Queue "Queue" object to receive datasource events; note that the @ref Qore::Thread::Queue "Queue" passed cannot have any maximum size set or a \c QUEUE-ERROR will be thrown; passing @ref nothing will clear any event queue
     @param argument an optional argument to be included in the \c arg key of datasource events
+
+    @anchor datasourcepool_min_max
+    @par DatasourcePool Minimum and Maximum Connections
+    A \c "min" option that is missing or zero means the default minimum: 3, or the maximum if a \c "max" option below 3
+    is given (since %Qore 3.0, a default minimum is never greater than the maximum: it was 3 before); a \c "max"
+    option that is missing means the default maximum: 10, or the minimum if a \c "min" option above 10 is given (since
+    %Qore 3.0).  A negative \c "min", a \c "max" of zero or less, a \c "max" below an explicit \c "min" and values
+    greater than 2147483647 are errors.  The same rules apply to the \c "min" and \c "max" options of a datasource
+    string.
+    |!Options|!Minimum|!Maximum
+    |(none)|3|10
+    |\c "min": 5|5|10
+    |\c "min": 15|15|15
+    |\c "max": 2|2|2
+    |\c "max": 5|3|5
+    |\c "min": 0, \c "max": 2|2|2
+    |\c "min": 3, \c "max": 2|error|error
 
     @par Example:
     @code{.py}

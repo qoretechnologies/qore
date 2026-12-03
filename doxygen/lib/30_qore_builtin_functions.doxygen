@@ -1,6 +1,6 @@
 /** @page builtin_functions_page Qore Builtin Functions
 
-    @note This section is out of date; \c qpp should be used to generate cpp files with bindings for %Qore instead
+    @note This section is out of date; use @ref qpp_reference to generate C++ bindings for %Qore
 
     @section builtin_functions Qore Builtin Functions
 

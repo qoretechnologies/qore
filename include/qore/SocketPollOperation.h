@@ -162,6 +162,8 @@ private:
 */
 class SocketPollSocketOperationBase : public SocketPollOperationBase, public SocketPollOperationMembers {
     friend class qore_socket_poll_socket_operation_base_ops;
+    //! the release of the operation's claim on its socket (include/qore/intern/QC_SocketPollOperation.h; qore#8298)
+    friend class qore_socket_poll_claim;
 public:
     //! Creates the operation with a QoreObject self reference (for Qore-space ops)
     DLLEXPORT SocketPollSocketOperationBase(QoreObject* self);
@@ -187,6 +189,17 @@ protected:
     QoreSocketObject* sock = nullptr;
     int state = SPS_NONE;
     bool set_non_block = false;
+    //! true once the operation has ended with an error, whose step released its claim on the socket; written and read
+    //! with the socket's lock held (qore#8298)
+    /** A retained operation is then not continued again: the socket can belong to another operation by then.  It is
+        in the padding after \c set_non_block, so that the class's layout does not change for the modules that derive
+        from it.
+    */
+    bool ended_with_error = false;
+    //! true while a step of the operation runs (qore_socket_poll_op_continue()); with the socket's lock held (qore#8298)
+    /** Also in the padding after \c set_non_block
+    */
+    bool step_active = false;
     //! Direction flags for this operation (NB_SEND, NB_RECV, or NB_ALL)
     unsigned non_block_direction = NB_ALL;
 

@@ -361,6 +361,16 @@ public:
         setRelativeDateLiteralImpl(b, date);
     }
 
+    //! truncates (if \a round is false) or rounds the value in place to the unit given by a Qore::DateUnit value
+    //! (qore#2947)
+    /** @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int roundTo(const QoreValue unit, bool round, ExceptionSink* xsink);
+
+    //! sets the value in place to the start of its day, as truncation to DateUnit::Day does: <date>::midnight()
+    //! and get_midnight() (qore#8165)
+    DLLLOCAL void setMidnight();
+
 };
 
 //! The library-internal operations of HttpClientConnectionBase (qore#4380)
@@ -418,6 +428,32 @@ public:
     DLLLOCAL static void inheritOpenerImpl(HttpClientConnectionBase* b, const HttpClientConnectionBase& from);
     DLLLOCAL void inheritOpener(const HttpClientConnectionBase& from) {
         inheritOpenerImpl(b, from);
+    }
+
+    //! Releases a stream slot if one is reserved; for the Qore-level API, which code of any kind can call
+    /** Like HttpClientConnectionBase::releaseStreamReservation(), without its assertion: a script can call the Qore
+        method \c HttpClientConnectionBase::releaseStreamReservation() on a connection with no reservation, which
+        leaves the count at 0 (qore#7309)
+
+        @return true if a reservation was released
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL static bool tryReleaseStreamReservationImpl(HttpClientConnectionBase* b);
+    DLLLOCAL bool tryReleaseStreamReservation() {
+        return tryReleaseStreamReservationImpl(b);
+    }
+
+    //! Releases the pending streaming-send slot of a reservation, and not its stream slot
+    /** Called by a HttpClientConnectionBase::submitRequestStreamingSend() that fails before its pending streaming-send
+        slot became the active streaming-send state (HttpClientConnectionBase::beginStreamingSend()); the stream slot
+        stays reserved for the caller, which releases it after the submit (qore#7309)
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL static void releasePendingStreamingSendImpl(HttpClientConnectionBase* b);
+    DLLLOCAL void releasePendingStreamingSend() {
+        releasePendingStreamingSendImpl(b);
     }
 
 };
@@ -556,6 +592,23 @@ public:
         cleanupImpl(b, xsink);
     }
 
+#ifdef DEBUG
+    //! Test hook of dbg_http_client_stream_hold(): reserves, reads or releases a stream of a connection of the client
+    /** @param action 1: reserves a stream of a connection to the client's target, as another request of its
+        connection manager does (acquireConnectionAsyncRef(): a pooled connection, or a new one that is not ready
+        yet), and holds it with a reference; 0: reads the reservations of the held connection; -1: releases the held
+        reservation and reference
+
+        @return the reservations of the held connection after the action (its pending stream count), or -1 if no
+        connection is held
+
+        @since %Qore 3.0 (qore#7309)
+    */
+    DLLLOCAL static int64 dbgStreamHoldImpl(QoreHttpClientObject* b, int64 action, ExceptionSink* xsink);
+    DLLLOCAL int64 dbgStreamHold(int64 action, ExceptionSink* xsink) {
+        return dbgStreamHoldImpl(b, action, xsink);
+    }
+#endif
 };
 
 //! The library-internal operations of QoreSSLCertificate (qore#4380)
@@ -616,8 +669,33 @@ public:
         gets the result can then use the socket at once, although the operation object is released only later.
     */
     DLLLOCAL static void releaseSocketClaimImpl(SocketPollSocketOperationBase* b);
+    //! releases the claim if the operation has ended (an error, or its goal reached), deciding under the socket's lock;
+    //! marks an operation that ended with an error (qore#8298)
+    DLLLOCAL static void releaseClaimIfEndedImpl(SocketPollSocketOperationBase* b, bool error);
+    DLLLOCAL void releaseClaimIfEnded(bool error) {
+        releaseClaimIfEndedImpl(b, error);
+    }
     DLLLOCAL void releaseSocketClaim() {
         releaseSocketClaimImpl(b);
+    }
+    //! begins a step under the socket's lock: raises SOCKET-POLL-OPERATION-ENDED for an operation that ended with an
+    //! error, and SOCKET-POLL-OPERATION-ERROR for one whose step runs in another thread; returns 0 if the step can run
+    //! (qore#8298)
+    DLLLOCAL static int beginStepImpl(SocketPollSocketOperationBase* b, ExceptionSink* xsink);
+    DLLLOCAL int beginStep(ExceptionSink* xsink) {
+        return beginStepImpl(b, xsink);
+    }
+    //! ends a step under the socket's lock: an operation whose step raised an error has ended and releases its claim,
+    //! one that reached its goal releases its claim (qore#8298)
+    DLLLOCAL static void endStepImpl(SocketPollSocketOperationBase* b, bool error);
+    DLLLOCAL void endStep(bool error) {
+        endStepImpl(b, error);
+    }
+    //! ends the operation with an error without using the socket's descriptor: releases its claim and marks it ended,
+    //! as the controller does for a wait whose descriptor was closed or replaced (qore#8298)
+    DLLLOCAL static void endWithErrorImpl(SocketPollSocketOperationBase* b);
+    DLLLOCAL void endWithError() {
+        endWithErrorImpl(b);
     }
 
 };

@@ -40,6 +40,7 @@ class StringTest inherits QUnit::Test {
         addTestCase("ASCII x UTF-8 string equality tests", \testASCIIUTF8Equality());
         addTestCase("Base64 and hex test", \testBase64Hex());
         addTestCase("empty binary Base64 serialization", \testEmptyBinaryBase64());
+        addTestCase("Base64 line breaks before the padding", \testBase64LineBreakPadding());
         addTestCase("Splice test", \testSplice());
         addTestCase("Extract test", \testExtract());
         addTestCase("Join test", \testJoin());
@@ -1395,6 +1396,24 @@ class StringTest inherits QUnit::Test {
         string hex = make_hex_string(x);
         assertEq(x, parse_hex_string(hex), "first hex");
         assertEq("", parse_base64_string_to_string(""));
+    }
+
+    #! make_base64_string() output with a line break directly before the padding is parsed (qore#8164)
+    testBase64LineBreakPadding() {
+        for (int size = 0; size < 12; ++size) {
+            binary data = binary(strmul("x", size));
+            for (int len = 1; len < 9; ++len) {
+                string encoded = make_base64_string(data, len);
+                assertEq(data, parse_base64_string(encoded), sprintf("size %d line length %d", size, len));
+            }
+        }
+        assertEq(binary("A"), parse_base64_string("Q\r\nQ\r\n=="));
+        assertEq(binary("AB"), parse_base64_string("QU\nI\n="));
+        # base64url data that ends with a line break after the second or third character of a group
+        assertEq(binary("A"), parse_base64_url_string("QQ\r\n"));
+        assertEq(binary("AB"), parse_base64_url_string("QUI\n"));
+        # a line break before other characters than the padding is still skipped, and a group still needs its padding
+        assertThrows("BASE64-PARSE-ERROR", "premature end", \parse_base64_string(), "QQ\r\n");
     }
 
     testEmptyBinaryBase64() {

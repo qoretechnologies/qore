@@ -77,11 +77,11 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         return accept_backoff.getErrors(owner);
     }
 
-    private handleAcceptComplete(hash<auto> linfo, hash<auto> output) {
+    private handleAcceptComplete(hash<auto> linfo, hash<auto> output, string owner) {
         if (real_complete) {
             # the listener information is a hash of the module's private hashdecl, which the base method requires
             auto info = linfo;
-            HttpAsyncSocketIoController::handleAcceptComplete(info, output);
+            HttpAsyncSocketIoController::handleAcceptComplete(info, output, owner);
             return;
         }
         handoffs.push(linfo);

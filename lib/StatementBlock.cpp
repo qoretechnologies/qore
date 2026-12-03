@@ -575,13 +575,21 @@ int StatementBlock::execIntern(RuntimeConfig& rc, QoreValue& return_value, Excep
                 }
             }
             stmt_rc = i->exec(rc, return_value, xsink);
-            if (*xsink && tlpd->runtimeCheck()) {
-                tlpd->dbgException(i, xsink);
+            if (*xsink) {
+                if (tlpd->runtimeCheck()) {
+                    tlpd->dbgException(i, xsink);
+                }
+                // the block ends with the exception, as the top-level block does (TopLevelStatementBlock::execImpl()):
+                // a statement entered with the exception pending does not run, but its entry checks the stack, which
+                // raised STACK-LIMIT-EXCEEDED again for each remaining statement of each block that the exception
+                // leaves when the stack limit was reached in a statement (qore#8171)
                 if (*xsink) {
                     break;
                 }
             }
-            if (stmt_rc) break;
+            if (stmt_rc) {
+                break;
+            }
         }
     }
     return obe ? execExitHandlers(rc, stmt_rc, return_value, xsink) : stmt_rc;

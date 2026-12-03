@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - all checks run in children of the test script that set their own --exec-mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "uncontrolledprobe" test module (uncontrolled-api/uncontrolledprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class UncontrolledApiLibraryTrustLockTest
+
+#! Tests that the trust of a module that library code applies to a container keeps the restrictions of its tenant
+/** Library code (UncontrolledApiTrustCache.qm) creates a Program container for a tenant and parses the tenant's code
+    in it; the host then applies a library module that declares the uncontrolled-API domain
+    (UncontrolledApiTrustDecl.qm) to the container, privately or publicly.  The trust of that module must not lift a
+    restriction that the tenant's Program locked into the container, for the code of the tenant parsed before the
+    apply as well, called by the tenant or by the host; an unrestricted tenant is the control (qore#7916)
+
+    The container of a restricted tenant refuses the module (the private apply, as code was parsed in the container,
+    and the public one, as the restricted code cannot load a module into a container of its own), so the module's
+    trust is not reached by these calls; the C++ unit test of run_unit_tests() checks the trust itself
+    (ut_module_trust_keeps_locked_restrictions())
+*/
+public class UncontrolledApiLibraryTrustLockTest inherits QUnit::Test {
+    public {
+        #! the tenants with a restriction, whose code must be refused in each cell
+        const Restricted = ("uncontrolled",);
+
+        #! the refusal of the probe's class for a restricted tenant
+        const Refusal = "CREATE-OBJECT-ERROR";
+    }
+
+    private {
+        #! the qore binary, which runs the child in the execution modes
+        string qore_bin;
+        #! the directory of the libqore library that it uses
+        string libqore_dir;
+    }
+
+    constructor() : Test("Uncontrolled API library trust lock", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("the trust of a library module keeps the tenant's restrictions", \trustLockTest());
+        set_return_value(main());
+    }
+
+    #! the expected output of the child for a tenant
+    private static string getExpected(string tenant) {
+        if (tenant == "none") {
+            return (map sprintf("none|%s\n", $1), ("private-before|42", "private-apply|\"applied\"",
+                "private-after-tenant|42", "private-after-host|42", "public-before|42", "public-apply|\"applied\"",
+                "public-after-tenant|42", "public-after-host|42")).join("");
+        }
+        string r = Refusal;
+        # an apply that a restricted container refuses deletes the container (qore#7745)
+        return sprintf("%s|private-before|%s\n%s|private-apply|PARSE-ERROR\n%s|private-after-tenant|PROGRAM-ERROR\n"
+            "%s|private-after-host|PROGRAM-ERROR\n%s|public-before|%s\n%s|public-apply|LOAD-MODULE-ERROR\n"
+            "%s|public-after-tenant|PROGRAM-ERROR\n%s|public-after-host|PROGRAM-ERROR\n", tenant, r, tenant, tenant,
+            tenant, tenant, r, tenant, tenant, tenant);
+    }
+
+    #! returns the command that runs the child in the given execution mode
+    private string getCommand(string mode) {
+        string module_path = get_script_dir() + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s --exec-mode=%s %s/%s",
+            libqore_dir, libqore_dir, module_path, qore_bin, mode, get_script_dir(),
+            "uncontrolled-api-library-trust-lock.q");
+    }
+
+    #! the cells in every execution mode
+    trustLockTest() {
+        string expected = (map getExpected($1), (Restricted + ("none",))).join("");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run_stdout(getCommand(mode), NativeCheck::None);
+            # no restricted tenant reaches the uncontrolled API in any cell
+            foreach string tenant in (Restricted) {
+                list<string> escalated = select out.split("\n"), $1 =~ /^[^|]+\|[^|]+\|42$/
+                    && $1.split("|")[0] == tenant;
+                assertEq((), escalated, sprintf("%s: %s", mode, tenant));
+            }
+            assertEq(expected, out, mode);
+        }
+    }
+}

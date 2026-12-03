@@ -1256,6 +1256,17 @@ void qore_rt_pop_native_call_frame(void* storage);
 */
 void qore_rt_push_native_function_context_v1(void* storage, void* thread_data);
 
+//! Switches to the context of a static method for a direct call of its fast entry from native code (qore#5697)
+/** The method then runs in the context of its class (without an object), as a call of the method does, until
+    qore_rt_pop_native_function_context_v1() restores the caller's context; the storage is that of
+    qore_rt_push_native_function_context_v1()
+
+    @param thread_data the current thread's data, which the caller got when it was entered
+    (qore_rt_get_native_entry_slots())
+    @param cls the class of the method (a const qore_class_private*)
+*/
+void qore_rt_push_native_static_method_context_v1(void* storage, void* thread_data, const void* cls);
+
 //! Restores the context replaced by qore_rt_push_native_function_context_v1()
 void qore_rt_pop_native_function_context_v1(void* storage);
 
@@ -1542,6 +1553,12 @@ uint64_t qore_rt_new_hash_decl_from_hash(const TypedHashDecl* hd, uint64_t hash_
         ExceptionSink* xsink);
 uint64_t qore_rt_new_hash_decl_from_hash_by_path_cached(QoreAOTContext* ctx, const char* hd_path,
     uint64_t hash_bits, int32_t runtime_check, ExceptionSink* xsink);
+#ifdef DEBUG
+//! Returns the number of the lookups of the current thread that its AOT path front caches did not answer (debug
+//! builds only; for tests, qore#8150)
+DLLEXPORT uint64_t qore_rt_dbg_front_cache_misses();
+#endif
+
 //! Create a typed hash from a compile-time-proven concrete AOT hashdecl path.
 uint64_t qore_rt_new_hash_decl_from_hash_by_concrete_path_cached(QoreAOTContext* ctx, const char* hd_path,
     uint64_t hash_bits, int32_t runtime_check, ExceptionSink* xsink);

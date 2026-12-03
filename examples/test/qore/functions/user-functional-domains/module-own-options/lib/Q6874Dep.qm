@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q6874Dep.qm - test module: a library module that requires Q6874Sleep and uses it in its own code (qore#6874)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires Q6874Sleep
+
+module Q6874Dep {
+    version = "1.0";
+    desc = "test module requiring a module that uses PROCESS_CONTROL";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! The public definitions of the test module
+public namespace Q6874Dep {
+    #! calls the module that it requires
+    public string sub wait() {
+        return "dep " + Q6874Sleep::wait();
+    }
+}

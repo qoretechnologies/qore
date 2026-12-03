@@ -30,6 +30,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreRuntimeDiagnostic.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreArithmeticParseType.h"
 #include <qore/QoreRWLock.h>
 #include <optional>
@@ -346,6 +347,42 @@ void QoreLegacyTypeVec::refresh(const orphanable_type_vec_t& src) const {
             elem.store(ti, std::memory_order_release);
         }
     }
+}
+
+namespace {
+//! The owner of an element that a conversion takes out of its container to convert it (qore#8117)
+/** A conversion of a container's values takes each element out of its slot, converts it and puts it back.  If the
+    conversion of the element is left with an exception (a std::bad_alloc of memory that could not be allocated), the
+    destructor puts the element back, as it is then, so that the container owns it and it is released with the
+    container; without it, the element had no owner and leaked.  Putting it back allocates nothing (it replaces the
+    value of an existing slot).
+*/
+template <typename PutBack>
+class ConversionElementOwner {
+public:
+    ConversionElementOwner(QoreValue& v, PutBack put_back) : v(v), put_back(put_back) {
+    }
+
+    ~ConversionElementOwner() {
+        if (owned) {
+            put_back(v);
+        }
+    }
+
+    ConversionElementOwner(const ConversionElementOwner&) = delete;
+    ConversionElementOwner& operator=(const ConversionElementOwner&) = delete;
+
+    //! puts the element back in its container now
+    void putBack() {
+        owned = false;
+        put_back(v);
+    }
+
+private:
+    QoreValue& v;
+    PutBack put_back;
+    bool owned = true;
+};
 }
 
 namespace {
@@ -6760,7 +6797,7 @@ bool QoreTypeSpec::acceptInputComplexHash(ExceptionSink* xsink, const QoreTypeIn
 template <typename FilterPolicy>
 bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTypeInfo& typeInfo, const char* arg_type,
         bool obj, int param_num, const char* param_name, QoreValue& n, LValueHelper* lvhelper, QoreHashNode* h,
-        bool& err, FilterPolicy policy) const {
+        bool& err, FilterPolicy policy) const try {
     assert(!err);
     const QoreTypeInfo* ti = h->getValueTypeInfo();
     // a container whose value type is accepted without a check is taken as it is; a value type with the same
@@ -6812,10 +6849,11 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
     while (i.next()) {
         hash_assignment_priv ha(*qore_hash_private::get(*h), qhi_priv::get(i)->i);
         QoreValue hn(ha.swap(QoreValue()));
+        ConversionElementOwner hn_owner(hn, [&ha] (QoreValue& v) { ha.swap(v); });
 
         if (policy.value(uTi(), hn, true) == QTI_NOT_EQUAL
                 && !policy.retype(hn, uTi(), xsink)) {
-            ha.swap(hn);
+            hn_owner.putBack();
             err = true;
             if (xsink && *xsink) {
                 xsink->appendLastDescription(" (while folding values into type 'hash<%s>')",
@@ -6824,7 +6862,7 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
             return true;
         }
         policy.input(*uTi(), xsink, arg_type, obj, param_num, param_name, hn, lvhelper);
-        ha.swap(hn);
+        hn_owner.putBack();
         if (xsink && *xsink) {
             err = true;
             // enrich exception so that it's not confusing
@@ -6833,6 +6871,20 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
         }
     }
 
+    return true;
+} catch (const std::bad_alloc&) {
+    // a conversion of a container that cannot allocate the memory that it needs raises MEMORY-ALLOCATION-ERROR, as for
+    // any other error of the conversion, so that the callers (an assignment, a cast, a parameter, a return value, the
+    // runtime helpers of compiled code) release the value as they do for that error: it has one owner then, as each
+    // element taken out of the container is back in it (ConversionElementOwner); a std::bad_alloc that left the
+    // conversion was not expected by the callers, which leaked the value or released it twice; without a sink, the
+    // std::bad_alloc goes on to the caller (qore#8117).  Only here, where a container is converted: the conversions
+    // of the other values keep their code
+    if (!xsink) {
+        throw;
+    }
+    qore_raise_allocation_failure(xsink, "a type conversion");
+    err = true;
     return true;
 }
 
@@ -6846,7 +6898,7 @@ bool QoreTypeSpec::acceptInputComplexList(ExceptionSink* xsink, const QoreTypeIn
 template <typename FilterPolicy>
 bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTypeInfo& typeInfo, const char* arg_type,
         bool obj, int param_num, const char* param_name, QoreValue& n, LValueHelper* lvhelper, QoreListNode* l,
-        bool& err, FilterPolicy policy) const {
+        bool& err, FilterPolicy policy) const try {
     const QoreTypeInfo* ti = l->getValueTypeInfo();
     // a container whose value type is accepted without a check is taken as it is; a value type with the same
     // signature that the target still validates (date for date<absolute> or date<relative>) is folded and checked
@@ -6892,9 +6944,10 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
     // now we have to fold the value types into our type
     for (size_t i = 0; i < l->size(); ++i) {
         QoreValue ln(lp->takeExists(i));
+        ConversionElementOwner ln_owner(ln, [lp, i] (QoreValue& v) { lp->swap(i, v); });
         if (policy.value(uTi(), ln, true) == QTI_NOT_EQUAL
                 && !policy.retype(ln, uTi(), xsink)) {
-            lp->swap(i, ln);
+            ln_owner.putBack();
             err = true;
             if (xsink && *xsink) {
                 xsink->appendLastDescription(" (while folding values into type 'list<%s>')",
@@ -6903,7 +6956,7 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
             return true;
         }
         policy.input(*uTi(), xsink, arg_type, obj, param_num, param_name, ln, lvhelper);
-        lp->swap(i, ln);
+        ln_owner.putBack();
         if (xsink && *xsink) {
             err = true;
             // enrich exception so that it's not confusing
@@ -6912,6 +6965,20 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
         }
     }
 
+    return true;
+} catch (const std::bad_alloc&) {
+    // a conversion of a container that cannot allocate the memory that it needs raises MEMORY-ALLOCATION-ERROR, as for
+    // any other error of the conversion, so that the callers (an assignment, a cast, a parameter, a return value, the
+    // runtime helpers of compiled code) release the value as they do for that error: it has one owner then, as each
+    // element taken out of the container is back in it (ConversionElementOwner); a std::bad_alloc that left the
+    // conversion was not expected by the callers, which leaked the value or released it twice; without a sink, the
+    // std::bad_alloc goes on to the caller (qore#8117).  Only here, where a container is converted: the conversions
+    // of the other values keep their code
+    if (!xsink) {
+        throw;
+    }
+    qore_raise_allocation_failure(xsink, "a type conversion");
+    err = true;
     return true;
 }
 
@@ -8876,6 +8943,8 @@ static const QoreTypeInfo* qore_resolve_parse_parameterized_class_type(const Qor
     if (!qc) {
         return nullptr;
     }
+    // a type that names a deprecated class (qore#95)
+    qore_class_private::get(*qc)->parseCheckDeprecated(loc);
 
     if (!qc->hasTypeParameters()) {
         parseException(*loc, "PARSE-TYPE-ERROR", "cannot resolve '%s'; class '%s' does not declare type "
@@ -9804,6 +9873,10 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* l
 
     // resolve class (don't raise error - we'll check for enum as fallback)
     const QoreClass* qc = qore_root_ns_private::parseFindScopedClass(loc, cscope, false);
+    // a type that names a deprecated class (qore#95)
+    if (qc) {
+        qore_class_private::get(*qc)->parseCheckDeprecated(loc);
+    }
 
     if (qc && or_nothing) {
         const QoreTypeInfo* rv = qc->getOrNothingTypeInfo();
@@ -10703,7 +10776,7 @@ bool QoreTypeInfo::retypeValue(QoreValue& v, const QoreTypeInfo* target_ti,
 
 template <typename FilterPolicy>
 bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
-        ExceptionSink* xsink, FilterPolicy policy) {
+        ExceptionSink* xsink, FilterPolicy policy) try {
     // retyping only mutates a value when the declared type can actually reshape the runtime value.  A soft
     // complex-auto container (hash<auto>/list<auto> and their "*..." or-nothing variants) accepts any element
     // type and preserves the runtime value type — it never mutates — so treat it like plain "auto" and return
@@ -10759,12 +10832,13 @@ bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
                 }
                 hash_assignment_priv ha(*qore_hash_private::get(*h), qhi_priv::get(hi)->i);
                 QoreValue cur(ha.swap(QoreValue()));
+                ConversionElementOwner cur_owner(cur, [&ha] (QoreValue& v) { ha.swap(v); });
                 if (!policy.retype(cur, inner_h_vt, xsink)
                         || !qore_retype_element_accepted(cur, inner_h_vt, hi.getKey(), xsink, policy)) {
-                    ha.swap(cur);
+                    cur_owner.putBack();
                     return false;
                 }
-                ha.swap(cur);
+                cur_owner.putBack();
                 ++i;
             }
         }
@@ -10793,12 +10867,13 @@ bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
                     return false;
                 }
                 QoreValue cur = lp->swap(i, QoreValue());
+                ConversionElementOwner cur_owner(cur, [lp, i] (QoreValue& v) { lp->swap(i, v); });
                 if (!policy.retype(cur, inner_l_vt, xsink)
                         || !qore_retype_element_accepted(cur, inner_l_vt, nullptr, xsink, policy)) {
-                    lp->swap(i, cur);
+                    cur_owner.putBack();
                     return false;
                 }
-                lp->swap(i, cur);
+                cur_owner.putBack();
             }
         }
         lp->complexTypeInfo = qore_get_complex_list_type(inner_l_vt);
@@ -10806,6 +10881,15 @@ bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
     }
 
     return true;
+} catch (const std::bad_alloc&) {
+    // a retyping of a container that cannot allocate the memory that it needs raises MEMORY-ALLOCATION-ERROR, as the
+    // conversions of containers do (see acceptInputComplexHashImpl()); each element taken out of the container is back
+    // in it (ConversionElementOwner) (qore#8117)
+    if (!xsink) {
+        throw;
+    }
+    qore_raise_allocation_failure(xsink, "a type conversion");
+    return false;
 }
 
 qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* first, const QoreTypeInfo* second,

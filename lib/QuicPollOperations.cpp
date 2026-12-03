@@ -980,16 +980,14 @@ int SocketQuicClientPollOperation::initializeResolved(ExceptionSink* xsink) {
     // raw recvfrom()/sendto() on the UDP socket, bypassing Qore's timeout-based
     // poll wrappers.  Without this, recvfrom() blocks indefinitely.
     if (sock->priv->socket->priv->set_non_blocking(true, xsink)) {
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
 
     setSession(createSessionLocked(local_addr_, local_addrlen_, remote_addr_, remote_addrlen_, /*enable_0rtt=*/true,
         xsink));
     if (*xsink || !quic_session) {
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
 
@@ -1585,10 +1583,7 @@ QoreHashNode* SocketQuicClientPollOperation::flushAndReturnPollInfo(ExceptionSin
     // forever on a dead connection, causing a livelock in the async I/O controller.
     if (quic_session->isClosed()) {
         qcs_state = QCS::CLOSED;
-        if (set_non_block) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
-        }
+        qore_socket_poll_claim::releaseLocked(this);
         return nullptr;
     }
     ngtcp2_tstamp expiry = 0;
@@ -1610,10 +1605,7 @@ QoreHashNode* SocketQuicClientPollOperation::flushAndReturnPollInfo(ExceptionSin
         // Check for idle close after timer processing
         if (quic_session->isClosed()) {
             qcs_state = QCS::CLOSED;
-            if (set_non_block) {
-                sock->priv->clearNonBlock();
-                set_non_block = false;
-            }
+            qore_socket_poll_claim::releaseLocked(this);
             return nullptr;
         }
     } else {
@@ -1912,8 +1904,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                 // Check if connection closed
                 if (quic_session->isClosed()) {
                     qcs_state = QCS::CLOSED;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
 
@@ -1933,8 +1924,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                     // continuePoll cycle instead of waiting another round.
                     if (quic_session->isClosed()) {
                         qcs_state = QCS::CLOSED;
-                        sock->priv->clearNonBlock();
-                        set_non_block = false;
+                        qore_socket_poll_claim::releaseLocked(this);
                         return nullptr;
                     }
 
@@ -2043,8 +2033,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                 // response) — the QUIC socket always uses raw recvfrom/sendto
                 if (quic_session->isClosed()) {
                     qcs_state = QCS::CLOSED;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
                 if (quic_session->hasCompletedStreams()) {
@@ -2057,10 +2046,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
             }
 
             case QCS::CLOSED:
-                if (set_non_block) {
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
-                }
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
 
             default:
@@ -2250,8 +2236,7 @@ SocketQuicServerPollOperation::SocketQuicServerPollOperation(
     // Set OS-level non-blocking mode on the fd — required because QUIC uses
     // raw recvfrom()/sendto() on the UDP socket
     if (sock->priv->socket->priv->set_non_blocking(true, xsink)) {
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return;
     }
 
@@ -2353,8 +2338,7 @@ QoreHashNode* SocketQuicServerPollOperation::checkHeadersOnlyDispatch(bool& hand
             cached_stream_->stream = std::move(stream);
             cached_stream_->session = session;
             qcs_state = QCS::HEADERS_READY;
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
             return nullptr;  // goal reached
         }
     }
@@ -3032,8 +3016,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     // a draining server with no session left is done (qore#5899)
                     if (sock->priv->http_draining.load(std::memory_order_acquire)) {
                         qcs_state = QCS::CLOSED;
-                        sock->priv->clearNonBlock();
-                        set_non_block = false;
+                        qore_socket_poll_claim::releaseLocked(this);
                         return nullptr;
                     }
                     // Didn't get a valid Initial packet yet
@@ -3090,8 +3073,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                 if (sock->priv->http_draining.load(std::memory_order_acquire)) {
                     if (drainSessions()) {
                         qcs_state = QCS::CLOSED;
-                        sock->priv->clearNonBlock();
-                        set_non_block = false;
+                        qore_socket_poll_claim::releaseLocked(this);
                         return nullptr;
                     }
                 }
@@ -3119,8 +3101,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                         cached_stream_->stream = std::move(stream);
                         cached_stream_->session = session;
                         qcs_state = QCS::REQUEST_READY;
-                        sock->priv->clearNonBlock();
-                        set_non_block = false;
+                        qore_socket_poll_claim::releaseLocked(this);
                         return nullptr;  // goal reached
                     }
                 }
@@ -3163,8 +3144,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                             cached_stream_->session = session;
                             cached_stream_->stream = std::move(stream);
                             qcs_state = QCS::REQUEST_READY;
-                            sock->priv->clearNonBlock();
-                            set_non_block = false;
+                            qore_socket_poll_claim::releaseLocked(this);
                             return nullptr;  // goal reached
                         }
                     }
@@ -3291,8 +3271,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     set_non_block = true;
                     // Set OS-level non-blocking mode for QUIC raw UDP I/O
                     if (sock->priv->socket->priv->set_non_blocking(true, xsink)) {
-                        sock->priv->clearNonBlock();
-                        set_non_block = false;
+                        qore_socket_poll_claim::releaseLocked(this);
                         return nullptr;
                     }
                 }
@@ -3362,8 +3341,7 @@ SocketQuicSendResponsePollOperation::SocketQuicSendResponsePollOperation(
     // Set OS-level non-blocking mode on the fd — required because QUIC uses
     // raw recvfrom()/sendto() on the UDP socket
     if (sock->priv->socket->priv->set_non_blocking(true, xsink)) {
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return;
     }
 
@@ -3379,8 +3357,7 @@ SocketQuicSendResponsePollOperation::SocketQuicSendResponsePollOperation(
     local_addrlen_ = sizeof(local_addr_);
     if (getsockname(fd, reinterpret_cast<struct sockaddr*>(&local_addr_), &local_addrlen_) < 0) {
         xsink->raiseErrnoException("QUIC-ERROR", errno, "getsockname() failed in send-response setup");
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return;
     }
     if (enableQuicPktinfo(fd, local_addr_.ss_family) < 0) {
@@ -3574,8 +3551,7 @@ QoreHashNode* SocketQuicSendResponsePollOperation::continuePoll(ExceptionSink* x
                 // Check for peer disconnect before doing more work
                 if (quic_session->isClosed()) {
                     qcs_state = QCS::SENT;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
 
@@ -3645,16 +3621,12 @@ QoreHashNode* SocketQuicSendResponsePollOperation::continuePoll(ExceptionSink* x
 
                 // All data delivered —
                 qcs_state = QCS::SENT;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
 
             case QCS::SENT:
-                if (set_non_block) {
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
-                }
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
 
             default:
@@ -3716,8 +3688,7 @@ SocketQuicSendStreamingResponsePollOperation::SocketQuicSendStreamingResponsePol
     // Set OS-level non-blocking mode on the fd — required because QUIC uses
     // raw recvfrom()/sendto() on the UDP socket
     if (sock->priv->socket->priv->set_non_blocking(true, xsink)) {
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return;
     }
 
@@ -3733,8 +3704,7 @@ SocketQuicSendStreamingResponsePollOperation::SocketQuicSendStreamingResponsePol
     if (getsockname(fd, reinterpret_cast<struct sockaddr*>(&local_addr_), &local_addrlen_) < 0) {
         xsink->raiseErrnoException("QUIC-ERROR", errno,
             "getsockname() failed in streaming send-response setup");
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return;
     }
     if (enableQuicPktinfo(fd, local_addr_.ss_family) < 0) {
@@ -3811,11 +3781,110 @@ int SocketQuicSendStreamingResponsePollOperation::recvAndProcessPackets(Exceptio
         recv_buf_, sizeof(recv_buf_), sock->priv->socket->priv, xsink);
 }
 
+// sets the poll timeout of an operation's poll info to at most the given time in milliseconds
+static void quic_poll_info_limit_timeout(QoreHashNode& rv, int ms, ExceptionSink* xsink) {
+    QoreValue ptv = rv.getKeyValue("poll_timeout_ms");
+    if (ptv.isNullOrNothing() || ptv.getAsBigInt() > ms) {
+        rv.setKeyValue("poll_timeout_ms", static_cast<int64>(ms), xsink);
+    }
+}
+
+// a streamed response that waits for its client is bounded by the connection's minimum rate while the connection's
+// bounds are set, as the sends of handler threads (Socket::checkQuicStreamSendRate()) and the bodies that the I/O
+// thread pumps are (qore#7280)
+QoreHashNode* SocketQuicSendStreamingResponsePollOperation::waitForClient(QoreHashNode* rv, ExceptionSink* xsink) {
+    if (!rv || !quic_session || !quic_session->hasInputStreamSendBound()) {
+        return rv;
+    }
+    rate_waiting = true;
+    // the rate of the connection is that of its bounds; the bodies that a verdict ends are cancelled by the check
+    bool verdict;
+    if (quic_session->checkStreamSendRate(stream_id, true, 0, 0, verdict)) {
+        rv->deref(xsink);
+        endForRate(xsink);
+        return nullptr;
+    }
+    // checked again in time without a socket event: a client that acknowledges nothing sends nothing
+    int ms = quic_session->getSendRateCheckIntervalMs();
+    if (ms >= 0) {
+        quic_poll_info_limit_timeout(*rv, ms, xsink);
+    }
+    return rv;
+}
+
+bool SocketQuicSendStreamingResponsePollOperation::endClientWait() {
+    if (!rate_waiting) {
+        return false;
+    }
+    rate_waiting = false;
+    if (!quic_session) {
+        return false;
+    }
+    bool verdict;
+    return quic_session->checkStreamSendRate(stream_id, false, 0, 0, verdict);
+}
+
+void SocketQuicSendStreamingResponsePollOperation::endForRate(ExceptionSink* xsink) {
+    rate_waiting = false;
+    long long min_rate = quic_session ? static_cast<long long>(quic_session->getSendMinRate()) : 0;
+    qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: session %lld: HTTP/3 response on stream %lld ended: the client took "
+        "less than the minimum rate of %lld bytes/s", (long long)session_id, (long long)stream_id, min_rate);
+    // the stream is cancelled through the socket's async-aware path, without the socket's lock; the error of the
+    // cancellation cannot be handled further
+    sock->priv->m.unlock();
+    ExceptionSink cancel_xsink;
+    qore_socket_object_private(sock).cancelQuicStreamAsync(session_id, stream_id, &cancel_xsink);
+    cancel_xsink.clear();
+    sock->priv->m.lock();
+    xsink->raiseException("STREAM-SEND-TIMEOUT", "HTTP/3 stream %lld: the client took less than the minimum rate of "
+        "%lld bytes/s; " QLLD " bytes of the response were read from its InputStream", (long long)stream_id, min_rate,
+        (int64)bytes_read);
+}
+
+void SocketQuicSendStreamingResponsePollOperation::endRateWaitOnRelease() {
+    if (rate_waiting) {
+        rate_waiting = false;
+        if (quic_session) {
+            quic_session->endStreamSendRateWait(stream_id);
+        }
+    }
+}
+
+void SocketQuicSendStreamingResponsePollOperation::checkProgress() {
+    if (!quic_session || !quic_session->hasInputStreamSendBound()) {
+        return;
+    }
+    // the bytes of the stream that the client has acknowledged, and those read from the source: data that the client
+    // does not take is not read, as the stream's send buffer holds it
+    int64_t acked = quic_session->streamAckedBytes(stream_id);
+    uint64_t progress = (acked > 0 ? static_cast<uint64_t>(acked) : 0) + bytes_read;
+    if (progress > last_progress) {
+        last_progress = progress;
+        timeout_renewal = true;
+    }
+}
+
 QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePoll(ExceptionSink* xsink) {
     QoreHashNode* rv = continuePollIntern(xsink);
+    {
+        // the session is used under the socket's lock, as in continuePollIntern()
+        AutoLocker al(sock->priv->m);
+        // the progress of the response renews the controller's timeout while the connection's bounds are set, which
+        // then bounds the time without progress, and the connection's minimum rate the progress (qore#7280)
+        checkProgress();
+        // a response that is done or has failed waits for its client no more
+        if (!rv) {
+            if (*xsink) {
+                endRateWaitOnRelease();
+            } else {
+                endClientWait();
+            }
+        }
+    }
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
-    // released from another thread
-    if ((*xsink) && input_stream && !need_reassign) {
+    // released from another thread; so does one that is done, which a wrapping operation (Http3ServerPollOperation)
+    // aborts later, possibly from another thread (qore#7280)
+    if ((*xsink || (!rv && ss_state == QCS_SS::DONE)) && input_stream && !need_reassign) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
         input_stream->unassignThread(&release_xsink);
@@ -3908,6 +3977,12 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                         return nullptr;
                     }
                     if (poll_rv == 0) {
+                        // the response waits for its source, not for its client, which a verdict reached while it
+                        // waited for the client ends all the same (qore#7280)
+                        if (endClientWait()) {
+                            endForRate(xsink);
+                            return nullptr;
+                        }
                         // Stream not ready: register fd with event loop and
                         // retry reading on next continuePoll() call.
                         std::vector<std::pair<int, int>> extra_fds{{stream_fd, SOCK_POLLIN}};
@@ -3933,6 +4008,7 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                         continue;
                     }
                     chunk->setSize(count);
+                    bytes_read += static_cast<uint64_t>(count);
                     current_chunk = chunk.release();
                 } else {
                     // Non-pollable streams: release the socket lock before
@@ -3958,6 +4034,7 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                         eof = true;
                         continue;
                     }
+                    bytes_read += current_chunk->size();
                 }
 
                 printd(5, "SocketQuicSendStreamingResponsePollOperation::continuePoll() "
@@ -3986,10 +4063,7 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                 // Check for peer disconnect
                 if (quic_session->isClosed()) {
                     ss_state = QCS_SS::DONE;
-                    if (set_non_block) {
-                        sock->priv->clearNonBlock();
-                        set_non_block = false;
-                    }
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
 
@@ -4013,7 +4087,8 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                     if (poll_info) {
                         setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
                     }
-                    return poll_info;
+                    // the data waits for the client (qore#7280)
+                    return waitForClient(poll_info, xsink);
                 }
 
                 // Check if there's still more data to send
@@ -4024,16 +4099,14 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                         // operation, and the connection's timers are honoured meanwhile
                         setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
                     }
-                    return poll_info;
+                    // the data waits for the client's acknowledgements or credit (qore#7280)
+                    return waitForClient(poll_info, xsink);
                 }
 
                 if (eof) {
                     // All done
                     ss_state = QCS_SS::DONE;
-                    if (set_non_block) {
-                        sock->priv->clearNonBlock();
-                        set_non_block = false;
-                    }
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
 
@@ -4091,21 +4164,18 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                     continue;
                 }
 
-                // Buffer still full — yield to event loop and wait for ACKs
+                // Buffer still full — yield to event loop and wait for ACKs, which the client sends (qore#7280)
                 {
                     QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
                     if (poll_info) {
                         setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
                     }
-                    return poll_info;
+                    return waitForClient(poll_info, xsink);
                 }
             }
 
             case QCS_SS::DONE:
-                if (set_non_block) {
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
-                }
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
 
             default:

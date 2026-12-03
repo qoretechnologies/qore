@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 over TLS and HTTP/3 (QUIC) requests, and sandboxed HTTP handlers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

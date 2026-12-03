@@ -1333,7 +1333,7 @@ static bool write_slot_OBJ_METHOD_REF(AOTExprSlotWriteCtx& ctx) {
 //! PARSE_REF: reference type path + inline lvalue expression
 static bool write_slot_PARSE_REF(AOTExprSlotWriteCtx& ctx) {
     ctx.writer.writeStringRef(ctx.expr.ref1.c_str());
-    return ::classifyAndWriteExpr(ctx.writer, ctx.expr.child_expr,
+    return ::qore_aot_write_parse_ref_lvalue(ctx.writer, ctx.expr.child_expr,
         ctx.parent_locals, ctx.parent_globals, ctx.const_reverse_map);
 }
 

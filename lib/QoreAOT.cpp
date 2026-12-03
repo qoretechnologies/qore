@@ -780,6 +780,18 @@ void qore_aot_set_optional_module_candidate_sink(std::vector<std::string>* sink)
     aot_optional_candidate_sink = sink;
 }
 
+// the modules made unavailable in this process (qcc --without-module, qore#7005): set before any module is loaded and
+// only read afterwards, so they are read without a lock
+static std::set<std::string> aot_unavailable_modules;
+
+void qore_aot_set_unavailable_modules(const std::vector<std::string>& names) {
+    aot_unavailable_modules = std::set<std::string>(names.begin(), names.end());
+}
+
+bool qore_aot_module_unavailable(const char* name) {
+    return !aot_unavailable_modules.empty() && name && aot_unavailable_modules.count(name);
+}
+
 //! Appends the real path of a module's file to \a files (none for a builtin module), and the files its %include
 //! directives opened if it was loaded from its source
 static void qore_aot_add_module_files(QoreAbstractModule* m, std::vector<std::string>& files) {
@@ -925,7 +937,9 @@ static bool qore_aot_record_module_deps(QoreProgram* pgm,
         for (const std::string& spec : unavailable) {
             size_t end = spec.find_first_of(" \t<>=!");
             std::string name = spec.substr(0, end);
-            if (!name.empty()) {
+            // a module made unavailable for the compile (qcc --without-module) is left out whether it is installed
+            // or not: the artifact does not depend on its files (qore#7005)
+            if (!name.empty() && !qore_aot_module_unavailable(name.c_str())) {
                 QMM.getModuleCandidateFiles(name.c_str(), pgm, *aot_module_dep_sink);
                 // and the paths where it could be installed, so that the build rebuilds the artifact then
                 // (qore#6145)
@@ -1239,6 +1253,28 @@ static bool aotCompileWithDebugging() {
     return debugging_env.get();
 }
 
+//! true while the AOT compilation of this thread links an executable statically with libqore (qcc -S; qore#5567)
+static thread_local bool aot_compile_static_link = false;
+
+bool qore_aot_compile_static_link() {
+    return aot_compile_static_link;
+}
+
+namespace {
+//! sets aot_compile_static_link for the compilation of an executable, and restores it afterwards
+class AOTStaticLinkHelper {
+public:
+    explicit AOTStaticLinkHelper(bool static_link) : saved(aot_compile_static_link) {
+        aot_compile_static_link = static_link;
+    }
+    ~AOTStaticLinkHelper() {
+        aot_compile_static_link = saved;
+    }
+private:
+    bool saved;
+};
+}
+
 //! Returns the header flags of a binary written by this compilation: the given ones and QORE_AOT_FLAG_DEBUGGING for
 //! code compiled with debugging (qore#7676)
 /** A binary linked from objects (qcc -F, -a) is written with the flags of the link, whose debug IR and slot maps it
@@ -1438,11 +1474,11 @@ static bool hasAOTSelfRecursiveCall(const QoreIRFunction* ir_func) {
 }
 
 // Forward declaration
-static std::vector<std::string> extractAllDependencies(const char* source, int source_len,
-    std::vector<std::string>* reexport_deps = nullptr,
-    std::unordered_set<std::string>* local_module_names = nullptr,
-    std::unordered_map<std::string, std::string>* local_module_paths = nullptr,
-    const char* source_label = nullptr);
+static std::vector<std::string> aotProgramModuleImports(const qore_program_private* pp,
+    std::vector<std::string>* reexports = nullptr);
+static void collectLocalModuleRequests(std::unordered_set<std::string>& local_module_names,
+    std::unordered_map<std::string, std::string>& local_module_paths, const qore_program_private* pp,
+    const char* source_label);
 static bool serializeProgramFeatureDependencies(QoreAOTBinaryWriter& writer,
     qore_program_private* pp, const char* cancel_context, const char* skip_feature = nullptr,
     const std::vector<std::string>* explicit_deps = nullptr);
@@ -1610,16 +1646,19 @@ QoreAOTContext::QoreAOTContext() {
 
 QoreAOTContext::~QoreAOTContext() {
     delete concrete_hashdecl_cache.load(std::memory_order_relaxed);
-    // Deref all held expression values (we took a ref in buildAOTContext)
-    for (int i = 0; i < num_exprs; ++i) {
-        QoreValue v;
-        memcpy(&v, &exprs[i], sizeof(v));
-        v.discard(nullptr);
+    // Deref all held expression values (we took a ref in buildAOTContext);
+    // guard against null arrays in case allocate() threw partway through (qore#8291)
+    if (exprs) {
+        for (int i = 0; i < num_exprs; ++i) {
+            QoreValue v;
+            memcpy(&v, &exprs[i], sizeof(v));
+            v.discard(nullptr);
+        }
     }
     // Delete regex case objects only if we own them (created by buildContextFromSlotMap).
     // When built by buildAOTContext(), regex_cases are borrowed pointers from the IR
     // function's SwitchStatement — the SwitchStatement owns and deletes them.
-    if (owns_regex_cases) {
+    if (owns_regex_cases && regex_cases) {
         for (int i = 0; i < num_regex_cases; ++i) {
             delete regex_cases[i];
         }
@@ -21418,6 +21457,24 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
     return true;
 }
 
+#ifdef DEBUG
+//! Test hook of debug builds (qore#8318): fails the compile of an outlined function or method variant
+/** The variant of the function or method named by \c QORE_AOT_TEST_FAIL_OUTLINED_VARIANT (as in its variant key
+    before the parameters: \c Class::method, \c Class::_static_method for a static method) takes the exit of a failed
+    generic fast-entry IR lowering when the outliner has outlined it: the exits after the outlining are those of the
+    fast entries, which an outlined body has only as a generic specialization, so no test reaches them otherwise
+*/
+static bool aotTestFailOutlinedVariant(const std::string& variant_key) {
+    QoreEnvironmentValue name_holder("QORE_AOT_TEST_FAIL_OUTLINED_VARIANT");
+    const char* name = name_holder.c_str();
+    if (!name || !*name) {
+        return false;
+    }
+    size_t len = strlen(name);
+    return variant_key.size() > len && variant_key[len] == '(' && !variant_key.compare(0, len, name);
+}
+#endif
+
 static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, bool preserve_debug_calls,
         llvm::LLVMContext& ctx, llvm::Module& module,
         llvm::DIBuilder& di_builder, llvm::DICompileUnit* di_cu,
@@ -21457,6 +21514,12 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
     }
 
     // returns true if a rewrite changed the function (see aotLowerUnrewrittenDebugIR())
+    // code compiled with debugging that a debugger can attach to keeps each call of a function or a method a call that
+    // reports its entry and exit events: a call that native code folds into the expression that consumes its result,
+    // replaces by a projection or by the result that it knows does not (qore#7697); such code gives these folds up
+    // (the cost of debugging is paid by code compiled with debugging only), which the call guard of qore#7676 cannot
+    // reach once the call is gone
+    const bool keep_calls_for_debugger = aotDebuggerChecks(pgm) == AOTDebuggerChecks::All;
     auto refine_interprocedural = [&](QoreIRFunction& func) -> bool {
         size_t exact_boxed_call_facts = 0;
         if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_EXACT_BOXED_RETURN_FACTS")) {
@@ -21493,7 +21556,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 qore_ir_import_exact_boxed_call_facts(func, query);
         }
         size_t folded_list_sizes = 0;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_LIST_SIZE_CALL_FOLD")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_LIST_SIZE_CALL_FOLD")) {
             QoreIRFreshListSizeQuery list_size_query =
                 [&](const AbstractQoreFunctionVariant* callee, size_t arg) {
                     auto info = aot_batch_callee_map->find(callee);
@@ -21513,7 +21576,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 qore_ir_fold_fresh_list_size_calls(func, list_size_query);
         }
         size_t folded_hash_keys = 0;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_HASH_KEY_CALL_FOLD")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_HASH_KEY_CALL_FOLD")) {
             QoreIRFreshHashKeyQuery hash_key_query =
                 [&](const AbstractQoreFunctionVariant* callee, size_t arg,
                         std::string& key) {
@@ -21647,7 +21710,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
         }
         size_t aggregate_projections = 0;
         size_t borrowed_aggregate_projections = 0;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_AGGREGATE_RETURN_PROJECTION")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_AGGREGATE_RETURN_PROJECTION")) {
             QoreIRAggregateProjectionQuery projection_query =
                 [&](const AbstractQoreFunctionVariant* callee,
                         const QoreIRInstruction* call,
@@ -22735,11 +22798,11 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 func.refineReferenceLocalsFromFacts();
             }
         }
-        size_t object_scalar_projections =
+        size_t object_scalar_projections = keep_calls_for_debugger ? 0 :
             projectAOTNonescapingObjectScalars(
                 func, *aot_batch_callee_map);
         size_t boxed_return_calls = 0;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_BOXED_RETURN_PARAM_FOLD")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_BOXED_RETURN_PARAM_FOLD")) {
             QoreIRBoxedReturnParamQuery boxed_return_query =
                 [&](const AbstractQoreFunctionVariant* callee,
                         const QoreIRInstruction* call,
@@ -22898,7 +22961,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
             changed = qore_ir_optimize_fresh_list_calls(func, query);
         }
         size_t collection_consumers = 0;
-        if (!QORE_ENV_IS_SET(
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET(
                 "QORE_DISABLE_AOT_COLLECTION_PREDICATE_FUSION")) {
             QoreIRCollectionProducerQuery query =
                 [&](const AbstractQoreFunctionVariant* callee,
@@ -22962,13 +23025,13 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
         }
         size_t string_consumers = 0;
         size_t int_string_measure_consumers = 0;
-        if (!QORE_ENV_IS_SET(
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET(
                 "QORE_DISABLE_AOT_INT_TO_STRING_MEASURE_FUSION")) {
             int_string_measure_consumers =
                 qore_ir_fuse_native_int_string_measure_consumers(func);
         }
         size_t object_int_string_measure_consumers = 0;
-        if (!QORE_ENV_IS_SET(
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET(
                 "QORE_DISABLE_AOT_OBJECT_INT_STRING_MEASURE_FUSION")) {
             QoreIRObjectIntStringMeasureQuery query =
                 [&](const QoreIRDotEvalMethodDirectInstruction* call,
@@ -23015,7 +23078,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     func, query);
         }
         QoreIRStringProducerQuery string_producer_query;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_STRING_PRODUCER_CONSUMER_FUSION")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_STRING_PRODUCER_CONSUMER_FUSION")) {
             string_producer_query =
                 [&](const AbstractQoreFunctionVariant* callee,
                         const QoreIRStringConsumerCallInstruction* call,
@@ -23461,6 +23524,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 // functions (see design/aot-function-outlining.md).  The
                 // transform is reversed after LLVM lowering so metadata and
                 // debug-IR serialization see the original function.
+                // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
+                // function (qore#8318)
                 AOTFunctionOutliner fn_outliner;
                 if (!metadata_only) {
                     fn_outliner.run(ir_func);
@@ -23493,10 +23558,16 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 QoreIRFunction* fast_ir_func = ir_func;
                 bool generic_specialized_fast_entry = analyzed_fast_entry
                     && analyzed_fast_entry->generic_specialized_fast_entry;
-                if (!metadata_only && generic_specialized_fast_entry) {
+                // a debug build's test hook fails an outlined variant here (qore#8318)
+                bool test_fail_outlined = false;
+#ifdef DEBUG
+                test_fail_outlined = fn_outliner.active() && aotTestFailOutlinedVariant(variant_key);
+#endif
+                if (!metadata_only && (generic_specialized_fast_entry || test_fail_outlined)) {
                     QoreIRFunction* specialized_ir = nullptr;
-                    std::string specialization_error;
-                    if (tryLowerFunction(uvb, function_name.c_str(), pgm,
+                    std::string specialization_error = test_fail_outlined
+                        ? "failure injected by QORE_AOT_TEST_FAIL_OUTLINED_VARIANT" : "";
+                    if (!test_fail_outlined && tryLowerFunction(uvb, function_name.c_str(), pgm,
                             specialized_ir, specialization_error, func,
                             analyzed_fast_entry->specialization_receiver_type_info,
                             analyzed_fast_entry->specialization_type_param_instantiation,
@@ -23513,6 +23584,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         setAOTCompileFatal(fatal_error, "function",
                             variant_key, "generic fast-entry IR lowering",
                             specialization_error);
+                        fn_outliner.undo();
                         delete ir_func;
                         return;
                     }
@@ -23566,6 +23638,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             ++failed_count;
                             setAOTCompileFatal(fatal_error, "function", variant_key,
                                 "fast-entry parameter type setup", "cancelled");
+                            fn_outliner.undo();
                             delete ir_func;
                             return;
                         }
@@ -23746,6 +23819,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 ++failed_count;
                                 setAOTCompileFatal(fatal_error, "function", variant_key,
                                     "fast-entry parameter mapping", "cancelled");
+                                fn_outliner.undo();
                                 delete ir_func;
                                 return;
                             }
@@ -23809,6 +23883,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             ++failed_count;
                             setAOTCompileFatal(fatal_error, "function", variant_key,
                                 "fast-entry LLVM lowering", fast_error);
+                            fn_outliner.undo();
                             delete ir_func;
                             return;
                         }
@@ -24016,6 +24091,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     // Automatic function-body outlining for pathological
                     // methods (see design/aot-function-outlining.md); the
                     // transform is reversed after LLVM lowering.
+                    // an exit that deletes ir_func undoes the outlining first, as the destructor's undo() reads the
+                    // function (qore#8318)
                     AOTFunctionOutliner fn_outliner;
                     if (!metadata_only) {
                         fn_outliner.run(ir_func);
@@ -24044,10 +24121,16 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     QoreIRFunction* fast_ir_func = ir_func;
                     bool generic_specialized_fast_entry = analyzed_fast_entry
                         && analyzed_fast_entry->generic_specialized_fast_entry;
-                    if (!metadata_only && generic_specialized_fast_entry) {
+                    // a debug build's test hook fails an outlined variant here (qore#8318)
+                    bool test_fail_outlined = false;
+#ifdef DEBUG
+                    test_fail_outlined = fn_outliner.active() && aotTestFailOutlinedVariant(variant_key);
+#endif
+                    if (!metadata_only && (generic_specialized_fast_entry || test_fail_outlined)) {
                         QoreIRFunction* specialized_ir = nullptr;
-                        std::string specialization_error;
-                        if (tryLowerFunction(uvb, method_name.c_str(), pgm,
+                        std::string specialization_error = test_fail_outlined
+                            ? "failure injected by QORE_AOT_TEST_FAIL_OUTLINED_VARIANT" : "";
+                        if (!test_fail_outlined && tryLowerFunction(uvb, method_name.c_str(), pgm,
                                 specialized_ir, specialization_error, nullptr,
                                 analyzed_fast_entry->specialization_receiver_type_info,
                                 analyzed_fast_entry->specialization_type_param_instantiation,
@@ -24064,6 +24147,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             setAOTCompileFatal(fatal_error, "method",
                                 variant_key, "generic fast-entry IR lowering",
                                 specialization_error);
+                            fn_outliner.undo();
                             delete ir_func;
                             return;
                         }
@@ -24112,6 +24196,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 ++failed_count;
                                 setAOTCompileFatal(fatal_error, "method", variant_key,
                                     "fast-entry parameter type setup", "cancelled");
+                                fn_outliner.undo();
                                 delete ir_func;
                                 return;
                             }
@@ -24142,6 +24227,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 setAOTCompileFatal(fatal_error, "method", variant_key, "fast-entry declaration",
                                     "the fast entry '" + fast_entry_name + "' is declared with another type than "
                                     "its return kind gives");
+                                fn_outliner.undo();
                                 delete ir_func;
                                 return;
                             }
@@ -24278,6 +24364,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     ++failed_count;
                                     setAOTCompileFatal(fatal_error, "method", variant_key,
                                         "fast-entry parameter mapping", "cancelled");
+                                    fn_outliner.undo();
                                     delete ir_func;
                                     return;
                                 }
@@ -24329,6 +24416,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 ++failed_count;
                                 setAOTCompileFatal(fatal_error, "method", variant_key,
                                     "fast-entry LLVM lowering", fast_error);
+                                fn_outliner.undo();
                                 delete ir_func;
                                 return;
                             }
@@ -26844,6 +26932,8 @@ bool QoreAOT::compile(QoreProgram* pgm,
         error = "no Program to compile";
         return false;
     }
+    // the code of a statically linked executable references the runtime's helpers strongly (qore#5567)
+    AOTStaticLinkHelper static_link_helper(static_link);
     if (!qore_aot_check_parse_options(pgm->getParseOptions(), label ? label : "", error, pgm)) {
         return false;
     }
@@ -26880,8 +26970,8 @@ bool QoreAOT::compile(QoreProgram* pgm,
     qore_ns_private* root_ns = qore_ns_private::get(*pp->RootNS);
     std::unordered_set<std::string> local_module_names;
     std::unordered_map<std::string, std::string> local_module_paths;
-    std::vector<std::string> explicit_deps = extractAllDependencies(source_text, source_len, nullptr, &local_module_names,
-        &local_module_paths, label);
+    std::vector<std::string> explicit_deps = aotProgramModuleImports(pp);
+    collectLocalModuleRequests(local_module_names, local_module_paths, pp, label);
     filterLoadableLocalModules(local_module_names, local_module_paths, pp);
     collectEmbeddedUserModules(local_module_names, local_module_paths, pp);
     std::vector<std::pair<std::string, qore_ns_private*>> local_module_roots;
@@ -27296,7 +27386,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
 
         // Serialize dependencies from the parsed program's feature lists.
         // This captures ALL module dependencies including those from %include'd files,
-        // which extractAllDependencies() would miss since it only scans raw source text.
+        // which a scan of the raw source text would miss.
         // Script binaries can also embed relative-path user modules; private functions
         // from those modules may reference successful %try-module loads from the module's
         // own program, so include those feature lists as runtime dependencies too.
@@ -27739,186 +27829,45 @@ static void collectEmbeddedUserModules(std::unordered_set<std::string>& local_mo
     }
 }
 
-//! Extract source-level module directives
-/** This raw source scanner is used for directive metadata that is not available
-    from parsed feature lists, such as (reexport) flags and relative-path module
-    discovery. Hard AOT runtime dependencies must be serialized from the parsed
-    program's feature lists instead, so failed %try-module directives are not
-    promoted to hard dependencies.
+//! Collects the modules that the parse requested by a relative path (ex: \c "%requires ./Other.qm")
+/** These modules cannot be loaded by name at run time, so a program embeds them unless a module dir has them (see
+    filterLoadableLocalModules()); the requests are those of every directive that the parse loaded, also in an
+    included file (qore#8195)
 */
-static std::vector<std::string> extractAllDependencies(const char* source, int source_len,
-        std::vector<std::string>* reexport_deps,
-        std::unordered_set<std::string>* local_module_names,
-        std::unordered_map<std::string, std::string>* local_module_paths,
+static void collectLocalModuleRequests(std::unordered_set<std::string>& local_module_names,
+        std::unordered_map<std::string, std::string>& local_module_paths, const qore_program_private* pp,
         const char* source_label) {
-    std::vector<std::string> deps;
-    const char* p = source;
-    const char* end = source + source_len;
-    bool in_block_comment = false;
-
-    while (p < end) {
-        // Check for block comment start/end
-        if (!in_block_comment && p + 1 < end && p[0] == '/' && p[1] == '*') {
-            in_block_comment = true;
-            p += 2;
+    for (const qore_program_private::ParseModuleImport& i : pp->parse_module_imports) {
+        if (i.path.empty()) {
             continue;
         }
-        if (in_block_comment && p + 1 < end && p[0] == '*' && p[1] == '/') {
-            in_block_comment = false;
-            p += 2;
-            continue;
-        }
-        if (in_block_comment) {
-            ++p;
-            continue;
-        }
+        // the path that the request names, as the module loader resolved it: not the file of the module, which can
+        // be another one (ex: the AOT module that a module dir has for an in-tree qlib source)
+        local_module_names.insert(i.name);
+        local_module_paths.insert_or_assign(i.name, aotCanonicalLocalRequirePath(i.path, source_label));
+    }
+}
 
-        // Skip whitespace at start of line
-        while (p < end && (*p == ' ' || *p == '\t')) {
-            ++p;
-        }
+//! Returns the modules that the module directives of the Program's parse loaded, in parse order
+/** These are the modules that the code requires directly: an AOT module imports them into its Program when it is
+    loaded.  They are taken from the parse, which follows %include and reads every form of the directives, not from
+    the text of the source (qore#8195); a %try-module request that failed loaded nothing, so it does not become a
+    hard dependency, and a directive in a conditional block that was not parsed is not one.
 
-        // Skip line comments (# ...)
-        if (p < end && *p == '#') {
-            while (p < end && *p != '\n') {
-                ++p;
-            }
-            if (p < end) {
-                ++p;
-            }
-            continue;
-        }
-
-        // Check for %requires directive (include reexport)
-        if (p + 9 <= end && strncmp(p, "%requires", 9) == 0) {
-            p += 9;
-            // Skip whitespace after %requires
-            while (p < end && (*p == ' ' || *p == '\t')) {
-                ++p;
-            }
-            // Check for optional (reexport) flag
-            bool is_reexport = false;
-            if (p + 10 <= end && strncmp(p, "(reexport)", 10) == 0) {
-                is_reexport = true;
-                p += 10;
-                while (p < end && (*p == ' ' || *p == '\t')) {
-                    ++p;
-                }
-            }
-            // Now read the module name (stop at whitespace, newline, or version operators)
-            const char* name_start = p;
-            while (p < end && *p != '\n' && *p != ' ' && *p != '\t' &&
-                   *p != '<' && *p != '>' && *p != '=') {
-                ++p;
-            }
-            if (p > name_start) {
-                std::string raw_path(name_start, p - name_start);
-                // Check if this is a local module (relative path starting with ./ or ../)
-                bool is_local = (raw_path.size() >= 2 && raw_path[0] == '.'
-                    && (raw_path[1] == '/' || raw_path[1] == '.'));
-                // Convert file paths (e.g. "../../../../qlib/QUnit.qm") to module names
-                // by extracting the basename and removing the .qm extension
-                std::string dep_name = raw_path;
-                {
-                    size_t slash_pos = dep_name.rfind('/');
-                    if (slash_pos != std::string::npos) {
-                        dep_name = dep_name.substr(slash_pos + 1);
-                    }
-                    // Remove .qm extension if present
-                    if (dep_name.size() > 3 && dep_name.compare(dep_name.size() - 3, 3, ".qm") == 0) {
-                        dep_name = dep_name.substr(0, dep_name.size() - 3);
-                    }
-                }
-                // Skip "qore" as it's always available
-                if (dep_name != "qore") {
-                    // Track local module names (items from these modules are kept in metadata
-                    // since they can't be loaded by name at runtime)
-                    if (is_local && local_module_names) {
-                        local_module_names->insert(dep_name);
-                        if (local_module_paths) {
-                            local_module_paths->insert_or_assign(dep_name,
-                                aotCanonicalLocalRequirePath(raw_path, source_label));
-                        }
-                    }
-                    deps.push_back(dep_name);
-                    if (is_reexport && reexport_deps) {
-                        reexport_deps->push_back(dep_name);
-                    }
-                }
-            }
-        }
-
-        // Check for %try-module directive. Successful optional loads appear in
-        // the parsed program's feature lists and become hard AOT dependencies
-        // there; failed optional loads must remain optional. The raw scanner's
-        // returned dependency list is therefore not used for qmod hard-dep
-        // serialization.
-        // %try-reexport-module is the same request with reexport: a module that it loads is reexported as well
-        // (#7796); the reexports that the scan finds are filtered in the same way (aotLoadedReexports())
-        bool try_reexport = false;
-        if (p + 20 <= end && strncmp(p, "%try-reexport-module", 20) == 0) {
-            try_reexport = true;
-        }
-        if (try_reexport || (p + 11 <= end && strncmp(p, "%try-module", 11) == 0)) {
-            p += try_reexport ? 20 : 11;
-            // Skip whitespace after %try-module
-            while (p < end && (*p == ' ' || *p == '\t')) {
-                ++p;
-            }
-            // skip the optional variable declaration that receives the load error: "(var_decl)"
-            if (p < end && *p == '(') {
-                while (p < end && *p != ')' && *p != '\n') {
-                    ++p;
-                }
-                if (p < end && *p == ')') {
-                    ++p;
-                }
-                while (p < end && (*p == ' ' || *p == '\t')) {
-                    ++p;
-                }
-            }
-            // Now read the module name (stop at whitespace, newline, or version operators)
-            const char* name_start = p;
-            while (p < end && *p != '\n' && *p != ' ' && *p != '\t' &&
-                   *p != '<' && *p != '>' && *p != '=') {
-                ++p;
-            }
-            if (p > name_start) {
-                std::string raw_path(name_start, p - name_start);
-                std::string dep_name = raw_path;
-                {
-                    size_t slash_pos = dep_name.rfind('/');
-                    if (slash_pos != std::string::npos) {
-                        dep_name = dep_name.substr(slash_pos + 1);
-                    }
-                    if (dep_name.size() > 3 && dep_name.compare(dep_name.size() - 3, 3, ".qm") == 0) {
-                        dep_name = dep_name.substr(0, dep_name.size() - 3);
-                    }
-                }
-                if (dep_name != "qore") {
-                    deps.push_back(dep_name);
-                    if (try_reexport && reexport_deps) {
-                        reexport_deps->push_back(dep_name);
-                    }
-                }
-            }
-        }
-
-        // Skip to end of line
-        while (p < end && *p != '\n') {
-            if (p + 1 < end && p[0] == '/' && p[1] == '*') {
-                in_block_comment = true;
-                p += 2;
-                break;
-            }
-            ++p;
-        }
-        if (p < end && *p == '\n') {
-            ++p;
+    @param pp the Program
+    @param reexports if not null, receives the modules that a directive reexports, in the same order
+*/
+static std::vector<std::string> aotProgramModuleImports(const qore_program_private* pp,
+        std::vector<std::string>* reexports) {
+    std::vector<std::string> rv;
+    rv.reserve(pp->parse_module_imports.size());
+    for (const qore_program_private::ParseModuleImport& i : pp->parse_module_imports) {
+        rv.push_back(i.name);
+        if (reexports && i.reexport) {
+            reexports->push_back(i.name);
         }
     }
-
-    return deps;
+    return rv;
 }
 
 //! Parse module metadata from .qm source text
@@ -30086,7 +30035,7 @@ bool QoreAOT::compileModule(const char* source_text, int source_len,
         // runtime before deserializing the namespace tree. Failed %try-module
         // directives must not become hard AOT dependencies.
         std::vector<std::string> reexport_mods;
-        std::vector<std::string> explicit_deps = extractAllDependencies(source_text, source_len, &reexport_mods);
+        std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
         if (!serializeProgramFeatureDependencies(writer, pp,
                 "AOT module dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
             error = "operation cancelled during AOT module dependency serialization";
@@ -30629,8 +30578,7 @@ bool QoreAOT::compileSeparatedModule(const char* dir_path,
             // Serialize successfully-loaded dependencies so failed %try-module
             // directives do not become hard AOT dependencies.
             std::vector<std::string> reexport_mods;
-            std::vector<std::string> explicit_deps = extractAllDependencies(combined_source.c_str(),
-                static_cast<int>(combined_source.size()), &reexport_mods);
+            std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
             if (!serializeProgramFeatureDependencies(writer, pp,
                     "AOT split module dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
                 error = "operation cancelled during AOT split module dependency serialization";
@@ -31082,7 +31030,7 @@ static bool aotProgramHasLoadedDependency(const qore_program_private* pp, const 
         || pp->userFeatureList.find(dep) != pp->userFeatureList.end();
 }
 
-//! Returns the reexports that the directive scan found (extractAllDependencies()) that the Program loaded
+//! Returns the reexports that the Program's parse recorded (aotProgramModuleImports()) that the Program loaded
 /** A reexport whose module the Program did not load (a failed %try-reexport-module request, a directive in a
     conditional block that was not parsed) is not one: the module's namespace initialization would load it when the
     module is applied to a Program, and get_module_hash() reports it (#7796)
@@ -31320,8 +31268,7 @@ static bool emitScriptQoFromParsedProgram(QoreProgram* qpgm,
         // This is conservative but harmless: already-loaded modules are no-ops,
         // and per-fragment partitioning would require tracking which file's
         // parse actually loaded each module.
-        std::vector<std::string> explicit_deps = extractAllDependencies(source_text.c_str(),
-            static_cast<int>(source_text.size()));
+        std::vector<std::string> explicit_deps = aotProgramModuleImports(pp);
         if (!serializeProgramFeatureDependencies(writer, pp,
                 "AOT batch script dependency serialization", nullptr, &explicit_deps)) {
             error = "operation cancelled during AOT script dependency serialization";
@@ -33356,12 +33303,7 @@ bool QoreAOT::compileScriptAggregate(
             serializeAOTUnrunTopLevelCode(writer, unrun);
         }
 
-        std::vector<std::string> explicit_deps;
-        for (const SrcEntry& e : entries) {
-            std::vector<std::string> entry_deps = extractAllDependencies(e.source.c_str(),
-                static_cast<int>(e.source.size()));
-            explicit_deps.insert(explicit_deps.end(), entry_deps.begin(), entry_deps.end());
-        }
+        std::vector<std::string> explicit_deps = aotProgramModuleImports(pp);
         if (!serializeProgramFeatureDependencies(writer, pp,
                 "AOT script aggregate dependency serialization", nullptr, &explicit_deps)) {
             error = "operation cancelled during AOT script aggregate dependency serialization";
@@ -34092,8 +34034,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         // This is conservative but harmless: already-loaded modules are no-ops,
         // and per-fragment partitioning would require tracking which file's
         // parse actually loaded each module.
-        std::vector<std::string> explicit_deps = extractAllDependencies(source_text.c_str(),
-            static_cast<int>(source_text.size()));
+        std::vector<std::string> explicit_deps = aotProgramModuleImports(pp);
         if (!serializeProgramFeatureDependencies(writer, pp,
                 "AOT script dependency serialization", nullptr, &explicit_deps)) {
             error = "operation cancelled during AOT script dependency serialization";
@@ -34713,9 +34654,7 @@ bool QoreAOT::compileSeparatedModuleFile(const char* dir_path,
             appendBuildInfoSection(writer, "module-fragment", target_triple, opt_level, include_source);
 
             std::vector<std::string> reexport_mods;
-            std::vector<std::string> explicit_deps = extractAllDependencies(combined_source.c_str(),
-                (int)combined_source.size(),
-                &reexport_mods);
+            std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
             if (!serializeProgramFeatureDependencies(writer, pp,
                     "AOT module-fragment dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
                 error = "operation cancelled during AOT module-fragment dependency serialization";
@@ -35262,9 +35201,7 @@ bool QoreAOT::compileModuleFromObjects(const char* dir_path,
             appendBuildInfoSection(writer, "aggregated-module", target_triple, opt_level, include_source);
 
             std::vector<std::string> reexport_mods;
-            std::vector<std::string> explicit_deps = extractAllDependencies(combined_source.c_str(),
-                (int)combined_source.size(),
-                &reexport_mods);
+            std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
             if (!serializeProgramFeatureDependencies(writer, pp,
                     "AOT aggregated-module dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
                 error = "operation cancelled during AOT aggregated-module dependency serialization";
@@ -35841,9 +35778,7 @@ bool QoreAOT::archiveModuleFromObjects(const char* dir_path,
             appendBuildInfoSection(writer, "archive", target_triple, opt_level, include_source);
 
             std::vector<std::string> reexport_mods;
-            std::vector<std::string> explicit_deps = extractAllDependencies(combined_source.c_str(),
-                (int)combined_source.size(),
-                &reexport_mods);
+            std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
             if (!serializeProgramFeatureDependencies(writer, pp,
                     "AOT archive dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
                 error = "operation cancelled during AOT archive dependency serialization";
@@ -36225,6 +36160,32 @@ static void registerHandlerOuterLocals(const QoreIRFunction& handler,
     }
 }
 
+// Register the global or local/closure slot for any VarRefNewObjectNode at the lvalue root of a
+// ParseReferenceNode so qore_aot_write_parse_ref_lvalue() can encode it by slot index (qore#8291).
+static void registerParseRefLValueRootSlot(const QoreValue& lv_expr, AOTSlotMap& slots) {
+    QoreValue cur = lv_expr;
+    while (cur.hasNode()) {
+        if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(cur.getInternalNode())) {
+            qore_var_t vtype = vrn->getType();
+            if ((vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) && vrn->ref.var) {
+                slots.getGlobalSlot(reinterpret_cast<const void*>(vrn->ref.var));
+            } else if ((vtype == VT_LOCAL || vtype == VT_LOCAL_TS || vtype == VT_CLOSURE) && vrn->ref.id) {
+                slots.getLocalSlot(reinterpret_cast<const void*>(vrn->ref.id));
+            }
+            return;
+        }
+        if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(cur.getInternalNode())) {
+            cur = sq->getLeft();
+            continue;
+        }
+        if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(cur.getInternalNode())) {
+            cur = hd->getLeft();
+            continue;
+        }
+        return;
+    }
+}
+
 // Walk a lvalue expression tree and register all inner VarRefNodes in the slot maps.
 // Required so ExprTreeSerializer can serialize subscript lvalue expressions even when the
 // base variable only appears inside a *LValue instruction and not in any LoadLocal/StoreLocal.
@@ -36403,6 +36364,11 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                     uint64_t bits;
                     memcpy(&bits, &ii->expr, sizeof(bits));
                     recordInvokeExprSlot(bits, inst->opcode, ii->invoke_opcode);
+                    if (ii->invoke_opcode == QoreIROpcode::CreateParseRef) {
+                        if (auto* prn = dynamic_cast<const ParseReferenceNode*>(ii->expr.getInternalNode())) {
+                            registerParseRefLValueRootSlot(prn->getLVExp(), slots);
+                        }
+                    }
                     if (ii->invoke_opcode == QoreIROpcode::CallDirect) {
                         recordCallRelocation(bits, QoreAOTCallRelocationTargetKind::FUNCTION);
                     } else if (ii->invoke_opcode == QoreIROpcode::CallStaticDirect) {
@@ -36649,6 +36615,7 @@ void buildAOTSlotMap(const QoreIRFunction& func, AOTSlotMap& slots, bool seed_ir
                                 break;
                             }
                         }
+                        registerParseRefLValueRootSlot(lv_expr, slots);
                     }
                     uint64_t bits;
                     memcpy(&bits, &pri->expr, sizeof(bits));
@@ -37284,7 +37251,8 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
     }
 
     // Pass 2: Counts match, allocate context and fill with refs
-    QoreAOTContext* ctx = new QoreAOTContext();
+    std::unique_ptr<QoreAOTContext> ctx_owner(new QoreAOTContext());
+    QoreAOTContext* ctx = ctx_owner.get();
     ctx->num_locals = num_locals;
     ctx->num_globals = num_globals;
     ctx->num_exprs = num_exprs;
@@ -37798,7 +37766,7 @@ QoreAOTContext* buildAOTContext(const QoreIRFunction& func, int num_locals, int 
         }
     }
 
-    return ctx;
+    return ctx_owner.release();
 }
 
 //! Helper: get type path string for a QoreTypeInfo (empty string if null)

@@ -80,6 +80,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <pthread.h>
 #include <string>
 #include <unordered_map>
@@ -963,6 +964,50 @@ static inline bool qore_parse_infer_candidate_type_args(const AbstractQoreFuncti
     variant of a Java method that takes its variable arguments as separate arguments (module jni), whose parameters
     have no types.  The Program of the call is not known at parse time: such a call is resolved at run time.
 */
+bool qore_partial_call_args(const AbstractFunctionSignature* sig, size_t nargs) {
+    // a call without arguments gives no parameter, and one that gives every parameter is complete
+    if (!nargs) {
+        return false;
+    }
+    const unsigned num_params = sig->numParams();
+    for (unsigned pi = nargs; pi < num_params; ++pi) {
+        if (!sig->hasDefaultArg(pi)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool qore_partial_named_call_args(const AbstractFunctionSignature* sig, const std::vector<bool>& supplied) {
+    const unsigned num_params = sig->numParams();
+    bool given = false;
+    bool missing = false;
+    for (unsigned pi = 0; pi < num_params; ++pi) {
+        if (pi < supplied.size() && supplied[pi]) {
+            given = true;
+        } else if (!sig->hasDefaultArg(pi)) {
+            missing = true;
+        }
+    }
+    return given && missing;
+}
+
+int qore_check_chosen_variant_args(const AbstractQoreFunctionVariant* variant, const QoreListNode* args,
+        const char* class_name, const char* name, ExceptionSink* xsink) {
+    if (!variant || !(variant->getFlags() & QCF_NO_PARTIAL_ARGS)) {
+        return 0;
+    }
+    const AbstractFunctionSignature* sig = variant->getSignature();
+    size_t nargs = args ? args->size() : 0;
+    if (!qore_partial_call_args(sig, nargs)) {
+        return 0;
+    }
+    xsink->raiseException("RUNTIME-OVERLOAD-ERROR", "%s%s%s(%s) takes all its parameters without a default value or "
+        "none, but the call gives %zu argument(s)", class_name ? class_name : "", class_name ? "::" : "",
+        name ? name : "", sig->getSignatureText(), nargs);
+    return -1;
+}
+
 bool qore_variant_takes_call_arity(unsigned num_args, unsigned nparams, bool uses_extra_args) {
     return num_args <= nparams || uses_extra_args;
 }
@@ -1418,6 +1463,41 @@ static void add_args(QoreString &desc, const QoreListNode* args) {
     }
 }
 
+//! Returns true if evaluating AST call arguments \a args cannot run user code, acquire Program locks, or
+//! trigger side effects (only literals/constants and thread-private non-closure, non-reference VT_LOCAL reads;
+//! qore#8207).
+static bool qore_args_are_side_effect_free(const QoreListNode* args) {
+    if (!args || !args->needs_eval()) {
+        return true;
+    }
+    for (size_t i = 0, e = args->size(); i < e; ++i) {
+        QoreValue v = args->retrieveEntry(i);
+        if (!v.needsEval()) {
+            continue;
+        }
+        if (v.getType() == NT_VARREF) {
+            const VarRefNode* vr = v.get<const VarRefNode>();
+            if (vr->getType() == VT_LOCAL && !vr->isGlobalDecl() && !vr->has_effect()
+                    && vr->ref.id && !vr->ref.id->closureUse() && !vr->isRef()) {
+                continue;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
+template <typename ListPtr>
+static QORE_INTERN_ALWAYS_INLINE void qore_eval_call_args(QoreListNodeEvalOptionalRefHolder& tmp, ListPtr args) {
+    if (args && args->needs_eval() && qore_has_pending_program_entry() && !qore_args_are_side_effect_free(args)) {
+        // Release any pending lookup Program entry before evaluating side-effecting AST argument expressions so
+        // the caller never holds target Program thread_count while arbitrary user code runs (matching the
+        // compiled modes' CheckCallTarget behaviour and preventing deadlocks / deferred-delete re-entry; qore#8207).
+        qore_release_pending_program_entry();
+    }
+    tmp.assignEval(args);
+}
+
 // SCU callers can build the call state directly: an out-of-line constructor needs all of its arguments
 // staged on the caller's stack. Keep the much larger init() out of line, with its shorter argument list.
 // In separate-compilation builds the constructor body is not visible to QoreClass.cpp and must be emitted.
@@ -1448,7 +1528,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1479,7 +1559,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1487,7 +1567,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     init(func, variant, is_copy, cctx, self, pgm_ctx);
 }
 
-CodeEvaluationHelper::CodeEvaluationHelper(LexicalSemanticPolicy invocation_policy, ExceptionSink* n_xsink, RuntimeConfig& n_rc, const QoreFunction* func,
+QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSemanticPolicy invocation_policy, ExceptionSink* n_xsink, RuntimeConfig& n_rc, const QoreFunction* func,
         const AbstractQoreFunctionVariant*& variant, const char* n_name, const QoreListNode* args, QoreObject* self,
         const qore_class_private* n_qc, qore_call_t n_ct, bool is_copy, const qore_class_private* cctx,
         QoreProgram* pgm_ctx, const QoreTypeInfo* n_explicit_receiver_type_info,
@@ -1509,7 +1589,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(LexicalSemanticPolicy invocation_poli
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1539,7 +1619,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1562,7 +1642,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(DeletedByArgs, ExceptionSink* n_xsink
     assert(self && !self->isValid());
     setCallName(func);
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1599,7 +1679,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1633,7 +1713,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1646,7 +1726,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     }
 }
 
-CodeEvaluationHelper::CodeEvaluationHelper(LexicalSemanticPolicy invocation_policy, ExceptionSink* n_xsink, RuntimeConfig& n_rc, const QoreFunction* func,
+QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSemanticPolicy invocation_policy, ExceptionSink* n_xsink, RuntimeConfig& n_rc, const QoreFunction* func,
         const AbstractQoreFunctionVariant*& variant, const char* n_name, QoreListNode* args, QoreObject* self,
         const qore_class_private* n_qc, qore_call_t n_ct, bool is_copy, const qore_class_private* cctx,
         QoreProgram* pgm_ctx, const QoreTypeInfo* n_explicit_receiver_type_info,
@@ -1668,7 +1748,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(LexicalSemanticPolicy invocation_poli
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -2230,6 +2310,16 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
                 restore_runtime_ctx = true;
             }
         }
+    }
+    // Release any pending lookup Program entry that this call did not adopt (for example, if
+    // qore_get_method_pgm_context() returned nullptr or a different Program than lookup entered, or if set()
+    // skipped thread-count entry) so called code never runs while holding a stale pending entry or thread count
+    // on the target Program (qore#8207).
+    if (qore_has_pending_program_entry()) [[unlikely]] {
+        qore_release_pending_program_entry();
+    }
+    if (*xsink) {
+        return;
     }
 
     // the variant is searched for in the caller's context: an explicit type argument of the call can be a type
@@ -5175,9 +5265,20 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
 
             int64 vflags = (*i)->getFlags();
 
-            // ignore "runtime noop" variants if necessary
-            if (qore_runtime_skip_noop_variant(po, vflags)) {
-                continue;
+            // the flags that few variants have are tested together, so the other variants pay one test for them
+            if (vflags & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_PARTIAL_ARGS)) {
+                // ignore "runtime noop" variants if necessary
+                if (qore_runtime_skip_noop_variant(po, vflags)) {
+                    continue;
+                }
+                // a variant that takes all its parameters or none is not a candidate for a positional call that gives
+                // some of them (qore#7990); a named call is checked once its arguments are bound below
+                if constexpr (!NAMED) {
+                    if ((vflags & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args((*i)->getSignature(), nargs)) {
+                        ++cnt;
+                        continue;
+                    }
+                }
             }
 
             // does the variant accept extra arguments?
@@ -5212,6 +5313,23 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
                     }
                 } else {
                     continue;
+                }
+            }
+
+            // a variant that takes all its parameters or none is not a candidate for a named call that gives some of
+            // them (qore#7990; a positional call is checked above)
+            if constexpr (NAMED) {
+                if (vflags & QCF_NO_PARTIAL_ARGS) {
+                    const AbstractFunctionSignature* sig = (*i)->getSignature();
+                    std::vector<bool> supplied(sig->numParams(), false);
+                    for (size_t p : positions) {
+                        if (p < supplied.size()) {
+                            supplied[p] = true;
+                        }
+                    }
+                    if (qore_partial_named_call_args(sig, supplied)) {
+                        continue;
+                    }
                 }
             }
 
@@ -5888,6 +6006,11 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                     &candidate_inst, explicit_type_args, keep_plain, bound_deferred)) {
                 continue;
             }
+            // a variant that takes all its parameters or none does not match a call that gives some of them
+            // (qore#7990); it is skipped before the first binding is recorded, which a call resolved at run time keeps
+            if (((*i)->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_named_call_args(sig, cb.supplied)) {
+                continue;
+            }
             if (!first_bound) {
                 first_bound = *i;
                 first_binding = cb;
@@ -5999,6 +6122,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                     && check_extra_args(sig, cb.arg_types)) {
                 continue;
             }
+
 
             if (!npv) {
                 pvariant = variant;
@@ -6511,6 +6635,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                     continue;
                 }
 
+                // a variant that takes all its parameters or none does not match a call that gives some of them
+                // (qore#7990)
+                if (((*i)->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args(sig, num_args)) {
+                    continue;
+                }
+
                 if (!npv) {
                     pvariant = variant;
                 } else {
@@ -6739,6 +6869,43 @@ bool QoreFunction::parseHasExplicitTypeArgsVariant(const qore_class_private* cla
     return false;
 }
 
+int64 QoreFunction::getUniqueFlags(QoreParseOptions po, unsigned variant_filter,
+        const qore_class_private* class_ctx, bool include_inherited) const {
+    assert(!ilist.empty() && ilist.front().func == this);
+    bool first = true;
+    int64 rv = QCF_NO_FLAGS;
+    const qore_class_private* last_class = nullptr;
+    bool internal_access = false;
+    ilist_t::const_iterator aqfe = include_inherited ? ilist.end() : ilist.begin() + 1;
+
+    for (ilist_t::const_iterator aqfi = ilist.begin(); aqfi != aqfe; ++aqfi) {
+        QoreFunction* aqf = include_inherited
+            ? ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access)
+            : const_cast<QoreFunction*>(this);
+        if (!aqf) {
+            break;
+        }
+        for (const AbstractQoreFunctionVariant* v : aqf->vlist) {
+            if (variant_filter && skipFilteredVariant(variant_filter, v)) {
+                continue;
+            }
+            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
+                continue;
+            }
+            int64 vf = v->getFlags();
+            if ((vf & QCF_RUNTIME_NOOP) && (v->getParseOptions(po) & (PO_REQUIRE_TYPES | PO_STRICT_ARGS))) {
+                continue;
+            }
+            rv = first ? vf : (rv & vf);
+            first = false;
+            if (!rv) {
+                return QCF_NO_FLAGS;
+            }
+        }
+    }
+    return rv;
+}
+
 //! Returns the type of a parameter of a variant chosen at parse time, with its type parameters substituted with the
 //! receiver type and the variant's type arguments (issue #6152)
 /** Parse-time only: out of line, so that the inlining of the run-time code of this unit does not change. */
@@ -6802,6 +6969,10 @@ bool QoreFunction::parseOtherVariantMayMatch(const AbstractQoreFunctionVariant* 
             }
             if (sig->numParams() < num_args && !v->hasVarargs() && strict_args
                     && check_extra_args(sig, argTypeInfo)) {
+                continue;
+            }
+            // nor can a variant that takes all its parameters or none for a call that gives some of them (qore#7990)
+            if ((v->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args(sig, num_args)) {
                 continue;
             }
             // the variant is resolved instead of the chosen one at run time only for an argument without a value
@@ -7082,6 +7253,17 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
             AbstractFunctionSignature* sig = v->getSignature();
             if (qore_param_names_match_at(bind_sig, sig, supplied)) {
                 continue;
+            }
+            // nor for a variant that takes all its parameters or none, which the positional resolution of the call never
+            // reaches when its arguments, padded up to the last one given, give some of its parameters (qore#7990)
+            if (v->getFlags() & QCF_NO_PARTIAL_ARGS) {
+                size_t padded = supplied.size();
+                while (padded && !supplied[padded - 1]) {
+                    --padded;
+                }
+                if (qore_partial_call_args(sig, padded)) {
+                    continue;
+                }
             }
             // a variant whose parameters at the positions of the arguments only accept no value (type nothing) is
             // given no value by the call however they are named, so passing the arguments by position gives it the
@@ -7386,6 +7568,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                 // now check if additional args are present
                 if ((sig->numParams() < num_args) && !uses_extra_args && strict_args &&
                     check_extra_args(sig, argTypeInfo)) {
+                    continue;
+                }
+
+                // a variant that takes all its parameters or none does not match a call that gives some of them
+                // (qore#7990)
+                if (((*i)->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args(sig, num_args)) {
                     continue;
                 }
 
@@ -8166,6 +8354,7 @@ UserVariantBase::UserVariantBase(StatementBlock *b, int n_sig_first_line, int n_
             b ? b->pwo.parse_options : parse_get_parse_options()), statements(b),
         gate(synced ? new VRMutex : nullptr), pgm(getProgram()), pgm_id(pgm ? pgm->getProgramId() : 0),
         serial(getNextSerial()),
+        fast_call_blocks(synced ? FAST_CALL_BLOCK_SYNCHRONIZED : 0),
         recheck(false), init(false) {
     //printd(5, "UserVariantBase::UserVariantBase() this: %p params: %p rv: %p b: %p synced: %d\n", params, rv, b,
     //    synced);
@@ -8909,6 +9098,13 @@ static void collectStatementLocals(const AbstractStatement* stmt, std::vector<Lo
     if (auto* block = dynamic_cast<const StatementBlock*>(stmt)) {
         nested.push_back({block});
     } else if (auto* if_stmt = dynamic_cast<const IfStatement*>(stmt)) {
+        // the branch that a boolean constant condition does not take is not lowered, and its locals are not the
+        // function's (qore#8129)
+        const StatementBlock* taken;
+        if (if_stmt->getConstantBranch(taken)) {
+            collectAllStatementLocals(taken, locals);
+            return;
+        }
         collectBlockLocals(if_stmt->getLVList(), locals);
         nested.push_back({if_stmt->getIfCode()});
         nested.push_back({if_stmt->getElseCode()});
@@ -9612,12 +9808,12 @@ bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     those parameters on the runtime stack (BatchCalleeInfo::ref_fast_entry, issue #7271)
 */
 static bool isApproachBEligible(const UserVariantBase* uvb, const QoreIRFunction* callee_ir,
-        QoreProgram* root_pgm, bool* ref_fast_entry = nullptr) {
+        QoreProgram* caller_pgm, bool* ref_fast_entry = nullptr) {
     // not "debug", which would hide the debugging level that printd() compares with
     bool batch_debug = QORE_ENV_IS_SET("QORE_BATCH_DEBUG");
 
-    // Must be same program (no ProgramThreadCountContextHelper needed)
-    if (uvb->pgm != root_pgm) {
+    // Must be same program as the caller (no ProgramThreadCountContextHelper needed; qore#8246)
+    if (!caller_pgm || uvb->pgm != caller_pgm) {
         if (batch_debug) {
             printd(5, "  APPROACH_B: '%s' ineligible: different program\n",
                 callee_ir->name.c_str());
@@ -9846,6 +10042,22 @@ bool QoreProgramCodeHolds::holdVariant(const AbstractQoreFunctionVariant* varian
     return hold(uvb->pgm);
 }
 
+//! Returns true if the body of a static method can run through a fast entry of the Program (qore#5697)
+/** The call of the bound path runs the body with the parse options of the variant (QoreRtUserCallOverrideHelper and
+    the body's options, qore_set_user_call_runtime_po_override()), which a fast entry does not set: a variant whose
+    body has other parse options than its Program stays on the bound path.  The class must be one of the Program (a
+    class that a module defines runs in the Program of the module).
+*/
+static bool isStaticMethodFastEntryBodyEligible(const UserVariantBase* uvb, QoreProgram* root_pgm) {
+    const auto* method_variant = dynamic_cast<const MethodVariantBase*>(uvb);
+    if (!method_variant || !uvb->pgm || uvb->pgm != root_pgm) {
+        return false;
+    }
+    // the options of the body are the Program's
+    return uvb->getParseOptions(qore_program_private::getParseOptions(*root_pgm))
+        == qore_program_private::getParseOptions(*root_pgm);
+}
+
 // Collect direct and transitive callees from an IR function's direct calls and
 // eligible nonmethod closure definitions.
 // Returns a vector of BatchCallee entries for callees that have cached IR.
@@ -9876,8 +10088,14 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
         QoreProgram* root_pgm, QoreProgramCodeHolds& callee_pgms) {
     constexpr size_t MAX_TRANSITIVE_BATCH_CALLEES = 64;
     std::vector<QoreJIT::BatchCallee> callees;
-    std::unordered_set<const AbstractQoreFunctionVariant*> seen;
-    std::vector<const QoreIRFunction*> worklist{&func};
+    // Maps variant -> index in callees (or SIZE_MAX if rejected) so a callee first seen from a cross-Program caller
+    // can still be upgraded to Approach B when later reached from a same-Program caller in the same batch (qore#8246).
+    std::unordered_map<const AbstractQoreFunctionVariant*, size_t> seen_idx;
+    struct WorkItem {
+        const QoreIRFunction* ir;
+        QoreProgram* pgm;
+    };
+    std::vector<WorkItem> worklist{{&func, root_pgm}};
     bool collect_transitive = !QORE_ENV_IS_SET("QORE_DISABLE_JIT_TRANSITIVE_BATCH");
     size_t check_count = 0;
 
@@ -9888,7 +10106,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
     }
 
     for (size_t work_i = 0; work_i < worklist.size(); ++work_i) {
-        const QoreIRFunction* current = worklist[work_i];
+        const QoreIRFunction* current = worklist[work_i].ir;
+        QoreProgram* caller_pgm = worklist[work_i].pgm;
         for (const auto& block : current->blocks) {
             for (const auto& inst : block->instructions) {
                 if (++check_count % 100 == 0
@@ -9898,6 +10117,8 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 const AbstractQoreFunctionVariant* variant = nullptr;
                 const char* callee_name = nullptr;
                 bool batch_only = false;
+                // the callee is a static method: a batch callee only if it has a fast entry (qore#5697)
+                bool static_method = false;
                 const LVarSet* closure_captures = nullptr;
 
                 if (inst->opcode == QoreIROpcode::CallDirect) {
@@ -9909,9 +10130,40 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     if (direct->func) {
                         callee_name = direct->func->getName();
                     }
+                } else if (inst->opcode == QoreIROpcode::CallStaticDirect) {
+                    // a static method of the Program (qore#5697)
+                    const auto* sdirect = static_cast<const QoreIRCallStaticDirectInstruction*>(inst.get());
+                    const StaticMethodCallNode* snode = qore_get_static_method_call_node(
+                            sdirect->expr.getInternalNode());
+                    const QoreTypeInfo* receiver_ti = sdirect->receiver_type_info
+                        ? sdirect->receiver_type_info : (snode ? snode->getReceiverTypeInfo() : nullptr);
+                    const QoreTypeParamInstantiation* explicit_inst = sdirect->explicit_type_param_inst
+                        ? sdirect->explicit_type_param_inst
+                        : (snode ? snode->getExplicitTypeParamInstantiation() : nullptr);
+                    if (sdirect->method && sdirect->method->isStatic() && sdirect->variant && !receiver_ti
+                            && !explicit_inst) {
+                        if (!callee_pgms.holdVariant(sdirect->variant)) {
+                            continue;
+                        }
+                        variant = sdirect->variant;
+                        callee_name = sdirect->method->getName();
+                        static_method = true;
+                    }
                 } else if (inst->opcode == QoreIROpcode::Invoke) {
                     const auto* inv = static_cast<const QoreIRInvokeInstruction*>(inst.get());
-                    if (inv->invoke_opcode == QoreIROpcode::CallDirect) {
+                    if (inv->invoke_opcode == QoreIROpcode::CallStaticDirect) {
+                        const StaticMethodCallNode* snode = qore_get_static_method_call_node(
+                                inv->expr.getInternalNode());
+                        if (snode && snode->getMethod() && snode->getMethod()->isStatic() && snode->getVariant()
+                                && !snode->getReceiverTypeInfo() && !snode->getExplicitTypeParamInstantiation()) {
+                            if (!callee_pgms.holdVariant(snode->getVariant())) {
+                                continue;
+                            }
+                            variant = snode->getVariant();
+                            callee_name = snode->getMethod()->getName();
+                            static_method = true;
+                        }
+                    } else if (inv->invoke_opcode == QoreIROpcode::CallDirect) {
                         const auto* call = qore_get_function_call_node(
                                 inv->expr.getInternalNode());
                         if (call) {
@@ -9943,10 +10195,28 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     }
                 }
 
-                if (!variant || seen.count(variant)) {
+                if (!variant) {
                     continue;
                 }
-                seen.insert(variant);
+                auto seen_it = seen_idx.find(variant);
+                if (seen_it != seen_idx.end()) {
+                    // If this callee was previously collected only from a cross-Program caller, upgrade its
+                    // Approach B eligibility now that we see a same-Program caller in this batch (qore#8246).
+                    if (seen_it->second < callees.size()) {
+                        QoreJIT::BatchCallee& existing = callees[seen_it->second];
+                        if (!existing.approach_b_eligible && !existing.ref_fast_entry
+                                && caller_pgm && existing.pgm == caller_pgm) {
+                            const UserVariantBase* uvb = variant->getUserVariantBase();
+                            bool ref_fast_entry = false;
+                            bool approach_b = isApproachBEligible(uvb, existing.ir_func, caller_pgm,
+                                existing.capture_locals.empty() ? &ref_fast_entry : nullptr);
+                            existing.approach_b_eligible = approach_b;
+                            existing.ref_fast_entry = ref_fast_entry;
+                        }
+                    }
+                    continue;
+                }
+                seen_idx[variant] = SIZE_MAX;
                 if (work_i && callees.size() >= MAX_TRANSITIVE_BATCH_CALLEES) {
                     continue;
                 }
@@ -10007,17 +10277,26 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 // can emit direct LLVM calls to the callee's in-module function,
                 // bypassing the qore_rt_call_fast() runtime dispatch overhead.
 
-                // Check Approach B eligibility (direct LLVM arg passing)
+                // Check Approach B eligibility (direct LLVM arg passing) against the caller's Program (qore#8246)
                 bool ref_fast_entry = false;
                 // a closure with captures given to its fast entry has no reference parameter fast entry
-                bool approach_b = isApproachBEligible(uvb, callee_ir, root_pgm,
-                    capture_locals.empty() ? &ref_fast_entry : nullptr);
+                bool approach_b = isApproachBEligible(uvb, callee_ir, caller_pgm,
+                    capture_locals.empty() && !static_method ? &ref_fast_entry : nullptr);
+                // a static method is collected only for its fast entry, which a call takes when its arguments need no
+                // binding; its body must also run in its class's context with its own parse options (qore#5697).
+                // approach_b implies the callee's Program is the caller's (qore#8246), and a static method is taken
+                // only in the root's Program, so its fast entry is never called across Programs
+                if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm))) {
+                    continue;
+                }
                 unsigned num_params = uvb->getUserSignature()->numParams();
 
+                seen_idx[variant] = callees.size();
                 callees.push_back(QoreJIT::BatchCallee{
                     callee_ir,
                     uvb->getDeoptCounterPtr(),
                     variant,
+                    uvb->pgm,
                     approach_b,
                     num_params,
                     batch_only,
@@ -10025,7 +10304,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     ref_fast_entry
                 });
                 if (collect_transitive && worklist.size() <= MAX_TRANSITIVE_BATCH_CALLEES) {
-                    worklist.push_back(callee_ir);
+                    worklist.push_back({callee_ir, uvb->pgm});
                 }
             }
         }
@@ -10715,6 +10994,30 @@ void UserVariantBase::recordFastCallExecution() const {
     }
 }
 
+bool UserVariantBase::fastCallPromotesBeforeRun() const {
+    // the conditions of recordFastCallExecution(), without counting the call, and of attemptJITCompilation()'s claim
+    // of the compilation: a compilation that was claimed already (queued, running, refused or done) is not started by
+    // the call.  A compilation that the call starts is taken as made before the body runs, as with
+    // QORE_JIT_SYNC_COMPILE, which makes it so; a background compilation may also finish first
+    if (pgm && pgm->getExecMode() == QEM_IR) {
+        return false;
+    }
+    QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
+    if (jit_compile_failed.load(std::memory_order_acquire) || !ir
+            || jit_compile_state.load(std::memory_order_acquire) != 0) {
+        return false;
+    }
+    if (current_tier.load(std::memory_order_acquire) == TIER_JIT
+            && (cached_jit_fn.load(std::memory_order_acquire) || cached_aot_fn)) {
+        return false;
+    }
+    if (ir->osr_jit_requested.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    uint64_t threshold = (pgm && pgm->getExecMode() == QEM_JIT) ? 1 : QoreJIT::getJITThreshold();
+    return exec_count.load(std::memory_order_relaxed) + 1 >= threshold;
+}
+
 //! Reports a call that tiered execution runs on the AST tier, if QORE_IR_TRACE_AST_TIER is set
 /** So that a test that must run code on the IR tier can prove it did (see ExecModeHarness::run_ir_tier() in the
     tests); every path of a user function call that runs its AST body in tiered mode calls this
@@ -10731,6 +11034,106 @@ static void qore_trace_ast_tier(const char* name) {
 static bool qore_ir_test_promote_in_call() {
     static constinit QoreEnvFlag promote_in_call("QORE_IR_TEST_PROMOTE_IN_CALL");
     return promote_in_call.get();
+}
+
+//! The test hook of the first-call lowering of module code (qore#5719): QORE_IR_TEST_LAZY_LOWER_PAIR=<name>
+/** The lowering of the module variant named <name> on its first call waits until two calls of it have entered the
+    lowering, so that a test can make two threads' first calls of a function lower it at the same time
+    deterministically: the second call then waits for the first one's lowering (ir_lower_gate) and runs the IR that
+    it published.  The wait has a bound of 60 seconds, which only a broken test reaches (it reports it on stderr).
+*/
+// not in an anonymous namespace: the lambda of promoteToIRTier(), a member of a class with external linkage, captures a
+// pointer to it (-Wsubobject-linkage)
+class QoreIRLazyLowerPairHook {
+public:
+    //! returns the hook if it is set for the given name
+    static QoreIRLazyLowerPairHook* get(const char* name) {
+        static QoreIRLazyLowerPairHook hook;
+        return (!hook.name.empty() && name && hook.name == name) ? &hook : nullptr;
+    }
+
+    //! records that a call entered the lowering
+    void enter() {
+        std::lock_guard<std::mutex> lck(m);
+        ++entered;
+        cond.notify_all();
+    }
+
+    //! waits until two calls have entered the lowering
+    void waitForPair() {
+        std::unique_lock<std::mutex> lck(m);
+        if (!cond.wait_for(lck, std::chrono::seconds(60), [this]() { return entered >= 2; })) {
+            fprintf(stderr, "[ir-lazy-lower-pair] %s: timed out waiting for the second call\n", name.c_str());
+            fflush(stderr);
+        }
+    }
+
+private:
+    std::string name;
+    std::mutex m;
+    std::condition_variable cond;
+    int entered = 0;
+
+    QoreIRLazyLowerPairHook() {
+        QoreEnvironmentValue env_holder("QORE_IR_TEST_LAZY_LOWER_PAIR");
+        if (const char* env = env_holder.c_str()) {
+            name = env;
+        }
+    }
+};
+
+//! Reports a first-call lowering of module code if QORE_IR_TRACE_LAZY_LOWERING is set (qore#5719)
+static void qore_trace_lazy_lowering(const char* name, bool lowered) {
+    static constinit QoreEnvFlag trace_lazy_lowering("QORE_IR_TRACE_LAZY_LOWERING");
+    if (trace_lazy_lowering.get()) {
+        fprintf(stderr, "[ir-lazy-lower] %s %s\n", name ? name : "<unknown>", lowered ? "lowered" : "failed");
+        fflush(stderr);
+    }
+}
+
+// documented in Function.h
+QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, bool lazy_module_code) const {
+    // Re-read rather than reuse the entry-time value: another thread may have
+    // published a body since this call started, and that body must promote the tier.
+    if (getCachedIR()) {
+        // Batch compilation can lower an internal closure without publishing
+        // its IR tier.  Publish that already-cached body once the closure
+        // independently reaches the normal IR threshold.
+        current_tier.store(TIER_IR, std::memory_order_release);
+    } else {
+        if (!lazy_module_code) {
+            lowerIR(name);
+            return;
+        }
+        // as lowerIR(), with the test hook and the trace of a first-call lowering of module code inside the gate: one
+        // call lowers the function; the calls made at the same time wait in the gate (ir_lower_gate) until it has
+        // published the IR (or failed), and then run on the tier that it left; a lowering that stopped for lack of
+        // stack is made again by a later call with more stack (qore#8033)
+        QoreIRLazyLowerPairHook* pair_hook = QoreIRLazyLowerPairHook::get(name);
+        if (pair_hook) {
+            pair_hook->enter();
+        }
+        if (ir_lower_gate.isFinal()) {
+            return;
+        }
+        size_t retry_budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
+        if (retry_budget && irLoweringStackBlocked(retry_budget)) {
+            return;
+        }
+        ir_lower_gate.run([this, name, pair_hook]() -> bool {
+            if (pair_hook) {
+                pair_hook->waitForPair();
+            }
+            // another thread's lowering can have stopped for lack of stack while this thread waited for it
+            size_t budget = ir_lower_retry_budget.load(std::memory_order_relaxed);
+            if (budget && irLoweringStackBlocked(budget)) {
+                return false;
+            }
+            bool final = attemptIRLowering(name);
+            qore_trace_lazy_lowering(name, getCachedIR() != nullptr);
+            return final;
+        });
+    }
 }
 
 template <typename Completion>
@@ -11141,18 +11544,19 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
         // If promotion succeeded, dispatch to JIT on next call; for now, continue with IR or AST
     }
 
-    // promotes the function to the IR tier
-    auto promote_to_ir = [this, name]() {
-        // Re-read rather than reuse the entry-time value: another thread may have
-        // published a body since this call started, and that body must promote the tier.
-        if (getCachedIR()) {
-            // Batch compilation can lower an internal closure without publishing
-            // its IR tier.  Publish that already-cached body once the closure
-            // independently reaches the normal IR threshold.
-            current_tier.store(TIER_IR, std::memory_order_release);
-        } else {
-            lowerIR(name);
-        }
+    // The code of a user module (a function or a method, not a closure, whose threshold is that of a script's
+    // closures) is not lowered when the module's Program is committed, but on its first call, in the modes that lower a
+    // script's code when its Program is committed (the modes of this path): so that a module that is loaded costs no
+    // lowering of the code that never runs, and its code runs on the IR tier from its first call, as a script's does
+    // (qore#5719).  A failure to lower it leaves it on the AST tier, reported only as an IR fallback, and is not tried
+    // again (ir_lower_gate, ir_lower_failed)
+    // The compiler (qcc) keeps the threshold: module code that runs while it compiles (an initializer) must not get
+    // runtime IR that changes the code it generates
+    const bool lazy_module_code = !is_closure && qore_program_is_module_inline(pgm) && !qore_aot_is_compiler_process();
+
+    // promotes the function to the IR tier (out of line: promoteToIRTier())
+    auto promote_to_ir = [this, name, lazy_module_code]() {
+        promoteToIRTier(name, lazy_module_code);
     };
 
     // test hook: promote the function to the IR tier here, whatever the IR threshold, after this call found it on the
@@ -11172,13 +11576,24 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
     // tier and runs here for another reason (an attached debugger, a generic specialization that is not available)
     // is not promotable and stays here
     const bool promotable = entry_tier == TIER_AST;
-    if (count >= QoreJIT::getIRThreshold() && !ir_lower_failed) {
+    // module code is promoted only by a call that found it on the AST tier (its first call): a call that runs here for
+    // another reason (an attached debugger, a generic specialization that is not available) must not move code that
+    // is on the JIT tier (native or AOT code) to the IR tier
+    if ((lazy_module_code ? promotable : count >= QoreJIT::getIRThreshold()) && !ir_lower_failed) {
         promote_to_ir();
     }
     // the tier never returns to the AST tier, and the function can be on the JIT tier already when another thread
     // promoted it further in the meantime: the call then runs on the tier that the function has
     if (promotable && current_tier.load(std::memory_order_acquire) != TIER_AST) {
         exec_count.fetch_sub(1, std::memory_order_relaxed);
+        // a function of a user module that its first call lowered in --exec-mode=jit is queued for native compilation
+        // before the call runs, as a script's function is on its first call through the fast-call path
+        // (recordFastCallExecution()), which a module function without IR does not take: with synchronous compilation
+        // (QORE_JIT_SYNC_COMPILE) the call runs the native code, otherwise the IR until the code is ready (qore#5719)
+        if (lazy_module_code && pgm->getExecMode() == QEM_JIT && getCachedIR()
+                && !jit_compile_failed.load(std::memory_order_acquire)) {
+            attemptJITCompilation();
+        }
         return evalTiered(name, argv, self, xsink, caller_has_frame_boundary, completion);
     }
 
@@ -11829,20 +12244,31 @@ void QoreFunction::resolvePendingSignaturesIntern() {
     }
 }
 
-const QoreStringNode* QoreFunction::parseGetUniqueDeprecationMessage() const {
-    // the variants whose flags parseGetUniqueFlags() combines
-    bool nn = static_cast<bool>(parse_get_parse_options() & PO_REQUIRE_TYPES);
+const QoreStringNode* QoreFunction::parseGetUniqueDeprecationMessage(const qore_class_private* class_ctx) const {
+    // the candidate variants whose flags parseGetUniqueCallFlags() combines (see getUniqueFlags(), qore#8201)
+    QoreParseOptions po = parse_get_parse_options();
     const QoreStringNode* rv = nullptr;
-    for (const AbstractQoreFunctionVariant* v : vlist) {
-        if (nn && (v->getFlags() & QCF_RUNTIME_NOOP)) {
-            continue;
+    const qore_class_private* last_class = nullptr;
+    bool internal_access = false;
+    for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
+        QoreFunction* aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
+        if (!aqf) {
+            break;
         }
-        const UserVariantBase* uvb = v->getUserVariantBase();
-        const QoreStringNode* msg = uvb ? uvb->getDeprecationMessage() : nullptr;
-        if (!msg || (rv && !rv->equal(*msg))) {
-            return nullptr;
+        for (const AbstractQoreFunctionVariant* v : aqf->vlist) {
+            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
+                continue;
+            }
+            if ((v->getFlags() & QCF_RUNTIME_NOOP) && (v->getParseOptions(po) & (PO_REQUIRE_TYPES | PO_STRICT_ARGS))) {
+                continue;
+            }
+            const UserVariantBase* uvb = v->getUserVariantBase();
+            const QoreStringNode* msg = uvb ? uvb->getDeprecationMessage() : nullptr;
+            if (!msg || (rv && !rv->equal(*msg))) {
+                return nullptr;
+            }
+            rv = msg;
         }
-        rv = msg;
     }
     return rv;
 }

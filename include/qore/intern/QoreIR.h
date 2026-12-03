@@ -5963,6 +5963,19 @@ public:
     // (enabling reloadAllLocalsFromRuntime to be skipped entirely).
     size_t total_local_count = 0;
 
+    //! the parameters of the function (LocalVar*, as void*) that nothing in it can reach (qore#8015)
+    /** No IR instruction, AST expression, handler (on_exit, on_error, on_success) or closure reads, writes or takes a
+        reference to the parameter, and the function delegates no statement to the AST interpreter, has no AST node
+        that the walks do not know and creates no reference (\var): the parameter's value is never observed in the
+        body, so a caller can pass a value of a narrower container type than the parameter's, which a body that
+        reads it could observe (a store into a no-narrow local compiled without the strip of the value's type).
+        Filled by computeIROnlyLocals(); meaningful only once unreferenced_params_computed is true
+    */
+    std::unordered_set<const void*> unreferenced_param_locals;
+
+    //! true once computeIROnlyLocals() has filled unreferenced_param_locals
+    bool unreferenced_params_computed = false;
+
     // Map from call instruction pointer → set of LocalVar* live immediately after
     // Used by liveness analysis to determine which locals need reloading after each call
     std::unordered_map<const QoreIRInstruction*, std::unordered_set<const LocalVar*>>
@@ -6220,6 +6233,10 @@ public:
     //! The parameters with IR storage that take their arguments over (qore_ir_collect_take_over_params()): a frame
     //! bound from the runtime stack moves the value of each one's variable into its slot (issue #5958)
     mutable std::vector<IRTakeOverParam> interpreter_take_over_param_moves;
+    //! The parameters that a load reads from their slots (not closure-bound, not in
+    //! interpreter_take_over_param_moves): a frame bound from the runtime stack fills each one's slot from its variable
+    //! when it starts, as the first load of the parameter would, so that no load misses (qore#8274)
+    mutable std::vector<IRTakeOverParam> interpreter_seed_param_slots;
     //! Non-zero for the local slots of reference_slot_locals, whose slot can hold a reference that a store writes
     //! through
     mutable std::vector<uint8_t> interpreter_reference_slots;

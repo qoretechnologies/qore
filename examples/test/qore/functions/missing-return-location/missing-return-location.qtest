@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
-# test-platform: macos - JIT and AOT code generation of the missing return value check of a function's fast entry and its source location
 
 %modern
 %no-child-restrictions
@@ -38,9 +37,10 @@ class MissingReturnLocationTest inherits QUnit::Test {
     public {
         #! the cases whose error is raised by a fast entry when the fixture runs as native code, by run, separated by
         #! commas
+        # a static method that native code calls through its fast entry raises its own error (qore#5697)
         const FastEntryErrors = {
-            "jit": "repro,local object,plain,on_exit,string,local closure",
-            "tiered": "repro,local object,plain,on_exit,string,local closure",
+            "jit": "repro,local object,plain,on_exit,string,static method,local closure",
+            "tiered": "repro,local object,plain,on_exit,string,static method,local closure",
             # a closure that a compiled program calls where it creates it runs through the runtime's closure call,
             # whose caller raises the error (execClosureDirect()) at the location of its signature
             "qcc": "repro,local object,plain,on_exit,string",

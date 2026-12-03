@@ -14,8 +14,9 @@ enum Sep : string {
 }
 
 sub emit(string name, auto value) {
-    # NUL characters are shown, as printf() would end the line at the first one
-    print(replace(sprintf("%s: %y\n", name, value), "\0", "<NUL>"));
+    # "%y" writes a NUL character in a string as "\x00" and other control characters as escapes (qore#301), so the
+    # line is never ended early and a NUL kept in a result is visible
+    print(sprintf("%s: %y\n", name, value));
 }
 
 sub emitError(string name, hash<ExceptionInfo> ex) {
@@ -315,7 +316,9 @@ sub splitCases() {
     }
     emit("stateful-invoke", splitInvoke(binary_to_string(<1b2442467c4b>, "ISO-2022-JP"), ","));
     try {
-        emit("malformed-utf8", splitParams(binary_to_string(<61ff2c62>, "UTF-8"), ","));
+        # the fields are shown as the hex of their bytes: "%y" writes the invalid byte as it is, and the output must
+        # stay valid UTF-8 (the test matches it with regular expressions)
+        emit("malformed-utf8", map binary($1).toHex(), splitParams(binary_to_string(<61ff2c62>, "UTF-8"), ","));
     } catch (hash<ExceptionInfo> ex) {
         emitError("malformed-utf8", ex);
     }

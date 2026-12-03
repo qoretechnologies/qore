@@ -14,6 +14,10 @@
 #include <qore/intern/QoreHashKeyHelper.h>
 #include "qore/intern/qore_string_private.h"
 #include "QoreIRTypeProfile.h"
+// the bodies of QoreValue::getType(), isNothing() and isNull() for inlining: this file is compiled outside the single
+// compilation unit (qore#7936), where it would not see them, and QoreIRInterpreter::execute() would then call them out
+// of line, so that every value whose type it tests would need a stack slot of its own in its frame
+#include "qore/intern/QoreValueBound.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1612,8 +1616,17 @@ public:
     DLLLOCAL void set(size_t i, QoreValue v) {
         slots[i] = v;
         if (isRealSlot(i) && v.getType() == NT_OBJECT) {
-            qore_object_private::get(*v.get<QoreObject>())->setRealReference();
+            setRealReference(v);
         }
+    }
+
+    //! Marks the object of an object local's slot with a real reference
+    /** Out of line: QoreValue::get<QoreObject>() follows an enum value to its value recursively, which GCC inlines
+        three levels deep at each of the copies of set() inlined in QoreIRInterpreter::execute(), each level with a
+        QoreValue in its own stack slot of the frame (qore#7936)
+    */
+    DLLLOCAL static QORE_INTERN_NOINLINE void setRealReference(QoreValue v) {
+        qore_object_private::get(*v.get<QoreObject>())->setRealReference();
     }
 
     //! Returns true if the slot is that of an object local, whose object has a real reference from the slot
@@ -2255,7 +2268,9 @@ struct IRCallFrame {
     // allocation after the first call at each recursion depth.
     // IMPORTANT: QoreValue has no destructor that calls discard(), so we must
     // explicitly discard all reference-counted values before clearing vectors.
-    void releaseReferences(ExceptionSink* xsink) {
+    // Inlined explicitly into its only caller, the frame guard of QoreIRInterpreter::execute(), which runs it at the
+    // end of each call: GCC's decision to inline it depended on the size of the libqore unit (qore#8024)
+    QORE_INTERN_ALWAYS_INLINE void releaseReferences(ExceptionSink* xsink) {
         for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) {
             uint32_t id = *it;
             if (id < values.size()) {
@@ -2963,12 +2978,11 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
         // held until the call node takes it: an allocation that fails releases it (qore#7466)
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
-        SetSelfFunctionCallNode* call_node =
-            new SetSelfFunctionCallNode(*sfcn, arg_list.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
+        // the call node is held while do_op_background() copies it, which can fail (qore#8071)
+        ReferenceHolder<SetSelfFunctionCallNode> call_node(new SetSelfFunctionCallNode(*sfcn, arg_list.release()),
+            xsink);
         // do_op_background() runs a copy; releasing the node releases its reference to the object as well
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background foo(args) — free function call
     if (auto* fcn = qore_get_function_call_node(inner)) {
@@ -2976,10 +2990,9 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreListNode* fargs = fcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (fargs ? fargs->size() : 0);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
-        FunctionCallNode* call_node = fcn->copyWithArgs(arg_list.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        // copyWithArgs() takes the argument list over, also when it fails
+        ReferenceHolder<FunctionCallNode> call_node(fcn->copyWithArgs(arg_list.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background Class::staticMethod(args)
     if (auto* smcn = qore_get_static_method_call_node(inner)) {
@@ -2987,10 +3000,8 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         const QoreListNode* sargs = smcn->getArgs();
         size_t actual_nargs = pargs ? pargs->size() : (sargs ? sargs->size() : 0);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 0, actual_nargs, values), xsink);
-        StaticMethodCallNode* call_node = new StaticMethodCallNode(*smcn, arg_list.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<StaticMethodCallNode> call_node(new StaticMethodCallNode(*smcn, arg_list.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background obj.method(args) — receiver pre-evaluated in operand 0
     if (auto* devn = dynamic_cast<const QoreDotEvalOperatorNode*>(inner)) {
@@ -3002,23 +3013,19 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         ValueHolder recv(getIRValue(values, operands[0]).refSelf(), xsink);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
         ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(*m, arg_list.release()), xsink);
-        QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+            new QoreDotEvalOperatorNode(devn->loc, recv.release(), new_m.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     // background callref(args) — call-ref pre-evaluated in operand 0
     if (auto* crcn = qore_get_call_reference_call_node(inner)) {
         ValueHolder callee(getIRValue(values, operands[0]).refSelf(), xsink);
         ReferenceHolder<QoreListNode> arg_list(buildArgListFromIROperands(operands, 1, nargs_ops, values), xsink);
-        CallReferenceCallNode* call_node =
-            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release());
+        ReferenceHolder<CallReferenceCallNode> call_node(
+            new CallReferenceCallNode(crcn->loc, callee.release(), arg_list.release()), xsink);
         // a named call keeps the names of its arguments
         call_node->setRuntimeArgNames(crcn->getRuntimeArgNames());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
     return {false, QoreValue()};
 }
@@ -3033,17 +3040,16 @@ static std::pair<bool, QoreValue> runBackgroundMetadata(
 
     if (bg_inst->kind == QoreIRBackgroundKind::DotEval) {
         // the receiver's reference, the arguments and the method call are held until the call node takes them: an
-        // allocation that fails releases them (qore#7466)
+        // allocation that fails releases them (qore#7466); the call node is held while do_op_background() copies
+        // it, which can fail (qore#8071)
         ValueHolder recv(getIRValue(values, bg_inst->operands[0]).refSelf(), xsink);
         ReferenceHolder<QoreListNode> arg_list(
             buildArgListFromIROperands(bg_inst->operands, 1, bg_inst->operands.size(), values), xsink);
         ReferenceHolder<MethodCallNode> new_m(new MethodCallNode(&loc_builtin, strdup(bg_inst->name.c_str()),
             arg_list.release()), xsink);
-        QoreDotEvalOperatorNode* call_node =
-            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release());
-        QoreValue result = do_op_background(QoreValue(call_node), xsink);
-        QoreValue(call_node).discard(xsink);
-        return {true, result};
+        ReferenceHolder<QoreDotEvalOperatorNode> call_node(
+            new QoreDotEvalOperatorNode(&loc_builtin, recv.release(), new_m.release()), xsink);
+        return {true, do_op_background(QoreValue(*call_node), xsink)};
     }
 
     if (bg_inst->kind == QoreIRBackgroundKind::StaticMethod) {
@@ -5394,6 +5400,38 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
     }
     qore_ir_find_open_implicit_contexts(func, func.interpreter_open_implicit_contexts);
     func.interpreter_operand_use_counts = std::move(operand_use_counts);
+    // the parameters that a load reads from their slots: a frame bound from the runtime stack fills their slots when it
+    // starts (seedRuntimeStackParamSlots(), qore#8274)
+    {
+        std::vector<IRTakeOverParam> seed_params;
+        if (!param_local_vars.empty() && local_slot_count > 0) {
+            std::vector<uint8_t> slot_read(local_slot_count, 0);
+            for (const auto& b : func.blocks) {
+                for (const auto& inst_ptr : b->instructions) {
+                    if (inst_ptr->opcode != QoreIROpcode::LoadLocal) {
+                        continue;
+                    }
+                    const auto* load = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get());
+                    // the loads that take the slot path of QoreIROpcode::LoadLocal
+                    if (load->local && !load->is_closure && load->slot_id < local_slot_count
+                            && (load->auto_ref || locals_ir_only[load->slot_id])) {
+                        slot_read[load->slot_id] = 1;
+                    }
+                }
+            }
+            for (size_t i = 0, e = std::min(param_local_vars.size(), param_slot_ids.size()); i < e; ++i) {
+                const LocalVar* lv = param_local_vars[i];
+                uint32_t sid = param_slot_ids[i];
+                if (!lv || sid >= local_slot_count || !slot_read[sid] || lv->closureUse()
+                        || std::any_of(take_over_param_moves.begin(), take_over_param_moves.end(),
+                            [sid](const IRTakeOverParam& p) { return p.slot_id == sid; })) {
+                    continue;
+                }
+                seed_params.push_back({sid, lv});
+            }
+        }
+        func.interpreter_seed_param_slots = std::move(seed_params);
+    }
     func.interpreter_param_slot_ids = std::move(param_slot_ids);
     func.interpreter_param_local_vars = std::move(param_local_vars);
     func.interpreter_locals_ir_only = std::move(locals_ir_only);
@@ -6277,6 +6315,23 @@ private:
     bool argv_instantiated = false;
 };
 
+//! Returns true if the callee, which has no IR yet, can be lowered by a call: its Program runs in a mode that lowers
+//! code (ir, jit, tiered) and its parse options support IR (see UserVariantBase::evalIntern())
+/** A call site whose callee is not lowered yet stays unchecked only for such a callee (qore#5719), so that the site of
+    a callee that is never lowered (code without %modern, code of a Program in AST mode) is rejected once, as before,
+    and its calls do not take and release the claim of the site
+*/
+static bool qore_ir_unlowered_callee_may_be_lowered(const UserVariantBase* uvb) {
+    if (uvb->irLoweringFailed() || !uvb->pgm) {
+        return false;
+    }
+    const qore_exec_mode_t mode = uvb->pgm->getExecMode();
+    if (mode != QEM_IR && mode != QEM_JIT && mode != QEM_TIERED) {
+        return false;
+    }
+    return qore_parse_options_support_ir(uvb->getParseOptions(qore_program_private::getParseOptions(*uvb->pgm)));
+}
+
 //! Resolves and memoizes a direct call site's inline call state.
 /** @param payload_claimed true when the caller already holds the instruction's inline
     call-state claim (see QoreIRInlineStateClaim); the payload writes below then extend
@@ -6335,6 +6390,11 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
     }
 
     const QoreIRFunction* callee_ir = uvb->getCachedIR();
+    // a method that is not lowered yet, but can be (a method of a user module, which is lowered on its first call;
+    // qore#5719), is lowered by the call path, so the call site is checked again by a later call
+    if (!callee_ir && qore_ir_unlowered_callee_may_be_lowered(uvb)) {
+        return QORE_IR_INLINE_UNCHECKED;
+    }
     const UserSignature* sig = uvb->getUserSignature();
     if (!callee_ir || !sig
             || sig->needsTypeParameterSubstitution()
@@ -6579,9 +6639,11 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     }
 
     const QoreIRFunction* callee_ir = uvb->getCachedIR();
-    // a function of another Program is not lowered with the caller's Program; the call path lowers it once it is
-    // called often enough, so the call site is checked again by a later call
-    if (!callee_ir && uvb->pgm != caller_pgm && !uvb->irLoweringFailed()) {
+    // a callee that is not lowered yet, but can be, is lowered by the call path (a function of a user module on its
+    // first call, another once it is called often enough), so the call site is checked again by a later call: a
+    // function of another Program, which is not lowered with the caller's Program, and a function of a user module,
+    // whose Program does not lower its code when it is committed (qore#5719)
+    if (!callee_ir && qore_ir_unlowered_callee_may_be_lowered(uvb)) {
         return QORE_IR_INLINE_UNCHECKED;
     }
     const UserSignature* sig = uvb->getUserSignature();
@@ -8178,6 +8240,14 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         return false;
     }
     QoreProgram* method_caller_pgm = getProgram();
+    // a call of a lent object's method that enters another Program takes the generic call path, which sets the call's
+    // runtime parse options before the object's capability frame (see
+    // qore_object_private::fastMethodCallMayEnterCapability()); the site's state is kept, as other receivers of the
+    // site are inlined (qore#5719)
+    if (exec_pgm != method_caller_pgm
+            && qore_object_private::fastMethodCallMayEnterCapability(self, method_caller_pgm)) {
+        return false;
+    }
     // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
     // after the Program is entered; a refused call does not enter it (qore#7087)
     ProgramThreadCountContextHelper ptcch(xsink,
@@ -8186,6 +8256,9 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     if (xsink && *xsink) {
         result = QoreValue();
         return true;
+    }
+    if (qore_has_pending_program_entry()) [[unlikely]] {
+        qore_release_pending_program_entry();
     }
     // the method runs in this interpreter instead of being called, so the call is counted here for its promotion
     // to native code (only once it runs in its Program); once it is native, this inline path is no longer taken
@@ -8411,9 +8484,10 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
 
     // Claim the cache for the whole resolution below: this receiver/method triple and the
     // callee state filled by ensureInterpreterResolvedInlineIRCallState() are published
-    // together by that function's release store, so they need a single writer.  Every bail
-    // out between here and the payload writes leaves the cache untouched, and the claim is
-    // released by the guard so a later call can retry.
+    // together by that function's release store, so they need a single writer.  A bail out
+    // between here and the payload writes can leave the receiver and method fields written
+    // (ex: a callee that is not lowered yet), which are read only behind an eligible or
+    // suspended state, and the claim is released by the guard so a later call can retry.
     QoreIRInlineStateClaim claim(inst->inline_ir_state);
     if (!claim.held()) {
         // another thread is resolving this call site; use the generic path this pass
@@ -8421,13 +8495,16 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
     }
 
     bool needs_class_ctx = inherited_receiver;
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
     if (!method || inherited_receiver) {
         if (!strcmp(method_name, "copy")) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
         const qore_class_private* priv = qore_class_private::get(*object_class);
-        const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink);
+        dispatch_entry.emplace(xsink);
+        const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink,
+            &*dispatch_entry);
         if (xsink && *xsink) {
             result = QoreValue();
             return true;
@@ -12699,6 +12776,57 @@ static __attribute__((noinline)) void takeOverRuntimeStackParams(const QoreIRFun
     }
 }
 
+//! Returns true if QORE_DISABLE_IR_SEED_PARAM_SLOTS is set: the frames bound from the runtime stack leave the slots of
+//! their parameters to their first loads (qore#8274), for comparisons
+static bool qore_ir_seed_param_slots_disabled() {
+    // read once per process
+    static constinit QoreEnvFlag disabled_env("QORE_DISABLE_IR_SEED_PARAM_SLOTS");
+    return disabled_env.get();
+}
+
+//! Fills the slots of the parameters that a load reads from their slots from their variables
+/** For a frame whose parameters are bound on the runtime stack (setupCall(), instantiateInterpreterFastCallParams()),
+    whose pre-instantiated locals are the function's own (QoreIRFunction::cached_pre_instantiated), which hold its
+    parameters: each slot gets what the first load of the parameter would put there, so that the load takes the slot
+    path: the reference itself for a variable that holds a reference (read through on every load), a reference to
+    the value otherwise.  A variable that holds a weak reference is left to the loads, which read it from the variable
+    every time.  The parameter is marked instantiated, as its first load marks it; a pre-instantiated local needs
+    nothing else (ensureLocalInstantiated() instantiates none; cleanupInstantiatedLocals() and
+    releaseFrameRuntimeLocal() look it up in the pre-instantiated set).  The slots are invalidated as after a first load
+    (after a call, a debugger event; qore#8274)
+*/
+static void seedRuntimeStackParamSlots(const QoreIRFunction& func, IRLocalSlotCache& locals_slot_cache,
+        std::vector<bool>& locals_instantiated) {
+    for (const IRTakeOverParam& p : func.interpreter_seed_param_slots) {
+        assert(p.slot_id < locals_slot_cache.size() && p.slot_id < locals_instantiated.size());
+        assert(func.cached_pre_instantiated && func.cached_pre_instantiated->count(p.var));
+        if (locals_instantiated[p.slot_id]) {
+            continue;
+        }
+        // raw slot: the frame's slots are empty when its parameters are bound
+        assert(locals_slot_cache.storage(p.slot_id).isNothing());
+        LocalVarValue* lvv = thread_try_find_lvar(p.var);
+        if (!lvv) {
+            continue;
+        }
+        qore_type_t t = lvv->val.getType();
+        if (t == NT_WEAKREF || t == NT_WEAKREF_HASH || t == NT_WEAKREF_LIST) {
+            continue;
+        }
+        if (t == NT_REFERENCE) {
+            locals_slot_cache.set(p.slot_id, lvv->val.get<ReferenceNode>()->refRefSelf());
+        } else {
+            bool needs_deref = true;
+            QoreValue val = lvv->val.getReferencedValue(needs_deref);
+            if (!needs_deref && val.needsRef()) {
+                val.refSelf();
+            }
+            locals_slot_cache.set(p.slot_id, val);
+        }
+        locals_instantiated[p.slot_id] = true;
+    }
+}
+
 //! Raises the error of an IR function whose parent slot count its frame or its parent's frame does not hold
 /** Only IR read from a malformed AOT module gives such a count (qore#6451); the error is raised out of the
     interpreter loop, so that its variadic call does not enlarge the frame of QoreIRInterpreter::execute(), which
@@ -13203,6 +13331,14 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         // slots (issue #5958); the frame of a handler shares its parent's slots, whose parameters are the parent's
         if (!func.interpreter_take_over_param_moves.empty() && !parent_slot_cache) [[unlikely]] {
             takeOverRuntimeStackParams(func, locals_slot_cache, locals_instantiated);
+        }
+        // the parameters that a load reads from their slots get their values in their slots now, as their first loads
+        // would put them there (qore#8274); only with the function's own pre-instantiated locals, which hold its
+        // parameters
+        if (!func.interpreter_seed_param_slots.empty() && !parent_slot_cache
+                && pre_instantiated_set == func.cached_pre_instantiated
+                && !qore_ir_seed_param_slots_disabled()) {
+            seedRuntimeStackParamSlots(func, locals_slot_cache, locals_instantiated);
         }
     } else if (direct_params->nargs > 0) {
         for (int i = 0; i < direct_params->nargs; ++i) {

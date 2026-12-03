@@ -378,8 +378,8 @@ protected:
 class GlobalVarRefNode : public VarRefNode {
 protected:
 public:
-    DLLLOCAL GlobalVarRefNode(const QoreProgramLocation* loc, char* n, Var* v)
-        : VarRefNode(loc, n, v, false, false, v && v->isThreadLocal() ? VT_THREAD_LOCAL : VT_GLOBAL) {
+    DLLLOCAL GlobalVarRefNode(const QoreProgramLocation* loc, char* n, Var* v, bool n_has_effect = false)
+        : VarRefNode(loc, n, v, n_has_effect, false, v && v->isThreadLocal() ? VT_THREAD_LOCAL : VT_GLOBAL) {
         explicit_scope = true;
     }
 
@@ -389,6 +389,46 @@ public:
         qore_var_t type = VT_GLOBAL);
 
     DLLLOCAL void reg();
+};
+
+//! AOT-reconstructed global/thread-local variable declaration with constructor initializer inside a reference
+//! expression (e.g., \our Foo g() or \our Foo g().v, qore#8291).
+/** Inherits from GlobalVarRefNode (NT_VARREF, VT_GLOBAL / VT_THREAD_LOCAL) so LValueHelper treats writes through
+    the reference as direct assignments to the global variable without running the constructor, while reads through
+    the reference evaluate \a init_expr and assign the result to the global variable, matching VarRefNewObjectNode.
+*/
+class AOTGlobalVarRefInitNode : public GlobalVarRefNode {
+public:
+    DLLLOCAL AOTGlobalVarRefInitNode(const QoreProgramLocation* loc, char* n, Var* v, QoreValue init_expr)
+            : GlobalVarRefNode(loc, n, v, true), init_expr(init_expr) {
+    }
+
+    DLLLOCAL virtual ~AOTGlobalVarRefInitNode() {
+        init_expr.discard(nullptr);
+    }
+
+    DLLLOCAL virtual bool stayInTree() const override {
+        return true;
+    }
+
+    DLLLOCAL void setInitExpr(QoreValue expr) {
+        init_expr.discard(nullptr);
+        init_expr = expr;
+    }
+
+    DLLLOCAL virtual QoreValue evalCallArg(ExceptionSink* xsink) const override;
+
+protected:
+    QoreValue init_expr;
+
+    DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override {
+        init_expr.discard(xsink);
+        init_expr = QoreValue();
+        return true;
+    }
+
+    DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const override;
+    DLLLOCAL virtual QoreValue evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const override;
 };
 
 class RSetHelper;

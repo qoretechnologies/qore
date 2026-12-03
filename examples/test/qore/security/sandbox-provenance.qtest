@@ -195,15 +195,9 @@ class SandboxProvenanceTest inherits QUnit::Test {
     }
 
     private waitForTermination(int tid) {
-        for (int i = 0; i < 1000; ++i) {
-            bool running = False;
-            foreach int active in (thread_list()) {
-                if (active == tid) { running = True; break; }
-            }
-            if (!running) { return; }
-            usleep(10000);
+        if (!thread_join(tid, 10s)) {
+            throw "TEST-THREAD-TIMEOUT", sprintf("thread %d did not finish", tid);
         }
-        throw "TEST-THREAD-TIMEOUT", sprintf("thread %d did not finish", tid);
     }
 
     private cycles() {

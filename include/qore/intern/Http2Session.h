@@ -1650,6 +1650,9 @@ private:
     //! the bodies that a check of a handler thread found below the connection's minimum rate, which the I/O thread
     //! ends (ending one can end the connection)
     std::vector<int32_t> rate_ended_bodies;
+    //! the error that ends the connection, found when a body could not be ended outside the connection's operation;
+    //! raised by the next check of the bounds in the connection's operation (qore#7280)
+    std::string deferred_bound_error;
 #ifdef DEBUG
     //! Debug-only: true while the session's writes to the socket are held (dbgHoldWrites())
     std::atomic<bool> dbg_hold_writes{false};
@@ -1725,7 +1728,8 @@ private:
     DLLLOCAL void resetBoundBody(int32_t stream_id);
     //! Removes the bodies whose END_STREAM frame has been written to the socket; called under m (qore#7653)
     DLLLOCAL void updateBoundBodiesWritten();
-    //! Sets has_active_input_streams_ for the pumped and the bounded bodies; called under m
+    //! Sets has_active_input_streams_ for the pumped and the bounded bodies and for a pending deferred_bound_error,
+    //! so that the connection's operation processes its bodies and so raises that error; called under m (qore#7280)
     DLLLOCAL void updateActiveInputStreams();
     //! Ends a body that a bound ended (qore#7653)
     /** A body whose END_STREAM frame has not been serialized has its stream reset and its buffered data released; it
@@ -1814,9 +1818,56 @@ public:
         bool& verdict);
 
     //! Returns the time in milliseconds after which the bounds of the pumped bodies must be checked, or -1
-    /** A connection with a body waiting for its client is checked without a socket event (qore#7280)
+    /** A connection with a body waiting for its client is checked without a socket event (qore#7280).  While a
+        deferred_bound_error is pending, 0 is returned, so that the connection's operation raises it at its next poll.
+
+        A connection operation that polls already when the error is recorded (as when HttpServer runs a streaming poll
+        operation on a handler thread while the connection's reader operation is registered) is not woken for it: it
+        raises the error at its next pass, which comes at the end of the timeout that it got from here at its last pass
+        (at most one check interval of the minimum rate if a bounded body was waiting then; none if no body was bounded
+        or waiting then), at the next socket event, or at its own timeout, whichever is first.
     */
     DLLLOCAL int getInputStreamPollTimeoutMs() const;
+
+    //! Returns true if the bounds of the connection's response bodies are set (setInputStreamSendBound())
+    /** A response that a streaming poll operation sends is bounded by the connection's minimum rate only then
+        (qore#7280)
+    */
+    DLLLOCAL bool hasInputStreamSendBound() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return pump_bound_set;
+    }
+
+    //! Returns the connection's minimum rate in bytes per second, or 0 if it has none (qore#7280)
+    DLLLOCAL int64_t getSendMinRate() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return pump_send_rate.enabled() ? pump_send_rate.getMinRate() : 0;
+    }
+
+    //! Returns the interval in milliseconds at which a send that waits for the client checks the connection's minimum
+    //! rate, or -1 if the connection has no minimum rate (qore#7280)
+    DLLLOCAL int getSendRateCheckIntervalMs() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return pump_send_rate.enabled() ? static_cast<int>(pump_send_rate.getCheckIntervalMs()) : -1;
+    }
+
+    //! Ends the bodies that a verdict of a send's check ended whose end is not in the connection's send buffer yet
+    /** For a streaming poll operation on the I/O thread, whose verdict would otherwise wait for the connection's next
+        operation: their streams are reset and their data released.  A body whose end (END_STREAM or RST_STREAM) is
+        already in the send buffer can only be ended with the connection; it is left for the connection's operation,
+        whose check of the bounds ends the connection with HTTP2-SEND-BOUND-ERROR, as is a body whose RST_STREAM
+        cannot be submitted.  No error is raised here (qore#7280)
+    */
+    DLLLOCAL void endRateEndedBodiesWithoutBufferedEnd();
+
+    //! Ends the wait of a send that waited for the client without a verdict, as when its stream closes (qore#7280)
+    /** For a send that ends otherwise than by a check: the low credit of a connection that was below the rate is found
+        by the next check of another wait
+    */
+    DLLLOCAL void endStreamSendRateWait(int32_t stream_id) {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        endSendRateWaitUnlocked(stream_id);
+    }
 
     //! Returns true if a pass of processStreamInputStreams() can make progress without a socket event (qore#7435)
     /** A stream whose send buffer is full waits for the peer's credit, which arrives as a frame (a read event); one

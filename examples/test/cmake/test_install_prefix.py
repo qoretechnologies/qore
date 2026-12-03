@@ -35,14 +35,6 @@ BUILD_DIR = Path(os.environ.get("QORE_TEST_BUILD_DIR", str(ROOT / "build")))
 COMPONENTS = ("qore-bootstrap", "Unspecified")
 
 
-def configured_prefix():
-    cache = BUILD_DIR / "CMakeCache.txt"
-    for line in cache.read_text(errors="replace").splitlines():
-        if line.startswith("CMAKE_INSTALL_PREFIX:"):
-            return line.split("=", 1)[1]
-    return None
-
-
 @unittest.skipUnless((BUILD_DIR / "cmake_install.cmake").is_file() and (BUILD_DIR / "CMakeCache.txt").is_file(),
                      f"no configured Qore build tree in {BUILD_DIR} (QORE_TEST_BUILD_DIR)")
 class InstallPrefixTest(unittest.TestCase):
@@ -52,8 +44,12 @@ class InstallPrefixTest(unittest.TestCase):
         self.tmp = Path(os.path.realpath(temporary.name))
         # the real path, as the manifests name it
         self.prefix = self.tmp / "prefix"
-        configured = configured_prefix()
-        self.assertIsNotNone(configured, "the build tree has a configured install prefix")
+        cache = (BUILD_DIR / "CMakeCache.txt").read_text(errors="replace")
+        paths = dict(re.findall(r"^(CMAKE_INSTALL_PREFIX|CMAKE_HOME_DIRECTORY|CMAKE_CACHEFILE_DIR):[^=\n]+=(.*)$",
+                                cache, re.M))
+        configured = paths["CMAKE_INSTALL_PREFIX"]
+        self.project_trees = {BUILD_DIR.resolve(), Path(paths["CMAKE_HOME_DIRECTORY"]),
+                              Path(paths["CMAKE_CACHEFILE_DIR"])}
         # the configured prefix without its trailing slashes; empty for the root directory
         self.configured = configured.rstrip("/")
         if self.configured:
@@ -115,9 +111,30 @@ class InstallPrefixTest(unittest.TestCase):
         self.assertEqual(1, len(configs), f"one QoreConfig.cmake: {configs}")
         text = configs[0].read_text()
         self.assertIn('get_filename_component(_qore_install_prefix "${CMAKE_CURRENT_LIST_DIR}/', text)
-        if self.configured:
-            self.assertNotIn(self.configured + "/", text,
-                             "the installed QoreConfig.cmake names no path of the configured prefix")
+        for tree in self.project_trees:
+            # Match the directory itself or one of its children, allowing similarly named sibling directories.
+            tree_path = r"""(?<![^"'(=;\s])""" + re.escape(tree.as_posix()) + r"""(?=[/;"')\s]|$)"""
+            self.assertNotRegex(text, tree_path,
+                                f"the installed QoreConfig.cmake refers to the project tree {tree}")
+
+        # Read the installed package as a consumer. Qore's SDK paths must relocate, but paths of external
+        # dependencies, such as /usr/lib/llvm-21/include when configured with prefix /usr, need not.
+        probe = self.tmp / "CMakeLists.txt"
+        probe.write_text('''cmake_minimum_required(VERSION 3.14)
+project(CheckInstalledQore NONE)
+include("${config}")
+foreach(var QORE_INCLUDE_DIR QORE_LIBRARY QORE_EXECUTABLE QORE_QPP_EXECUTABLE QORE_QCC_EXECUTABLE
+            QORE_CMAKE_DIR QORE_MODULES_DIR QORE_USER_MODULES_DIR QORE_CATALOG_DIR QORE_METADATA_DIR)
+    file(RELATIVE_PATH rel "${prefix}" "${${var}}")
+    if(IS_ABSOLUTE "${rel}" OR rel STREQUAL ".." OR rel MATCHES "^[.][.]/")
+        message(FATAL_ERROR "${var} points outside the relocated Qore installation: ${${var}}")
+    endif()
+endforeach()
+''')
+        result = subprocess.run(["cmake", "-S", str(self.tmp), "-B", str(self.tmp / "consumer-build"),
+                                 f"-Dconfig={configs[0]}", f"-Dprefix={self.prefix}"],
+                                text=True, capture_output=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

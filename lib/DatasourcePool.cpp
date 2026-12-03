@@ -44,7 +44,8 @@ DatasourcePoolActionHelper::~DatasourcePoolActionHelper() {
     if (cmd == DAH_RELEASE
         || ds->wasConnectionAborted()
         || (new_ds && (cmd == DAH_NOCHANGE) && !keep_lock))
-        dsp.freeDS(xsink);
+        // a call made while this one ran (recovery code) can have released the connection already
+        dsp.freeDSIfHeld(ds, xsink);
 }
 
 DatasourceConfig::DatasourceConfig(DBIDriver* n_driver, const char* n_user, const char* n_pass, const char* n_db,
@@ -166,8 +167,6 @@ DatasourcePool::DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char
     warning_callback(nullptr),
     config(ndsl, user, pass, db, charset, hostname, port, opts, q, a),
     valid(false) {
-    //assert(mn > 0);
-    //assert(mx > min);
     //assert(db != 0 && db[0]);
 
     assert(!(a && !q));
@@ -231,6 +230,13 @@ DatasourcePool::~DatasourcePool() {
 // common constructor code
 void DatasourcePool::init(ExceptionSink* xsink) {
     assert(xsink);
+    // the connections opened here are stored in pool[] and tid_list[], which have room for max connections; a pool
+    // with no minimum or with a minimum above its maximum would write past them (qore#8316)
+    if (!min || min > max) {
+        xsink->raiseException("DATASOURCEPOOL-CONSTRUCTOR-ERROR", "the minimum number of connections (%u) must be > 0 "
+            "and <= the maximum number of connections (%u)", min, max);
+        return;
+    }
     // ths initial Datasource creation could throw an exception if there is an error in a driver option, for example
     std::unique_ptr<Datasource> ds(config.get(this, xsink));
     if (*xsink)
@@ -441,6 +447,11 @@ void DatasourcePool::freeDS(ExceptionSink* xsink) {
    AutoLocker al((QoreThreadLock*)this);
 
    thread_use_t::iterator i = tmap.find(tid);
+   // the thread must hold a connection: see freeDSIfHeld()
+   assert(i != tmap.end());
+   if (i == tmap.end()) {
+      return;
+   }
    assert(!pool[i->second]->isInTransaction());
    free_list.push_back(i->second);
    tid_list[i->second] = 0;
@@ -452,6 +463,18 @@ void DatasourcePool::freeDS(ExceptionSink* xsink) {
 
    if (wait_count)
       signal();
+}
+
+void DatasourcePool::freeDSIfHeld(Datasource* ds, ExceptionSink* xsink) {
+    {
+        AutoLocker al((QoreThreadLock*)this);
+        thread_use_t::iterator i = tmap.find(q_gettid());
+        if (i == tmap.end() || (ds && pool[i->second] != ds)) {
+            return;
+        }
+    }
+    // only this thread changes its own entry
+    freeDS(xsink);
 }
 
 Datasource* DatasourcePool::getDS(bool &new_ds, ExceptionSink* xsink) {
@@ -478,11 +501,14 @@ Datasource* DatasourcePool::getDS(bool &new_ds, ExceptionSink* xsink) {
       return nullptr;
    }
 
-   // try to open Datasource if it's not open already
+   // try to open Datasource if it's not open already: a connection that was allocated for this call, or the connection
+   // of this thread that a lost connection closed while the call that lost it still runs (this call is made by
+   // recovery code, ex: from a mutation observer; qore#8226)
    if (!ds->isOpen()) {
-      assert(new_ds);
       if (ds->open(xsink)) {
          assert(!ds->isInTransaction());
+         // the closed connection is released, whoever allocated it: the call that did (which lost the connection)
+         // releases it again only if this thread still holds it (see freeDSIfHeld())
          freeDS(xsink);
          return nullptr;
       }

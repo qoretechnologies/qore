@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - checks module defaults in children with explicit modes and a compiled executable
-# test-platform: macos - AOT module compilation, dynamic loading and deferred AST reconstruction
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"

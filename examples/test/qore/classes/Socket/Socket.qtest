@@ -263,6 +263,21 @@ class SocketTest inherits QUnit::Test {
         s.close();
     }
 
+    #! waits until the thread is blocked in a cancellable wait; returns False with builds that cannot tell
+    /** A debug build of the library reports when a thread has registered a cancellable wait: a synchronous socket
+        operation registers its wait for the result after it has been submitted to its I/O thread, and
+        Socket::poll() after its sockets have been armed
+    */
+    private static bool waitBlocked(int tid) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return False;
+        }
+        if (!call_function("dbg_wait_for_cancellable_wait", tid, 10000)) {
+            throw "TEST-ERROR", sprintf("thread %d did not block", tid);
+        }
+        return True;
+    }
+
     private doServ(Queue q) {
         Socket s0();
         # bind on a random free port
@@ -1225,7 +1240,7 @@ class SocketTest inherits QUnit::Test {
         client.connect("127.0.0.1:" + q.get(5s));
 
         Queue recv_result();
-        background sub () {
+        int recv_tid = background sub () {
             try {
                 binary received;
                 while (received.size() < server_payload.size()) {
@@ -1237,7 +1252,12 @@ class SocketTest inherits QUnit::Test {
             }
         }();
 
-        usleep(100ms);
+        # the server sends only after it has received the client's data, so the receive cannot end before the send;
+        # a debug build of the library reports when the receive is waiting for its result, after it has been
+        # submitted, so the send is made while the receive is in progress
+        if (!waitBlocked(recv_tid)) {
+            usleep(100ms);
+        }
         client.send(client_payload, 5s);
 
         auto client_received = recv_result.get(5s);
@@ -1848,7 +1868,9 @@ class SocketTest inherits QUnit::Test {
             },
         );
 
-        usleep(500ms);
+        # the poll returns once any of its sockets is ready, and s2 is writable at once, so it waits until s1 has
+        # received the message
+        assertTrue(s1.isDataAvailable(5s));
         new_list = Socket::poll(poll_list, 5s);
         assertEq(2, new_list.size());
         assertEq(SOCK_POLLIN, new_list[0].events);
@@ -1923,9 +1945,13 @@ class SocketTest inherits QUnit::Test {
                 q.push(ex);
             }
         };
-        background poll();
+        int poll_tid = background poll();
         cnt.waitForZero();
-        usleep(250ms);
+        # The debug hook reports that the socket poll has armed its sockets.
+        if (!waitBlocked(poll_tid)) {
+            # Preserve the registration grace period for builds without the hook.
+            usleep(250ms);
+        }
         delete s1;
         auto v = q.get();
         on_error {
@@ -2495,6 +2521,8 @@ class SocketTest inherits QUnit::Test {
                         if (bmsg.size() > bigmsg.size()) {
                             break;
                         }
+                        # a slow reader is the reproduction: the sender meets a full socket buffer, so its partial
+                        # writes need polling; no result depends on the delay
                         usleep(2ms);
                     }
                     if (bmsg.size() < bigmsg.size()) {

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the handler pool's HTTP/2 (TLS) and HTTP/3 (QUIC) connections and dedicated HTTP/1.x threads
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 /*  qore#7682: a handler can keep values in the user thread context of the listener

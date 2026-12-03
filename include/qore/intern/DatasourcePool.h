@@ -307,7 +307,14 @@ protected:
     DLLLOCAL void closeConnections(ExceptionSink* xsink);
     DLLLOCAL Datasource* getDSIntern(bool& new_ds, int64& wait_total, ExceptionSink* xsink);
     DLLLOCAL Datasource* getDS(bool& new_ds, ExceptionSink* xsink);
+    //! releases the connection that the calling thread holds; the thread must hold one
     DLLLOCAL void freeDS(ExceptionSink* xsink);
+    //! releases the connection \a ds (any connection if \a ds is null) if the calling thread still holds it, and does nothing if it does not
+    /** A connection is released by the call that allocated it, and also by a call that recovery code makes while that
+        call runs (ex: from a mutation observer, with the connection lost), so that the call that allocated it must not
+        release it again (qore#8226)
+    */
+    DLLLOCAL void freeDSIfHeld(Datasource* ds, ExceptionSink* xsink);
     // share the code for exec() and execRaw()
     DLLLOCAL QoreValue exec_internal(bool doBind, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL int checkWait(int64 warn_total, ExceptionSink* xsink);
@@ -318,7 +325,7 @@ public:
     QoreString* getAndResetSQL();
 #endif
 
-    // min must be 1 or more, max must be greater than min
+    // 1 <= mn <= mx; init() raises DATASOURCEPOOL-CONSTRUCTOR-ERROR otherwise
     DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass, const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port = 0, const QoreHashNode* opts = 0, Queue* q = nullptr, QoreValue a = QoreValue());
     DLLLOCAL DatasourcePool(const DatasourcePool& old, ExceptionSink* xsink);
 
@@ -484,7 +491,9 @@ public:
     DLLLOCAL virtual Datasource* helperEndActionImpl(char cmd, bool new_transaction, ExceptionSink* xsink) {
         //printd(5, "DatasourcePool::helperEndAction() cmd: %d '%s', nt: %d\n", cmd, DAH_TEXT(cmd), new_transaction);
         if (cmd == DAH_RELEASE) {
-            freeDS(xsink);
+            // a call made while the call of the statement ran (recovery code) can have released the connection
+            // already (qore#8226)
+            freeDSIfHeld(nullptr, xsink);
             return 0;
         }
 

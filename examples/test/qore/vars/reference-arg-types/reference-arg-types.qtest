@@ -23,7 +23,8 @@
     hashdecl hashes and lists, weak references, or no value, in a loop, through call references, from closures and
     other threads), to locals of other types (values converted, or rejected with an exception), and to members, hash
     keys, list elements, globals, references, and locals of other Programs, also deleted ones, in recursions that
-    reach the stack limit and in destructors; every execution mode and executables compiled with qcc -O0 and -O3
+    reach the stack limit (with one exception, also where the limit is reached at the entry of a statement that other
+    statements follow: qore#8171) and in destructors; every execution mode and executables compiled with qcc -O0 and -O3
     must give the output of the AST interpreter, which is checked here as well.
 */
 class ReferenceArgTypesTest inherits QUnit::Test {
@@ -95,6 +96,8 @@ class ReferenceArgTypesTest inherits QUnit::Test {
             "stack-limit-after => hash<string, int> {x: 1, w: 1}",
             "stack-limit-chain => STACK-LIMIT-EXCEEDED chained: False",
             "stack-limit-chain-after => hash<string, int> {x: 1, w: 1}",
+            "stack-limit-statement => STACK-LIMIT-EXCEEDED chained: False",
+            "stack-limit-statement-after => hash<string, int> {x: 1, w: 1}",
             "destructor-local => hash<string, int> {d: 1, w: 1}",
             "destructor-list => list<int> [1, 1]",
             "destructor-local => hash<string, int> {d: 1, w: 1}",

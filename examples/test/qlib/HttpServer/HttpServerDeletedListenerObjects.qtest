@@ -315,7 +315,7 @@ class ManualAcceptController inherits HttpAsyncSocketIoController {
 
     private submitAcceptOp(*Socket listener, *HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
-            string http_version, string owner) {
+            string http_version, string owner, int registration = 0) {
     }
 }
 

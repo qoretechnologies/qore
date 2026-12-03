@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# From the gated Qore source tree: run-with-gate-env.sh BUILD_DIR COMMAND [ARG...]
+# The build's own modules take precedence. External directories contribute only native modules for an API this
+# build accepts. Local gates allow API transitions by default; set QORE_CI_NATIVE_MODULE_API_TRANSITION=0 for
+# CI's strict check. Only CI's native-module helper decides which database variables to unset.
+set -e
+if (( $# < 2 )); then
+    echo "usage: run-with-gate-env.sh BUILD_DIR COMMAND [ARG...]" >&2
+    exit 2
+fi
+build_dir=$(cd -- "$1" && pwd -P)
+shift
+source "$(dirname -- "${BASH_SOURCE[0]}")/docker_test/ci-native-modules.sh"
+
+case $(uname -s) in
+    Linux) export LD_LIBRARY_PATH="$build_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
+    Darwin) export DYLD_LIBRARY_PATH="$build_dir${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" ;;
+esac
+export QORE_BINARY="$build_dir/qore"
+
+# As in run_tests.sh, an explicit QORE_MODULE_DIR_ONLY selects the caller's external path, even if it is empty.
+if [[ ${QORE_MODULE_DIR_ONLY+x} ]]; then
+    external=${QORE_MODULE_DIR:-}
+else
+    external=$(cat "$build_dir/qore-external-module-dirs.txt")
+fi
+IFS=: read -r -a external_dirs <<< "$external"
+native_dirs=()
+module_path="$build_dir/qlib-qmod:$PWD/qlib"
+for dir in "$build_dir"/modules/*; do
+    [[ -d $dir ]] || continue
+    native_dirs+=("$dir")
+    module_path+=":$dir"
+done
+for dir in "${external_dirs[@]}"; do
+    [[ -d $dir ]] || continue
+    native_dirs+=("$(cd -- "$dir" && pwd -P)")
+done
+
+farm=$(mktemp -d "${TMPDIR:-/tmp}/qore-gate-modules.XXXXXXXX")
+trap 'rm -rf -- "$farm"' EXIT
+export QORE_CI_NATIVE_MODULE_API_TRANSITION=${QORE_CI_NATIVE_MODULE_API_TRANSITION-1}
+qore_ci_native_module_farm "$QORE_BINARY" "$farm" "${native_dirs[@]}"
+export QORE_MODULE_DIR="$module_path:$farm" QORE_MODULE_DIR_ONLY=1
+"$@"

@@ -474,6 +474,10 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - the state of a server that only the class uses (its listeners' routing, Alt-Svc and stop state, its handler
+      lists, its log mask) and its internal helper methods are \c private:internal, so a subclass, which sandboxed code
+      can declare, no longer reaches them (see @ref sandbox_privileged_class_members;
+      <a href="https://github.com/qoretechnologies/qore/issues/7046">issue 7046</a>)
     - the methods that add a listener raise \c PERMISSION-DENIED for code restricted from the network, also for
       the code that a server is lent to (see @ref sandbox_caller_domains;
       <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
@@ -1523,18 +1527,10 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
     #! @cond nodoc
     private {
-        # for masking HTTP request log msgs
-        *code<string(string)> maskfunc;
-
-        # if the hostname may be shown in the error pages: not if code restricted from external information created
-        # the server, nor for such code that calls the server's methods (qore#7586)
-        bool show_hostname = True;
 
         # quit server flag
         bool exit = False;
 
-        # the fast routes of the listeners (see addFastRoute()), created by the first route
-        *HttpFastRoutes fast_routes;
 
         # guards fast_routes and quic_udp_sockets
         Mutex fast_routes_lock();
@@ -1543,9 +1539,6 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         # the listener are created from them)
         hash<string, Socket> quic_udp_sockets;
 
-        # the TCP listeners by listener ID, whose sockets get the listener's Alt-Svc header for the responses of the fast
-        # routes (guarded by fast_routes_lock)
-        hash<string, HttpListener> alt_svc_targets;
 
         # if True then verbose exception info will be logged
         bool debug;
@@ -1561,17 +1554,8 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! True while stop() is in progress
         bool stopping = False;
 
-        #! The IDs of the listeners whose stop stopListenerID(), stopListener(), stopListenerIDNoWait() or
-        #! removeHandlerFromListenerID() runs: listener ID -> a Counter that reaches zero when the stop has ended;
-        #! protected by lm, which the stop itself does not hold (qore#7692)
-        hash<string, Counter> stop_reserved = {};
 
-        #! The IDs of the listeners whose stop has started (stopListenerAccepting()) and has not ended
-        #! (listenerStopped()): listener ID -> True; protected by lm (qore#7692)
-        hash<string, bool> draining_lids = {};
 
-        #! True while #draining_lids has an entry; read on each reply before the listener is asked whether it drains
-        bool listeners_draining = False;
 
         #! Signaled with stop_m when a stop in progress has ended
         Condition stop_cond();
@@ -1584,8 +1568,6 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         # permanent handlers; these handlers are never removed
         HttpHandlerList handlers();
 
-        # default handler
-        *HandlerInfo defaultHandler;
 
         # hash of listeners keyed by listener ID
         hash<string, HttpListener> listeners;
@@ -1602,8 +1584,6 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         # running listener WaitGroup
         WaitGroup c();
 
-        # dynamic handlers
-        DynamicHttpHandlerList dhandlers();
 
         # connection thread pool
         ThreadPool threadPool;
@@ -1611,21 +1591,11 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         # other misc response headers
         hash<auto> hdr;
 
-        #! override message body encoding if none is received from the sender
-        /** @note http://tools.ietf.org/html/rfc2616#section-3.7.1 states that it must be iso-8850-1
-        */
-        *string override_encoding;
-
-        #! the name the HTTP server will report itself as
-        string http_server_string;
-
         #! valid HTTP methods
         hash<string, bool> http_methods = HttpMethods;
 
         #! logger
         *LoggerInterface logger;
-        #! callback logger appender for the deprecated constructor (if used)
-        *LoggerAppender callback_appender;
 
         #! Do not allow last listener to be stopped
         bool protect_last_listener = False;
@@ -1653,28 +1623,6 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! True if the fields of a request are given at the top level of its header hash too (deprecated)
         bool http_fields_at_top_level = True;
 
-        #! Map of TCP listener ID -> auto-created QUIC listener ID
-        /** Keys are string listener IDs (Qore auto-converts int keys to strings
-            in hashes).  Values are the corresponding QUIC listener ID.
-        */
-        hash<string, int> quic_listener_map;
-
-        #! Map of TCP listener ID -> QUIC port
-        /** Keys are string listener IDs (same auto-conversion as quic_listener_map).
-            Values are the UDP port of the QUIC listener.
-        */
-        hash<string, int> quic_port_map;
-
-        #! Map of TCP listener ID -> per-listener Alt-Svc max-age
-        /** Keys are string listener IDs.  Values are the max-age value for Alt-Svc headers.
-        */
-        hash<string, int> quic_alt_svc_max_age;
-
-        #! Map of TCP listener ID -> per-listener Alt-Svc header value
-        /** Each TCP listener advertises only its own QUIC counterpart, not all QUIC ports.
-        */
-        hash<string, string> listener_alt_svc;
-
         #! Async I/O controller
         *HttpServerAsyncIo::HttpAsyncSocketIoController asyncIo;
 
@@ -1692,11 +1640,6 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         */
         *HttpServerAsyncIo::HttpAsyncTarget asyncTarget;
 
-        #! Keeps the Program of this server alive while a connection that its handler manages externally is open
-        /** See @ref Priv::ExternalConnectionKeeper (qore#5752)
-        */
-        Priv::ExternalConnectionKeeper external_connections();
-
         #! The maximum number of header values in @ref encoding_preferences_cache and the longest value cached
         /** The header is chosen by the client, so the cache is emptied when it is full and long values are not cached
         */
@@ -1705,9 +1648,18 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! the TID of the thread that runs the stop of the server, while it runs (see runStop()); protected by stop_m
+        *int stop_tid;
+
         #! the test hook that a stop of a listener calls when it waits for the stop that another call runs (see
         #! dbgSetListenerStopWaitHook())
         static *code<*bool(HttpServer, int)> dbg_stop_wait_hook;
+        #! the test hook that a wait for the stop of the server in progress in another thread calls before it waits
+        #! (see dbgSetStopInProgressWaitHook())
+        static *code<nothing(HttpServer)> dbg_stop_in_progress_wait_hook;
+        #! the test hook that a stop calls when its body has ended, before its on_exit blocks (see
+        #! dbgSetRunStopEndHook())
+        static *code<nothing(HttpServer)> dbg_run_stop_end_hook;
         #! The capability of the server's dispatch to make the raw request of a request current (qore#6843)
         /** Claimed by the initialization of the module; without it, no raw request is current, and stream requests are
             refused (see AbstractHttpRequestHandler::claimServerDispatch())
@@ -1744,6 +1696,76 @@ public class HttpServer inherits HttpServer::AbstractLogger {
             so that the information read is that of the headers that it was made for
         */
         *hash<Priv::ConfiguredHeaderInfo> hdr_info;
+
+        # if the hostname may be shown in the error pages: not if code restricted from external information created
+        # the server, nor for such code that calls the server's methods (qore#7586)
+        bool show_hostname = True;
+
+        # the fast routes of the listeners (see addFastRoute()), created by the first route
+        *HttpFastRoutes fast_routes;
+
+        # the TCP listeners by listener ID, whose sockets get the listener's Alt-Svc header for the responses of the fast
+        # routes (guarded by fast_routes_lock)
+        hash<string, HttpListener> alt_svc_targets;
+
+        #! The IDs of the listeners whose stop stopListenerID(), stopListener(), stopListenerIDNoWait() or
+        #! removeHandlerFromListenerID() runs: listener ID -> a Counter that reaches zero when the stop has ended;
+        #! protected by lm, which the stop itself does not hold (qore#7692)
+        hash<string, Counter> stop_reserved = {};
+
+        #! The IDs of the listeners whose stop has started (stopListenerAccepting()) and has not ended
+        #! (listenerStopped()): listener ID -> True; protected by lm (qore#7692)
+        hash<string, bool> draining_lids = {};
+
+        #! True while #draining_lids has an entry; read on each reply before the listener is asked whether it drains
+        bool listeners_draining = False;
+
+        # default handler
+        *HandlerInfo defaultHandler;
+
+        # dynamic handlers
+        DynamicHttpHandlerList dhandlers();
+
+        #! the name the HTTP server will report itself as
+        string http_server_string;
+
+        #! callback logger appender for the deprecated constructor (if used)
+        *LoggerAppender callback_appender;
+
+        # for masking HTTP request log msgs
+        *code<string(string)> maskfunc;
+
+        #! Map of TCP listener ID -> auto-created QUIC listener ID
+        /** Keys are string listener IDs (Qore auto-converts int keys to strings
+            in hashes).  Values are the corresponding QUIC listener ID.
+        */
+        hash<string, int> quic_listener_map;
+
+        #! Map of TCP listener ID -> QUIC port
+        /** Keys are string listener IDs (same auto-conversion as quic_listener_map).
+            Values are the UDP port of the QUIC listener.
+        */
+        hash<string, int> quic_port_map;
+
+        #! Map of TCP listener ID -> per-listener Alt-Svc max-age
+        /** Keys are string listener IDs.  Values are the max-age value for Alt-Svc headers.
+        */
+        hash<string, int> quic_alt_svc_max_age;
+
+        #! Map of TCP listener ID -> per-listener Alt-Svc header value
+        /** Each TCP listener advertises only its own QUIC counterpart, not all QUIC ports.
+        */
+        hash<string, string> listener_alt_svc;
+
+        #! Keeps the Program of this server alive while a connection that its handler manages externally is open
+        /** See @ref Priv::ExternalConnectionKeeper (qore#5752)
+        */
+        Priv::ExternalConnectionKeeper external_connections();
+
+        #! override message body encoding if none is received from the sender
+        /** @note http://tools.ietf.org/html/rfc2616#section-3.7.1 states that it must be iso-8850-1
+        */
+        *string override_encoding;
     }
     #! @endcond
 
@@ -1904,7 +1926,15 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
     }
 
     #! calls stop() and destroys the object
-    /** If a stop is in progress (for example one started with stopNoWait()), waits for it to end first
+    /** If a stop is in progress (for example one started with stopNoWait()), waits for it to end first; in a request
+        that the handler pool runs, the stop in progress does not wait for that request (qore#8109).  In a callback of
+        the async I/O controller (an inline request, for example), the stop in progress does not wait for the
+        callback, nor for the inline request, while the destructor waits: it waits outside the flushes of the
+        callbacks made by the thread of the stop (see
+        @ref Qore::AsyncIoController::waitOutsideCallback() "AsyncIoController::waitOutsideCallback()", qore#8182), and
+        the request resumes when the stop has ended.  The flushes of other threads still wait for the callback, so a
+        stop of the server's async I/O controller that the stop joins in another thread (a stop of the controller
+        returned by getHttpAsyncIo()) and a listener stopped in another thread with the callback's owner wait for it
 
         A request holds its server until its response has been handed to the server's I/O, so a server whose last
         reference the program releases while requests run is destroyed after the last of them, in its thread (see
@@ -1954,7 +1984,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     #! Returns the default compression levels with the given levels, after checking them
     /** @throw HTTP-SERVER-COMPRESSION-LEVEL-ERROR an unknown content encoding or a level out of range
     */
-    private static hash<string, int> checkCompressionLevels(hash<string, int> levels) {
+    private:internal static hash<string, int> checkCompressionLevels(hash<string, int> levels) {
         foreach hash<auto> i in (levels.pairIterator()) {
             *list<int> range = CompressionLevelRanges{i.key};
             if (!range) {
@@ -2791,8 +2821,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             try {
                 background runStop(True);
             } catch (hash<ExceptionInfo> ex) {
-                # no thread could be started: the stop is not claimed any more
-                AutoLock al(stop_m);
+                # no thread could be started: the stop is not claimed any more; the lock is pinned, as its release can
+                # let a destructor that waits for the stop return and free the members (qore#8166)
+                Mutex stop_m_pin = stop_m;
+                AutoLock al(stop_m_pin);
                 stopping = False;
                 stop_cond.broadcast();
                 rethrow;
@@ -3189,7 +3221,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     */
     private stopIntern(bool drain, bool wait_in_progress) {
         if (beginStop(wait_in_progress)) {
-            runStop(drain);
+            # in code that a submission of a connection operation of an async I/O controller calls, the thread's
+            # submissions are released for the whole stop, which flushes the callbacks and waits for the listeners
+            # before it stops the controller: a stop of a controller that waits for them (in a callback that the flush
+            # waits for) would otherwise wait for this thread while it waits for that stop (qore#8097)
+            HttpServerAsyncIo::HttpAsyncSocketIoController::callWithThreadSubmissionsReleased(sub () {
+                runStop(drain);
+            });
         }
     }
 
@@ -3197,12 +3235,17 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     /** A stop that is in progress or done is not run again: the call returns @ref False at once, or, with
         \a wait_in_progress, when the stop in progress has ended
     */
-    private bool beginStop(bool wait_in_progress) {
-        AutoLock al(stop_m);
-        if (stopping && wait_in_progress) {
-            while (stopping) {
-                stop_cond.wait(stop_m);
-            }
+    private:internal bool beginStop(bool wait_in_progress) {
+        # pinned: a caller in another thread that waits for the lock while the destructor finishes takes it after the
+        # destructor's stop released it, before the members are freed (qore#8166)
+        Mutex stop_m_pin = stop_m;
+        stop_m_pin.lock();
+        on_exit stop_m_pin.unlock();
+        while (stopping && wait_in_progress) {
+            # the stop in progress is waited for without the lock, which it takes when it ends
+            stop_m_pin.unlock();
+            on_exit stop_m_pin.lock();
+            waitForStopInProgress();
         }
         if (stopped || stopping) {
             return False;
@@ -3211,12 +3254,73 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         return True;
     }
 
+    #! Waits for a stop of the server that is in progress in another thread (see beginStop())
+    /** The stop waits for the requests of the server and for the tasks of its handler pool: the request that the
+        calling thread runs, the destructor of the server that the request runs (it deleted the server, or released
+        the last reference to it), would wait for the stop forever while the stop waited for it.  The request no
+        longer counts for the stops of its listener, nor its dispatch and its task of the handler pool for the stop of
+        the async I/O controller, as when the request stops the server itself (qore#8109)
+    */
+    private:internal waitForStopInProgress() {
+        # the listeners are read without their lock, which the stop in progress holds while it waits for the stops of
+        # the listeners; a listener whose stop has ended no longer waits for its requests
+        if (Priv::current_request) {
+            map $1.releaseCurrentRequestForStop(), listeners.iterator();
+        }
+        code<nothing()> wait = sub () {
+            # test hook (a debug build of the library only): the counts of the request have ended
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_in_progress_wait_hook) {
+                try {
+                    dbg_stop_in_progress_wait_hook(self);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+            stop_m.lock();
+            on_exit stop_m.unlock();
+            while (stopping) {
+                stop_cond.wait(stop_m);
+            }
+        };
+        # in a callback of the async I/O controller (an inline request), the destructor waits as well, as the server's
+        # members are freed when it returns: outside the flushes of the callbacks made by the thread of the stop, so
+        # that the stop does not wait for the callback, nor for the inline request's dispatch, which ends first
+        # (qore#8182).  The thread is known once the stop has started to run (stopNoWait() starts it in a thread of its
+        # own); it has made no flush before
+        if (asyncIo) {
+            *int flusher_tid;
+            {
+                stop_m.lock();
+                on_exit stop_m.unlock();
+                while (stopping && !exists stop_tid) {
+                    stop_cond.wait(stop_m);
+                }
+                flusher_tid = stop_tid;
+            }
+            asyncIo.waitForStopInProgress(wait, flusher_tid);
+        } else {
+            wait();
+        }
+    }
+
     #! Runs a stop claimed with beginStop()
     private runStop(bool drain) {
-        # the stop is ended (and waiting destructors woken) whatever happens below
+        # pinned: the release of the lock in the last on_exit block below lets a destructor that waits for the stop
+        # return and free the members, also the lock (qore#8166)
+        Mutex stop_m_pin = stop_m;
+        # the thread of the stop, whose flushes of the callbacks do not wait for a destructor in a callback that waits
+        # for the stop (see waitForStopInProgress(), qore#8182)
+        {
+            AutoLock al(stop_m_pin);
+            stop_tid = gettid();
+            stop_cond.broadcast();
+        }
+        # the stop is ended (and waiting destructors woken) whatever happens below; declared first, so that it runs
+        # last, after the other on_exit blocks, and after it nothing accesses the server, which a waiting destructor
+        # can free once the lock is released (qore#8206)
         on_exit {
-            AutoLock al(stop_m);
+            AutoLock al(stop_m_pin);
             stopping = False;
+            remove stop_tid;
             stop_cond.broadcast();
         }
         # the global controller logs through this server's logger until the server has stopped
@@ -3334,10 +3438,19 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         threadPool.stop();
 
+        # the stop is marked as ended (stopping cleared, waiters woken) only by the on_exit block above, as its last
+        # access to the server: a destructor that waits for the stop returns then and frees the server's members,
+        # which the on_exit blocks still use (restoreControllerLogger(), stop_tid; qore#8206)
         {
-            AutoLock al(stop_m);
+            AutoLock al(stop_m_pin);
             stopped = True;
-            stopping = False;
+        }
+        # test hook (a debug build of the library only): the body of the stop has ended, its on_exit blocks run next
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_run_stop_end_hook) {
+            try {
+                dbg_run_stop_end_hook(self);
+            } catch (hash<ExceptionInfo> ex) {
+            }
         }
     }
 
@@ -3347,7 +3460,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         of the deadlines that the handlers return; the connections still open then are stopped at once with the
         listeners.
     */
-    private closeDedicatedConnections() {
+    private:internal closeDedicatedConnections() {
         hash<string, AbstractHttpSocketHandlerInterface> handlers = {};
         {
             lm.enter();
@@ -3524,7 +3637,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @throw INVALID-LISTENER-ERROR invalid listener ID
         @throw HTTP-SERVER-ERROR cannot stop last listener
     */
-    private *HttpListener reserveListenerStopUnlocked(softint id, reference<*Counter> in_progress) {
+    private:internal *HttpListener reserveListenerStopUnlocked(softint id, reference<*Counter> in_progress) {
         if (!listeners.hasKey(id)) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
         }
@@ -3586,6 +3699,55 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
         dbg_stop_wait_hook = hook;
     }
+
+    #! Sets the test hook that a wait for the stop of a server in progress in another thread calls before it waits; a
+    #! debug build of the library only
+    /** For tests: the hook is called in the thread that waits (the destructor of the server), once the counts of the
+        request that the thread runs have ended (see waitForStopInProgress()).  It is process-wide (it is called for
+        every server in the process), so only trusted code with process control can set it, and the method exists only
+        in a debug build of the library
+
+        @param hook the hook, called with the server, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetStopInProgressWaitHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the stop wait hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop wait hook of HTTP servers from a context with restricted "
+                "process control";
+        }
+        dbg_stop_in_progress_wait_hook = hook;
+    }
+
+    #! Sets the test hook that a stop of a server calls when its body has ended, before its on_exit blocks run; a
+    #! debug build of the library only
+    /** For tests (qore#8206): the hook is called in the thread of the stop.  It is process-wide (it is called for
+        every server in the process), so only trusted code with process control can set it, and the method exists only
+        in a debug build of the library
+
+        @param hook the hook, called with the server, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetRunStopEndHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the stop end hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop end hook of HTTP servers from a context with restricted "
+                "process control";
+        }
+        dbg_run_stop_end_hook = hook;
+    }
     #! @endcond
 %endif
 
@@ -3593,7 +3755,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     /** @return @ref True if the stop was reserved here; the caller ends the reservation with
         endListenerStopReservation() if the listener is not stopped
     */
-    private bool reserveHandlerlessStopUnlocked(softint id, HttpListener l) {
+    private:internal bool reserveHandlerlessStopUnlocked(softint id, HttpListener l) {
         if (l.hasHandlers() || stop_reserved{id}) {
             return False;
         }
@@ -3603,7 +3765,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! Waits for the stop of a listener that another call runs (see reserveListenerStopUnlocked())
-    private waitListenerStop(softint id, Counter in_progress) {
+    private:internal waitListenerStop(softint id, Counter in_progress) {
         # test hook (a debug build of the library only): the call waits for the stop in progress, unless the hook
         # returns True (a test that records a wait that must not happen, so that it fails instead of hanging)
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_wait_hook) {
@@ -3618,7 +3780,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! Ends the reservation of the stop of a listener whose stop did not run
-    private endListenerStopReservation(softint id) {
+    private:internal endListenerStopReservation(softint id) {
         lm.enter();
         on_exit lm.exit();
         if (*Counter reserved = remove stop_reserved{id}) {
@@ -4078,13 +4240,13 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     /** @param content_type the \c Content-Type of the response, if any
         @param default_encoding the response encoding, used when the \c Content-Type has no charset parameter
     */
-    private static string getResponseTextEncoding(*string content_type, string default_encoding) {
+    private:internal static string getResponseTextEncoding(*string content_type, string default_encoding) {
         *string charset = (content_type =~ x/;\s*charset\s*=\s*"?([^";\s]+)/i)[0];
         return charset ?? default_encoding;
     }
 
     #! Returns True if the given names denote the same character encoding
-    private static bool sameEncoding(string enc1, string enc2) {
+    private:internal static bool sameEncoding(string enc1, string enc2) {
         # the canonical names of the encodings are compared
         return http_get_charset_label(enc1) == http_get_charset_label(enc2);
     }
@@ -4124,7 +4286,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         @param cx the connection context
         @param s the client socket
     */
-    private static prepareHeadResponse(reference<hash<auto>> rv, hash<auto> cx, Socket s) {
+    private:internal static prepareHeadResponse(reference<hash<auto>> rv, hash<auto> cx, Socket s) {
         string encoding = cx."response-encoding" ?? s.getEncoding().lwr();
         if (!rv.hdr."Content-Type") {
             if (*string default_content_type = getDefaultContentType(rv, encoding)) {
@@ -4446,7 +4608,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     }
 
     #! Computes the result of getContentEncodingInfo() for a header value
-    private static hash<Priv::ContentEncodingInfo> computeContentEncodingInfo(*string header) {
+    private:internal static hash<Priv::ContentEncodingInfo> computeContentEncodingInfo(*string header) {
         hash<string, float> preferences = computeContentEncodingPreferences(header);
         hash<Priv::ContentEncodingInfo> rv = <Priv::ContentEncodingInfo>{
             "identity_acceptable": (preferences.identity ?? 1.0) > 0.0,
@@ -4471,7 +4633,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
     }
 
     #! Returns supported encodings in decreasing quality order, by ContentEncodingPreference on ties
-    private static hash<string, float> computeContentEncodingPreferences(*string header) {
+    private:internal static hash<string, float> computeContentEncodingPreferences(*string header) {
         hash<string, float> weights;
         foreach string item in ((header ?? "").split(",")) {
             list<string> parts = item.lwr().split(";");
@@ -4633,14 +4795,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     #! Returns the fast routes, if any route was added
     /** The listeners of the server (the existing ones and those added later) have them attached to their sockets.
     */
-    private *HttpFastRoutes getFastRoutes() {
+    private:internal *HttpFastRoutes getFastRoutes() {
         fast_routes_lock.lock();
         on_exit fast_routes_lock.unlock();
         return fast_routes;
     }
 
     #! Returns the fast routes, creating them and attaching them to the listeners if there are none yet
-    private HttpFastRoutes getOrCreateFastRoutes() {
+    private:internal HttpFastRoutes getOrCreateFastRoutes() {
         bool created = False;
         HttpFastRoutes routes;
         {
@@ -4697,7 +4859,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Adds the server's response headers to the responses of a fast route description
-    private hash<auto> addServerHeadersToFastRoute(hash<auto> info0) {
+    private:internal hash<auto> addServerHeadersToFastRoute(hash<auto> info0) {
         hash<auto> base = getResponseHeaders(0);
         if (!(map $1, keys base, $1.lwr() == "server")) {
             base.Server = HttpServerString;
@@ -4790,7 +4952,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Returns the connection context for the async I/O controller from a request context
-    private hash<auto> getAsyncConnectionContext(hash<auto> cx) {
+    private:internal hash<auto> getAsyncConnectionContext(hash<auto> cx) {
         hash<auto> async_cx = exists cx.peer ? cx : cast<hash>({
             "peer": cx."peer-info",
             "socket": cx."socket-info",
@@ -5010,7 +5172,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         @since HttpServer 1.6
     */
-    private updateAltSvcHeader() {
+    private:internal updateAltSvcHeader() {
         # Build per-listener Alt-Svc headers.  Each TCP listener advertises
         # only its own QUIC counterpart so browsers don't confuse origins.
         # NOTE: thread-safe because Qore hash/string value assignments are
@@ -5051,7 +5213,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** The sockets accepted from the listener, also those that are open, use it.  A listener whose socket is being
         stopped is ignored.
     */
-    private applyAltSvcToFastRoutes(*HttpListener l) {
+    private:internal applyAltSvcToFastRoutes(*HttpListener l) {
         # a listener deleted by another thread (qore#8017) raises OBJECT-ALREADY-DELETED here too
         try {
             *string value = listener_alt_svc{string(l.getID())};
@@ -5166,7 +5328,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     #! returns the listener ID from the bind name or throws an exception if not valid
     /** @throw INVALID-LISTENER-ERROR invalid listener bind address
     */
-    private int getListenerIdFromBindUnlocked(string bind) {
+    private:internal int getListenerIdFromBindUnlocked(string bind) {
         # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
         *int id = smap{bind} ?? nmap{bind};
         if (!exists id) {
@@ -5176,7 +5338,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! turns on or off header and body logging options for the given listener according to the option code
-    private setListenerLogOptionsUnlocked(softstring id, int code) {
+    private:internal setListenerLogOptionsUnlocked(softstring id, int code) {
         HttpListener l = listeners{id};
         l.logRecvHeaders(code & LLO_RECV_HEADERS);
         l.logRecvBody(code & LLO_RECV_BODY);
@@ -5185,7 +5347,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! returns header and body logging options for the given listener as a binary-or'ed value of @ref ListenerLogOptions "listener log option codes"
-    private int getListenerLogOptionsUnlocked(softstring id) {
+    private:internal int getListenerLogOptionsUnlocked(softstring id) {
         HttpListener l = listeners{id};
         hash<auto> h = l.getLogOptions();
         return
@@ -5513,7 +5675,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
     }
 
-    private Future addListenerInternAsync(hash<HttpListenerOptionInfo> info) {
+    private:internal Future addListenerInternAsync(hash<HttpListenerOptionInfo> info) {
         Promise p();
         Future f = p.getFuture();
         try {
@@ -5530,7 +5692,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return f;
     }
 
-    private Future resolveINETListenerAddressesAsync(hash<HttpListenerOptionInfo> info) {
+    private:internal Future resolveINETListenerAddressesAsync(hash<HttpListenerOptionInfo> info) {
         if (info.node || info.family != AF_UNSPEC) {
             return getaddrinfo_async(info.node, info.service, info.family, AIFlags);
         }
@@ -5635,7 +5797,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     #! Stops the listeners that an add started before it failed (qore#7430)
     /** @param added the info hashes of the listeners started
     */
-    private stopAddedListeners(list<hash<auto>> added) {
+    private:internal stopAddedListeners(list<hash<auto>> added) {
         foreach hash<auto> h in (added) {
             *HttpListener l;
             {
@@ -5655,7 +5817,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
     }
 
-    private Future addINETListenersInternAsync(hash<HttpListenerOptionInfo> info,
+    private:internal Future addINETListenersInternAsync(hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
         Promise p();
         Future f = p.getFuture();
@@ -5674,7 +5836,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return f;
     }
 
-    private Future addListenerInfoListAsync(hash<HttpListenerOptionInfo> info) {
+    private:internal Future addListenerInfoListAsync(hash<HttpListenerOptionInfo> info) {
         Promise p();
         Future f = p.getFuture();
         try {
@@ -5691,7 +5853,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return f;
     }
 
-    private Future addListenersInternAsync(string bind, hash<HttpListenerOptionInfo> info,
+    private:internal Future addListenersInternAsync(string bind, hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
         if (bind !~ /:\w+/) {
             if (bind =~ /^\//) {
@@ -5711,7 +5873,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return addINETListenersInternAsync(info, \errmap);
     }
 
-    private Future addListenersInternAsync(hash<HttpListenerOptionInfo> info,
+    private:internal Future addListenersInternAsync(hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
         if (exists info.node && !exists info.service) {
             # try to bind without a service, can be a UNIX domain socket
@@ -5721,7 +5883,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return addINETListenersInternAsync(info, \errmap);
     }
 
-    private hash<HttpResponseInfo> noHandlerError(hash<auto> cx, hash<auto> hdr, auto body) {
+    private:internal hash<HttpResponseInfo> noHandlerError(hash<auto> cx, hash<auto> hdr, auto body) {
         string str = "";
         if (hdr.path)
             str = sprintf("url=%y", hdr.path);
@@ -5758,7 +5920,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** @throw SOCKET-RECV-ERROR the memory for the body could not be allocated: the body is not given incomplete
         to the handler, as an HTTP/1.x body is not
     */
-    private static appendRequestBodyPart(reference<binary> body_data, binary chunk) {
+    private:internal static appendRequestBodyPart(reference<binary> body_data, binary chunk) {
         int size = body_data.size();
         body_data += chunk;
         if (body_data.size() != size + chunk.size()) {
@@ -6120,7 +6282,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** Called only for a request whose handler gets the socket of its request; the callers of handleRequest() end it
         when it returns, and handleRequest() before the server answers the request
     */
-    private startHandlerSocket(RequestHelper request_helper, Socket s, bool head, bool http10, int stream_max_body) {
+    private:internal startHandlerSocket(RequestHelper request_helper, Socket s, bool head, bool http10, int stream_max_body) {
         # the callers end the socket of each request when the request is handled: a socket of a previous request on
         # the object that is still live is ended here all the same
         if (request_helper.h1_view) {
@@ -6921,7 +7083,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         @return @ref True if the response is refused (logged here): the caller answers with 503 and closes the
         connection
     */
-    private bool refusesLongLived(HttpListener listener, hash<auto> rv, hash<auto> cx, hash<auto> hdr) {
+    private:internal bool refusesLongLived(HttpListener listener, hash<auto> rv, hash<auto> cx, hash<auto> hdr) {
         if ((rv."code" == 101 || hdr.method == "CONNECT"
                 || (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse))
                 && (stopping || listener.isDraining())) {
@@ -7650,7 +7812,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
           nothing: the handler, which can be sandboxed code, gets no reference to the server, and the server is held
           at most until the end of the connection
     */
-    private hash<auto> getAsyncWebSocketEnd(Priv::DedicatedConnectionHolder holder, HttpListener listener,
+    private:internal hash<auto> getAsyncWebSocketEnd(Priv::DedicatedConnectionHolder holder, HttpListener listener,
             *Socket s, softstring sock_id, *string handler_name, HttpServerAsyncIo::HttpPersistentRequestEnd pend) {
         # the controller and the handler keep this code for the life of the connection, so its references to the
         # controller and to the listener are opaque (@=: strong references that the scan for reference cycles does
@@ -8154,7 +8316,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         @throw SSE-HANDLER-ERROR the \c sse_source is not an @ref HttpServerAsyncIo::AbstractSseEventSource
     */
-    private Priv::SseEventSourceRun takeSseSource(hash<auto> rv, HttpListener listener, hash<auto> cx, bool use) {
+    private:internal Priv::SseEventSourceRun takeSseSource(hash<auto> rv, HttpListener listener, hash<auto> cx, bool use) {
         if (!(rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource)) {
             string err = sprintf("handler %y returned an sse_source of class %y; expecting "
                 "HttpServerAsyncIo::AbstractSseEventSource", cx.handler_name, rv.sse_source.className());
@@ -8170,7 +8332,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Raises an exception if the \c sse_max_buffer_size listener option is not positive
-    private static checkSseMaxBufferSize(hash<HttpListenerOptionInfo> info) {
+    private:internal static checkSseMaxBufferSize(hash<HttpListenerOptionInfo> info) {
         if (info.sse_max_buffer_size <= 0) {
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"sse_max_buffer_size\" must be > 0; got "
                 "%d", info.sse_max_buffer_size);
@@ -8219,7 +8381,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** A closure, which keeps the object (a call reference to its method would not), made in a static method, so that
         it does not refer to the server, which can be deleted before the stream ends
     */
-    private static code<nothing()> getPersistentEndCallback(HttpServerAsyncIo::HttpPersistentRequestEnd pend) {
+    private:internal static code<nothing()> getPersistentEndCallback(HttpServerAsyncIo::HttpPersistentRequestEnd pend) {
         return sub () {
             pend.setEnded();
         };
@@ -8230,7 +8392,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         end to the request's async target, if given.  Created here so that the frame of sendReply() keeps no locals
         for it.
     */
-    private static code<nothing()> getSseStreamEndCallback(*AbstractHttpSocketHandlerInterface sse_handler, string cid,
+    private:internal static code<nothing()> getSseStreamEndCallback(*AbstractHttpSocketHandlerInterface sse_handler, string cid,
             *Priv::SseEventSourceRun run, *HttpServerAsyncIo::HttpPersistentRequestEnd pend) {
         return sub () {
             # the end is reported to the request's target also if the code below raises an exception
@@ -9649,6 +9811,19 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     bool isDraining() {
         return draining;
     }
+
+    #! @cond nodoc
+    #! Ends the count of the request of this listener that the calling thread runs, if any, for a wait for a stop of
+    #! the server in another thread (see HttpServer::waitForStopInProgress(), qore#8109); internal
+    /** The stop waits for the requests of the listener, and the request ends only when that stop has ended; the
+        request does not count from here on, as for a stop of the listener in the request's thread (see stop())
+    */
+    releaseCurrentRequestForStop() {
+        if (*Priv::RequestHelper own_request = Priv::current_request) {
+            own_request.releaseForStop(cThreads);
+        }
+    }
+    #! @endcond
 
     #! Returns @ref True if the calling thread runs a request of this listener or of its paired QUIC listener
     /** A call that would wait for the stop of the listener does not wait then: the stop waits for that request

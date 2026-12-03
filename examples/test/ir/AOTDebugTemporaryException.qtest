@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - AOT linking and debugger callbacks while temporary arguments are destroyed
 # test-exec-mode: children - its checks run in child processes that select their execution modes
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

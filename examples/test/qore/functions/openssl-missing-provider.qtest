@@ -1,0 +1,139 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode
+# test-platform: macos - OpenSSL provider module loading from the OPENSSL_MODULES directory
+
+/** openssl-missing-provider.qtest
+
+    Regression test for issue #8222: Qore starts and runs when the OpenSSL legacy provider cannot be loaded.
+
+    The legacy provider is a module that OpenSSL loads from its modules directory; an OpenSSL built with
+    \c no-legacy has none, and distributions may package it separately.  Qore loads it at startup, and a debug build
+    aborted there on an \c assert() when it could not be loaded.  Every build now continues without it: the
+    algorithms that only the legacy provider implements raise their documented exceptions where they are used, and
+    the others work.
+
+    The children run with \c OPENSSL_MODULES set to an empty directory, so no provider module can be found.  The
+    default provider is built into libcrypto and is not affected; the legacy provider can be built into libcrypto as
+    well, in which case its algorithms keep working: the legacy results are compared with those of a child run in
+    the normal environment.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class OpensslMissingProviderTest
+
+class OpensslMissingProviderTest inherits QUnit::Test {
+    public {
+        #! The script of the child processes
+        /** Each line of its output is "<label> OK <result>" or "<label> EX <exception code>: <description>"
+        */
+        const ChildScript = "%new-style\n"
+            "%require-types\n"
+            "%strict-args\n"
+            "sub report(string label, code c) {\n"
+            "    try {\n"
+            "        printf(\"%s OK %s\\n\", label, c());\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        printf(\"%s EX %s: %s\\n\", label, ex.err, ex.desc);\n"
+            "    }\n"
+            "}\n"
+            # an OpenSSL error left on the error queue at startup is reported by the next call that reads the queue
+            # as its own: the certificate parser reports the first error on the queue; it runs first, as a failed
+            # digest leaves errors of its own on the queue
+            "report(\"CERT\", string sub () { new SSLCertificate(binary(\"not a certificate\")); return \"\"; });\n"
+            "report(\"SHA256\", string sub () { return SHA256(\"abc\"); });\n"
+            "report(\"SHA256-HMAC\", string sub () { return SHA256_hmac(\"abc\", \"key\"); });\n"
+            "report(\"MD4\", string sub () { return MD4(\"abc\"); });\n"
+            "report(\"MD4-HMAC\", string sub () { return MD4_hmac(\"abc\", \"key\"); });\n"
+            "print(\"DONE\\n\");\n";
+
+        #! The SHA-256 digest of "abc"
+        const Sha256Abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+        #! The HMAC-SHA256 of "abc" with the key "key"
+        const Sha256HmacAbc = "9c196e32dc0175f86f4b1cb89289d6619de6bee699e4c378e68309ed97a1a6ab";
+
+        #! The documented exceptions of the legacy algorithms when the legacy provider is missing
+        const LegacyErrors = {
+            "MD4": "MD4-DIGEST-ERROR",
+            "MD4-HMAC": "DIGEST-ERROR",
+        };
+    }
+
+    constructor() : Test("OpensslMissingProviderTest", "1.0") {
+        addTestCase("missing legacy provider", \testMissingLegacyProvider());
+        set_return_value(main());
+    }
+
+    #! Runs the child script and returns its exit code and its output by label
+    /** @param env environment assignments for the child, already quoted
+
+        @return a hash with \c rc (the exit code), \c out (the combined output) and \c results (each output line's
+        result by its label)
+    */
+    private hash<auto> runChild(string env) {
+        TmpFile script(NOTHING, ".q");
+        script.file.write(ChildScript);
+        script.file.close();
+
+        int rc;
+        string out = backquote(sprintf("%s %s %s 2>&1", env, shellQuote(TestInterpreter::qore_interpreter()),
+            shellQuote(script.path)), \rc);
+        hash<auto> results = {};
+        foreach string line in (out.split("\n")) {
+            *list<*string> m = (line =~ x/^(\S+) (OK|EX) (.*)$/);
+            if (m) {
+                results{m[0]} = {"ok": m[1] == "OK", "value": m[2]};
+            }
+        }
+        return {"rc": rc, "out": out, "results": results};
+    }
+
+    testMissingLegacyProvider() {
+        hash<auto> normal = runChild("");
+        assertEq(0, normal.rc, "the child must run in the normal environment: " + normal.out);
+
+        TmpDir modules("openssl-modules-");
+        hash<auto> child = runChild("OPENSSL_MODULES=" + shellQuote(modules.path));
+        # a debug build aborted at startup before the fix
+        assertEq(0, child.rc, "the child must start and run without the provider modules: " + child.out);
+        assertRegex("(?m)^DONE$", child.out, "the child must run to its end without the provider modules");
+        assertFalse(child.out =~ /Assertion|abort/i, "the child must not abort: " + child.out);
+
+        # the algorithms of the default provider work
+        assertEq({"ok": True, "value": Sha256Abc}, child.results.SHA256, "SHA256: " + child.out);
+        assertEq({"ok": True, "value": Sha256HmacAbc}, child.results."SHA256-HMAC", "SHA256-HMAC: " + child.out);
+
+        # the legacy algorithms raise their documented exceptions, or work as in the normal environment when the
+        # legacy provider is built into libcrypto (or when this OpenSSL has no providers)
+        foreach hash<auto> i in (LegacyErrors.pairIterator()) {
+            *hash<auto> res = child.results{i.key};
+            assertTrue(exists res, sprintf("%s: no result: %s", i.key, child.out));
+            if (res.ok) {
+                assertEq(normal.results{i.key}, res, sprintf("%s must give the same result as in the normal "
+                    "environment when it works", i.key));
+            } else {
+                assertRegex("^" + i.value + ":", res.value, sprintf("%s must raise its documented exception",
+                    i.key));
+            }
+        }
+
+        # the provider that could not be loaded leaves no error behind for an unrelated OpenSSL call to report
+        *hash<auto> cert = child.results.CERT;
+        assertTrue(exists cert, "CERT: no result: " + child.out);
+        assertFalse(cert.ok, "the certificate must be rejected");
+        assertEq(normal.results.CERT, cert, "an invalid certificate must be reported as in the normal environment");
+        assertFalse(cert.value =~ /provider|DSO|legacy/i,
+            "a failed provider load must not be reported by an unrelated OpenSSL call: " + cert.value);
+    }
+
+    private static string shellQuote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+}
