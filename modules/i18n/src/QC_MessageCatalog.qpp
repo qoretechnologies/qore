@@ -1294,7 +1294,7 @@ hash<auto> catalog = {
 };
     @endcode
 */
-qclass MessageCatalog [arg=QoreMessageCatalog* catalog; ns=Qore::I18n; flags=final];
+qclass MessageCatalog [arg=QoreMessageCatalog* catalog; ns=Qore::I18n; flags=final,noQoreValues];
 
 //! Creates a message catalog from one native catalog hash.
 /** @param native_catalog schema-versioned native catalog hash

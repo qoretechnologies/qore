@@ -33,7 +33,8 @@
 
     @since sshutil 1.0
 */
-qclass AbstractSshClientIdentityProvider [arg=AbstractSshClientIdentityProviderData* p; ns=Qore::SshUtil];
+qclass AbstractSshClientIdentityProvider [arg=AbstractSshClientIdentityProviderData* p; ns=Qore::SshUtil;
+    flags=noQoreValues];
 
 //! Creates the object
 /** This constructor is run for each subclass implemented in %Qore; it gives the object the private data of this
