@@ -22,8 +22,9 @@
     debugged, writes, also in a thread of its own, a member at the end of a path through three objects, a global
     variable that another debugged Program writes, with and without data breakpoints of its own, a disabled data
     breakpoint of a member whose object is deleted, two data breakpoints of a closure-bound variable, the members that
-    code whose parse options restrict a functional domain can watch, and values with more elements than allowed; it
-    prints what the debugger saw, which is the output of the AST interpreter in every execution mode.
+    code whose parse options restrict a functional domain and the code of a tenant whose sandbox trusts it with
+    uncontrolled APIs can watch, and values with more elements than allowed; it prints what the debugger saw, which is
+    the output of the AST interpreter in every execution mode.
 */
 class DataBreakpointMembersTest inherits QUnit::Test {
     public {
@@ -80,6 +81,8 @@ class DataBreakpointMembersTest inherits QUnit::Test {
             "restricted, private member: REFLECTION-ACCESS-ERROR\n"
             "private member: member 2\n"
             "private member of this program: member\n"
+            "trusted tenant, private member of its object: member 3\n"
+            "trusted tenant, private member of another object: REFLECTION-ACCESS-ERROR\n"
             "100001 elements: DATA-BREAKPOINT-ERROR\n"
             "max_elements 0: DATA-BREAKPOINT-ERROR\n"
             "max_elements 100001: DATA-BREAKPOINT-ERROR\n"

@@ -16,11 +16,14 @@ class Holder {
         x = x + 1;
     }
 
-    setSelf(int v) {
+    #! returns the ID of the data breakpoint
+    int setSelf(int v) {
         int n = watch_local("self", ("x",));
+        int id = n;
         x = v;
         x = v;
         n++;
+        return id;
     }
 
     addKey(string k) {
@@ -245,12 +248,15 @@ sub member_global() {
 
 sub member_self() {
     Holder c();
-    c.setSelf(3);
+    int id = c.setSelf(3);
     show("self.x");
     delete c;
     int n = 1;
     n++;
     show("self deleted");
+    # an ended data breakpoint counts its Program as one that watches members until it is removed: removed here, so
+    # that the Program has no data breakpoints of global variables or members in local_watch_writer()
+    dbg.removeDataBreakpoint(pgm, id);
 }
 
 #! returns a closure that holds a watched closure-bound variable
@@ -467,6 +473,39 @@ string sub chk(object d, string m) {
         "var": "gc",
         "path": ("secret",),
     }).kind);
+
+    # the code of a tenant whose sandbox trusts it with uncontrolled APIs, to which the language's member access does
+    # not apply: it may watch a private member only of an object that its sandbox owns
+    Program tp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+    SandboxManager sm();
+    sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+    sm.setUncontrolledApiPolicy(True);
+    tp.setSandboxManager(sm);
+    tp.parse("class T {
+    private {
+        int priv = 3;
+    }
+}
+our object own;
+our object other;
+sub init(object o) {
+    own = new T();
+    other = o;
+}
+string sub chk(object d, string var) {
+    try {
+        hash<DataBreakpointInfo> i = d.checkDataBreakpoint(ProgramControl::getProgram(),
+            <DataBreakpointTarget>{\"var\": var, \"path\": (\"priv\",)});
+        return sprintf(\"%s %y\", i.kind, i.last_value);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}", "tenant");
+    tp.callFunction("init", rp.getGlobalVariable("ro"));
+    dbg.addProgram(tp.getProgram());
+    on_exit dbg.removeProgram(tp.getProgram());
+    printf("trusted tenant, private member of its object: %s\n", tp.callFunction("chk", dbg, "own"));
+    printf("trusted tenant, private member of another object: %s\n", tp.callFunction("chk", dbg, "other"));
 }
 
 sub limits() {
