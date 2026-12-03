@@ -6,6 +6,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%append-module-path "${SCRIPT_DIR}"
 %requires QUnit
 
 %exec-class OverrideModifierTest
@@ -66,6 +67,10 @@ class GrandParent {
     int multi(int x) { return x; }
     int multi(int x, *int scale) { return x * (scale ?? 1); }
     int variadic(int x, ...) { return x + argv.size(); }
+    # default-value symmetry cases (default values are not part of dispatch signature identity)
+    auto autoDefBoth(auto x = 1) { return x; }
+    auto autoDefBaseOnly(auto x = 2) { return x; }
+    auto autoDefChildOnly(auto x) { return x; }
 }
 
 # Out-of-order: Child declared before Parent in same Program
@@ -94,6 +99,10 @@ class Child inherits Parent {
     @override int multi(int x, *int scale) { return GrandParent::multi(x, scale) + 3; }
     int multi(string s) { return s.size(); }
     @override int variadic(int x, ...) { return x + argv.size() + 100; }
+    # default-value presence is handled symmetrically: identical parameter count, types, and varargs match
+    @override auto autoDefBoth(auto x = 1) { return int(x) + 10; }
+    @override auto autoDefBaseOnly(auto x) { return int(x) + 20; }
+    @override auto autoDefChildOnly(auto x = 3) { return int(x) + 30; }
     int callPriv(int x) { return privHelper(x); }
 }
 
@@ -129,11 +138,11 @@ class SimpleIter inherits AbstractIterator {
     @override bool valid() { return i == 1; }
 }
 
-# overriding a method from a user module parent class
-%requires Logger
-class CustomLayout inherits LoggerLayout {
-    @override string format(LoggerEvent event) {
-        return \"custom:\" + event.getMessage();
+# overriding a concrete method from a Qore user module parent class
+%requires OverrideTestBaseMod
+class UserModSub inherits OverrideTestBaseMod::ModBase {
+    @override int compute(int x, *int scale) {
+        return ModBase::compute(x, scale) + 5;
     }
 }
 
@@ -145,8 +154,8 @@ hash<auto> sub runAll() {
     PrivChild pc();
     SimpleIter it();
     bool has_next = it.next();
-    CustomLayout layout();
-    LoggerEvent ev(\"fqcn\", \"cat\", LoggerLevel::getLevelInfo(), \"hi\");
+    UserModSub ums();
+    OverrideTestBaseMod::ModBase mb = ums;
     return {
         \"gp\": c.gp(5),
         \"priv\": c.callPriv(4),
@@ -156,13 +165,16 @@ hash<auto> sub runAll() {
         \"multi2_nothing\": c.multi(4, NOTHING),
         \"multi_str\": c.multi(\"abcd\"),
         \"variadic\": c.variadic(5, 10, 20),
+        \"auto_def_both\": c.autoDefBoth(),
+        \"auto_def_base_only\": c.autoDefBaseOnly(5),
+        \"auto_def_child_only\": c.autoDefChildOnly(),
         \"ooc\": ooc.calc(3, 4),
         \"mi_direct\": mc.secondOnly(4),
         \"mi_base\": sb.secondOnly(4),
         \"priv_inh\": pc.runSecret(1),
         \"priv_base_ref\": pc.runViaBaseRef(1),
         \"iter\": has_next && it.valid() ? it.getValue() : -1,
-        \"user_mod\": layout.format(ev),
+        \"user_mod\": mb.compute(4, 3),
     };
 }
 ";
@@ -176,13 +188,16 @@ hash<auto> sub runAll() {
         assertEq(7, r.multi2_nothing, "multi2_nothing " + mode);
         assertEq(4, r.multi_str, "multi_str " + mode);
         assertEq(107, r.variadic, "variadic " + mode);
+        assertEq(11, r.auto_def_both, "auto default both " + mode);
+        assertEq(25, r.auto_def_base_only, "auto default base only " + mode);
+        assertEq(33, r.auto_def_child_only, "auto default child only " + mode);
         assertEq(17, r.ooc, "out-of-order parent " + mode);
         assertEq(13, r.mi_direct, "multiple inheritance direct " + mode);
         assertEq(13, r.mi_base, "multiple inheritance via second parent ref " + mode);
         assertEq(23, r.priv_inh, "private:internal direct child " + mode);
         assertEq(23, r.priv_base_ref, "private:internal direct child via PrivBase ref " + mode);
         assertEq(1, r.iter, "builtin abstract @override " + mode);
-        assertEq("custom:hi", r.user_mod, "user module parent @override " + mode);
+        assertEq(17, r.user_mod, "user module parent @override via base ref " + mode);
 
         # out-of-line @override definition (requires non-PO_STRONG_ENCAPSULATION Program, AST mode only)
         if (mode == "ast") {
@@ -232,11 +247,21 @@ class Sub inherits Base { @override int m(x) { return int(x); } }
 ", "does not match any inherited variant of 'm\\(\\)'", "defaulted int vs untyped (QTI_AMBIGUOUS) rejected",
             False, False);
 
-        # Return type drift (caught by return-type hierarchy check)
+        # Drifted @override against a Qore user module parent class
+        assertParseError("%modern
+%requires OverrideTestBaseMod
+class BadModSub inherits OverrideTestBaseMod::ModBase {
+    @override int compute(int x) { return x; }
+}
+", "does not match any inherited variant of 'compute\\(\\)'", "user module parent drift rejected");
+
+        # Return type drift (already rejected by the existing return-type hierarchy check at
+        # QoreClass.cpp:14973 even without @override; verified here to remain enforced with @override)
         assertParseError("%modern
 class Base { int m(int x) { return x; } }
 class Sub inherits Base { @override string m(int x) { return string(x); } }
-", "return type", "return type drift rejected");
+", "PARSE-TYPE-ERROR: child class method Sub::m\\(int x\\) returning string cannot override parent class method Base::m\\(int x\\) returning int",
+            "return type drift rejected");
 
         # Method name does not exist in any base class
         assertParseError("%modern
@@ -285,7 +310,13 @@ class Sub inherits Base { private:internal @override int m(int x) { return x + 1
         assertParseError("%modern
 class Base {}
 class Sub inherits Base { @override constructor() {} }
-", "constructor\\(\\) methods cannot be declared @override", "constructor @override rejected");
+", "constructor\\(\\) methods cannot be declared @override", "constructor @override rejected", True);
+
+        assertParseError("%modern
+class Base {}
+class Sub inherits Base { private:internal @override constructor() {} }
+", "constructor\\(\\) methods cannot be declared @override",
+            "private:internal @override constructor emits single error", True);
 
         assertParseError("%modern
 class Base {}

@@ -1174,10 +1174,6 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         parse_error(*loc, "static method '%s()' cannot be declared @override", name);
         is_override = false;
     }
-    if (is_override && (mod & OFM_INTERNAL)) {
-        parse_error(*loc, "private:internal method '%s()' cannot be declared @override", name);
-        is_override = false;
-    }
 
     if (!strcmp(name, "constructor")) {
         if (const_method)
@@ -1260,7 +1256,11 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
 
     if (mod & OFM_FINAL && mod & OFM_ABSTRACT)
         parse_error(*loc, "method '%s()' is declared both final and abstract", name);
-    if (mod & OFM_OVERRIDE && mod & OFM_ABSTRACT) {
+    if (is_override && (mod & OFM_INTERNAL)) {
+        parse_error(*loc, "private:internal method '%s()' cannot be declared @override", name);
+        is_override = false;
+    }
+    if (is_override && (mod & OFM_ABSTRACT)) {
         parse_error(*loc, "method '%s()' cannot be declared both @override and abstract", name);
         is_override = false;
     }

@@ -13241,27 +13241,33 @@ int MethodFunctionBase::checkOverride(const std::vector<const MethodFunctionBase
             continue;
         }
         bool matched = false;
+        unsigned csig_np = csig->numParams();
+        bool csig_varargs = csig->hasVarargs();
         for (const MethodFunctionBase* am : ancestors) {
             for (vlist_t::const_iterator avi = am->vlist.begin(), ave = am->vlist.end(); avi != ave; ++avi) {
-                const_cast<MethodVariantBase*>(METHVB_const(*avi))->parseResolveUserSignature();
-            }
-            const AbstractFunctionSignature* msig = nullptr;
-            int rc = parseCompareResolvedSignature(am->vlist, csig, msig);
-            if (rc == QTI_IDENT && msig && msig->numParams() == csig->numParams()
-                    && msig->hasVarargs() == csig->hasVarargs()) {
-                // find the matched variant and verify it is overridable (not non-abstract private:internal)
-                for (vlist_t::const_iterator avi = am->vlist.begin(), ave = am->vlist.end(); avi != ave; ++avi) {
-                    const MethodVariantBase* bv = METHVB_const(*avi);
-                    if (bv->getSignature() == msig) {
-                        if (bv->getAccess() != Internal || bv->isAbstract()) {
-                            matched = true;
-                        }
+                MethodVariantBase* bv = const_cast<MethodVariantBase*>(METHVB_const(*avi));
+                if (bv->getAccess() == Internal && !bv->isAbstract()) {
+                    continue;
+                }
+                bv->parseResolveUserSignature();
+                const AbstractFunctionSignature* bsig = bv->getSignature();
+                if (bsig->numParams() != csig_np || bsig->hasVarargs() != csig_varargs) {
+                    continue;
+                }
+                bool sig_match = true;
+                for (unsigned pi = 0; pi < csig_np; ++pi) {
+                    if (!QoreTypeInfo::isInputIdentical(csig->getParamTypeInfo(pi), bsig->getParamTypeInfo(pi))) {
+                        sig_match = false;
                         break;
                     }
                 }
-                if (matched) {
+                if (sig_match) {
+                    matched = true;
                     break;
                 }
+            }
+            if (matched) {
+                break;
             }
         }
         if (!matched) {

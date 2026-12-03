@@ -781,8 +781,10 @@ class Derived inherits Base {
     \c \@override is valid on non-static, non-abstract, non-\c private:internal, non-special (\c constructor,
     \c destructor, \c copy, \c methodGate, \c memberGate, \c memberNotification) instance methods and may be combined
     with \c public, \c private / \c private:hierarchy, \c synchronized, \c deprecated, \c final, and \c const
-    modifiers.  The match is exact on resolved parameter count, parameter types, and varargs (\c ...).  Verification
-    is performed at parse/compile time (an AOT-compiled binary is not re-checked at load or run time).
+    modifiers.  The match is exact on resolved parameter count, parameter types, and varargs (\c ...); default
+    argument values do not affect matching (symmetrically, since default values are not part of %Qore's method
+    dispatch signature).  Verification is performed at parse/compile time (an AOT-compiled binary is not re-checked at
+    load or run time).
 
     @since %Qore 3.0
 
