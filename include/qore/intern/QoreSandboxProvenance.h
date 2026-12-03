@@ -185,6 +185,17 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* des
 DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
         bool trusted_build, bool governed_creator, ExceptionSink* xsink);
 
+//! The check of a publication that marks nothing (SandboxManager::checkPublication(); qore#6945, qore#6947)
+/** Makes the admission of the calling code and the walk of \a value that a publication of it
+    (qore_freeze_published_objects_intern() without a trusted build) makes before its first mark, with the same
+    refusals, and nothing after them: no object is marked as registered, pending or shared, and the references that the
+    walk takes are released before it returns.  Waits for no lock.
+
+    @return 0 if a publication of the value would pass that walk, -1 if an exception was raised in \a xsink
+    (\c SANDBOX-REGISTRATION-ERROR or \c SANDBOX-REGISTRATION-BUSY as for the publication)
+*/
+DLLLOCAL int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink);
+
 //! Resolves the class paths of a publication in the calling code's Program to their class IDs (qore#6945)
 /** @return 0 if all were resolved, -1 with \c UNKNOWN-CLASS (or another exception) raised if not
 */

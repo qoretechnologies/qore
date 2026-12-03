@@ -3087,6 +3087,7 @@ static publish(string name, AbstractDataType type) {
     @endcode
 
     @see
+    - checkPublication()
     - checkProcessWideRegistrationOf()
     - shareObject()
     - Qore::Thread::LazySharedValue::setPublicationClasses()
@@ -3099,6 +3100,67 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
         return QoreValue();
     }
     qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, xsink);
+    return QoreValue();
+}
+
+//! Checks a value as freezePublishedObjects() checks it before it marks anything, and marks nothing
+/** For a process-wide registry that validates a value before it publishes it (see @ref sandbox_published_objects),
+    when the validation calls the objects of the value (their methods, gates or callbacks): this method refuses a
+    value that freezePublishedObjects() would refuse before its first mark, without changing anything, so that the
+    registry does not run the code of a value that it would not publish.  It makes the same admission of the calling
+    code and the same walk of the value, with the same rules and limits:
+    - code that no sandbox governs is admitted; code that a trusted (governed) sandbox governs is admitted for a value
+      that records no sandbox (one that it created in callDetached()); code that is restricted or acts for restricted
+      code, code that a sandbox with an isolation domain governs, and code whose sandbox cannot be resolved (fails
+      closed) are refused
+    - an object that records the provenance of a sandbox, an object of a class that sandboxed code declared, and code
+      or a callback with origin restrictions are refused, through lists, hashes, the members of objects at every
+      access level, what closures captured and the private data that the visitors of builtin classes read, as by the
+      publication; references, and weak references to lists and hashes, are not followed (for code that a sandbox
+      governs they are refused, as by the publication)
+    - it waits for no lock that other code can hold: a lock that another thread holds refuses the value with
+      \c SANDBOX-REGISTRATION-BUSY, and the check can be made again (the reader of the private data of some builtin
+      classes, such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly, as in
+      the publication); no method, gate (\c memberGate()) or iterator of the value is called
+    - the limits of the calling code's sandbox and the cancellation and interrupts of the thread are checked every
+      4096 values; a stop refuses the value
+
+    Nothing is marked: no object of the value is marked as registered or shared, whether the check passes or fails,
+    the marks that the objects have are kept, and nothing is kept after the call returns.  The check gives no
+    authority: it is not a snapshot of the value, nor a reservation, and other code can change the value, or publish
+    it, while and after it runs; freezePublishedObjects() makes all its checks again on the value that it publishes,
+    which is the call that decides.  Since no class is selected, a class of the value is never resolved by name.
+
+    @param value the value to check; a list or hash for several values; @ref nothing passes for code that may
+    publish
+
+    @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
+    isolation domain governs it, or the value holds an object or callback that records a sandbox or runs the code of a
+    sandboxed %Program, or one that cannot be checked, or the check was stopped by a limit or a cancellation
+    @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the check, which can be made again
+
+    @par Example:
+    @code{.py}
+static publish(string name, AbstractDataType type) {
+    # refused before the validation calls the type's methods; the publication checks it again
+    SandboxManager::checkPublication(type);
+    validate(type);
+    SandboxManager::freezePublishedObjects(type, ("DataProvider::AbstractDataProviderType",
+        "DataProvider::AbstractDataField"));
+    AutoLock al(lck);
+    types{name} = type;
+}
+    @endcode
+
+    @see
+    - freezePublishedObjects()
+    - checkProcessWideRegistrationOf()
+    - isProcessWideRegistrationAllowedFor()
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::checkPublication(auto value) {
+    qore_check_publication_intern(value, xsink);
     return QoreValue();
 }
 

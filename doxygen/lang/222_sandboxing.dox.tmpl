@@ -1673,6 +1673,13 @@ authenticate();
     marked as registered stay registered, as for a failed registration; they are the publisher's objects, which code
     that no sandbox governs still changes freely.
 
+    A registry whose validation of a value calls the value's objects (their methods, gates or callbacks) checks the
+    value first with @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()", which makes
+    the same admission and the same walk as the publication before its first mark, with the same refusals, and marks
+    nothing: a value that the publication would refuse there is refused before the registry runs any of its code.  The
+    check is not a snapshot or a reservation: the value can change, or be published by other code, after it, and the
+    publication that follows the validation makes all its checks again on the value that it publishes.
+
     The marks are not copied: a copy of a frozen object that trusted code makes is an ordinary, private object.
     Restricted code cannot copy a frozen object unless its class declares a \c copy() method in %Qore code (see
     @ref sandbox_shared_objects), nor serialize it.

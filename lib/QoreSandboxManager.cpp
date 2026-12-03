@@ -6423,27 +6423,34 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
     return qore_process_wide_registration_of_intern(what, values, count, xsink, nullptr);
 }
 
+#ifdef DEBUG
+namespace {
+//! The debug hooks of a publication, or of the check of one, apply to this call only (tests); the state of an
+//! enclosing publication (a hook that runs Qore code that publishes) is restored (qore#6945)
+struct DbgPublicationScope {
+    bool active = qore_dbg_publication_active;
+    int busy_n = qore_dbg_publication_busy_n;
+    bool stop = qore_dbg_registered_change_check_stop;
+
+    DbgPublicationScope() {
+        qore_dbg_publication_active = true;
+    }
+
+    ~DbgPublicationScope() {
+        qore_dbg_publication_active = active;
+        qore_dbg_publication_busy_n = active ? busy_n : 0;
+        qore_dbg_registered_change_check_stop = active ? stop : false;
+    }
+};
+}
+#endif
+
 int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
         bool trusted_build, bool governed_creator, ExceptionSink* xsink) {
     assert(xsink);
     assert(cids || !count);
 #ifdef DEBUG
-    // the debug hooks of a publication apply to this call only (tests); the state of an enclosing publication (a hook
-    // that runs Qore code that publishes) is restored
-    struct DbgPublicationScope {
-        bool active = qore_dbg_publication_active;
-        int busy_n = qore_dbg_publication_busy_n;
-        bool stop = qore_dbg_registered_change_check_stop;
-
-        DbgPublicationScope() {
-            qore_dbg_publication_active = true;
-        }
-        ~DbgPublicationScope() {
-            qore_dbg_publication_active = active;
-            qore_dbg_publication_busy_n = active ? busy_n : 0;
-            qore_dbg_registered_change_check_stop = active ? stop : false;
-        }
-    } dbg_scope;
+    DbgPublicationScope dbg_scope;
 #endif
     // code that a sandbox governs, unless this is the trusted commit of a lazy value, whose creator decides
     QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_is_sandboxed());
@@ -6456,6 +6463,30 @@ int qore_freeze_published_objects_intern(const QoreValue value, const qore_class
     // another thread dropped meanwhile runs a destructor that raises (its exception is not the caller's)
     pub.selected.release(nullptr);
     return 0;
+}
+
+int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink) {
+    assert(xsink);
+#ifdef DEBUG
+    DbgPublicationScope dbg_scope;
+#endif
+    // the walks of qore_process_wide_registration_of_intern() for a publication before its first mark, and nothing
+    // after them: the admission of the calling code and, for code that a sandbox governs, its check of the value, which
+    // collects the objects that it visits as there (the objects are only referenced, and released below); for code
+    // that no sandbox governs, the first check of qore_publication_host()
+    std::string desc;
+    QoreRegisteredObjectList walked;
+    bool governed = false;
+    int rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked.objects, &governed, true);
+    walked.release(xsink);
+    if (!rc && !governed) {
+        rc = qore_publication_check(&value, 1, false, nullptr, desc);
+    }
+    if (rc) {
+        qore_registration_raise(rc, "publish a value", desc, true, xsink);
+        return -1;
+    }
+    return *xsink ? -1 : 0;
 }
 
 int qore_freeze_published_objects(const QoreValue value, const QoreClass** classes, size_t count,

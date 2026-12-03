@@ -1805,8 +1805,8 @@
     @par Published Objects
     @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
     @ref Qore::Thread::LazySharedValue::setPublicationClasses() "LazySharedValue::setPublicationClasses()" publish a
-    value process-wide without waiting for a lock and freeze the objects of the given classes that it reaches for
-    restricted code (@ref sandbox_published_objects; <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>, <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
+    value process-wide without waiting for a lock and freeze the objects of the given classes for restricted code;
+    @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" checks a value as they do, marking nothing (@ref sandbox_published_objects; <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>, <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
 
     @par Configurable Exception Report Limit
     @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
