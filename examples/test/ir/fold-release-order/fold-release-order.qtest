@@ -320,6 +320,11 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "ff_phi_msel: rel ffm1; rel ffm1x; rel ffm1xx; rel iterator ffm; inner catch",
             "ff_phi_takewhile: rel ffn1; rel ffn1x; rel iterator ffn; inner catch",
             "ff_phi_msel_map: rel ffo1; rel ffo1x; rel iterator ffo; inner catch",
+            "ff_no_handler: rel ffp1; rel ffp1x; body ffp1xy; rel ffp2; rel ffp2x; rel iterator ffp; rel ffp1xy;"
+                " catch BODY",
+            "ff_phi_sel_takeover: rel ffq1; rel ffq1x; body ffq1xy; rel ffq2; rel ffq2x; rel iterator ffq;"
+                " rel ffq1xy; inner catch",
+            "ff_stage_phi_sel_next: body ffv1; rel iterator ffv; rel ffv1; inner catch",
             "sx_sel: rel sa3; rel sa1; rel sa2; catch BODY",
             "sx_sel_list: rel sb1; rel sb2; rel sb3; catch BODY",
             "sx_sel_lit: rel sq3; rel sq1; rel sq2; rel iterator sq; catch BODY",
