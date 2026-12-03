@@ -66,8 +66,7 @@ BuildRequires: pkgconfig(libnghttp2) >= 1.70.0
 BuildRequires: pkgconfig(libngtcp2) >= 1.25.0
 BuildRequires: pkgconfig(libngtcp2_crypto_ossl) >= 1.25.0
 BuildRequires: pkgconfig(libnghttp3) >= 1.18.0
-BuildRequires: pkgconfig(libcares) >= 1.34.8
-BuildRequires: c-ares(qore-query-lifecycle-fixes) = 1
+BuildRequires: pkgconfig(libcares) >= 1.34.9
 BuildRequires: pkgconfig(libbrotlienc)
 BuildRequires: pkgconfig(libbrotlidec)
 BuildRequires: pkgconfig(libzstd)
@@ -135,7 +134,6 @@ compiler, and a standard library for enterprise integration and general use.
 %package -n %{libname}
 Summary: Qore runtime shared library
 Provides: qore-module(abi)%{?_isa} = %{module_api}
-Requires: c-ares(qore-query-lifecycle-fixes)%{?_isa} = 1
 # iconv loads these converters dynamically; ELF dependency discovery cannot
 # detect them. Minimal installations otherwise lose non-Unicode encodings.
 %if 0%{?suse_version}
@@ -150,11 +148,15 @@ Requires: libnghttp2-14%{?_isa} >= 1.70.0
 Requires: libngtcp2-16%{?_isa} >= 1.25.0
 Requires: libngtcp2_crypto_ossl0%{?_isa} >= 1.25.0
 Requires: libnghttp3-9%{?_isa} >= 1.18.0
+# 1.34.9 is a security release with the query life cycle fixes that Qore needs.
+Requires: libcares2%{?_isa} >= 1.34.9
 %else
 Requires: libnghttp2%{?_isa} >= 1.70.0
 Requires: ngtcp2%{?_isa} >= 1.25.0
 Requires: ngtcp2-crypto-ossl%{?_isa} >= 1.25.0
 Requires: libnghttp3%{?_isa} >= 1.18.0
+# 1.34.9 is a security release with the query life cycle fixes that Qore needs.
+Requires: c-ares%{?_isa} >= 1.34.9
 %endif
 %if ! 0%{?suse_version}
 Provides: libqore%{soname}%{?_isa} = %{version}-%{release}

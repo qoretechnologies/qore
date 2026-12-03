@@ -40,10 +40,12 @@ class SpecMetadataTest(unittest.TestCase):
             "libngtcp2-16" if suse else "ngtcp2": "1.25.0",
             "libngtcp2_crypto_ossl0" if suse else "ngtcp2-crypto-ossl": "1.25.0",
             "libnghttp3-9" if suse else "libnghttp3": "1.18.0",
+            "libcares2" if suse else "c-ares": "1.34.9",
         }
         for name, version in expected.items():
             self.assertIn(f"{name}{isa} >= {version}", runtime)
-        self.assertIn(f"c-ares(qore-query-lifecycle-fixes){isa} = 1", runtime)
+        # the former patched-backport capability is retired: a plain minimum version is required
+        self.assertFalse(any("qore-query-lifecycle-fixes" in value for value in runtime), runtime)
         converters = "glibc-gconv-modules-extra" if suse else "glibc-gconv-extra"
         self.assertIn(f"{converters}{isa}", runtime)
         parser = "libtree-sitter0_26" if suse else ("libtree-sitter" if fedora else "tree-sitter")
