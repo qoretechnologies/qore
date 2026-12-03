@@ -654,9 +654,8 @@ public auto sub aot_value() { return (new UncontrolledProbe::Probe()).value(); }
         f.open2(loader, O_WRONLY | O_CREAT | O_TRUNC);
         # the module's directory is prepended to the module path of the loader's Program, so the module is not library
         # code and takes the restrictions of the Program that loads it first (qore#6874)
-        f.write("%modern
-%prepend-module-path " + dir.path + "
-Program p(PO_NEW_STYLE | ARGV[0].toInt());
+        f.write("%modern\n%prepend-module-path " + dir.path + "\n");
+        f.write("Program p(PO_NEW_STYLE | ARGV[0].toInt());
 try {
     p.parse(\"%requires UncontrolledClassesAot\nauto sub t() { return aot_value(); }\", \"loader\");
     printf(\"%y\\n\", p.callFunction(\"t\"));
