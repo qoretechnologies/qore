@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-platform: macos - thread records of Program entries, the teardown waits for them, fork(), AOT code linked by qcc
+# test-exec-mode: parent - its cases run Programs in the test's own process; the qcc executable runs as a child
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -10,6 +11,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
 
 %exec-class ProgramFastEntryTest
 
@@ -495,14 +497,16 @@ printf(\"deleted: %%y\\n\", deleted.waitForZero(60000));
         int rc;
         string out = backquote(sprintf("%s -o %s %s 2>&1", qcc, exe, src), \rc);
         assertEq(0, rc, "qcc compiles the script: " + out);
-        out = backquote(sprintf("%s 2>&1", exe), \rc);
-        assertEq(0, rc, "the executable runs: " + out);
+        # stderr stays apart from the output that is compared (qore#7805)
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(exe);
+        assertEq(0, r.rc, "the executable runs: " + r.out);
+        assertEq("", r.stderr, "the executable writes nothing to stderr");
         list<string> expected;
         for (int i = 0; i < 4; ++i) {
             expected += sprintf("0 %d", Sum);
         }
         expected += ("waiting: True", "result: 42", "deleted: 0");
-        assertEq(expected, out.split("\n"), "the compiled calls take no locked entry, and the teardown waits for "
+        assertEq(expected, r.stdout.split("\n"), "the compiled calls take no locked entry, and the teardown waits for "
             "the call");
     }
 }

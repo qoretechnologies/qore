@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - its cases run Programs in the test's own process; the qcc executable runs as a child
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -9,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class ProgramTeardownEntryTest
@@ -601,12 +603,14 @@ printf(\"native=%y before=%y held=%y early=%y waiting=%y continued=%y rv=%y err=
         output = backquote(sprintf("cd %s && QORE_MODULE_DIR=%s %s %s -o child child.q 2>&1", tmp.path, tmp.path, qcc,
             opt));
         assertTrue(is_file(tmp.path + "/child"), "the program compiled: " + output);
-        output = backquote(sprintf("QORE_MODULE_DIR=%s %s/child --enable-debug 2>&1; echo \"rc=$?\"", tmp.path,
-            tmp.path));
-        assertRegex("rc=0\\s*$", output, sprintf("the child exits normally: %s", output));
+        # stderr stays apart from the output that is checked (qore#7805)
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_MODULE_DIR=%s %s/child "
+            "--enable-debug", tmp.path, tmp.path));
+        assertEq(0, r.rc, sprintf("the child exits normally: %s", r.out));
+        assertEq("", r.stderr, "the child writes nothing to stderr");
         assertRegex("native=True before=6 held=True early=False waiting=True continued=True rv=6 err=null "
-            "stopped=True", output, sprintf("the AOT call-reference entry was read only after the call held the "
-            "module's Program, and the module cleanup waited for it: %s", output));
+            "stopped=True", r.stdout, sprintf("the AOT call-reference entry was read only after the call held the "
+            "module's Program, and the module cleanup waited for it: %s", r.out));
     }
 
     #! module cleanup closing after uncounted entries stop but before counted entry is refused atomically (qore#8252)
