@@ -48,6 +48,12 @@ string sub network(string path) {
 string sub call(code c, string path) {
     return c(path);
 }
+Program sub makeChild(enum<ExecMode> mode, string src) {
+    Program child(PO_NEW_STYLE);
+    child.setExecMode(mode);
+    child.parse(src, \"child\");
+    return child;
+}
 ";
     }
 
@@ -61,6 +67,7 @@ string sub call(code c, string path) {
             string m = mode;
             addTestCase("trusted code called by sandboxed code, " + m, sub () { callerTest(m); });
             addTestCase("system-policy capability, " + m, sub () { capabilityTest(m); });
+            addTestCase("child Program creator policy slot, " + m, sub () { creatorSlotTest(m); });
         }
         set_return_value(main());
     }
@@ -132,5 +139,32 @@ string sub call(code c, string path) {
             return p.callFunction("call", cap, path);
         });
         assertEq("ok", rv, "capability for a caller with an unresolved policy " + mode);
+    }
+
+    #! A child Program created by sandboxed code has its policy in the creator slot (no own manager); when that
+    #! child's policy cannot be resolved, policy checks in the child and in trusted code it calls fail closed
+    private creatorSlotTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        string path = writeFile("creator-" + mode);
+        (Program lib, Program p) = SandboxPolicyWalkFailClosedTest::getPrograms(mode);
+        Program child = p.callFunction("makeChild", Modes{mode}, LibrarySource + "\nstring sub call(code c, string path) { return c(path); }\n");
+        foreach string what in (("read", "network")) {
+            string expected_err = what == "read" ? "FILESYSTEM-ACCESS-DENIED" : "NETWORK-ACCESS-DENIED";
+            # baseline: creator policy allows it (directly in child and via trusted library called by child)
+            assertEq("ok", child.callFunction(what, path), sprintf("creator %s in child %s", what, mode));
+            code c = lib.getCallReference(what);
+            assertEq("ok", child.callFunction("call", c, path), sprintf("creator %s via lib %s", what, mode));
+            # unresolved policy on child (creator slot only, no own manager) denies both direct and trusted-caller paths
+            string rv = call_function("dbg_sandbox_unresolve_program", child, auto sub () {
+                return child.callFunction(what, path);
+            });
+            assertEq(expected_err, rv, sprintf("creator %s in child unresolved %s", what, mode));
+            rv = call_function("dbg_sandbox_unresolve_program", child, auto sub () {
+                return child.callFunction("call", c, path);
+            });
+            assertEq(expected_err, rv, sprintf("creator %s via lib unresolved %s", what, mode));
+        }
     }
 }
