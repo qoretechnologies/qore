@@ -182,16 +182,32 @@ class QoreListNode;
 /** Called with a reference to the private data, which the caller keeps while it runs; it takes the private data's own
     lock.
 
+    A visitor that cannot wait for its lock (a lock that is held while Qore code runs, which a walk whose thread holds
+    the lock of an object must not wait for) takes it with a try-lock, and calls
+    qore_private_data_values_busy() before it returns nullptr for a lock that is held, so that the refusal says that
+    the change can be made again once the lock is released (the visitor need not know which thread holds it: the
+    refusal says that it can be the calling thread, which must release it first; qore#7882).
+
     @return a new list of the values (referenced; the caller releases the list), or nullptr if they cannot be read
-    safely now (the current thread holds the lock, an allocation failed): the object is then refused (fails closed)
+    safely now (the current thread holds the lock, another thread holds it, an allocation failed): the object is then
+    refused (fails closed)
 */
 typedef QoreListNode* (*q_private_data_values_t)(AbstractPrivateData* pd);
 
-//! Declares that the private data of the objects of a builtin class holds no Qore value, object or code (qore#7745)
-/** The value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that holds
-    private data of a builtin class unless the class declares this or registers a visitor
-    (qore_class_set_private_data_visitor()), as they cannot see what such data holds: declare it only for a class whose
-    private data has been read and holds no Qore value, object or code.  qpp declares it with the class flag
+//! Called by a private-data visitor (q_private_data_values_t) before it returns nullptr because its lock is held, so
+//! that the refusal of the walk says that the change can be made again once the lock is released (qore#7882)
+/** @since %Qore 3.0
+*/
+DLLEXPORT void qore_private_data_values_busy();
+
+//! Declares that the private data of the objects of a builtin class holds no Qore objects, closures or call references
+//! (scalar values only) (qore#7745)
+/** The value-aware registration checks (qore_check_process_wide_registration_of()) refuse, for code that a sandbox
+    governs, an object that holds private data of a builtin class unless the class declares this or registers a
+    visitor (qore_class_set_private_data_visitor()), as they cannot walk such data: declare it only for a class whose
+    private data type has been read and holds no Qore objects, closures or call references (scalar values only: plain
+    strings, binary data and numbers, and C++ state), also not in an option or a cache, and no reference to another
+    object (a stream's underlying stream, a transform's callback).  qpp declares it with the class flag
     \c noQoreValues.
 
     @since %Qore 3.0
