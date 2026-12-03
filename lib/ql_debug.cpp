@@ -30104,16 +30104,17 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     // held across it either: TSan reports a race between the holder's unlock and the child's placement-new reset
     bool hold_lock = !is_striped || QFLM_STRIPED == QFLM_ACQUIRE;
     std::thread holder([&t, lock, hold_lock]() {
+        std::unique_lock<std::mutex> held(*lock, std::defer_lock);
         if (hold_lock) {
-            lock->lock();
+            held.lock();
         }
         std::unique_lock<std::mutex> ul(t.m);
         t.held = true;
         t.cv.notify_all();
         t.cv.wait(ul, [&t] { return t.release; });
         ul.unlock();
-        if (hold_lock) {
-            lock->unlock();
+        if (held.owns_lock()) {
+            held.unlock();
         }
         // the lock is released after the test state's mutex, which the prepare hook holds while it releases this
         // thread
@@ -30157,7 +30158,9 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     int status = ut_wait_child(pid);
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("status", status, xsink);
-    rv->setKeyValue("waited", t.hook_saw_held, xsink);
+    rv->setKeyValue("waited", t.hook_saw_held && hold_lock, xsink);
+    rv->setKeyValue("reached", t.hook_saw_held, xsink);
+    rv->setKeyValue("striped_reset", is_striped && !hold_lock, xsink);
     return rv.release();
 }
 
