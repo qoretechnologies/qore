@@ -18,6 +18,8 @@
       of another key
     - @ref Qore::YAML::make_yaml() "make_yaml()" and @ref Qore::YAML::YamlStreamWriter "YamlStreamWriter"
       quote mapping keys that YAML 1.1 or 1.2 readers can interpret as non-string scalars or special keys
+    - @ref Qore::YAML::parse_yaml() "parse_yaml()" and @ref Qore::YAML::YamlDocumentIterator "YamlDocumentIterator"
+      now preserve a quoted or explicitly string-tagged <tt>&lt;&lt;</tt> mapping key as a literal key
     - bundled the native YAML module and all twelve user modules with Qore
     - fixed parsing timestamps with more than nine fractional-second digits, which could overflow
     - fixed serializing a hash or list member that holds a weak (\c ":=") reference: such a member was refused with
