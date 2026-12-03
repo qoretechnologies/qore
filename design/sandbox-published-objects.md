@@ -14,7 +14,7 @@ documentation of `SandboxManager::freezePublishedObjects()` (`lib/QC_SandboxMana
 ## API
 
 - `static nothing SandboxManager::freezePublishedObjects(auto value, list<string> class_paths)`
-- `LazySharedValue::setPublicationClasses(list<string> class_paths)`: an opt-in, set before the first build; the
+- `LazySharedValue::setPublicationClasses(list<string> class_paths)`: an opt-in, set once before the first build; the
   process-shared commit of the value is then a publication
 - C++: `int qore_freeze_published_objects(const QoreValue value, const QoreClass** classes, size_t count,
   ExceptionSink* xsink)` (`QORE_HAVE_FREEZE_PUBLISHED_OBJECTS`)
@@ -59,7 +59,10 @@ Publication mode of `QoreDetachedValueCheck`:
   checked; a stop refuses
 - host mode (`pub_host`): references and weak list/hash references are skipped (not followed, as in the host marking
   walk), and the private data of a builtin class with no rule is not read; governed mode refuses both, as the
-  registration check does
+  registration check does; the object that a call reference or closure is bound to is skipped by the rule of the
+  host marking walk (`QoreDetachedValueCheck::hostSkipsBoundObject()`, the #7882 option A rule of
+  `QoreRegisteredGraphMarker::skipsBoundObject()`), so the check covers exactly the graph that the marking walk
+  registers: the host's own registry object behind a callback is neither checked, registered nor frozen
 - the walk is deep: it follows lists, hashes, the members of every object at every access level (also
   `private:internal`), closures' captured values and bound objects, and private data through registered visitors only,
   so a selected object under an object of a class that is not selected is frozen too. Queue contents are channel data:
@@ -79,7 +82,11 @@ variables are only try-locked; the private-data visitors of some builtin classes
   `QRMR_PRIVATE_DATA_BUSY`, `QRMR_CONCURRENT`); retryable
 
 A refusal after the marking walk started leaves registered (possibly pending) marks on the publisher's objects: the
-#7882 over-mark. Objects that record a sandbox are refused before any mark and are never marked.
+#7882 over-mark. Objects that record a sandbox are refused before any mark and are never marked, with one exception
+in host mode: an object that records a sandbox and that governed code attaches to a host object between the first
+check and the marking walk is marked as registered by that walk (which checks nothing) before the second check refuses
+the publication. That leaves the registered mark (never the shared mark) on the attaching tenant's own object, the same
+over-mark as #7882's host store; a governed publication checks before every mark and has no such window.
 
 ## LazySharedValue (`lib/QoreLazyShared.cpp`)
 
@@ -88,7 +95,9 @@ build lock, refused (`LAZYSHAREDVALUE-PUBLICATION-ERROR`) once the value is buil
 without the lock. In `getIntern()`, the process-shared commit (`build_cap`) runs the publication after
 `lazy_shared_check_value()` and before the value is stored; a refusal takes the failed-build path (nothing stored, the
 next caller builds again). Private objects never publish. Setting the classes is refused to restricted code and code
-under an isolation domain.
+under an isolation domain; the classes are set only once (`publication_set`), and for a value that host code created
+(`created_by_host`) only host code sets them, so governed code that holds the value cannot turn the freeze off or
+change the classes, also not after a refused or busy commit.
 
 ## Obligation of trusted code
 

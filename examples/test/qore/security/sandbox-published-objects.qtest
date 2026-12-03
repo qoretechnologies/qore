@@ -69,6 +69,30 @@ class Holder {
     }
 }
 
+#! a typed hash that holds a model object
+hashdecl ModelHolder {
+    Model m;
+}
+
+#! the host's own state behind a callback: a registry whose members a publication of the callback does not reach
+class Registry {
+    private:internal {
+        list<auto> cache = ();
+    }
+
+    add(auto v) {
+        cache += v;
+    }
+
+    code makeCallback() {
+        return auto sub () { return cache; };
+    }
+
+    auto get() {
+        return cache;
+    }
+}
+
 #! the manager of the current case
 our *SandboxManager current_sm;
 #! a value that a tenant hands to the host
@@ -164,6 +188,9 @@ string sub publish_given() {
 
 # creates a model object, and an object of a subclass that the tenant declares
 class TModel inherits Model {
+    code callback() {
+        return auto sub () { return v; };
+    }
 }
 
 object sub make_model() {
@@ -206,6 +233,10 @@ string sub set_classes(LazySharedValue v) {
     return run(sub () { v.setPublicationClasses(('Model',)); return 'set'; });
 }
 
+string sub set_empty_classes(LazySharedValue v) {
+    return run(sub () { v.setPublicationClasses(()); return 'set'; });
+}
+
 string sub get_lazy(LazySharedValue v) {
     return run(sub () { object o = v.get(); return 'built'; });
 }
@@ -216,6 +247,8 @@ string sub get_lazy(LazySharedValue v) {
         addTestCase("admission", \admissionTest());
         addTestCase("class selection", \selectionTest());
         addTestCase("traversal boundary", \boundaryTest());
+        addTestCase("bound objects of callbacks", \boundObjectTest());
+        addTestCase("deep: captured values, typed hashes, nested lists", \deepTest());
         addTestCase("marks", \marksTest());
         addTestCase("no wait: busy hook", \busyHookTest());
         addTestCase("no wait: a lock held in another thread", \heldLockTest());
@@ -405,6 +438,85 @@ string sub get_lazy(LazySharedValue v) {
         assertFalse(SandboxManager::isSharedObject(by_weak));
         assertFalse(SandboxManager::isRegisteredObject(by_ref));
         assertFalse(SandboxManager::isRegisteredObject(by_weak));
+    }
+
+    boundObjectTest() {
+        # the host's registry behind a closure and a method reference holds a tenant object, a model object of its
+        # own and a lock that another thread holds: a host publication of the callbacks reaches none of it, as the
+        # registration of #7882 does not
+        Registry reg();
+        reg.add(restricted_model);
+        Model reg_model();
+        reg.add(reg_model);
+        Model m();
+        hash<auto> h = {"cb": reg.makeCallback(), "mr": \reg.get(), "m": m};
+        SandboxManager::freezePublishedObjects(h, Classes);
+        assertTrue(SandboxManager::isSharedObject(m));
+        assertTrue(SandboxManager::isRegisteredObject(m));
+        foreach object o in ((reg, reg_model, restricted_model)) {
+            assertFalse(SandboxManager::isSharedObject(o), "registry: not shared: " + $#);
+            assertFalse(SandboxManager::isRegisteredObject(o), "registry: not registered: " + $#);
+        }
+
+        if (debugBuild()) {
+            # a lock of the registry that another thread holds does not make the publication busy
+            Registry reg2();
+            Model m2();
+            Counter locked(1);
+            Counter release(1);
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                call_function("dbg_with_object_storage_locked", reg2, sub () {
+                    locked.dec();
+                    release.waitForZero();
+                });
+            }();
+            locked.waitForZero();
+            string rv;
+            {
+                on_exit {
+                    release.dec();
+                    done.waitForZero();
+                }
+                rv = err(sub () { SandboxManager::freezePublishedObjects({"cb": reg2.makeCallback(), "m": m2},
+                    Classes); });
+            }
+            assertEq("OK", rv);
+            assertTrue(SandboxManager::isSharedObject(m2));
+            assertFalse(SandboxManager::isRegisteredObject(reg2));
+        }
+
+        # a closure bound to an object that restricted code created is checked and refused, nothing marked
+        Model m3();
+        code tenant_cb = restricted_sub.callback();
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+            SandboxManager::freezePublishedObjects({"cb": tenant_cb, "m": m3}, Classes); }));
+        assertFalse(SandboxManager::isSharedObject(m3));
+        assertFalse(SandboxManager::isSharedObject(restricted_sub));
+    }
+
+    deepTest() {
+        # captured values of a closure, typed hashes and nested lists are followed
+        Model captured();
+        code c = auto sub () { return captured; };
+        Model in_hashdecl();
+        hash<ModelHolder> th = <ModelHolder>{"m": in_hashdecl};
+        Model nested();
+        list<auto> l = (c, th, ((((nested,),),),), {"h": {"l": (th,)}});
+        SandboxManager::freezePublishedObjects(l, Classes);
+        assertAllShared((captured, in_hashdecl, nested), "deep");
+
+        # a model object of the host reached through the members of an object that is not selected, a typed hash and
+        # a closure, all in one value
+        Holder outer();
+        Model deepest();
+        outer.setHidden(<ModelHolder>{"m": deepest});
+        code c2 = auto sub () { return outer; };
+        SandboxManager::freezePublishedObjects((c2,), Classes);
+        assertTrue(SandboxManager::isSharedObject(deepest));
+        assertFalse(SandboxManager::isSharedObject(outer));
+        assertTrue(SandboxManager::isRegisteredObject(outer));
     }
 
     marksTest() {
@@ -621,6 +733,21 @@ string sub get_lazy(LazySharedValue v) {
         LazySharedValue v3(auto sub () { return 1; });
         assertEq("error: SANDBOX-REGISTRATION-ERROR", rp.callFunction("set_classes", v3));
 
+        # the classes are set once: a second call before the build is refused, and the first list stays
+        LazySharedValue once(auto sub () { return new Model(); });
+        once.setPublicationClasses(Classes);
+        assertEq("LAZYSHAREDVALUE-PUBLICATION-ERROR", err(sub () { once.setPublicationClasses(()); }));
+        assertTrue(SandboxManager::isSharedObject(once.get()));
+
+        # governed code cannot set the classes of a value that the host created: not to turn the freeze off before
+        # the first build, nor after a refused commit
+        Program gp = tenant(manager("trusted"));
+        LazySharedValue host_created(auto sub () { return new Model(); });
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", gp.callFunction("set_empty_classes", host_created));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", gp.callFunction("set_classes", host_created));
+        host_created.setPublicationClasses(Classes);
+        assertTrue(SandboxManager::isSharedObject(host_created.get()));
+
         # a refused commit stores nothing, and the next caller builds the value again
         bool tenant_object = True;
         Model built;
@@ -635,6 +762,8 @@ string sub get_lazy(LazySharedValue v) {
         assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { v4.get(); }));
         assertFalse(v4.isBuilt());
         assertFalse(SandboxManager::isSharedObject(built));
+        # the refusal leaves the classes: they cannot be turned off before the next build
+        assertEq("LAZYSHAREDVALUE-PUBLICATION-ERROR", err(sub () { v4.setPublicationClasses(()); }));
         tenant_object = False;
         assertTrue(SandboxManager::isSharedObject(v4.get()));
         assertTrue(v4.isBuilt());

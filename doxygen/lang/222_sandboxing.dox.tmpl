@@ -1713,7 +1713,8 @@ authenticate();
     a lock that a caller can hold while it waits for the value.
 
     A process-shared object whose classes are set with @ref Qore::Thread::LazySharedValue::setPublicationClasses()
-    "LazySharedValue::setPublicationClasses()" (before its first build) publishes its value when it is built, as
+    "LazySharedValue::setPublicationClasses()" (once, by the code that creates it, before its first build) publishes
+    its value when it is built, as
     @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" does (see
     @ref sandbox_published_objects), before it stores it: the value is registered and the objects of those classes are
     marked as shared.  The publication is the trusted build's, whoever calls \c get() first, so the admission of the

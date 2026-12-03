@@ -185,6 +185,10 @@ auto LazySharedValue::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
 
     The value of a private object (see isProcessShared()) is built as before and never frozen.
 
+    The classes are set once, by the code that creates the value, before it is handed out: a second call raises an
+    exception, and for a value that code which no sandbox governs created, code that a sandbox governs cannot set
+    them.
+
     @param class_paths the classes whose objects are frozen, as class names or namespace paths resolved in the
     calling code's %Program; an empty list turns the publication off (the value is stored as without this call);
     classes are compared by class ID (see
@@ -192,9 +196,9 @@ auto LazySharedValue::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
 
     @throw UNKNOWN-CLASS a class path cannot be resolved
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
-    isolation domain governs it
-    @throw LAZYSHAREDVALUE-PUBLICATION-ERROR the value is built or being built: the classes are set before the first
-    build
+    isolation domain governs it, or a sandbox governs it and code that no sandbox governs created the value
+    @throw LAZYSHAREDVALUE-PUBLICATION-ERROR the classes are already set, or the value is built or being built: the
+    classes are set once, before the first build
 
     @par Example:
     @code{.py}

@@ -207,7 +207,9 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         // so that what the builder creates (an object or a callback of library code) records none of them and can be
         // published (qore#7745); not for a sandbox with an isolation domain, whose domain would be lost: what its
         // builder creates keeps its provenance and is not published; fails closed (nothing is detached)
-        if (qore_caller_is_sandboxed()) {
+        if (!qore_caller_is_sandboxed()) {
+            created_by_host = true;
+        } else {
             // checked in depth when it is published, whether or not the build is detached (fails closed: also if
             // the sandbox cannot be resolved)
             deep_publish = true;
@@ -377,7 +379,20 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
 }
 
 int QoreLazySharedValue::setPublicationClasses(std::vector<qore_classid_t>& cids, ExceptionSink* xsink) {
+    // the classes of a value that host code created are host code's choice: code that a sandbox governs could
+    // otherwise turn the freeze of its objects off (qore#6945)
+    if (created_by_host && qore_caller_is_sandboxed()) {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot set the publication "
+            "classes of a lazy shared value that code which no sandbox governs created");
+        return -1;
+    }
     AutoLocker al(&l);
+    // set once: a later call cannot change the classes that the creator chose (qore#6945)
+    if (publication_set) {
+        xsink->raiseException("LAZYSHAREDVALUE-PUBLICATION-ERROR", "the publication classes of a lazy shared value "
+            "are already set; they are set only once");
+        return -1;
+    }
     // a build reads the classes without the lock
     if (entry->built || entry->builder_tid.load(std::memory_order_relaxed)) {
         xsink->raiseException("LAZYSHAREDVALUE-PUBLICATION-ERROR", "the publication classes of a lazy shared value "
@@ -385,6 +400,7 @@ int QoreLazySharedValue::setPublicationClasses(std::vector<qore_classid_t>& cids
         return -1;
     }
     publication_cids.swap(cids);
+    publication_set = true;
     return 0;
 }
 

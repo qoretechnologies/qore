@@ -3867,6 +3867,11 @@ public:
         pub_host = host;
     }
 
+    //! true if a walk of code that no sandbox governs skips the object \a obj that the call reference \a ref is bound
+    //! to (the host's own state, which a registration of the callback does not make the registered graph's): the
+    //! rule of QoreRegisteredGraphMarker::skipsBoundObject() (qore#7882)
+    static bool hostSkipsBoundObject(const QoreValue v, const ResolvedCallReferenceNode* ref, const QoreObject* obj);
+
     //! true if the check failed because a lock was held (see setPublication())
     bool busy() const {
         return busy_found;
@@ -4263,7 +4268,9 @@ private:
             ValueList captured;
             // a publication waits for no lock, and one of host code follows no reference (qore#6945)
             const ClosureVarValue* busy_var = nullptr;
-            int crc = closure->getCapturedValuesForCheck(captured.values, pub_host, no_wait ? &busy_var : nullptr);
+            // the bound object of a publication of host code is checked below, by the rule of its marking walk
+            int crc = closure->getCapturedValuesForCheck(captured.values, pub_host, no_wait ? &busy_var : nullptr,
+                !pub_host);
             if (crc == -2) {
                 return failBusy("a closure whose captured variable another thread holds locked");
             }
@@ -4273,6 +4280,12 @@ private:
             size_t start = hold(captured.values);
             if (!checkHeld(start, held.values.size(), depth + 1)) {
                 return false;
+            }
+            if (pub_host) {
+                const QoreObject* bound_obj = closure->getBoundObjectForCheck();
+                if (bound_obj && !hostSkipsBoundObject(v, ref, bound_obj) && !checkObject(bound_obj, depth + 1)) {
+                    return false;
+                }
             }
         }
         // the callback that a capability or bound callback calls
@@ -4295,7 +4308,12 @@ private:
                 = dynamic_cast<const RunTimePseudoMethodReferenceNode*>(ref)) {
             return check(pmr->getValue(), depth + 1);
         }
-        return !obj || checkObject(obj, depth + 1);
+        // a publication of host code checks what its marking walk marks: the host's own object that the reference is
+        // bound to is skipped by both (qore#6945)
+        if (!obj || (pub_host && hostSkipsBoundObject(v, ref, obj))) {
+            return true;
+        }
+        return checkObject(obj, depth + 1);
     }
 };
 
@@ -4402,6 +4420,49 @@ void qore_dbg_set_ignore_object_test(bool ignore) {
 
 namespace {
 #endif
+
+//! the rule of a walk of code that no sandbox governs for the object that a call reference is bound to; see
+//! QoreRegisteredGraphMarker::skipsBoundObject() (qore#7882); a publication of host code skips the same objects
+//! (qore#6945)
+bool QoreDetachedValueCheck::hostSkipsBoundObject(const QoreValue v, const ResolvedCallReferenceNode* ref,
+        const QoreObject* obj) {
+    if (QoreSandboxContext* creation = qore_get_call_reference_provenance(ref)) {
+        creation->deref();
+        return false;
+    }
+    // a reference created in a detached call is not the host's own either
+    if (qore_call_reference_created_detached(ref)) {
+        return false;
+    }
+    if (!qore_callable_origin_restrictions_po(v).empty()) {
+        return false;
+    }
+    const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
+    if (code_pgm && qore_program_is_sandboxed(code_pgm)) {
+        return false;
+    }
+    const qore_object_private* opriv = qore_object_private::get(*obj);
+    bool created_detached = opriv->createdDetached();
+#ifdef DEBUG
+    if (qore_dbg_ignore_created_detached) {
+        created_detached = false;
+    }
+#endif
+    // (an object that a sandbox owns records the provenance of its creation too, or was created in a detached
+    // call: the owner is set only for a creation that recorded either, and an object is transferred to a
+    // sandboxed caller only if it was created while that caller was served; the test is kept as it is cheap and
+    // fails safe)
+    if (opriv->getSandboxOwner() || created_detached) {
+        return false;
+    }
+#ifdef DEBUG
+    if (qore_dbg_ignore_object_test) {
+        return true;
+    }
+#endif
+    QoreDetachedValueCheck check(nullptr, false);
+    return check.check(QoreValue(const_cast<QoreObject*>(obj)), 0);
+}
 
 //! The walk that marks the whole graph of a value before host code stores it in a registered object, or registers it
 //! (qore#7882)
@@ -5060,42 +5121,7 @@ private:
                 ) {
             return false;
         }
-        if (QoreSandboxContext* creation = qore_get_call_reference_provenance(ref)) {
-            creation->deref();
-            return false;
-        }
-        // a reference created in a detached call is not the host's own either
-        if (qore_call_reference_created_detached(ref)) {
-            return false;
-        }
-        if (!qore_callable_origin_restrictions_po(v).empty()) {
-            return false;
-        }
-        const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
-        if (code_pgm && qore_program_is_sandboxed(code_pgm)) {
-            return false;
-        }
-        const qore_object_private* opriv = qore_object_private::get(*obj);
-        bool created_detached = opriv->createdDetached();
-#ifdef DEBUG
-        if (qore_dbg_ignore_created_detached) {
-            created_detached = false;
-        }
-#endif
-        // (an object that a sandbox owns records the provenance of its creation too, or was created in a detached
-        // call: the owner is set only for a creation that recorded either, and an object is transferred to a
-        // sandboxed caller only if it was created while that caller was served; the test is kept as it is cheap and
-        // fails safe)
-        if (opriv->getSandboxOwner() || created_detached) {
-            return false;
-        }
-#ifdef DEBUG
-        if (qore_dbg_ignore_object_test) {
-            return true;
-        }
-#endif
-        QoreDetachedValueCheck check(nullptr, false);
-        return check.check(QoreValue(const_cast<QoreObject*>(obj)), 0);
+        return QoreDetachedValueCheck::hostSkipsBoundObject(v, ref, obj);
     }
 
     //! adds what a call reference holds to \a work; returns -1 if part of it cannot be read, 1 if a captured

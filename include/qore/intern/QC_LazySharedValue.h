@@ -141,6 +141,11 @@ protected:
     //! (LazySharedValue::setPublicationClasses(); qore#6945); set with the lock held while no build runs, so a build
     //! reads it without the lock
     std::vector<qore_classid_t> publication_cids;
+    //! true once the publication classes are set: they are set only once (qore#6945)
+    bool publication_set = false;
+    //! true if code that no sandbox governs created a process-shared value: then only such code sets its publication
+    //! classes (qore#6945)
+    bool created_by_host = false;
     //! the lock of the build state
     mutable QoreThreadLock l;
     //! signaled when a build ends
