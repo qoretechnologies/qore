@@ -28,9 +28,14 @@ class OptionalMapTypeFoldingTest inherits QUnit::Test {
         string qcc_bin = ENV.QCC ?? lib_dir + "/qcc";
     }
     constructor() : Test("Optional map element type folding", "1.0", \ARGV) {
+        if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
+            string var = PlatformOS == "Linux" ? "LD_LIBRARY_PATH" : "DYLD_LIBRARY_PATH";
+            *string old_paths = PlatformOS == "Linux" ? ENV.LD_LIBRARY_PATH : ENV.DYLD_LIBRARY_PATH;
+            setenv(var, lib_dir + (old_paths ? ":" + old_paths : ""));
+        }
         addTestCase("Optional mapped values work in AST, IR and JIT", \modes());
         addTestCase("Optional mapped values work in source-stripped AOT", \compiled());
-        addTestCase("Native map is not a cancellation point", \cancelled());
+        addTestCase("Native map and select type scan are not cancellation points", \cancelled());
         set_return_value(main());
     }
     private static string quote(string value) {
@@ -51,7 +56,7 @@ class OptionalMapTypeFoldingTest inherits QUnit::Test {
     #! runs a command; one that runs qore with an execution mode runs through ExecModeHarness
     private string run(list<string> args, bool checked_append = False) {
         string command = (checked_append ? "QORE_DISABLE_IR_MAP_RESULT_FAST_APPEND=1 " : "")
-            + "LD_LIBRARY_PATH=" + quote(lib_dir) + " QORE_LIBDIR=" + quote(lib_dir)
+            + "QORE_LIBDIR=" + quote(lib_dir)
             + " " + (map quote($1), args).join(" ");
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
         if (r.mode) {

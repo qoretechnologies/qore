@@ -43,6 +43,18 @@
     calling code has another one (qore#8007), so they take the generic call path; the calls of the references of the
     other two Programs take the fast path.
 
+    CallReferenceFastAdmission/CallRefAdmissionLentScope.q: the scope's own code of a shared object calls, in an update
+    scope of the object, a reference to a method of the object's (trusted) class that changes the object, made by the
+    code of a class that restricted code declared in a Program restricted from the file system: the change is refused
+    in every mode, as the generic call path makes the call in the creator's class context, whose frame acts for
+    restricted code in the scope (qore#7795), and the calls take the generic call path; and a reference made by class
+    code while its Program restricted no lent domain takes the fast path until the Program restricts the file system
+    (Program::setParseOptions()), and the generic call path after, also when the creator's class is of another Program
+    than the calling code, whose options do not change.  A reference made by the class of a Program that the host
+    sandboxes only after it made it takes the generic call path, as its class's lent-domain gate is set; when a
+    restricted Program calls the update with it, the change that its call makes is refused in every mode, as the
+    generic call path makes it in the creator's class context, whose frame acts for restricted code in the scope.
+
     CallReferenceFastAdmission/CallRefAdmissionDebugger.q attaches a debugger while loops call a static method and a
     method of an object through references: every call made after it attached must give the debugger the method's
     entry, and none takes the fast path.
@@ -54,6 +66,7 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
         string fixture = dir + "/CallRefAdmission.q";
         string debugger_fixture = dir + "/CallRefAdmissionDebugger.q";
         string lent_fixture = dir + "/CallRefAdmissionLent.q";
+        string lent_scope_fixture = dir + "/CallRefAdmissionLentScope.q";
         #! True if the library has the debug functions of the report
         bool can_report;
 
@@ -107,7 +120,10 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             "restricted, not lent-gated, run_self: 20100\n"
             "restricted, not lent-gated, run_other_class: 20100\n";
 
-        #! the report of CallRefAdmissionLent.q in a mode that takes the fast path
+        #! the report of CallRefAdmissionLent.q in a mode that takes the fast path; "lent-gated, run_self" takes the
+        #! generic call path although the generic call path makes no substitution there (the calling code is the
+        #! creator's class: qc == runtime_get_class()): the fast call declines every reference whose creator's
+        #! lent-domain gate is set, on the condition for entering evalFlagged(), which is conservative
         const LentReport = "unrestricted, run_static_made: fast\n"
             "unrestricted, run_self: fast\n"
             "unrestricted, run_other_class: fast\n"
@@ -117,6 +133,30 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             "restricted, not lent-gated, run_static_made: fast\n"
             "restricted, not lent-gated, run_self: fast\n"
             "restricted, not lent-gated, run_other_class: fast\n";
+
+        #! the output of CallRefAdmissionLentScope.q
+        const LentScopeExpected = "scope: \"SHARED-OBJECT-ERROR, the object: \\\"orig\\\"\"\n"
+            "scope, lent gate, not sandboxed: \"changed, the object: \\\"tenant\\\"\"\n"
+            "scope, unrestricted: \"changed, the object: \\\"tenant\\\"\"\n"
+            "gate closed: 1275\n"
+            "gate opened later: 1275\n"
+            "sandboxed later, cross-Program: \"changed, the object: \\\"tenant\\\"\"\n"
+            "restricted caller: \"SHARED-OBJECT-ERROR, the object: \\\"orig\\\"\"\n"
+            "restricted caller, creator not restricted: \"changed, the object: \\\"tenant\\\"\"\n"
+            "gate closed, cross-Program: 1275\n"
+            "gate opened later, cross-Program: 1275\n";
+
+        #! the report of CallRefAdmissionLentScope.q in a mode that takes the fast path
+        const LentScopeReport = "scope: generic\n"
+            "scope, lent gate, not sandboxed: generic\n"
+            "scope, unrestricted: fast\n"
+            "gate closed: fast\n"
+            "gate opened later: generic\n"
+            "sandboxed later, cross-Program: generic\n"
+            "restricted caller: generic\n"
+            "restricted caller, creator not restricted: generic\n"
+            "gate closed, cross-Program: fast\n"
+            "gate opened later, cross-Program: generic\n";
 
         #! the output of CallRefAdmissionDebugger.q
         const DebuggerExpected = "static warm 125250 result 5050 entries after attach 62\n"
@@ -143,6 +183,9 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             string execution_mode = mode;
             addTestCase("lent-gated creator, " + mode, sub () {
                 checkLent(execution_mode);
+            });
+            addTestCase("lent-gated creator in an update scope, gate opened later, " + mode, sub () {
+                checkLentScope(execution_mode);
             });
         }
         foreach string mode in (ExecModeHarness::ExecModes) {
@@ -258,6 +301,21 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
                 assertEq(LentReport, ExecModeHarness::run_ir_tier(command(mode, lent_fixture, "report")),
                     "report, IR tier");
             }
+        }
+    }
+
+    #! the change of a shared object that a reference made by the code of a class that restricted code declared in a
+    #! lent-gated Program makes in an update scope is refused in every mode, and its calls take the generic call path;
+    #! so do the calls of a reference made before its creator's lent-domain gate was set, once it is (qore#8007,
+    #! qore#7795)
+    private checkLentScope(string mode) {
+        assertEq(LentScopeExpected, ExecModeHarness::run(command(mode, lent_scope_fixture)), "results");
+        if (can_report) {
+            string expected = mode == "ast"
+                ? (map regex_subst($1, ": .*$", ": generic"), LentScopeReport.split("\n"), $1 != "").join("\n")
+                    + "\n"
+                : LentScopeReport;
+            assertEq(expected, ExecModeHarness::run(command(mode, lent_scope_fixture, "report")), "report");
         }
     }
 

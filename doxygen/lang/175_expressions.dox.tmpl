@@ -168,8 +168,8 @@
     When called, a call reference to an object method will be executed in the context of the object originally referenced. Object method call references do not prolong the lifetime of an object; if the object is deleted (for example, by going out of scope), then if called the call reference will cause an \c OBJECT-ALREADY-DELETED exception to be thrown.\n\n
     @anchor call_reference_pseudo_method
     A reference made with a value that is not an object calls what a call of the method with the value calls: a
-    @ref closure "closure" or call reference in a hash under the name of the method, or the pseudo-method of the
-    value's type (<tt>\\l.size()</tt> for a list \c l refers to @ref <list>::size() "<list>::size()").  The
+    @ref closure "closure" or call reference in a hash under the name of the method (see @ref hash_code_member_calls),
+    or the pseudo-method of the value's type (<tt>\\l.size()</tt> for a list \c l refers to @ref <list>::size() "<list>::size()").  The
     reference holds the value it was made with: a call does not see a later change of the variable.  If the type of
     the expression cannot have the method, a parse exception is thrown; if the value has none at run time, a
     \c PSEUDO-METHOD-DOES-NOT-EXIST exception, as for a call.  A reference to a method that the class of an object
@@ -225,7 +225,7 @@ c(2.5); # calls f(float)
 
     @par Description
     Closures encapsulate the state and value of local variables of the outer code block referenced from within the closure when the closure is created. Whenever local variables are bound within a closure, these variables are subject to concurrent thread access protection (locking) just as with global variables, in order to allow closures to be used in any context without restriction and to preseve thread-safety regarding bound local variables.\n\n
-    Note that returning a closure from within an object method encapsulates the state of the object as well (it's legal to refer to \c self and to object members from within closures created from objects), but the closure does not prolong the scope of the object: once the object has been destroyed (for example a temporary object as in <tt>new MyClass().getClosure()</tt>, which is destroyed at the end of the statement that created it, so a closure that the statement calls still sees it, but one that is called by a later statement does not), \c self evaluates to no value in the closure and member accesses and method calls raise \c OBJECT-ALREADY-DELETED exceptions; see @ref object_scope "object scope" and @ref temporary_lifetime "the lifetime of temporary values".  @anchor closure_deleted_object A call of such a closure runs whether or not its object has been deleted, also when another thread deletes the object as the call starts: only the closure's uses of the object raise the exception.\n\n
+    Note that returning a closure from within an object method encapsulates the state of the object as well (it's legal to refer to \c self and to object members from within closures created from objects), but the closure does not prolong the scope of the object: once the object has been destroyed (for example a temporary object as in <tt>new MyClass().getClosure()</tt>, which is destroyed at the end of the statement that created it, so a closure that the statement calls still sees it, but one that is called by a later statement does not), \c self evaluates to no value in the closure (so <tt>self.</tt><em>member</em> gives no value), and the closure's reads of members by their names, its member writes and its method calls raise \c OBJECT-ALREADY-DELETED exceptions (see @ref deleted_object_member_reads); see @ref object_scope "object scope" and @ref temporary_lifetime "the lifetime of temporary values".  @anchor closure_deleted_object A call of such a closure runs whether or not its object has been deleted, also when another thread deletes the object as the call starts: only the closure's uses of the object raise the exception.\n\n
     @anchor closure_default_values
     The default values of a closure's parameters are evaluated when the closure is called, also after the code that
     created it has returned: the local variables of the outer code block that they refer to are bound to the closure
@@ -248,6 +248,12 @@ c(2.5); # calls f(float)
     @ref Qore::get_global_vars() "get_global_vars()", are those of that %Program, and so are its parse options and its
     sandbox; the sandbox of a sandboxed caller still governs it too, as it does a method of a class of that
     %Program.  Once the deletion of that %Program has started, a call of the closure raises \c PROGRAM-ERROR.\n\n
+    @anchor closure_modifiers
+    A closure declared with @ref synchronized "synchronized" acquires a recursive per-closure lock that participates in
+    %Qore's deadlock detection on entry, as with a synchronized function (note: \c qcc AOT output does not preserve the
+    closure \c synchronized flag yet; see <a href="https://github.com/qoretechnologies/qore/issues/8236">issue 8236</a>).
+    Other modifiers accepted on a closure (@ref deprecated "deprecated" and @ref mod_public "public") do not
+    synchronize calls to the closure.\n\n
     Note that parameter and return types are required when the @ref Qore::PO_REQUIRE_TYPES or @ref Qore::PO_REQUIRE_PROTOTYPES parse options are set.
 
     @par Example

@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - constructor cleanup checks run in children with explicit modes and qcc
-# test-platform: macos - native module compilation and loading, JIT/AOT constructor cleanup
 
 %modern
 %no-child-restrictions

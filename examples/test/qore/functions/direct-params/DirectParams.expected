@@ -1,0 +1,37 @@
+add: 5
+cat: ab XY
+half: 2.5
+assign_param: 16 v=3
+push_list: [1, 2, 99] l=[1, 2]
+set_key: {a: 1, added: 2} h={a: 1}
+untyped: 3 "\"a\"+\"b\""
+write_through: x=42
+to_float: 4.5
+soft: 13
+opt: null 5
+use_argv: 1 null
+use_implicit: 2 null
+with_default: 21 6
+captured: 16
+ref_to_param: 8
+ref_param: 15 rv=15
+ov: int 1 string s
+fib: 6765
+depth: 500
+thrower: 6
+thrower: TOO-BIG 12 thrower:321
+add(bad): RUNTIME-OVERLOAD-ERROR run:406
+method: 105
+private method: 202
+static: 42 a/1.5
+takes: held
+takes temp: temp
+takes_typed: typed
+takes weak: weak
+handlers: handlers 1 handlers 2
+auto containers: [1, 2, 99] [1, 2] {a: 1, added: 2} {a: 1}
+stack_top: stack_top:379 run:406 9
+variadic: 2 1 null
+loop: 500500
+threads: [124750, 125250, 125750, 126250]
+log: ["in takes held 1", "in takes temp 2", "D temp destroyed", "in takes_typed typed", "D typed destroyed", "after takes", "in takes weak 3", "D weak destroyed", "after weak", "handlers on_exit a=1", "handlers catch a=2 2", "handlers on_exit a=2", "release_order on_exit arg", "D returned destroyed", "D arg destroyed", "caught ON-EXIT arg", "after release_order", "D rarg destroyed", "D rl destroyed", "D ro2 destroyed", "caught X", "D garg destroyed", "D gl destroyed", "D go2 destroyed", "got gret", "D gret destroyed", "D harg destroyed", "reassign_on_exit on_exit", "D hl destroyed", "D hret destroyed", "D ho2 destroyed", "caught ON-EXIT", "after reassign", "D held destroyed"]

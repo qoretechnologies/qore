@@ -344,7 +344,7 @@ nothing ReadOnlyFile::open(string path, *string encoding) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "ReadOnlyFile::open", xsink))
+    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
     if (q_check_path(*path, "READONLYFILE-OPEN-ERROR", xsink)) {
@@ -377,7 +377,7 @@ int ReadOnlyFile::close() {
         return QoreValue();
     }
 
-    if (check_system_object_change(self, "ReadOnlyFile::close", xsink)) {
+    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::close", xsink)) {
         return QoreValue();
     }
 
@@ -995,7 +995,7 @@ int ReadOnlyFile::setPos(int position = 0) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::setPos", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "ReadOnlyFile::setPos", xsink))
+    if (check_standard_stream_change(self, *f, "ReadOnlyFile::setPos", xsink))
         return QoreValue();
 
     return f->setPos(position, xsink);
@@ -1301,10 +1301,19 @@ bool ReadOnlyFile::isForegroundTty() [flags=CONSTANT] {
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow the file to
     be read
     @throw FILE-OPEN-ERROR the path contains a NUL character; see @ref path_nul_characters
+    @throw ILLEGAL-EXPRESSION called with a system constant object (@ref stdin, @ref stdout, @ref stderr) for code
+    that is restricted from @ref no-terminal-io "terminal I/O"
+    @throw SHARED-OBJECT-ERROR called with a system constant object by code that a restricting sandbox or a sandbox
+    with an isolation domain governs, as for open() (see @ref Qore::File "File")
 
     @since %Qore 1.19
 */
 AbstractPollOperation<auto> ReadOnlyFile::startPollRead(string path, bool as_string = True, int max_bytes = -1) [flags=NAMED_ARGS;dom=FILESYSTEM] {
+    // the file is reopened as by open() (qore#8338)
+    if (check_terminal_io(self, "ReadOnlyFile::startPollRead", xsink)
+        || check_standard_descriptor_change(self, *f, "ReadOnlyFile::startPollRead", xsink)) {
+        return QoreValue();
+    }
     TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
     if (*xsink || q_check_path(**npath, "FILE-OPEN-ERROR", xsink)) {
         return QoreValue();

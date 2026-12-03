@@ -6,7 +6,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -35,7 +35,7 @@
 
 #define _QORE_QL_CRYPTO_H
 
-#include <openssl/err.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include <openssl/evp.h>
 #include <openssl/des.h>
 #include <openssl/hmac.h>
@@ -202,6 +202,7 @@ public:
 
     DLLLOCAL int doDigest(const char* err, const EVP_MD* md, ExceptionSink* xsink = nullptr) {
         //printd(5, "DigestHelper::doDigest() err: %p md: %p xs: %p\n", err, md, xsink);
+        QoreOpenSSLErrorScope err_scope;
         QoreEvpHelper mdctx;
         if (!*mdctx) {
             if (xsink) {
@@ -233,52 +234,6 @@ public:
     }
 };
 
-#if !defined(OPENSSL_VERSION_MAJOR) || OPENSSL_VERSION_MAJOR < 3
-class QoreHmacHelper {
-public:
-    DLLLOCAL QoreHmacHelper() {
-#if defined(HAVE_OPENSSL_INIT_CRYPTO)
-        ctx = HMAC_CTX_new();
-#else
-        HMAC_CTX_init(&ctx);
-#endif
-    }
-
-    DLLLOCAL ~QoreHmacHelper() {
-#ifdef HAVE_OPENSSL_INIT_CRYPTO
-        HMAC_CTX_free(ctx);
-#else
-        HMAC_CTX_cleanup(&ctx);
-#endif
-    }
-
-    DLLLOCAL HMAC_CTX* operator*() {
-#ifdef HAVE_OPENSSL_INIT_CRYPTO
-        return ctx;
-#else
-        return &ctx;
-#endif
-    }
-
-    DLLLOCAL const HMAC_CTX* operator*() const {
-#ifdef HAVE_OPENSSL_INIT_CRYPTO
-        return ctx;
-#else
-        return &ctx;
-#endif
-    }
-
-private:
-#ifdef HAVE_OPENSSL_INIT_CRYPTO
-    typedef HMAC_CTX* q_hmac_t;
-#else
-    typedef HMAC_CTX q_hmac_t;
-#endif
-
-    q_hmac_t ctx;
-};
-#endif
-
 class HMACHelper : public BaseHelper {
 public:
     DLLLOCAL HMACHelper(const QoreValue v) {
@@ -305,10 +260,8 @@ public:
     DLLLOCAL int doHMAC(const char* err, const char* digest, const char* ptr, size_t len, ExceptionSink* xsink);
 };
 
-#ifdef OPENSSL_3_PLUS
 // refs #4910: cleanup function to free cached digest references
 DLLLOCAL void digest_cache_cleanup();
-#endif
 
 //! Returns the digest algorithm with the given name; raises DIGEST-ERROR and returns nullptr if it is unknown
 DLLLOCAL const EVP_MD* q_get_digest(const QoreString& digest, ExceptionSink* xsink);

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - fork() and the fork handlers of Program thread bookkeeping
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -87,6 +86,9 @@ int sub run_threads(int n) {
         int entry_result;
         background sub () {
             on_exit entered.dec();
+            # the entry is counted in the Program's thread records: a fast entry, which records the thread in its own
+            # data, changes none of them (qore#5702)
+            call_function("dbg_fast_program_entries", False);
             entry_result = p.callFunction("add", 20, 22);
         }();
 

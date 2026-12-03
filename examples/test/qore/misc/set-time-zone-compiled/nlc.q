@@ -1,7 +1,8 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# fixture of set-time-zone-compiled.qtest: the time zone directive in Programs with PO_NO_LOCALE_CONTROL, which ignore
-# it, and in a Program without (qore#6270)
+# fixture of set-time-zone-compiled.qtest: the time zone directive in a Program with PO_NO_LOCALE_CONTROL, which
+# ignores it, in a library module that such a Program loads, which has its own options, and in a Program without
+# (qore#6270, qore#6874)
 
 %modern
 %no-child-restrictions
@@ -15,7 +16,8 @@ sub main() {
     } catch (hash<ExceptionInfo> ex) {
         printf("parse with PO_NO_LOCALE_CONTROL: %s: %s\n", ex.err, ex.desc);
     }
-    # a Program with PO_NO_LOCALE_CONTROL loading a module that sets its time zone
+    # a Program with PO_NO_LOCALE_CONTROL loading a library module that sets its time zone: the module has its own
+    # options, so its directive applies (qore#6874)
     Program p2(PO_NO_LOCALE_CONTROL | PO_NEW_STYLE);
     try {
         p2.parse("%requires TzMod\nstring sub f() { return TzMod::tz_region(); }", "y");

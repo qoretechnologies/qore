@@ -243,6 +243,128 @@ bool <hash>::hasKeyValue(softstring key) [const;flags=RET_VALUE_ONLY,NAMED_ARGS]
    return h->existsKeyValue(str.c_str());
 }
 
+//! Returns the value of the given key, raising an exception if the hash has no such key
+/** Unlike the @ref hash_element_operator "hash element operators" (<tt>{}</tt> and <tt>.</tt>), which return
+    @ref nothing for a key that is not in the hash, this method raises \c HASH-KEY-ERROR, so a missing key is reported
+    where it is read and cannot be passed on silently as @ref nothing.
+
+    Key presence decides, as with <hash>::hasKey(): a key that is present returns its value, also when the value is
+    @ref nothing; only a key that is not in the hash raises the exception.
+
+    For a hash created from a @ref hashdecl "hashdecl", the same rule applies: a declared member that has a value
+    (from its initializer or an assignment) is present, also when that value is @ref nothing; a declared member that
+    has no initializer and has not been assigned is not in the hash (as <hash>::hasKey() shows), so this method raises
+    \c HASH-KEY-ERROR for it; a key that the hashdecl does not declare is not in the hash either and also raises
+    \c HASH-KEY-ERROR.
+
+    @param key the key to read
+
+    @return the value of the given key
+
+    @par Example:
+    @code{.py}
+# the connection settings must name the server; a missing "host" is reported here as HASH-KEY-ERROR
+string host = config.at("host");
+    @endcode
+
+    @throw HASH-KEY-ERROR the key is not in the hash (the description gives the key), or the key has a NUL character,
+    which a hash key cannot contain
+
+    @note
+    - a hash whose \c "at" key holds a @ref closure "closure" or a @ref call_reference "call reference" calls it
+      instead of this method, as for every pseudo-method of a hash: <tt>h.at("x")</tt> then calls the closure in
+      \c h.at with the argument \c "x"; a call that this method does not accept, such as <tt>h.at()</tt>, is
+      resolved at run time when the hash can hold code under the key (see @ref hash_code_member_calls); use
+      <hash>::hasKey() and the @ref hash_element_operator "hash element operator" (<tt>h{key}</tt>) where the hash can
+      hold such keys
+    - see <hash>::get() for a read that returns a default value instead of raising an exception
+    - like <hash>::firstValue() and <hash>::lastValue(), this method is not a @ref const_methods "const method", as
+      the value that it returns can be an alias of a value of the hash, so it cannot be called on a readonly
+      (\c const) hash; use the @ref hash_element_operator "hash element operator" there
+
+    @see
+    - <hash>::get()
+    - <hash>::hasKey()
+    - <list>::at()
+
+    @since %Qore 3.0
+ */
+auto <hash>::at(softstring key) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    QoreHashKeyHelper str(*key, xsink);
+    if (!str) {
+        return QoreValue();
+    }
+
+    bool exists = false;
+    QoreValue rv = h->getKeyValueExistence(str.c_str(), exists);
+    if (!exists) {
+        xsink->raiseException("HASH-KEY-ERROR", "key '%s' is not in the hash", str.c_str());
+        return QoreValue();
+    }
+    return rv.refSelf();
+}
+
+//! Returns the value of the given key, or the given default value if the hash has no such key
+/** Key presence decides, as with <hash>::hasKey(): a key that is present returns its value, also when the value is
+    @ref nothing; \a default_value is returned only when the key is not in the hash.
+
+    For a hash created from a @ref hashdecl "hashdecl", the same rule applies: a declared member that has a value
+    (from its initializer or an assignment) is present, also when that value is @ref nothing; a declared member that
+    has no initializer and has not been assigned is not in the hash (as <hash>::hasKey() shows), so this method returns
+    \a default_value for it, as it does for a key that the hashdecl does not declare.
+
+    @param key the key to read
+    @param default_value the value to return if the key is not in the hash; this argument is required (pass
+    @ref nothing explicitly for the behavior of the @ref hash_element_operator "hash element operator")
+
+    @return the value of the given key, or \a default_value if the key is not in the hash
+
+    @par Example:
+    @code{.py}
+# the connection settings may give a timeout; 30 seconds by default
+int timeout = config.get("timeout", 30);
+    @endcode
+
+    @throw HASH-KEY-ERROR the key has a NUL character, which a hash key cannot contain
+    @throw RUNTIME-TYPE-ERROR the call gives no \a default_value argument
+
+    @note
+    - a hash whose \c "get" key holds a @ref closure "closure" or a @ref call_reference "call reference" calls it
+      instead of this method, as for every pseudo-method of a hash: <tt>h.get("x", 1)</tt> then calls the closure in
+      \c h.get with the arguments \c "x" and \c 1; a call that this method does not accept, such as
+      <tt>h.get()</tt>, is resolved at run time when the hash can hold code under the key (see
+      @ref hash_code_member_calls); use <hash>::hasKey() and the @ref hash_element_operator "hash element operator"
+      (<tt>h{key}</tt>) where the hash can hold such keys
+    - a missing \a default_value argument is reported when the call is made, not when it is parsed, also for a
+      receiver whose type is known at parse time
+    - like <hash>::firstValue() and <hash>::lastValue(), this method is not a @ref const_methods "const method", as
+      the value that it returns can be an alias of a value of the hash, so it cannot be called on a readonly
+      (\c const) hash; use the @ref hash_element_operator "hash element operator" there
+
+    @see
+    - <hash>::at()
+    - <hash>::hasKey()
+    - <list>::get()
+
+    @since %Qore 3.0
+ */
+auto <hash>::get(softstring key, auto default_value) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    if (num_args(args) < 2) {
+        xsink->raiseException("RUNTIME-TYPE-ERROR", "argument 'default_value' to "
+            "'<hash>::get(softstring key, auto default_value)' is required, but the call supplies no value for it; "
+            "pass NOTHING explicitly for no default value");
+        return QoreValue();
+    }
+    QoreHashKeyHelper str(*key, xsink);
+    if (!str) {
+        return QoreValue();
+    }
+
+    bool exists = false;
+    QoreValue rv = h->getKeyValueExistence(str.c_str(), exists);
+    return exists ? rv.refSelf() : default_value.refSelf();
+}
+
 //! Returns @ref True if the hash has no keys, @ref False if it does
 /**
     @return @ref True if the hash has no keys, @ref False if it does

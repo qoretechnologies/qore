@@ -1,0 +1,11 @@
+plain: all
+untyped: all
+method: all
+static method: all
+argv user: none
+implicit argument user: none
+reference parameter: none
+default argument: none
+captured parameter: none
+reference to a parameter: none
+conversion: none

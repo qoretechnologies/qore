@@ -132,9 +132,15 @@ SocketPollOperation::copy() {
     reached), otherwise this method must return a new socket poll hash to continue the polling operation with another
     operation, after which this method will be called again if a matching event is received for the socket.  If a
     socket poll hash is returned, then the internal state is also updated.
+
+    @throw SOCKET-POLL-OPERATION-ERROR Another thread is already running a step of this native socket or accept operation.
+    @throw SOCKET-POLL-OPERATION-ENDED The native socket or accept operation ended with an error or was asked to abort.
 */
 *hash<SocketPollInfo> SocketPollOperation::continuePoll() {
-    return op->continuePoll(xsink);
+    // the step boundary of every caller: an operation that ended with an error is not continued again, as its socket
+    // can belong to another operation; one that ends with an error or reaches its goal releases its claim on the
+    // socket at once, so that the code that still references it can start a new operation on the socket (qore#8298)
+    return qore_socket_poll_op_continue(op, xsink);
 }
 
 //! Initiates QUIC connection migration to a new network path (client-side active migration)

@@ -92,8 +92,8 @@ public class JsonInvalidEncodingTest inherits QUnit::Test {
 
     #! parse_json() of text in an encoding that the iconv of some platforms can only decode, given by its bytes
     parseJsonDecodeOnly(string enc, string c, binary bytes) {
-        *string reason = encoding_cannot_decode(enc, bytes, "{\"" + c + "\": [\"" + c + "\", 1]}")
-            ?? encoding_characters_unknown(enc, c);
+        # the characters of the encoding are known also where iconv can only decode it (issue #6812)
+        *string reason = encoding_cannot_decode(enc, bytes, "{\"" + c + "\": [\"" + c + "\", 1]}");
         if (reason) {
             testSkip(reason);
         }

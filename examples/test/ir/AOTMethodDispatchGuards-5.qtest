@@ -1,0 +1,27 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - AOT code generation of method calls, native call stack frames and debugger events
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Part 5 of the cases of AOTMethodDispatchGuards.qc, which describes them
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%include AOTMethodDispatchGuards.qc
+
+%exec-class AOTMethodDispatchGuardsPart5
+
+#! runs part 5 of 5 of the cases of AOTMethodDispatchGuardsBase
+class AOTMethodDispatchGuardsPart5 inherits AOTMethodDispatchGuardsBase {
+    constructor() : AOTMethodDispatchGuardsBase("AOTMethodDispatchGuardsPart5", 5) {
+    }
+}

@@ -1,0 +1,255 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BackgroundStartAllocFailureTest
+
+#! A background thread whose start fails with std::bad_alloc releases each value it was given exactly once (qore#8324)
+/** dbg_fail_background_start() (debug builds only) makes a step of the next start of a background thread fail as an
+    allocation that fails:
+    - site 1: the instantiation of the n-th parameter of the background helper in the new thread
+      (BGThreadHelper::run()), on the local variable stack or as a closure variable; the code of a background
+      expression is run by a helper in the IR, JIT and tiered modes only, and only for an expression that is more than
+      a call with values (a call whose argument is a call, a closure): the AST interpreter, and a call with values in
+      every mode, evaluate a copy of the expression, which has no parameters
+    - site 0: the creation of the thread's parameters (BGThreadParams) in the starting thread, in every mode
+
+    Before the fix, a parameter that could not be instantiated left the parameters before it instantiated and their
+    values in the helper as well, and the std::bad_alloc ended the process (std::terminate()); a failure to create the
+    thread's parameters destroyed the helper with its values (the assertion of ~BGThreadHelper()), leaked the objects
+    of the closures of the expression and the copy of the expression, and kept the TID.  Now the thread ends with
+    MEMORY-ALLOCATION-ERROR, or the start raises it, and every value is released once; the report of the exception of
+    each thread that ends with it is written to standard error, as for any thread.
+
+    The nested local variables of top-level code that its compiled code runs with are instantiated for it as well;
+    the allocation of a block of the local variable stack fails among them (dbg_fail_allocation(1, -3)).
+
+    The code runs in a child Program in each execution mode (Program::setExecMode()).
+*/
+class BackgroundStartAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the code of the child Program
+        const ChildCode = "%modern
+our int destroyed = 0;
+
+class Arg {
+    destructor() {
+        ++destroyed;
+    }
+}
+
+class Holder {
+    destructor() {
+        ++destroyed;
+    }
+
+    Arg make() {
+        return new Arg();
+    }
+
+    int start() {
+        Arg a1();
+        # the closure calls a method of the object, which the thread's parameters hold as an object of the closures
+        # of the expression; the closure and the other argument create two objects in the thread
+        return background f(a1, (Arg sub () { return make(); })(), new Arg());
+    }
+}
+
+int sub f(Arg a, Arg b, Arg c) {
+    return 1;
+}
+
+Arg sub id(Arg a) {
+    return a;
+}
+
+# a call with values only: the thread evaluates a copy of the call in every mode
+int sub start_call() {
+    Arg a1();
+    Arg a2();
+    Arg a3();
+    return background f(a1, a2, a3);
+}
+
+# the background helper has three parameters on the local variable stack
+int sub start_locals() {
+    Arg a1();
+    Arg a2();
+    Arg a3();
+    return background f(a1, a2, id(a3));
+}
+
+# the helper's parameter a2 is a closure variable: the closure in the expression captures it
+int sub start_closure() {
+    Arg a1();
+    Arg a2();
+    Arg a3();
+    return background f(a1, (Arg sub () { return a2; })(), a3);
+}
+
+int sub start_holder() {
+    return (new Holder()).start();
+}
+";
+
+        #! the execution modes
+        const Modes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        #! the site of the creation of the thread's parameters
+        const ThreadParams = 0;
+        #! the site of the instantiation of a parameter of the helper
+        const HelperParam = 1;
+    }
+
+    constructor() : QUnit::Test("BackgroundStartAllocFailureTest", "1.0", \ARGV) {
+%ifdef QoreDebug
+        addTestCase("a parameter of the helper cannot be instantiated", \helperParamTest());
+        addTestCase("the parameters of the thread cannot be created", \threadParamsTest());
+        addTestCase("a nested local variable of top-level code cannot be instantiated", \toplevelLocalsTest());
+%else
+        addTestCase("requires a debug build", \requiresDebugBuildTest());
+%endif
+        set_return_value(main());
+    }
+
+%ifdef QoreDebug
+    helperParamTest() {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program pgm = getProgram(i.value);
+            on_exit dbg_fail_background_start(-1);
+            Queue q();
+            pgm.subscribeThreadEvents(q);
+
+            # each parameter of the helper fails in turn, until a parameter past the last one, when none fails and
+            # the code of the helper, which instantiates the parameters of f(), runs
+            foreach string func in (("start_locals", "start_closure")) {
+                int failed = 0;
+                int closure_failures = 0;
+                for (int n = 1; n <= 8; ++n) {
+                    string label = sprintf("%s: %s: parameter %d", i.key, func, n);
+                    pgm.setGlobalVarValue("destroyed", 0);
+                    dbg_background_start_failures();
+                    dbg_fail_background_start(HelperParam, n);
+                    int tid = pgm.callFunction(func);
+                    hash<ProgramThreadEvent> ev = getFinished(q, tid);
+                    hash<auto> failures = dbg_background_start_failures();
+                    # the parameter armed is taken by the next helper, or disarmed here if there is none (AST)
+                    dbg_fail_background_start(-1);
+                    assertEq(0, failures.thread_params, label);
+                    # each value is released once: by the starting code, and by the thread or its parameters
+                    assertEq(3, pgm.getGlobalVariable("destroyed"), label + ": the objects are destroyed once");
+                    int param_failures = failures.local_param + failures.closure_param;
+                    if (!param_failures) {
+                        assertEq("COMPLETED", ev.outcome, label);
+                        break;
+                    }
+                    assertEq(1, param_failures, label + ": the failure");
+                    assertEq("EXCEPTION", ev.outcome, label);
+                    assertEq("MEMORY-ALLOCATION-ERROR", ev.error.err, label);
+                    ++failed;
+                    closure_failures += failures.closure_param;
+                }
+                string label = sprintf("%s: %s", i.key, func);
+                if (i.key == "ast") {
+                    assertEq(0, failed, label + ": no helper");
+                } else {
+                    # the helper has a parameter for each of the three variables at least
+                    assertGe(3, failed, label + ": the parameters of the helper");
+                    assertLt(8, failed, label + ": a parameter past the last one");
+                    assertEq(func == "start_closure" ? 1 : 0, closure_failures, label + ": closure variables");
+                }
+            }
+        }
+    }
+
+    threadParamsTest() {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program pgm = getProgram(i.value);
+            on_exit dbg_fail_background_start(-1);
+            Queue q();
+            pgm.subscribeThreadEvents(q);
+
+            # the objects destroyed when the start fails, and when the thread runs
+            foreach hash<auto> c in ({
+                "start_call": (3, 3),
+                "start_locals": (3, 3),
+                "start_closure": (3, 3),
+                "start_holder": (2, 4),
+            }.pairIterator()) {
+                string label = sprintf("%s: %s", i.key, c.key);
+                pgm.setGlobalVarValue("destroyed", 0);
+                dbg_background_start_failures();
+                dbg_fail_background_start(ThreadParams);
+                assertThrows("MEMORY-ALLOCATION-ERROR", \pgm.callFunction(), (c.key,), label);
+                assertEq(1, dbg_background_start_failures().thread_params, label + ": the failure");
+                # the copy of the expression or the helper's values, and the objects of the closures, are released
+                assertEq(c.value[0], pgm.getGlobalVariable("destroyed"), label + ": the objects are destroyed once");
+
+                # the TID of the thread that did not start is free: the next thread starts and ends normally
+                pgm.setGlobalVarValue("destroyed", 0);
+                int tid = pgm.callFunction(c.key);
+                assertEq("COMPLETED", getFinished(q, tid).outcome, label + ": the next thread");
+                assertEq(c.value[1], pgm.getGlobalVariable("destroyed"), label + ": the next thread's objects");
+            }
+        }
+    }
+
+    #! the nested local variables of top-level code that its compiled code runs with are instantiated before it runs:
+    #! the allocation of a block of the local variable stack fails among them (dbg_fail_allocation(1, -3)), and the
+    #! variables instantiated before are uninstantiated (ToplevelNestedLocals, in the IR, JIT and tiered modes; the AST
+    #! interpreter instantiates the variables of its blocks itself)
+    toplevelLocalsTest() {
+        # more nested locals than a block of the local variable stack has entries (QORE_THREAD_STACK_BLOCK)
+        string code = "%modern\nint x = 1;\n{\n";
+        for (int i = 0; i < 80; ++i) {
+            code += sprintf("    int v%d = %d;\n", i, i);
+        }
+        code += "    x += v79;\n}\nreturn x;\n";
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program pgm(PO_NEW_STYLE);
+            pgm.setExecMode(i.value);
+            pgm.parse(code, "toplevel");
+            dbg_stack_block_failures();
+            dbg_fail_allocation(1, -3);
+            on_exit dbg_fail_allocation(0, -3);
+            assertThrows("MEMORY-ALLOCATION-ERROR", \pgm.run(), (), i.key);
+            assertEq(1, dbg_stack_block_failures().all, i.key + ": the failure");
+            # the code runs again with all of its variables
+            assertEq(80, pgm.run(), i.key + ": again");
+        }
+    }
+
+    #! returns a child Program with the code in the given execution mode
+    private static Program getProgram(ExecMode mode) {
+        Program pgm(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        pgm.setExecMode(mode);
+        pgm.parse(ChildCode, "child");
+        return pgm;
+    }
+
+    #! returns the FINISHED event of the given thread
+    private static hash<ProgramThreadEvent> getFinished(Queue q, int tid) {
+        while (True) {
+            hash<ProgramThreadEvent> ev = q.get(60s);
+            if (ev.event == "FINISHED" && ev.tid == tid) {
+                return ev;
+            }
+        }
+    }
+%else
+    requiresDebugBuildTest() {
+        testSkip("dbg_fail_background_start() is only in debug builds of the library");
+    }
+%endif
+}

@@ -1,0 +1,305 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%exec-class DatasourcePoolStorageTest
+
+#! a pool whose destructor records what the pool's methods return, to see if a failed copy has a pool attached
+class DatasourcePoolCopyProbe inherits DatasourcePool {
+    public {
+        #! the results of the destructor while a copy is attempted
+        static list<auto> results;
+        #! if the destructor records its result
+        static bool probing = False;
+    }
+
+    constructor(string str) : DatasourcePool(str) {
+    }
+
+    destructor() {
+        if (!probing) {
+            return;
+        }
+        try {
+            push results, getMinimum();
+        } catch (hash<ExceptionInfo> ex) {
+            push results, ex.err;
+        }
+    }
+}
+
+#! The storage of the connections of a DatasourcePool and copies whose connections cannot be opened (qore#8328)
+/** A pool allocated the arrays of its connections and of the threads that hold them for its maximum number of
+    connections when it was created, so a pool with the documented maximum of 2147483647 connections asked for about
+    24 GB before it opened a connection.  The storage now has room for the minimum number of connections when the pool
+    is created and grows with the connections that it opens.
+
+    DatasourcePool::copy() attached the copy to the new object before it checked whether the copy's connections were
+    opened, so a copy whose connections failed was attached to the object that its destructor runs for.
+
+    The storage is read with dbg_dsp_storage_info() and its growth made to fail with dbg_dsp_fail_storage_growth(),
+    which exist only in debug builds.  The "dbitest" mock driver, which needs no server, reports its open connections
+    in the "live-connections" option and fails the nth connection that it opens after DbiTest::fail_open(n).
+*/
+class DatasourcePoolStorageTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db";
+        #! the documented maximum number of connections of a pool
+        const MaxConnections = 2147483647;
+    }
+
+    private {
+        #! a connection of the driver that reports the driver's open connections
+        Datasource monitor(ConnStr);
+    }
+
+    constructor() : QUnit::Test("DatasourcePoolStorageTest", "1.0", \ARGV) {
+        addTestCase("the storage has room for the minimum", \testInitialStorage());
+        addTestCase("a failed growth of the storage", \testGrowthFailure());
+        addTestCase("copy() of a pool whose connections cannot be opened", \testCopyOpenFailure());
+        addTestCase("the storage grows with the connections up to the maximum", \testGrowth());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        monitor.open();
+    }
+
+    globalTearDown() {
+        DbiTest::fail_open(0);
+    }
+
+    int liveConnections() {
+        return monitor.getOption("live-connections");
+    }
+
+    #! returns the storage of the pool; skips the test in a build without debugging
+    private hash<auto> storage(DatasourcePool pool) {
+        try {
+            # registered only in debug builds, so it is called by name
+            return call_function("dbg_dsp_storage_info", pool);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
+                testSkip("debug build required for dbg_dsp_storage_info()");
+            }
+            rethrow;
+        }
+    }
+
+    #! makes the next growth of the storage of the pool fail; skips the test in a build without debugging
+    private failNextGrowth(DatasourcePool pool) {
+        try {
+            call_function("dbg_dsp_fail_storage_growth", pool);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
+                testSkip("debug build required for dbg_dsp_fail_storage_growth()");
+            }
+            rethrow;
+        }
+    }
+
+    #! takes a connection of the pool in each of the given number of threads and holds it until the code returns
+    /** @param pool the pool
+        @param count the number of threads
+        @param check called while every thread holds a connection
+
+        @return the exceptions raised by the threads
+    */
+    private list<hash<ExceptionInfo>> holdConnections(DatasourcePool pool, int count, code check) {
+        Queue ready();
+        Counter release(1);
+        Counter done();
+        list<hash<ExceptionInfo>> errs = ();
+        Mutex m();
+        for (int i = 0; i < count; ++i) {
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                bool held;
+                try {
+                    pool.beginTransaction();
+                    held = True;
+                    ready.push(True);
+                    release.waitForZero();
+                    pool.rollback();
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    push errs, ex;
+                    if (!held) {
+                        ready.push(False);
+                    }
+                }
+            }();
+        }
+        on_exit {
+            release.dec();
+            done.waitForZero();
+        }
+        int got;
+        for (int i = 0; i < count; ++i) {
+            if (ready.get(60000)) {
+                ++got;
+            }
+        }
+        assertEq(count, got, "every thread holds a connection");
+        if (got == count) {
+            check();
+        }
+        return errs;
+    }
+
+    testInitialStorage() {
+        # the pools with a smaller maximum first: a pool that sized its storage by its maximum fails here before it
+        # allocates the storage for the documented maximum
+        foreach list<int> mm in ((2, 1000), (3, 10), (1, MaxConnections), (5, MaxConnections)) {
+            int min = mm[0];
+            int max = mm[1];
+            string label = sprintf("min %d max %d", min, max);
+            int base = liveConnections();
+            {
+                DatasourcePool pool(ConnStr + sprintf("{min=%d,max=%d}", min, max));
+                assertEq(max, pool.getMaximum(), label + ": maximum");
+                assertEq({"capacity": min, "connections": min}, storage(pool), label + ": storage");
+                assertEq(base + min, liveConnections(), label + ": the minimum number of connections is open");
+
+                # a copy has room for the minimum as well
+                DatasourcePool copy = pool.copy();
+                assertEq({"capacity": min, "connections": min}, storage(copy), label + ": storage of the copy");
+                assertEq(base + 2 * min, liveConnections(), label + ": the copy opened the minimum");
+            }
+            assertEq(base, liveConnections(), label + ": the connections are closed with the pool");
+        }
+    }
+
+    testGrowth() {
+        # the storage is not grown beyond the maximum, and a thread waits for a free connection at the maximum
+        {
+            int base = liveConnections();
+            DatasourcePool pool(ConnStr + "{min=2,max=6}");
+            assertEq({"capacity": 2, "connections": 2}, storage(pool), "before growth");
+            # the result of a seventh thread, which waits for a connection that another thread holds
+            Queue got();
+            list<hash<ExceptionInfo>> errs = holdConnections(pool, 6, sub () {
+                assertEq({"capacity": 6, "connections": 6}, storage(pool), "at the maximum");
+                assertEq(base + 6, liveConnections(), "the maximum number of connections is open");
+                background sub () {
+                    try {
+                        pool.selectRow("select 1");
+                        got.push("ok");
+                    } catch (hash<ExceptionInfo> ex) {
+                        got.push(ex.err);
+                    }
+                }();
+                assertTrue(call_function("dbg_dsp_wait_for_waiters", pool, 1, 30000), "a thread waits");
+                assertEq({"capacity": 6, "connections": 6}, storage(pool), "while a thread waits");
+                # the connections are released by holdConnections(), after which the waiting thread gets one
+            });
+            assertEq("ok", got.get(60000), "the waiting thread gets a connection");
+            assertEq((), errs, "no thread failed");
+            assertEq({"capacity": 6, "connections": 6}, storage(pool), "after the threads released the connections");
+            assertEq(base + 6, liveConnections(), "the connections stay open in the pool");
+        }
+
+        # with the documented maximum, the storage grows with the connections that are opened
+        {
+            int base = liveConnections();
+            DatasourcePool pool(ConnStr + sprintf("{min=1,max=%d}", MaxConnections));
+            assertEq({"capacity": 1, "connections": 1}, storage(pool), "max " + MaxConnections + ": before growth");
+            list<hash<ExceptionInfo>> errs = holdConnections(pool, 5, sub () {
+                hash<auto> h = storage(pool);
+                assertEq(5, h.connections, "max " + MaxConnections + ": connections");
+                assertGe(5, h.capacity, "max " + MaxConnections + ": room for the connections");
+                # the storage at most doubles when it grows
+                assertLt(10, h.capacity, "max " + MaxConnections + ": the storage grows with the connections");
+                assertEq(base + 5, liveConnections(), "max " + MaxConnections + ": the connections are open");
+            });
+            assertEq((), errs, "max " + MaxConnections + ": no thread failed");
+        }
+    }
+
+    testGrowthFailure() {
+        int base = liveConnections();
+        {
+            DatasourcePool pool(ConnStr + "{min=1,max=10}");
+            assertEq({"capacity": 1, "connections": 1}, storage(pool), "before growth");
+            # this thread holds the only connection, so another thread needs a new one
+            pool.beginTransaction();
+            on_exit pool.rollback();
+            failNextGrowth(pool);
+
+            Queue res();
+            background sub () {
+                list<auto> l;
+                try {
+                    pool.beginTransaction();
+                    push l, "no exception";
+                    pool.rollback();
+                } catch (hash<ExceptionInfo> ex) {
+                    push l, ex.err;
+                }
+                # the same thread gets a connection once the storage can grow
+                try {
+                    pool.beginTransaction();
+                    push l, storage(pool);
+                    pool.rollback();
+                } catch (hash<ExceptionInfo> ex) {
+                    push l, ex.err;
+                }
+                res.push(l);
+            }();
+            list<auto> l = res.get();
+            assertEq("MEMORY-ALLOCATION-ERROR", l[0], "the failed growth raises an exception");
+            assertEq({"capacity": 2, "connections": 2}, l[1], "a connection is opened after the failure");
+            assertEq(base + 2, liveConnections(), "no connection was left behind by the failure");
+            # the failed growth left no allocation for the thread: both connections are free or held by this thread
+            string str = pool.toString();
+            assertRegex("thread_map = \\(tid [0-9]+: 0\\), free_list = \\(1\\)$", str, "allocations");
+        }
+        assertEq(base, liveConnections(), "the connections are closed with the pool");
+    }
+
+    testCopyOpenFailure() {
+        int base = liveConnections();
+        {
+            DatasourcePoolCopyProbe orig(ConnStr + "{min=3,max=5}");
+            # the copy takes a reference to the warning callback and its argument, which it must release
+            orig.setWarningCallback(1h, sub () {}, {"arg": "value"});
+            assertEq(base + 3, liveConnections(), "the original is open");
+
+            # the first, the second and the last connection of the copy fail
+            foreach int n in (1, 2, 3) {
+                string label = sprintf("open %d fails", n);
+                DatasourcePoolCopyProbe::results = ();
+                DbiTest::fail_open(n);
+                hash<ExceptionInfo> ex;
+                DatasourcePoolCopyProbe::probing = True;
+                try {
+                    orig.copy();
+                    fail(label + ": no exception");
+                } catch (hash<ExceptionInfo> ex1) {
+                    ex = ex1;
+                }
+                DatasourcePoolCopyProbe::probing = False;
+                DbiTest::fail_open(0);
+                assertEq("DBI-TEST-OPEN-ERROR", ex.err, label + ": error");
+                assertEq(base + 3, liveConnections(), label + ": the copy left no connection open");
+                # the failed copy is destroyed without a pool attached
+                assertEq(1, DatasourcePoolCopyProbe::results.size(), label + ": the destructor of the copy ran");
+                assertEq(Type::String, DatasourcePoolCopyProbe::results[0].type(), label + ": the copy has no pool attached");
+            }
+
+            # the original is still usable, and so is a copy
+            DatasourcePool copy = orig.copy();
+            assertEq(base + 6, liveConnections(), "a copy after the failures");
+        }
+        assertEq(base, liveConnections(), "the connections are closed with the pools");
+    }
+}

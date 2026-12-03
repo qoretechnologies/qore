@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - the random source of the secret key of the keyed hash and its creation by concurrent threads
 
 %modern
 %no-child-restrictions

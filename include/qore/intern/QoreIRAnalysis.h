@@ -132,7 +132,11 @@ struct QoreIRControlFlowGraph {
     std::unordered_map<const QoreIRBasicBlock*, size_t> block_ids;
     std::vector<std::vector<size_t>> successors;
     std::vector<std::vector<size_t>> predecessors;
-    std::vector<std::vector<uint64_t>> dominators;
+    //! Immediate dominator block ID for each block in the dominator tree (SIZE_MAX if not in tree; idom[0] == 0)
+    std::vector<size_t> idom;
+    //! Dominator-tree DFS entry/exit timestamps (1-based; 0 for blocks outside the dominator tree)
+    std::vector<size_t> dom_tin;
+    std::vector<size_t> dom_tout;
     std::vector<uint8_t> reachable;
     //! The step event whose flow request enters a block (see qore_ir_visit_debug_flow_targets())
     struct DebugFlowSource {

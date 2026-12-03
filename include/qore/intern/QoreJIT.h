@@ -616,6 +616,7 @@ struct AOTGlobalIntInfo {
 struct BatchCalleeInfo {
     std::string name;                    //!< Standard entry function name
     std::string call_ref_path;           //!< Canonical Qore function path for exact call-reference dispatch
+    QoreProgram* pgm = nullptr;          //!< Owning Program of the callee variant (qore#8246)
     bool single_variant_function = false; //!< True when call_ref_path names exactly one function variant
     bool approach_b_eligible = false;    //!< True if fast entry exists
     //! True if the callee has a reference parameter fast entry (issue #7271)
@@ -631,6 +632,9 @@ struct BatchCalleeInfo {
     bool generic_specialized_fast_entry = false; //!< Fast entry is valid only for specialization_key
     bool local_method_takes_args = false; //!< A locally lowered method with a parameter that takes its argument over
     bool guarded_method_entry = false; //!< Local owning entry that requires the declaring method context
+    //! Final static same-Program owning method whose body cannot observe the method context when its arguments
+    //! are proven destructor-free at the call site (qore#7043)
+    bool context_unobservable_owning_static = false;
     bool implicit_self_method = false;   //!< Fast entry reuses the caller's self/class context
     bool receiver_context_fast_entry = false; //!< Exact-class dot calls install the receiver and use the method's AOT context
     bool context_independent_fast_entry = false; //!< True if fast entry does not require its own AOT context
@@ -677,6 +681,10 @@ struct BatchCalleeInfo {
     AOTScalarLeafInfo scalar_leaf;       //!< Importable pure scalar body summary
     AOTIntExpressionInfo int_expression; //!< Importable bounded pure native-int/bool expression
     AOTFloatExpressionInfo float_expression; //!< Importable bounded pure native-float expression
+    //! the public overrides of a unary int or float method that AOT code calls inline behind a guard of the receiver's
+    //! class (at most 3, each with a pure body summary in this compilation; #5578 step 5a-1, see
+    //! collectAOTScalarOverrides())
+    std::vector<const AbstractQoreFunctionVariant*> scalar_overrides;
     AOTFixedHashRemapInfo fixed_hash_remap; //!< Importable two-key hash remap body
     AOTStringOpInfo string_op;            //!< Importable encoding-aware string operation
     AOTStringExpressionInfo string_expression; //!< Importable bounded typed string expression
@@ -835,6 +843,16 @@ DLLLOCAL BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
         const AbstractQoreFunctionVariant* variant, bool never_returns_nothing,
         const QoreIRFunction* ir_func = nullptr);
 
+//! Decides the compile cost budget for functions of the given sizes, in LLVM instructions (qore#8296)
+/** The decision of the JIT for a module whose defined functions have these sizes (see
+    QoreJIT::getMaxJITLLVMInstructions()): returns true if they may be compiled natively with \a budget (0: no limit)
+    at \a opt_level; \a effective is set to their effective size (the smallest size of one function whose cost is at
+    least theirs) and \a in_range to true, or \a in_range to false if no budget admits them.  For the tests
+    (dbg_jit_budget_check())
+*/
+DLLLOCAL bool qore_jit_budget_check_sizes(const std::vector<uint64_t>& sizes, int opt_level, uint64_t budget,
+    uint64_t& effective, bool& in_range);
+
 class QoreJIT {
 public:
     enum class DeoptPolicy {
@@ -899,6 +917,7 @@ public:
         const QoreIRFunction* ir_func;
         void* deopt_counter;
         const AbstractQoreFunctionVariant* variant;
+        QoreProgram* pgm = nullptr;          //!< Owning Program of the callee variant (qore#8246)
         bool approach_b_eligible = false;    //!< True if callee can use direct LLVM arg passing
         unsigned num_params = 0;             //!< Number of parameters (for fast entry signature)
         bool batch_only = false;              //!< Do not publish or promote this internal callee
@@ -1031,12 +1050,25 @@ public:
         locals within the IR budget took 40 s and 0.9 GB to compile.  The size of the lowered module is checked
         before it is optimized: a function over it stays on the IR tier, as one over the IR budget does.
 
-        The default is 150000 LLVM instructions (a function of typed locals at the IR budget lowers to about 140000);
-        override it with the QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable, where 0 means "no limit".  An
-        invalid or empty value is ignored; when it is not set and QORE_JIT_MAX_IR_INSTRUCTIONS is 0 (no limit),
-        there is no limit either.
+        The budget bounds the compile cost (qore#8296): the time of the optimization and code generation of a function
+        grows with the square of its size, and the cost of a module is the sum of its functions' (the parts of a split
+        function, the members of a batch).  The budget is the size of one function that may be compiled; a module may
+        be compiled if its cost is at most that function's (see jit_check_llvm_budget() in QoreJIT.cpp).
+
+        The default depends on the optimization level (getDefaultMaxJITLLVMInstructions()); the
+        QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable sets it for every level, where 0 means "no limit".  An
+        invalid or empty value is ignored; when it is not set and QORE_JIT_MAX_IR_INSTRUCTIONS is 0 (no limit), there
+        is no limit either.
+
+        @param opt_level the JIT optimization level of the compile (getEffectiveJITOptLevel())
     */
-    static uint64_t getMaxJITLLVMInstructions();
+    static uint64_t getMaxJITLLVMInstructions(int opt_level);
+
+    //! Returns the default of getMaxJITLLVMInstructions() for an optimization level (qore#8296)
+    /** The size of one function that compiles in about 3 s of CPU on a release build: 73000 LLVM instructions at
+        level 0, 64000 at level 1, 66000 at level 2 and 52000 at level 3 (design/jit-compile-cost-budget.md)
+    */
+    static uint64_t getDefaultMaxJITLLVMInstructions(int opt_level);
 
     //! Returns the IR instruction count from which a function is split into bounded LLVM functions before its native
     //! compilation, 0 if no function is split (qore#6379)

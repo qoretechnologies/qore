@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
-# test-platform: macos - AOT code generation of local reloads and of frame lookups in programs that allow the debugger
 
 %modern
 %no-child-restrictions
@@ -29,6 +28,9 @@ class AotReflectiveFrameTest inherits QUnit::Test {
     public {
         #! the cases whose variables AOT code keeps on the stack: they are set, never refused
         const StackCases = ("optionalReceiver", "receiver", "objectParam");
+
+        #! the cases that check the result of a typed write or its refusal
+        const TypedCases = ("typedListConverted", "typedListRefused", "readOnlyParam");
     }
 
     private {
@@ -54,7 +56,11 @@ class AotReflectiveFrameTest inherits QUnit::Test {
     private string astOutput() {
         string ast = ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=ast "
             + quote(worker), ExecModeHarness::NativeCheck::None);
-        assertEq(7, ast.split("\n").size(), "the AST interpreter prints a line for each case");
+        list<string> lines = ast.split("\n");
+        assertEq(10, lines.size(), "the AST interpreter prints a line for each case");
+        foreach string name in (TypedCases) {
+            assertTrue(inlist(sprintf("%s: %y", name, True), lines), name + ": AST result");
+        }
         return ast;
     }
 

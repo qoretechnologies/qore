@@ -1674,6 +1674,61 @@ bool cpp_api_env_is_set(string name) [dom=EXTERNAL_INFO] {
     return SystemEnvironment::isSet(name->c_str());
 }
 
+//! returns a copy of the read-only copy of the environment at library initialization (qore_get_startup_environment())
+/** @return a copy of the hash that qore_get_startup_environment() returns, with its type; an empty hash if it
+    returns \c nullptr
+*/
+hash<auto> cpp_api_startup_env() [dom=EXTERNAL_INFO] {
+#ifdef _QORE_HAS_STARTUP_ENVIRONMENT
+    const QoreHashNode* env = qore_get_startup_environment();
+    return env ? env->copy() : new QoreHashNode(autoTypeInfo);
+#else
+    return new QoreHashNode(autoTypeInfo);
+#endif
+}
+
+//! reads a variable of the environment at library initialization with qore_get_startup_environment_value()
+/** @param name the name of the variable
+
+    @return the value of the variable, or @ref nothing if it was not set
+*/
+*string cpp_api_startup_env_value(string name) [dom=EXTERNAL_INFO] {
+#ifdef _QORE_HAS_STARTUP_ENVIRONMENT
+    std::string value = "unchanged";
+    if (!qore_get_startup_environment_value(name->c_str(), value)) {
+        // the value is left unchanged for a variable that was not set
+        if (value != "unchanged") {
+            return xsink->raiseException("STARTUP-ENV-ERROR", "the value was changed for a variable that was not "
+                "set");
+        }
+        return QoreValue();
+    }
+    return new QoreStringNode(value);
+#else
+    return xsink->raiseException("STARTUP-ENV-ERROR", "_QORE_HAS_STARTUP_ENVIRONMENT is not defined");
+#endif
+}
+
+//! returns how qore_get_startup_environment() behaves from a binary module's view
+/** @return a hash with the keys:
+    - \c macro: True if the headers define _QORE_HAS_STARTUP_ENVIRONMENT
+    - \c same: True if two calls return the same hash, which is not \c nullptr
+    - \c null_name: True if qore_get_startup_environment_value() returns false for a \c nullptr name
+*/
+hash<auto> cpp_api_startup_env_info() [dom=EXTERNAL_INFO] {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+#ifdef _QORE_HAS_STARTUP_ENVIRONMENT
+    rv->setKeyValue("macro", true, xsink);
+    const QoreHashNode* env = qore_get_startup_environment();
+    rv->setKeyValue("same", env && env == qore_get_startup_environment(), xsink);
+    std::string value;
+    rv->setKeyValue("null_name", !qore_get_startup_environment_value(nullptr, value), xsink);
+#else
+    rv->setKeyValue("macro", false, xsink);
+#endif
+    return rv.release();
+}
+
 //! tries to change and read the environment while holding a QoreEnvironmentReadLock
 /** A thread holding the lock shared cannot change the environment: SystemEnvironment::set() and
     SystemEnvironment::unset() and the functions of an AtomicEnvironmentSetter created meanwhile (which nests the

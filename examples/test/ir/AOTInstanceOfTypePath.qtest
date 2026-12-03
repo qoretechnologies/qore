@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run an AOT-compiled module in child processes of its own binary
-# test-platform: macos - AOT code generation and linking of instanceof with type paths
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

@@ -343,6 +343,15 @@ const DBI_CAP_LOCAL_ONLY = DBI_CAP_LOCAL_ONLY;
     @since %Qore 3.0
 */
 const DBI_CAP_SENSITIVE_DBNAME = DBI_CAP_SENSITIVE_DBNAME;
+
+//! DBI capability constant: the driver declares the options that choose the connection target
+/** The setters of the options that such a driver declares as choosing the connection target count as code that chose
+    the connection in the open-time sandbox checks of a datasource; for a driver without this capability, the setter
+    of every option counts (see @ref sandbox_datasource_connect_choosers)
+
+    @since %Qore 3.0
+*/
+const DBI_CAP_DESTINATION_OPTIONS = DBI_CAP_DESTINATION_OPTIONS;
 ///@}
 
 /** @defgroup sql_mutation_effects SQL Mutation Declared Effect Constants
@@ -722,11 +731,15 @@ int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, num
       @ref Qore::SQL::DatasourcePool "DatasourcePool" methods return @ref False in the child for a transaction of the
       parent
     - an inherited statement is prepared again with the child's new connection when it is used
+    - the child does not reuse the hashdecls that the parent created for the shapes of the
+      @ref Qore::SQL::Datasource::selectTyped() "typed results" of a connection: the child creates its own for its
+      results; values that the child inherited keep their types
     .
     The memory that the driver uses for an inherited connection and its statements is not freed in the child, since
     the driver could only free it by using the connection; it stays allocated until the child process ends.  This is
-    a fixed amount for each inherited connection and statement: the connections that the child opens itself are freed
-    normally.\n\n
+    a fixed amount for each inherited connection and statement.  The typed result hashdecls that a datasource
+    inherited (also a closed one) are kept allocated as well.  The connections that the child opens itself, and the
+    hashdecls that it creates, are freed normally.\n\n
     The parent's objects are not affected: the parent keeps using its sessions and transactions normally.
 
     @par Thread Resource Handling

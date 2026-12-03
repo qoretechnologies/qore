@@ -1,0 +1,343 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DatasourcePoolMinMaxTest
+
+#! The minimum and maximum numbers of connections of a DatasourcePool (qore#8316)
+/** A pool created from a hash or a datasource string validated its "min" and "max" options first and only then gave a
+    missing or zero "min" the default of 3 and a missing "max" the default of 10, without comparing the default with
+    the other value: ("max": 2) gave a pool with minimum 3 and maximum 2, and ("min": 15) one with minimum 15 and
+    maximum 10.  The constructor opens the minimum number of connections into arrays sized for the maximum, so it
+    wrote past them.  The positional constructor truncated a maximum above 2147483647 to an unsigned int in the same
+    way.
+
+    Each pool here is checked by its getMinimum() and getMaximum() and by the connections that it opens: the "dbitest"
+    mock driver, which needs no server, reports its open connections in the "live-connections" option.
+*/
+class DatasourcePoolMinMaxTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db";
+        const Err = "DATASOURCEPOOL-CONSTRUCTOR-ERROR";
+
+        #! cases of the hash constructor: the "options" hash or NOTHING, and the minimum and maximum or the error
+        const HashCases = (
+            # neither given
+            ("label": "no options key", "options": NOTHING, "min": 3, "max": 10),
+            ("label": "empty options", "options": {}, "min": 3, "max": 10),
+            ("label": "other options only", "options": {"live-connections": False}, "min": 3, "max": 10),
+            # only min
+            ("label": "min 1", "options": {"min": 1}, "min": 1, "max": 10),
+            ("label": "min 9", "options": {"min": 9}, "min": 9, "max": 10),
+            ("label": "min 10 (= DP_MAX)", "options": {"min": 10}, "min": 10, "max": 10),
+            ("label": "min 11", "options": {"min": 11}, "min": 11, "max": 11),
+            ("label": "min 15", "options": {"min": 15}, "min": 15, "max": 15),
+            # only max
+            ("label": "max 1", "options": {"max": 1}, "min": 1, "max": 1),
+            ("label": "max 2", "options": {"max": 2}, "min": 2, "max": 2),
+            ("label": "max 3 (= DP_MIN)", "options": {"max": 3}, "min": 3, "max": 3),
+            ("label": "max 4", "options": {"max": 4}, "min": 3, "max": 4),
+            ("label": "max 20", "options": {"max": 20}, "min": 3, "max": 20),
+            # both given, valid
+            ("label": "min 1 max 1", "options": {"min": 1, "max": 1}, "min": 1, "max": 1),
+            ("label": "min 2 max 5", "options": {"min": 2, "max": 5}, "min": 2, "max": 5),
+            ("label": "min 4 max 4", "options": {"min": 4, "max": 4}, "min": 4, "max": 4),
+            ("label": "min 12 max 20", "options": {"min": 12, "max": 20}, "min": 12, "max": 20),
+            ("label": "string values", "options": {"min": "2", "max": "4"}, "min": 2, "max": 4),
+            # NOTHING and NULL options mean the default, as in the positional constructor
+            ("label": "max NOTHING", "options": {"max": NOTHING}, "min": 3, "max": 10),
+            ("label": "max NULL", "options": {"max": NULL}, "min": 3, "max": 10),
+            ("label": "min NULL max 2", "options": {"min": NULL, "max": 2}, "min": 2, "max": 2),
+            ("label": "min 15 max NULL", "options": {"min": 15, "max": NULL}, "min": 15, "max": 15),
+            ("label": "min NOTHING max NOTHING", "options": {"min": NOTHING, "max": NOTHING}, "min": 3, "max": 10),
+            ("label": "min NULL max 0", "options": {"min": NULL, "max": 0}, "err": "maximum connections must be > 0"),
+            ("label": "min 2 max NOTHING", "options": {"min": 2, "max": NOTHING}, "min": 2, "max": 10),
+            # min 0 explicit with each kind of max
+            ("label": "min 0", "options": {"min": 0}, "min": 3, "max": 10),
+            ("label": "min 0 max 1", "options": {"min": 0, "max": 1}, "min": 1, "max": 1),
+            ("label": "min 0 max 2", "options": {"min": 0, "max": 2}, "min": 2, "max": 2),
+            ("label": "min 0 max 3", "options": {"min": 0, "max": 3}, "min": 3, "max": 3),
+            ("label": "min 0 max 5", "options": {"min": 0, "max": 5}, "min": 3, "max": 5),
+            ("label": "min 0 max 0", "options": {"min": 0, "max": 0}, "err": "maximum connections must be > 0"),
+            ("label": "min 0 max -1", "options": {"min": 0, "max": -1}, "err": "maximum connections must be > 0"),
+            # both given with min > max
+            ("label": "min 3 max 2", "options": {"min": 3, "max": 2}, "err": "maximum connections must be >= min(3)"),
+            ("label": "min 2 max 1", "options": {"min": 2, "max": 1}, "err": "maximum connections must be >= min(2)"),
+            ("label": "min 11 max 10", "options": {"min": 11, "max": 10},
+                "err": "maximum connections must be >= min(11)"),
+            # negative min
+            ("label": "min -1", "options": {"min": -1}, "err": "minimum connections must be > 0"),
+            ("label": "min -1 max 5", "options": {"min": -1, "max": 5}, "err": "minimum connections must be > 0"),
+            # max 0 explicit
+            ("label": "max 0", "options": {"max": 0}, "err": "maximum connections must be > 0"),
+            ("label": "min 1 max 0", "options": {"min": 1, "max": 0}, "err": "maximum connections must be >= min(1)"),
+            ("label": "max -1", "options": {"max": -1}, "err": "maximum connections must be > 0"),
+            # values that do not fit in an int
+            ("label": "max 2^32 + 1", "options": {"max": 4294967297},
+                "err": "maximum connections must be <= 2147483647"),
+            ("label": "min 2^32 + 2 max 2^32 + 3", "options": {"min": 4294967298, "max": 4294967299},
+                "err": "minimum connections must be <= 2147483647"),
+        );
+
+        #! cases of the positional constructor: the arguments after the host, and the minimum and maximum or the error
+        /** A minimum or maximum that is not given, or given as NOTHING, takes its default, which depends on the other
+            value as in the hash constructor (since Qore 3.0): before, the parameters had the default values 3 and 10,
+            which applied as if they were given, so a maximum below 3 needed a minimum and a minimum above 10 a maximum
+        */
+        const PositionalCases = (
+            # neither given
+            ("label": "no min or max", "args": (), "min": 3, "max": 10),
+            ("label": "min and max NOTHING", "args": (NOTHING, NOTHING), "min": 3, "max": 10),
+            # only min
+            ("label": "min 1", "args": (1,), "min": 1, "max": 10),
+            ("label": "min 10 (= DP_MAX)", "args": (10,), "min": 10, "max": 10),
+            ("label": "min 11", "args": (11,), "min": 11, "max": 11),
+            ("label": "min 15", "args": (15,), "min": 15, "max": 15),
+            ("label": "min 15 max NOTHING", "args": (15, NOTHING), "min": 15, "max": 15),
+            ("label": "min 15 max NOTHING port 0", "args": (15, NOTHING, 0), "min": 15, "max": 15),
+            # only max
+            ("label": "max 1", "args": (NOTHING, 1), "min": 1, "max": 1),
+            ("label": "max 2", "args": (NOTHING, 2), "min": 2, "max": 2),
+            ("label": "max 2 port 0", "args": (NOTHING, 2, 0), "min": 2, "max": 2),
+            ("label": "max 3 (= DP_MIN)", "args": (NOTHING, 3), "min": 3, "max": 3),
+            ("label": "max 4", "args": (NOTHING, 4), "min": 3, "max": 4),
+            ("label": "max 20", "args": (NOTHING, 20), "min": 3, "max": 20),
+            # NULL is not a value given either, as it took the default value of the parameter before
+            ("label": "min NULL max 2", "args": (NULL, 2), "min": 2, "max": 2),
+            ("label": "min 2 max NULL", "args": (2, NULL), "min": 2, "max": 10),
+            ("label": "min 15 max NULL", "args": (15, NULL), "min": 15, "max": 15),
+            # the default values given explicitly
+            ("label": "min 3 max 10", "args": (3, 10), "min": 3, "max": 10),
+            ("label": "min 3", "args": (3,), "min": 3, "max": 10),
+            ("label": "max 10", "args": (NOTHING, 10), "min": 3, "max": 10),
+            # both given, valid
+            ("label": "min 1 max 1", "args": (1, 1), "min": 1, "max": 1),
+            ("label": "min 2 max 2", "args": (2, 2), "min": 2, "max": 2),
+            ("label": "min 2 max 5", "args": (2, 5), "min": 2, "max": 5),
+            ("label": "min 12 max 20", "args": (12, 20), "min": 12, "max": 20),
+            ("label": "string values", "args": ("2", "4"), "min": 2, "max": 4),
+            # both given with min > max
+            ("label": "min 3 max 2", "args": (3, 2), "err": "maximum connections must be >= min(3)"),
+            ("label": "min 2 max 1", "args": (2, 1), "err": "maximum connections must be >= min(2)"),
+            ("label": "min 11 max 10", "args": (11, 10), "err": "maximum connections must be >= min(11)"),
+            # min 0 explicit
+            ("label": "min 0", "args": (0,), "err": "minimum connections must be > 0"),
+            ("label": "min 0 max 2", "args": (0, 2), "err": "minimum connections must be > 0"),
+            # negative min
+            ("label": "min -1", "args": (-1,), "err": "minimum connections must be > 0"),
+            ("label": "min -1 max 5", "args": (-1, 5), "err": "minimum connections must be > 0"),
+            # max 0 or negative explicit
+            ("label": "max 0", "args": (NOTHING, 0), "err": "maximum connections must be > 0"),
+            ("label": "max -1", "args": (NOTHING, -1), "err": "maximum connections must be > 0"),
+            ("label": "min 1 max 0", "args": (1, 0), "err": "maximum connections must be >= min(1)"),
+            # a maximum that does not fit in an unsigned int was truncated: 2^32 + 1 became 1
+            ("label": "min 3 max 2^32 + 1", "args": (3, 4294967297),
+                "err": "maximum connections must be <= 2147483647"),
+            ("label": "max 2^32 + 1", "args": (NOTHING, 4294967297),
+                "err": "maximum connections must be <= 2147483647"),
+            # a minimum above the limit would give a default maximum above it as well
+            ("label": "min 2^32 + 1", "args": (4294967297,), "err": "minimum connections must be <= 2147483647"),
+        );
+
+        #! cases of the "min" and "max" options of a datasource string
+        const StringCases = (
+            ("label": "no options", "opts": "", "min": 3, "max": 10),
+            ("label": "max=2", "opts": "{max=2}", "min": 2, "max": 2),
+            ("label": "min=0,max=2", "opts": "{min=0,max=2}", "min": 2, "max": 2),
+            ("label": "min=15", "opts": "{min=15}", "min": 15, "max": 15),
+            ("label": "max=5", "opts": "{max=5}", "min": 3, "max": 5),
+            ("label": "min=3,max=2", "opts": "{min=3,max=2}", "err": "maximum connections must be >= min(3)"),
+            ("label": "max=0", "opts": "{max=0}", "err": "maximum connections must be > 0"),
+            ("label": "min=-1", "opts": "{min=-1}", "err": "minimum connections must be > 0"),
+        );
+    }
+
+    private {
+        #! a connection of the driver that reports the driver's open connections
+        Datasource monitor(ConnStr);
+    }
+
+    constructor() : QUnit::Test("DatasourcePoolMinMaxTest", "1.0", \ARGV) {
+        addTestCase("hash constructor", \testHash());
+        addTestCase("positional constructor", \testPositional());
+        addTestCase("datasource string constructor", \testString());
+        addTestCase("positional constructor with a datasource string", \testPositionalString());
+        addTestCase("positional constructor called directly", \testPositionalDirect());
+        addTestCase("copy()", \testCopy());
+        addTestCase("deserialization", \testDeserialization());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        monitor.open();
+    }
+
+    int liveConnections() {
+        return monitor.getOption("live-connections");
+    }
+
+    #! creates a pool with the given code and checks its minimum and maximum or the error that it raises
+    private checkPool(string label, code create, hash<auto> c) {
+        int base = liveConnections();
+        if (c.err) {
+            hash<ExceptionInfo> ex;
+            try {
+                create();
+                fail(label + ": no exception");
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            assertEq(Err, ex.err, label + ": error");
+            assertRegex("^" + quotemeta(c.err), ex.desc, label + ": description");
+            assertEq(base, liveConnections(), label + ": no connection is left open");
+            return;
+        }
+        {
+            DatasourcePool pool = create();
+            assertEq(c.min, pool.getMinimum(), label + ": minimum");
+            assertEq(c.max, pool.getMaximum(), label + ": maximum");
+            hash<auto> opts = pool.getConfigHash().options;
+            assertEq(c.min, opts.min, label + ": config minimum");
+            assertEq(c.max, opts.max, label + ": config maximum");
+            assertEq(base + c.min, liveConnections(), label + ": the minimum number of connections is open");
+        }
+        assertEq(base, liveConnections(), label + ": the connections are closed with the pool");
+    }
+
+    private static string quotemeta(string str) {
+        return regex_subst(str, "([][()\\\\^$.|*+?{}])", "\\\\$1", Qore::RE_Global);
+    }
+
+    testHash() {
+        foreach hash<auto> c in (HashCases) {
+            # the literal has values of different types, so its value type is not narrowed to string
+            hash<auto> h = {"type": "dbitest", "user": "u", "pass": "p", "db": "db", "options": c.options};
+            if (!exists c.options) {
+                remove h.options;
+            }
+            checkPool("hash " + c.label, DatasourcePool sub () { return new DatasourcePool(h); }, c);
+        }
+    }
+
+    testPositional() {
+        foreach hash<auto> c in (PositionalCases) {
+            list<auto> args = ("dbitest", "u", "p", "db", NOTHING, NOTHING) + c.args;
+            checkPool("positional " + c.label, DatasourcePool sub () {
+                return create_object_args("Qore::SQL::DatasourcePool", args);
+            }, c);
+        }
+    }
+
+    testString() {
+        foreach hash<auto> c in (StringCases) {
+            string str = ConnStr + c.opts;
+            checkPool("string " + c.label, DatasourcePool sub () { return new DatasourcePool(str); }, c);
+        }
+    }
+
+    #! a datasource string given as the driver argument with the default minimum and maximum
+    /** The driver argument is a datasource string when it has a ':', no port is given and the minimum and maximum are
+        not given, are NOTHING or are the default values 3 and 10
+    */
+    testPositionalString() {
+        foreach list<auto> tail in ((), (NOTHING, NOTHING), (3,), (NOTHING, 10), (3, 10), (3, 10, 0),
+                (NOTHING, NOTHING, 0), (NULL, NULL)) {
+            foreach hash<auto> c in (StringCases) {
+                list<auto> args = (ConnStr + c.opts, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING) + tail;
+                checkPool(sprintf("positional string %y %s", tail, c.label), DatasourcePool sub () {
+                    return create_object_args("Qore::SQL::DatasourcePool", args);
+                }, c);
+            }
+        }
+
+        # with another minimum or maximum or with a port, the driver argument is a driver name, which a datasource
+        # string is not
+        foreach list<auto> tail in ((NOTHING, 2), (11,), (2, 5), (3, 10, 5432), (NOTHING, NOTHING, 5432)) {
+            list<auto> args = (ConnStr, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING) + tail;
+            string label = sprintf("positional string %y", tail);
+            int base = liveConnections();
+            hash<ExceptionInfo> ex;
+            try {
+                create_object_args("Qore::SQL::DatasourcePool", args);
+                fail(label + ": no exception");
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            assertEq("DATASOURCEPOOL-UNSUPPORTED-DATABASE", ex.err, label + ": error");
+            assertEq(base, liveConnections(), label + ": no connection is opened");
+        }
+    }
+
+    #! calls of the positional constructor in the code, whose variant is matched when the code is parsed
+    testPositionalDirect() {
+        checkPool("direct max 2", DatasourcePool sub () {
+            return new DatasourcePool("dbitest", "u", "p", "db", NOTHING, NOTHING, NOTHING, 2);
+        }, {"min": 2, "max": 2});
+        checkPool("direct min 15", DatasourcePool sub () {
+            return new DatasourcePool("dbitest", "u", "p", "db", NOTHING, NOTHING, 15);
+        }, {"min": 15, "max": 15});
+        checkPool("direct min 3 max 10", DatasourcePool sub () {
+            return new DatasourcePool("dbitest", "u", "p", "db", NOTHING, NOTHING, 3, 10);
+        }, {"min": 3, "max": 10});
+        checkPool("direct min 3 max 2", DatasourcePool sub () {
+            return new DatasourcePool("dbitest", "u", "p", "db", NOTHING, NOTHING, 3, 2);
+        }, {"err": "maximum connections must be >= min(3)"});
+        checkPool("direct defaults", DatasourcePool sub () {
+            return new DatasourcePool("dbitest", "u", "p", "db");
+        }, {"min": 3, "max": 10});
+        checkPool("direct datasource string", DatasourcePool sub () {
+            return new DatasourcePool(ConnStr + "{max=2}", NOTHING, NOTHING, NOTHING);
+        }, {"min": 2, "max": 2});
+        checkPool("direct datasource string min 3 max 10", DatasourcePool sub () {
+            return new DatasourcePool(ConnStr + "{min=15}", NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, 3, 10);
+        }, {"min": 15, "max": 15});
+        int max = 1;
+        checkPool("direct max variable", DatasourcePool sub () {
+            return new DatasourcePool("dbitest", "u", "p", "db", NOTHING, NOTHING, NOTHING, max);
+        }, {"min": 1, "max": 1});
+    }
+
+    testCopy() {
+        foreach hash<auto> c in ({"opts": "{max=2}", "min": 2, "max": 2}, {"opts": "{min=15}", "min": 15, "max": 15},
+                {"opts": "{max=1}", "min": 1, "max": 1}) {
+            DatasourcePool orig(ConnStr + c.opts);
+            checkPool("copy " + c.opts, DatasourcePool sub () { return orig.copy(); }, c);
+        }
+    }
+
+    testDeserialization() {
+        foreach hash<auto> c in ({"opts": "{max=2}", "min": 2, "max": 2}, {"opts": "{min=15}", "min": 15, "max": 15},
+                {"opts": "{max=1}", "min": 1, "max": 1}) {
+            binary data;
+            {
+                DatasourcePool orig(ConnStr + c.opts);
+                data = Serializable::serialize(orig);
+            }
+            checkPool("deserialized " + c.opts, DatasourcePool sub () { return Serializable::deserialize(data); }, c);
+        }
+
+        # the configuration hash and the legacy connection-string representation of a pool with a default minimum
+        # above its maximum, as a program could write them: they replace the configuration in the serialized data of
+        # a valid pool
+        hash<SerializationInfo> base_data;
+        {
+            DatasourcePool orig(ConnStr + "{min=1,max=1}");
+            base_data = Serializable::serializeToData(orig);
+        }
+        hash<auto> conf = {"type": "dbitest", "user": "u", "pass": "p", "db": "db", "options": {"max": 2}};
+        foreach auto val in (conf, ConnStr + "{max=2}") {
+            hash<SerializationInfo> sdata = base_data;
+            string key = base_data._index.firstKey();
+            sdata._index{key}._class_data."Qore::SQL::DatasourcePool".conf = val;
+            string label = "deserialized " + val.type();
+            checkPool(label, DatasourcePool sub () { return Serializable::deserialize(sdata); },
+                {"min": 2, "max": 2});
+        }
+    }
+}

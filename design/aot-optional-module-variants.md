@@ -1,0 +1,83 @@
+# Optional-Module Variants of AOT Modules
+
+Copyright (C) 2026 Qore Technologies, s.r.o.
+
+A module that requests a module with `%try-module` takes one of two branches at parse time: with the module
+(`%try-module xml` succeeds) or without it (`%define NoXml`, then `%ifdef`/`%ifndef NoXml`).  The branches change
+declarations, not only calls: constant tables, mime-type maps, deserializer hashes.  An AOT `.qmod` contains the
+branch that its compile took.
+
+- A `.qmod` compiled **without** the module records the failed request in its module metadata
+  (`unavailable_optional_modules`), and the loader refuses it as out of date (`AOT-MODULE-STALE`) once the module can
+  be loaded: the source is loaded instead (qore#6145).
+- A `.qmod` compiled **with** the module references its symbols, and cannot be loaded without it: its load fails
+  (`requires module 'xml', which could not be loaded`), and the loader parses the module's source instead, with the
+  `BINARY-MODULE-SOURCE-FALLBACK` warning (qore#7004).  That costs every process that loads the module the parse of
+  its whole source.
+
+An **optional-module variant** of a module (qore#7005) is the module compiled without a set of the modules that it
+requests with `%try-module`, beside its `.qmod`:
+
+    <module>.without-<name>[-<name>...].qmod
+
+with the names sorted, for example `DataProvider.without-xml.qmod` or `Two.without-Opt-Opt2.qmod`.
+
+## Compiling a variant
+
+`qcc --without-module=<name>` (repeatable) makes the named modules unavailable for the whole compile
+(`qore_aot_set_unavailable_modules()`, checked by `QoreModuleManager::loadModuleIntern()`): a request for one of them
+fails as for a module that is not installed, whatever the module path holds.  So:
+
+- the module's own `%try-module` requests for them fail, its code takes the branch without them, and the artifact
+  records them in `unavailable_optional_modules`, exactly as an artifact compiled on a system without them;
+- every module that the compile loads is resolved without them too: a dependency whose `.qmod` was compiled with one
+  of them is loaded from its own variant, or from its source parsed without the module.  A variant is therefore
+  consistent along its dependency chain: it can only see the declarations of its dependencies without the module;
+- a `%requires` of one of them fails the compile: a module that requires the module cannot have a variant without it;
+- the variant does not depend on the files of the modules that it is compiled without (its depfile does not name
+  them, and qcc writes no candidate paths for them in `<depfile>.optional`): their installation must not rebuild it.
+
+qcc's build manifest records the option (`without_modules`), only when it is given, so that a variant compile and an
+ordinary one are never taken for each other.
+
+## Loading a variant
+
+`QoreModuleManager::loadBinaryModuleFromPath()` loads the module (`loadBinaryModuleFromPathIntern()`).  When that
+fails because a module that the module requires cannot be loaded (`loadAOTBinaryModuleDependencies()` reports which,
+or the module's initialization names it in its exception, `qore_binary_load_error_missing_module()`), and the variant
+for the set of missing modules exists beside the module, the variant is loaded instead.  The variant is accepted only if
+its recorded `unavailable_optional_modules` are **exactly** the missing modules; otherwise it is another module than
+the one that the source is now (`AOT-MODULE-STALE`), and the error of the module stands: the source is loaded, as
+without a variant.  When the variant also fails because one more module is missing, the variant for both is tried; so a
+module that requests two optional modules has a variant for each non-empty set of them.
+
+Nothing in the AOT binary format changes: the existing `unavailable_optional_modules` field identifies a variant, and
+the loader derives the candidate from the name of the missing module.
+
+A variant that the module search found is judged where the module was found, by its own file name there (its
+`QoreModuleFoundIn` has the variant's name), so its trust and its path are those of a file in the same directory.
+
+A variant is used only when the module cannot be loaded: when the optional module is available, the module's own
+`.qmod` is loaded, and the variant is never read.
+
+## Modules compiled against a module that is loaded from its variant
+
+A module that requires a module with a variant (a module that requires `DataProvider` but does not request `xml`
+itself) has no variant of its own, and is compiled against the module's `.qmod`.  It is loaded from its own `.qmod`
+when its dependency is loaded from the dependency's variant:
+
+- the check of a build tree that a module is loaded with the files of the modules that it was compiled against
+  (`checkAOTModuleDependencyFiles()`) accepts the variant of a file that the module was compiled against;
+- a module that uses a declaration that only the dependency's branch with the optional module has fails when it is
+  initialized (a symbol is missing), and its source is loaded instead, as before.
+
+## The build
+
+`QORE_USER_MODULE_AOT_RULES()` (`cmake/QoreMacros.cmake`) compiles the variants of a module whose sources request one
+of `QORE_QMOD_OPTIONAL_VARIANT_MODULES` (`xml;msgpack` by default) with `%try-module`: one per non-empty set of the
+requested modules (`<name>-qmod-variants`, after `<name>-qmod`), linked into the source `qlib` directory beside the
+module's link (`QORE_AOT_LINK_SOURCE_MODULES`), and installed beside the module's `.qmod`.  `QORE_QMOD_OPTIONAL_VARIANTS`
+(on by default) turns them off.
+
+The cost is one more qcc compile per variant (12 qlib modules have variants, one each) and the disk of the variants,
+about the size of their modules.

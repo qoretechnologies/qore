@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - module teardown at process exit with a background JIT compile left running
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

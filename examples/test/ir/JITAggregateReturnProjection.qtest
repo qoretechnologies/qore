@@ -19,7 +19,12 @@ sub test_exit(int rc) {
 }
 
 string qore_bin = TestInterpreter::qore_interpreter();
-string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
+    string var = PlatformOS == "Linux" ? "LD_LIBRARY_PATH" : "DYLD_LIBRARY_PATH";
+    string dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+    *string old_paths = PlatformOS == "Linux" ? ENV.LD_LIBRARY_PATH : ENV.DYLD_LIBRARY_PATH;
+    setenv(var, dir + (old_paths ? ":" + old_paths : ""));
+}
 
 string code = "%modern
 
@@ -78,10 +83,8 @@ string sub kernel(int count, *int optional) {
         effect_value, effects, unassigned);
 }
 
+# ExecModeHarness waits for synchronous compilation on the warm-up call.
 kernel(1, 1);
-if (ENV.QORE_JIT_TEST_WARMUP) {
-    sleep(1000ms);
-}
 printf(\"%s\\n\", kernel(1000, NOTHING));
 ";
 
@@ -93,8 +96,8 @@ script.close();
 
 string sub runMode(string mode, string env = "") {
     return ExecModeHarness::run(sprintf(
-        "%s LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
-        env, libqore_dir, qore_bin, mode, script_path));
+        "%s %s -b --exec-mode=%s %s",
+        env, qore_bin, mode, script_path));
 }
 
 string expected = "2006000:NOTHING:11:2:rejected\n";
@@ -105,7 +108,7 @@ if (ast != expected) {
 }
 
 string disabled = runMode("jit",
-    "QORE_JIT_TEST_WARMUP=1 QORE_DISABLE_JIT_INTERPROCEDURAL_REWRITES=1");
+    "QORE_DISABLE_JIT_INTERPROCEDURAL_REWRITES=1");
 if (disabled != expected) {
     printf("disabled JIT mismatch\nexpected:\n%sactual:\n%s",
         expected, disabled);
@@ -114,7 +117,7 @@ if (disabled != expected) {
 
 # the compilation trace shows the fusion
 hash<ExecModeHarness::ModeRunResult> enabled_run = ExecModeHarness::run_command(sprintf(
-    "QORE_JIT_TEST_WARMUP=1 LD_LIBRARY_PATH=%s %s -b --exec-mode=jit %s", libqore_dir, qore_bin, script_path));
+    "%s -b --exec-mode=jit %s", qore_bin, script_path));
 ExecModeHarness::check_native(enabled_run);
 string enabled = enabled_run.trace.join("\n") + "\n" + enabled_run.out;
 if (enabled !~ /fused [1-9][0-9]* aggregate-return projection group/

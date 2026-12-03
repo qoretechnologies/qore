@@ -64,16 +64,15 @@ private:
     DLLLOCAL void instantiateIntern(ClosureVarValue* cvar, uint64_t order, bool owner = false) {
         //printd(5, "ThreadClosureVariableStack::instantiateIntern(%p = '%s') this: %p pgm: %p\n", cvar ? cvar->id : "null", cvar ? cvar->id : "null", this, getProgram());
 
-        if (curr->pos == QORE_THREAD_STACK_BLOCK) {
-            if (curr->next) {
-                curr = curr->next;
-            } else {
-                curr->next = new Block(curr);
-                //printf("this: %p: add curr: %p, curr->next: %p\n", this, curr, curr->next);
-                curr = curr->next;
-            }
+        Block* b = curr;
+        if (__builtin_expect(b->pos == QORE_THREAD_STACK_BLOCK, 0)) {
+            // a spare block or a new one, which can throw std::bad_alloc; out of line (qore#8106)
+            b = nextBlock();
         }
-        curr->var[curr->pos++] = ClosureStackEntry(cvar, order, owner);
+        // an unsigned index, as in ThreadLocalVariableData::instantiate()
+        unsigned p = b->pos;
+        b->pos = p + 1;
+        b->var[p] = ClosureStackEntry(cvar, order, owner);
     }
 
     //! Releases the reference held by an entry that was just popped
@@ -133,12 +132,6 @@ public:
         }
     }
 
-    DLLLOCAL ClosureVarValue* instantiate(const char* id, const QoreTypeInfo* typeInfo, QoreValue& nval,
-            bool assign, uint64_t order, bool read_only = false) {
-        ClosureVarValue* cvar = new ClosureVarValue(id, typeInfo, nval, assign, read_only);
-        return instantiateNew(cvar, order);
-    }
-
     //! Publishes newly created storage; an existing capture uses instantiate() without acquiring a frame reference.
     DLLLOCAL ClosureVarValue* instantiateNew(ClosureVarValue* cvar, uint64_t order) {
         // no other thread can see the variable yet
@@ -176,14 +169,9 @@ public:
                 curr->pos - 1, curr->var[curr->pos - 1].cvv->id, curr->var[curr->pos - 1].cvv->id);
         }
 #endif
-        if (!curr->pos) {
-            if (curr->next) {
-                //printf("this %p: del curr: %p, curr->next: %p\n", this, curr, curr->next);
-                delete curr->next;
-                curr->next = nullptr;
-            }
-            curr = curr->prev;
-            assert(curr);
+        if (__builtin_expect(!curr->pos, 0)) {
+            // keeps the block left as a spare block; out of line (qore#8106)
+            prevBlock();
         }
         --curr->pos;
     }
@@ -296,16 +284,26 @@ public:
         return nullptr;
     }
 
+    //! pushes a frame boundary marker
+    /** @throw std::bad_alloc if a new block cannot be allocated; the stack is then unchanged (qore#8106)
+    */
     DLLLOCAL void pushFrameBoundary() {
+        // the frame count is incremented once the marker is in place
+        instantiateIntern(nullptr, 0);
         ++frame_count;
         //printd(5, "ThreadClosureVariableStack::pushFrameBoundary(): fc:%d\n", frame_count);
-        instantiateIntern(nullptr, 0);
     }
 
     DLLLOCAL void popFrameBoundary() {
         assert(frame_count >= 0);
         --frame_count;
         //printd(5, "ThreadClosureVariableStack::popFrameBoundary(): fc:%d\n", frame_count);
+        if (__builtin_expect(curr->pos > 0 && !curr->var[curr->pos - 1].cvv, 1)) {
+            assert(!curr->var[curr->pos - 1].decl_order);
+            assert(!curr->var[curr->pos - 1].owner);
+            --curr->pos;
+            return;
+        }
         while (curr->prev || curr->pos) {
             uninstantiateIntern();
             ClosureStackEntry& entry = curr->var[curr->pos];

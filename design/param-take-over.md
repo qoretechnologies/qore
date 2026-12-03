@@ -195,10 +195,36 @@ sibling artifact).
 
 For a local AOT method that needs its declaring class or receiver, an owning call enters the method context
 before it hands over any argument. `qore_rt_try_enter_native_method_v1` verifies the selected native entry and,
-for an instance method, the receiver's exact class and validity. The method runs with its object, declaring
-class, implicit arguments and parse options. On either return or exception, `qore_rt_leave_native_method_v1`
-restores the surrounding context. A call needing dynamic dispatch, argument filtering or a Program switch uses
-the normal method binder.
+for an instance method, the receiver's exact class and validity, and constructs a consolidated
+`QoreNativeMethodContext` (`lib/thread.cpp`, composing `ObjectSubstitutionHelper`, `QoreRtUserCallOverrideHelper`,
+`QoreRtReceiverTypeInfoGuard`, and `QoreProgramLocationHelper` with frame boundaries and closure-environment
+clearing). The method runs with its object, declaring class, optional implicit arguments (omitted when
+`!uvb->usesArgv()`), runtime parse-option override (skipping the save/restore when the thread's override state is
+already cleared), receiver type info, and body parse options, taking an inline same-Program fast path when the
+declaring class's source Program is the thread's active Program. On either return or exception,
+`qore_rt_leave_native_method_v1` destroys `QoreNativeMethodContext` and restores the surrounding context. A call
+needing dynamic dispatch, argument filtering or a Program switch uses the normal method binder.
+
+For a same-module final static owning call whose body and arguments cannot observe the method context or run user
+code, AOT omits `qore_rt_try_enter_native_method_v1` and `qore_rt_leave_native_method_v1` and invokes the
+`.own.<mask>` entry directly (issue #7043). Both halves of the proof are required:
+
+- **Callee proof** (`qore_aot_owning_static_is_context_unobservable()` in `lib/QoreAOT.cpp`, setting
+  `BatchCalleeInfo::context_unobservable_owning_static`): the target must be a same-Program static method
+  (`uvb->pgm == pgm`, `qcp->isSourceProgram(pgm)`), non-synchronized, statically fast-call eligible, with no
+  `argv` use and no type-parameter substitution, returning a scalar-only type (`QoreTypeInfo::returnsOnlyScalars()`).
+  No parameter or body local may be closure-captured or a reference, and every body local must be an IR-only,
+  native-safe scalar local. Every instruction in the body must belong to the non-throwing, context-unobservable
+  subset (no calls, no division, no exceptions, no global/member/parse-option reads), and every `MakeList` or
+  `StoreLocal` (including overwrites of boxed parameters) must produce or store only empty lists, scalar-only
+  lists, or type-exact scalar values (`qore_aot_value_is_scalar_only()`).
+- **Call-site proof** (`emitAotBatchFastEntryOrFallback()` in `lib/QoreIRToLLVM.cpp`, setting
+  `omit_guarded_method_context`): the call must be same-module (`!cross_module`), static (`!object_base`), taking
+  over (`take_over`), with exact arity (`raw_arg_ids.size() == callee_info.num_params`, so no extra arguments are
+  released without the method context), and every argument must be proven destructor-free — either
+  `qore_aot_value_is_scalar_only()` or a freshly constructed `MakeList` whose elements are all
+  `qore_aot_value_is_scalar_only()` — so that neither the body nor the release of an overwritten taken-over
+  parameter can invoke a destructor or observe the surrounding context.
 
 ## Measurements (2026-11-15)
 

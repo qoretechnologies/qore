@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - cancellation of async I/O operations by key and owner across Programs and sandboxes
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -670,8 +669,8 @@ bool sub direct_key(string key) {
         assertEq(0, rq.size(), "the host's operation is still there");
     }
 
-    #! the tenant flushes an owner while the host's callbacks of the owner run; the host's later callback is not
-    #! discarded
+    #! the tenant flushes an owner while its own callback of the owner runs; the host's callback of the owner that runs
+    #! meanwhile is not discarded (the tenant's flush waits only for its own callbacks, qore#6750)
     flushTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the flush is observed with a test hook of a debug build");
@@ -682,13 +681,12 @@ bool sub direct_key(string key) {
         on_exit if (gate.getCount()) {
             gate.dec();
         }
-        # the host's first callback of the owner runs and is held: the tenant's flush waits for it
+        # the tenant's callback of the owner runs and is held: the tenant's flush waits for it
         Queue c1();
         EventNotifier n1();
         n1.notify();
-        AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n1,
-            "spop": hold(new CompletingOperation(n1, c1, gate)), "owner": owner, "to": HangGuard});
-        assertTrue(c1.get(HangGuard), "the first callback runs");
+        tenant.callFunction("submit_given", hold(new CompletingOperation(n1, c1, gate)), n1, owner);
+        assertTrue(c1.get(HangGuard), "the tenant's callback runs");
         Queue flushed();
         background sub () {
             try {

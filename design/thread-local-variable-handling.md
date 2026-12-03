@@ -275,6 +275,19 @@ pthread outside the queue lock, frees the entry and only then decrements the
 external counter. Completed stacks are reclaimed throughout runtime operation.
 The cleanup worker has no Qore program or TID and never executes Qore code.
 
+Threads counted in `thread_counter` (`background` threads in `op_background_thread()`, and `q_run_thread()` threads
+without `QTF_EXTERNAL_LIFECYCLE`) end the same way: they release the TID (`QoreThreadList::deleteDataRelease()`,
+which wakes `thread_join()`), run the thread cleanup functions of the library (`thread_cleanup.run()`, no Qore
+code) and return, and the reaper joins the native thread and only then decrements `thread_counter` (issue #6412).
+`thread_join()` therefore returns before the thread's native TLS destructors have run; only the end of the process,
+which waits for `thread_counter`, waits for them. If the reaper cannot take the thread
+(`ExternalThreadReaper::completeCounted()` fails: the reaper is not running or is stopping, no record could be
+allocated, or, in a forked child, the thread is the one that called `fork()`), `q_finish_counted_thread()` detaches
+the thread and decrements `thread_counter` at once, before its native TLS destructors run.
+`examples/test/qore/threads/thread-join-native-end.qtest` holds one thread in a TLS destructor
+(`dbg_hold_next_thread_tls_exit()`) and checks that `thread_join()` returns, also when it was already waiting, and
+that `num_threads()` no longer counts the thread while `thread_counter` still does.
+
 `qore_cleanup()` stops the services that own external workers, waits for the
 external counter with a non-interruptible internal wait, and joins the cleanup
 worker before unloading native modules. Cancellation cannot abandon this drain:

@@ -440,7 +440,12 @@ int sub fibonacci(int num) {
     @see @ref synchronized
 
     @subsection deprecated-functions "Deprecated" Functions
-    Functions declared with the @ref deprecated keyword will cause a @ref deprecated-warning "deprecated warning" to be raised when the function is referenced (but not when it's declared).
+    Functions and methods declared with the @ref deprecated keyword cause a @ref deprecated-warning "deprecated warning"
+    to be raised at parse time when a call resolves to a deprecated variant (including an abstract method variant), or
+    when a call is resolved at run time and every accessible candidate variant — including inherited and overridden
+    variants in a class hierarchy (excluding runtime-noop variants under @ref require-types "%require-types" or
+    @ref strict-args "%strict-args") — is
+    declared @ref deprecated (but not when the function or method is declared).
 
     In this way API functions (or methods) can be declared as @ref deprecated before eventual removal from the API set.
 
@@ -560,13 +565,14 @@ public class Registry {
     override.
 
     @par Functional Domains and User Modules
-    The code of a @ref user_modules "user module" runs in the module's own @ref Qore::Program "Program", which has the
-    restrictions of the %Program that loads the module, so module code that uses a functional domain that the loading
-    %Program may not use cannot be loaded by it.  A module that uses functional domains itself, such as a module that
-    registers process-wide functionality when it is loaded, declares them with the \c domains key of its
-    @ref user_module_declarations "module declaration": its %Program then does not have the restrictions of those
-    domains, if the module is found in a directory of the process-wide module path (see
-    @ref user_module_declarations).  The code that calls the module is still checked against its own restrictions.
+    The code of a @ref user_modules "user module" runs in the module's own @ref Qore::Program "Program".  A library
+    module (one found in a directory of the process-wide module path) is parsed with its own options whatever %Program
+    loads it; any other module has the restrictions of the %Program that loads it, so module code that uses a
+    functional domain that the loading %Program may not use cannot be loaded by it (see
+    @ref module_parse_option_masks).  A module declares the functional domains that its own code uses with the
+    \c domains key of its @ref user_module_declarations "module declaration", and its functions and methods that give
+    their callers a capability of a domain declare it.  The code that calls the module is still checked against its
+    own restrictions.
 
     @since %Qore 3.0
 */

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - non-blocking socket and TLS reads that end at a pattern split across sends
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

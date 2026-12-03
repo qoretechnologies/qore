@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - all checks run in workers with explicit execution modes
-# test-platform: macos - JIT code generation of local reloads in frames that reflection can change
 
 %modern
 %no-child-restrictions

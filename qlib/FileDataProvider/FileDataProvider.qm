@@ -267,6 +267,14 @@ module FileDataProvider {
     |\c move|\c overwrite|@ref False|without it, the path is moved with @ref Qore::rename_no_replace() "rename_no_replace()" (see @ref FsUtil::move_path() "move_path()"), which checks the target and renames atomically
     |\c copy|\c overwrite|@ref False|without it, the target directory is created exclusively, and a file is copied to a temporary file that is renamed to the target without replacing it, and that is removed if the file cannot be copied (see @ref FsUtil::copy_path() "copy_path()")
 
+    In a directory where the sandbox filesystem policy in force for the caller allows creating and writing files but
+    not deleting them, the exclusive \c create creates the file unnamed and links it to its path instead of renaming
+    a temporary file, which would need delete access; nothing is left behind if it cannot be linked.  A \c copy
+    without \c overwrite does the same where the policy also allows reading the target, which it examines first.  This is supported only on Linux; elsewhere such a request fails with
+    \c UNNAMED-FILE-UNSUPPORTED before anything is written (see @ref sandbox_unnamed_files and
+    @ref FsUtil::create_file_no_replace() "create_file_no_replace()";
+    <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
     The response of \c mkdir has the \c created field, which is @ref True if the request created the directory and
     @ref False if it existed already (without \c exclusive).  A \c mkdir that cannot create the directory, or that
     finds a file that is not a directory at the path, fails with \c DIR-CREATE-FAILURE.
@@ -334,7 +342,8 @@ module FileDataProvider {
       path exists, and the \c mkdir response has the \c created field; \c move and \c copy without \c overwrite
       never replace a target, also one created concurrently, and \c mkdir raises an error when it cannot create the
       directory (see @ref filedataprovider_no_replace)
-      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>)
     - the actions refuse code restricted from the file system (\c PERMISSION-DENIED), also when the provider was lent
       to it, unless code that may use the file system confined the provider to a \c root directory with \c lock
       (the data provider of a file connection, for example); see

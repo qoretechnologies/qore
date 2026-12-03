@@ -1,0 +1,124 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%exec-class IsolationPseudoMethodsTest
+
+#! Pseudo-methods called by name on an object of another isolation domain in a trusted build (qore#8174)
+/** In a trusted build (SandboxManager::createTrustedBuildCall()) that sandboxed code of one isolation domain called,
+    the pseudo-methods of \<object\> (and those of \<value\> that it inherits) called by name on an object of a user
+    class of a Program of another isolation domain give what they give outside the build, as the operators on the
+    object do, on the first (uncached) call of a call site and on the following ones; the methods of the class, a
+    method with the name of a pseudo-method, a member with such a name that the class declares, methodGate(), the
+    builtin methods of a user subclass of a builtin class, copy code, and the call references that
+    \<object\>::getCallReference() returns, are still refused.  The checks are in isolation-pseudo-methods/isolation-pseudo-methods-worker.q, which
+    is run in each execution mode and as a program compiled with qcc.
+*/
+class IsolationPseudoMethodsTest inherits QUnit::Test {
+    public {
+        #! the pseudo-method cases of the worker, in the order it runs them, which give what they give outside the
+        #! build
+        const PseudoCases = (
+            "typeCode", "type", "complexType", "fullType", "isEnum", "keys", "firstKey", "lastKey", "empty", "size",
+            "className", "isSystem", "val", "intp", "strp", "callp", "lsize", "toString", "toInt", "toFloat",
+            "toBool", "toNumber", "iterator", "keyIterator", "pairIterator", "hasCallableMethod",
+            "hasCallableNormalMethod", "hasCallableStaticMethod", "sizep", "uniqueHash", "getCallReference",
+            "auto-className", "call_object_method-className", "call_object_method_args-keys", "reference-className",
+            "class-context-className",
+        );
+
+        #! the expected output of the worker after the pseudo-method cases
+        const Rest = "parity-keys=ok
+parity-size=ok
+op-keys=[\"pub\"],[\"pub\"],[\"pub\"]
+op-elements=1,1,1
+op-member=7,7,7
+op-instanceof=True,True,True
+subclass-typed-className=\"MyCounter\",\"MyCounter\",\"MyCounter\"
+subclass-className=\"MyCounter\",\"MyCounter\",\"MyCounter\"
+subclass-host-className=\"MyCounter\"
+warm-local-className=\"Maker\"
+warm-other-className=\"Maker\",\"Maker\",\"Maker\"
+method-make=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: \"made\"
+static-method-smake=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: \"smade\"
+call_object_method-make=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: \"made\"
+override-className=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: \"overridden\"
+member-code-size=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: 42
+methodGate=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: \"gate nosuch\"
+subclass-getCount=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: 5
+getCallReference-call=refused(calling a method),refused(calling a method),refused(calling a method) host: \"made\"
+getCallReference-static-call=refused(entering a Program),refused(entering a Program),refused(entering a Program) host: \"smade\"
+copy=refused(call),refused(call),refused(call) host: \"copied\"
+member-int-size=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: 1
+gate-className=\"Gated\",\"Gated\",\"Gated\" host: \"Gated\"
+promoted=ok
+";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string worker = get_script_dir() + DirSep + "isolation-pseudo-methods" + DirSep
+            + "isolation-pseudo-methods-worker.q";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("IsolationPseudoMethodsTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " ";
+        addTestCase("each execution mode", \testModes());
+        addTestCase("qcc executables", \testCompiled());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! returns the output with the operations that the refusals name removed
+    private static string anyRefusal(string out) {
+        return regex_subst(out, "refused\\([^)]*\\)", "refused", RE_Global);
+    }
+
+    #! the expected output of the worker
+    private static string expected() {
+        return (map $1 + "=ok\n", PseudoCases).join("") + Rest;
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker), ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + quote(worker)), ExecModeHarness::IRTierName);
+    }
+
+    #! the worker compiled with qcc
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-isolation-pseudo-methods-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "isolation-pseudo-methods" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " "
+                + quote(worker));
+            assertTrue(is_file(exe), "qcc " + opt + " produced the executable");
+            # the operation that a refusal names is not compared: native AOT code dispatches a method by name without
+            # the lookup of the interpreters, and the refusal comes from the entry into the method's Program or the
+            # call of the method, which refuse it as well
+            assertEq(anyRefusal(expected()), anyRefusal(ExecModeHarness::run_any(prefix + quote(exe) + " -b")),
+                "qcc " + opt);
+        }
+    }
+}

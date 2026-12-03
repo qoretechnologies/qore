@@ -5887,10 +5887,22 @@ ws.setEventQueue();
         *int deadline = timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : NOTHING;
         # the connection error of the last attempt that was retried, which a timeout of the connect then reports
         *hash<ExceptionInfo> retried_error;
+        *HttpClientIo::HttpClientStreamHandle retried_stream;
         while (True) {
             # not after the destructor began, also not as a retry; the destructor shuts the manager down, which ends
             # the acquisition
             checkHandshakeCanceled(hcio_mgr);
+            # if a prior attempt was retried and the deadline has now passed before the next acquisition starts,
+            # report the same timeout as when the deadline expired right after that attempt failed (qore#8309)
+            if (retried_error && connectDeadlinePassed(deadline)) {
+                if (retried_stream && !retried_stream.isSubmitted()) {
+                    hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
+                    HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg, retried_error);
+                }
+                HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(sprintf("no connection to %s "
+                    "was acquired within the request's time: the time ran out when an attempt failed",
+                    getHcioTargetKey()), NOTHING, retried_error);
+            }
             # the manager stays registered for the destructor through the whole attempt: the TLS handshake of an
             # HTTP/2 or HTTP/3 connection can be waited for in startStreaming() (the stream waits for its connection to
             # be ready), after acquireStream() returned
@@ -5899,15 +5911,29 @@ ws.setEventQueue();
             # ALPN (H1/H2) and Alt-Svc (H3). We use the same stream for the
             # WS handshake — no probe-and-discard.
             HttpClientIo::HttpClientStreamHandle stream;
+            bool expired_before_wait = False;
             try {
-                stream = hcio_mgr.acquireStream(http_opts.url, NOTHING, getConnectTimeLeft(deadline));
+                stream = hcio_mgr.acquireStream(http_opts.url, NOTHING, getConnectTimeLeft(deadline),
+                    \expired_before_wait);
             } catch (hash<ExceptionInfo> ex) {
                 if (handshake_canceled) {
                     rethrow;
                 }
-                # the deadline ended the acquisition: final, with the error of an attempt retried before it
+                # the deadline ended the acquisition: final, with the error of an attempt retried before it;
+                # if the deadline expired before this acquisition started waiting, report the same timeout as
+                # when the deadline passed right after the previous attempt failed (qore#8309)
                 if (ex.err == "HTTPCLIENT-TIMEOUT") {
                     if (retried_error) {
+                        if (expired_before_wait) {
+                            if (retried_stream && !retried_stream.isSubmitted()) {
+                                hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
+                                HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg,
+                                    retried_error);
+                            }
+                            HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(sprintf("no connection to "
+                                "%s was acquired within the request's time: the time ran out when an attempt failed",
+                                getHcioTargetKey()), NOTHING, retried_error);
+                        }
                         throwRetriedConnectTimeout(ex, retried_error);
                     }
                     rethrow;
@@ -5927,6 +5953,7 @@ ws.setEventQueue();
                     logInfo("WebSocket connection error (%s: %s); retrying on a fresh connection (%d/%d)",
                         ex.err, ex.desc, retries, getHcioMaxConnectRetries());
                     retried_error = ex;
+                    remove retried_stream;
                     continue;
                 }
                 rethrow;
@@ -5994,6 +6021,7 @@ ws.setEventQueue();
                     remove hcio_stream;
                     remove hcio_frame_queue;
                     retried_error = ex;
+                    retried_stream = stream;
                     continue;
                 }
                 # The HTTP connection itself negotiated fine, but the RFC 8441/9220
@@ -9566,10 +9594,15 @@ public class WebSocketClientHcioPollOp {
         try {
             stream.sendData(frame_data);
         } catch (hash<ExceptionInfo> ex) {
+            # The transport session can disappear after the stream's state check. HTTP2-ERROR and QUIC-ERROR
+            # also report other send failures, so only translate their missing-session errors.
             if (ex.err == "HTTPCLIENT-STREAM-CLOSED"
                     || ex.err == "HTTPCLIENT-STATE-ERROR"
                     || ex.err == "HTTP2-STATE-ERROR"
-                    || ex.err == "HTTP3-STATE-ERROR") {
+                    || ex.err == "HTTP3-STATE-ERROR"
+                    || ex.err == "HTTP3-CONNECTION-CLOSED"
+                    || (ex.err == "HTTP2-ERROR" && ex.desc == "no HTTP/2 session active")
+                    || (ex.err == "QUIC-ERROR" && ex.desc == "no active QUIC session on this socket")) {
                 markClosedAndEnqueue(WSCC_AbnormalClosure, "connection lost: " + ex.desc);
                 logError("send failed: %s: %s", ex.err, ex.desc);
                 throw "WEBSOCKET-ERROR",
