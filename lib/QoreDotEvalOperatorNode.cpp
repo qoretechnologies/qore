@@ -174,7 +174,8 @@ static int qore_check_hash_call_ref(const AbstractQoreNode* ref, ExceptionSink* 
 }
 
 int qore_check_object_method_call(QoreObject* obj, const char* name, const QoreClass* qc, const QoreMethod* method,
-        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink, const QoreCallTargetCheckCache* cache) {
+        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink, const QoreCallTargetCheckCache* cache,
+        const qore_class_private* self_call_ctx) {
     // as AbstractMethodCallNode::exec(), up to the evaluation of the arguments
     if (!obj->isValid()) {
         qore_raise_deleted_method_call(xsink, obj, name, qc, method, variant);
@@ -194,8 +195,13 @@ int qore_check_object_method_call(QoreObject* obj, const char* name, const QoreC
     if (cacheable && cache->hit(obj_class, runtime_class)) {
         return 0;
     }
-    const qore_class_private* class_ctx = runtime_class;
-    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*obj_class, class_ctx)) {
+    // an unqualified self call looks the method up from its class context as it is, as SelfFunctionCallNode::evalImpl()
+    // does: self is an object of that class or of a subclass, also one that inherits it through a private:internal
+    // parent class, from which the class context has no private access to the object's class (qore#8359); a call on
+    // another object from the current class context if it has private access to the object's class, as
+    // MethodCallNode::exec() does
+    const qore_class_private* class_ctx = self_call_ctx ? self_call_ctx : runtime_class;
+    if (!self_call_ctx && class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*obj_class, class_ctx)) {
         class_ctx = nullptr;
     }
     // read before the lookup: a change of the method tables during the lookup makes the entry stale
