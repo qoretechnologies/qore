@@ -5776,6 +5776,9 @@ static bool check_link_inputs_debugging(const std::vector<std::string>& paths, c
 //! `qore_aot_<module>_<file>_fragment_blob` symbols
 /** @return false with \a error set if the file is not an object file that can be read or if a fragment symbol does
     not lie in its section's contents; an object without fragments returns true with none
+
+    Stricter than readQoFragmentBlobs() in libqore, which skips a fragment symbol that it cannot read: an input whose
+    fragment cannot be read cannot have its identity checked
 */
 static bool read_object_module_fragments(const std::string& path, std::vector<std::vector<uint8_t>>& fragments,
         std::string& error) {
