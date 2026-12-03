@@ -5,7 +5,8 @@
 
 # File::chown() must enforce the sandbox filesystem policy even when the File object has no name
 # (for example after File::redirect() onto a pipe from File::getPipe(), or a pipe itself) (qore#8334); restricted code
-# cannot redirect a File onto a standard stream at all (qore#8338).
+# cannot redirect a File onto a standard stream at all (qore#8338), and a capability that acts for it redirects only
+# between the Files of its sandbox (qore#8356).
 
 %modern
 %no-child-restrictions
@@ -277,11 +278,42 @@ foreach string kind in ((\"stdin\", \"pipe\")) {
     printf(\"allow_all_%s=%s\\n\", kind, run_case(sm_allow, kind));
     printf(\"trusted_%s=%s\\n\", kind, run_case(sm_trusted, kind));
 
-    # 5. createSystemPolicyCall() capability that serves code that a restricting manager governs
+    # 5. createSystemPolicyCall() capability that serves code that a restricting manager governs; it redirects Files
+    # of its own, which are the host's (qore#8356)
     printf(\"barrier_%s=%s\\n\", kind, run_case(sm_restrict, kind, True));
 
     # 6. no sandbox -> must succeed
     printf(\"unsandboxed_%s=%s\\n\", kind, run_case(NOTHING, kind));
+}
+
+# 5b. a createSystemPolicyCall() capability that serves code that a restricting manager governs changes the owner of
+# a File without a name of its own (the write end of a pipe that it makes), which no policy can check
+{
+    Program p(PO_NEW_STYLE);
+    p.setSandboxManager(sm_restrict);
+    p.parse(\"sub run(*code cap) {
+    if (cap) {
+        cap();
+        return;
+    }
+    hash<PipeInfo> pi = File::getPipe();
+    pi.write.chown(-1, -1);
+}\", \"nameless\");
+    code cap = SandboxManager::createSystemPolicyCall(sub () {
+        hash<PipeInfo> pi = File::getPipe();
+        pi.write.chown(-1, -1);
+    });
+    # the same change by the sandboxed code itself is refused, and allowed in the capability
+    foreach hash<auto> c in ((\"ctx\": \"restrict_nameless\"), (\"ctx\": \"barrier_nameless\", \"cap\": cap)) {
+        string rv;
+        try {
+            p.callFunction(\"run\", c.cap);
+            rv = \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err + \": \" + ex.desc;
+        }
+        printf(\"%s=%s\\n\", c.ctx, rv);
+    }
 }
 ");
 
@@ -304,7 +336,7 @@ foreach string kind in ((\"stdin\", \"pipe\")) {
                 res{m[0]} = m[1];
             }
         }
-        assertEq(14, res.size(), "the child reported every case; output: " + out);
+        assertEq(16, res.size(), "the child reported every case; output: " + out);
 
         # restricted code, also through a capability that serves it, cannot redirect a File onto stdin (qore#8338):
         # File::chown() is never reached; a manager that allows only the whole filesystem still restricts
@@ -325,8 +357,14 @@ foreach string kind in ((\"stdin\", \"pipe\")) {
             "redirected File without a name allowed under allow-all filesystem sandbox");
         assertEq("ok", res.trusted_stdin, "redirected stdin allowed under trusted (allow-all) sandbox");
         assertEq("ok", res.trusted_pipe, "redirected File without a name allowed under trusted (allow-all) sandbox");
-        assertEq("ok", res.barrier_pipe,
-            "redirected File without a name allowed inside createSystemPolicyCall() capability");
+        assertRegex(NamelessRefused, res.restrict_nameless,
+            "File without a name (a pipe) refused under default-deny policy");
+        assertEq("ok", res.barrier_nameless,
+            "File without a name allowed inside createSystemPolicyCall() capability");
+        # a capability that acts for sandboxed code redirects only between the Files of that code's sandbox
+        # (qore#8356): the Files that it opens and makes itself are the host's
+        assertRegex("^SANDBOX-OBJECT-ACCESS-ERROR: .*that its sandbox did not create", res.barrier_pipe,
+            "createSystemPolicyCall() capability cannot redirect the host's File for sandboxed code");
         assertEq("ok", res.unsandboxed_stdin, "redirected stdin allowed without sandbox");
         assertEq("ok", res.unsandboxed_pipe, "redirected File without a name allowed without sandbox");
     }
