@@ -27699,6 +27699,25 @@ static QoreValue f_dbg_socket_stream_records(const QoreListNode* params, Runtime
     return qore_socket_object_private(sock).dbgGetStreamRecordCounts(get_param_value(params, 1).getAsBigInt(), xsink);
 }
 
+/** The value that each QUIC query of the socket returns when it is aborted, by query name (qore#8375).  DEBUG builds
+    only.
+*/
+static QoreValue f_dbg_quic_query_abort_values(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    if (!obj) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_query_abort_values() requires a Socket argument");
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSocketObject> sock(
+        reinterpret_cast<QoreSocketObject*>(
+            const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET, xsink)),
+        xsink);
+    if (*xsink || !sock) {
+        return QoreValue();
+    }
+    return qore_socket_object_private(sock).dbgQuicQueryAbortValues(xsink);
+}
+
 namespace {
 //! the number of RST_STREAM submissions of ended HTTP/2 response bodies that fail, set by dbg_h2_fail_rst_submits()
 std::atomic<int64_t> dbg_h2_rst_submit_failures{0};
@@ -46575,6 +46594,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
         bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "session_id");
+    qns.addBuiltinVariant("dbg_quic_query_abort_values", f_dbg_quic_query_abort_values,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
+        QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_detach_async_io_socket", f_dbg_detach_async_io_socket,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");

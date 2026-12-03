@@ -686,6 +686,17 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL int dbgTlsWriteNow(const char* data, size_t size, int timeout_ms, int& fd, ExceptionSink* xsink);
+
+    //! Debug-only: returns the result of each QUIC query of the socket when the query is aborted (qore#8375)
+    /** Called via the @c dbg_quic_query_abort_values() debug builtin in @ref lib/ql_debug.cpp: a synchronous QUIC
+        query (such as getQuicStreamAckedBytes()) runs without a time limit, so no Qore code can abort one, and its
+        aborted result is tested here.
+
+        @return a hash of the queries by name, each with the value that the query returns when it is aborted
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL QoreHashNode* dbgQuicQueryAbortValues(ExceptionSink* xsink);
 #endif
 };
 

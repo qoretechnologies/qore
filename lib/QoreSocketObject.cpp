@@ -1133,8 +1133,34 @@ public:
         FirstSessionStreamAcked,
         StreamAcked,
         SetInputStreamSendBound,
+        //! the last action (see dbgQuicQueryAbortValues())
         CheckStreamSendRate,
     };
+
+#ifdef DEBUG
+    //! returns the name of the action, for the tests of the actions
+    DLLLOCAL static const char* actionName(Action action) {
+        switch (action) {
+            case Action::FirstSessionClosed: return "FirstSessionClosed";
+            case Action::FirstSessionId: return "FirstSessionId";
+            case Action::GoawayState: return "GoawayState";
+            case Action::GoawayReceived: return "GoawayReceived";
+            case Action::PeerCertificate: return "PeerCertificate";
+            case Action::CipherName: return "CipherName";
+            case Action::CipherVersion: return "CipherVersion";
+            case Action::StreamComplete: return "StreamComplete";
+            case Action::StreamTrailers: return "StreamTrailers";
+            case Action::MaxDatagramSize: return "MaxDatagramSize";
+            case Action::DatagramSupported: return "DatagramSupported";
+            case Action::FirstSessionStreamAcked: return "FirstSessionStreamAcked";
+            case Action::StreamAcked: return "StreamAcked";
+            case Action::SetInputStreamSendBound: return "SetInputStreamSendBound";
+            case Action::CheckStreamSendRate: return "CheckStreamSendRate";
+        }
+        assert(false);
+        return "?";
+    }
+#endif
 
     //! Sets the bounds that the SetInputStreamSendBound action applies (qore#7280)
     DLLLOCAL void setSendBound(int64_t n_min_rate, int64_t n_window_ms, int64_t n_stall_ms) {
@@ -1291,6 +1317,9 @@ private:
             case Action::FirstSessionId:
             case Action::MaxDatagramSize:
                 return 0;
+            // as when there is no session: -1 (qore#8375)
+            case Action::FirstSessionStreamAcked:
+            case Action::StreamAcked:
             case Action::CheckStreamSendRate:
                 return -1;
             case Action::GoawayReceived:
@@ -6690,6 +6719,26 @@ QoreHashNode* qore_socket_object_private::dbgGetStreamRecordCounts(int64_t sessi
         return nullptr;
     }
     return h2->dbgGetStreamRecordCounts();
+}
+
+QoreHashNode* qore_socket_object_private::dbgQuicQueryAbortValues(ExceptionSink* xsink) {
+    typedef QoreSocketObjectQuicQueryPollOperation::Action Action;
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    for (int i = 0; i <= static_cast<int>(Action::CheckStreamSendRate); ++i) {
+        Action action = static_cast<Action>(i);
+        ReferenceHolder<QoreSocketObjectQuicQueryPollOperation> op(
+            new QoreSocketObjectQuicQueryPollOperation(so, action), xsink);
+        // as the controller aborts an operation
+        op->abort(xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        rv->setKeyValue(QoreSocketObjectQuicQueryPollOperation::actionName(action), op->getOutput(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+    }
+    return rv.release();
 }
 
 int qore_socket_object_private::dbgHoldH2Writes(bool hold, ExceptionSink* xsink) {
