@@ -1763,6 +1763,7 @@ public:
 private:
 #ifdef DEBUG
     friend class QuicPacketPacingTest;
+    friend class QuicBatchRecvErrorTest;
 #endif
     DLLLOCAL QuicSession();
 
@@ -3060,6 +3061,12 @@ DLLLOCAL void qore_quic_test_forget_receive_fd(int fd);
     was not woken before its timeout
 */
 DLLLOCAL bool qore_quic_test_wait_delivered_woken(int timeout_ms, const std::function<void()>& waiting);
+
+//! Debug-only, for tests: hook called in QuicSession::readPacketBatch() to inspect or inject
+//! ngtcp2_conn_read_pkt() return values (qore#8355). If @p handled is set to true, the hook's return value is used
+//! instead of calling ngtcp2_conn_read_pkt().
+using QuicReadPktTestHook = int (*)(QuicSession* session, int pkt_index, bool& handled);
+DLLLOCAL extern std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook;
 
 #endif
 

@@ -34488,6 +34488,274 @@ public:
     }
 };
 
+class QuicBatchRecvErrorTest {
+public:
+    static std::shared_ptr<QuicSession> makeSession(UnitTestCounters& c, sockaddr_in& local, sockaddr_in& peer,
+            bool as_server = false) {
+        local = {};
+        local.sin_family = AF_INET;
+        local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        local.sin_port = htons(12345);
+        peer = local;
+        peer.sin_port = htons(443);
+        ExceptionSink xsink;
+        auto session = QuicSession::createClient(nullptr, &xsink, "localhost", 443,
+            reinterpret_cast<const sockaddr*>(&local), sizeof(local),
+            reinterpret_cast<const sockaddr*>(&peer), sizeof(peer));
+        UT_ASSERT(c, session && !xsink, "QUIC batch recv: session created");
+        xsink.clear();
+        if (session) {
+            // Write initial handshake packet so ngtcp2 installs Initial crypto keys and
+            // writeConnectionClose() can emit a terminal CONNECTION_CLOSE frame.
+            QuicPacketBatch init_pkts;
+            session->processTimerAndWrite(init_pkts, &xsink);
+            xsink.clear();
+            if (as_server) {
+                session->is_server_ = true;
+            }
+            session->pending_write_.store(false, std::memory_order_release);
+        }
+        return session;
+    }
+
+    static void makeBatch(QuicReceivedPacket (&batch)[3], const sockaddr_in& local, const sockaddr_in& peer,
+            const uint8_t* payload, size_t payload_len) {
+        for (int i = 0; i < 3; ++i) {
+            batch[i].path.local.addr = reinterpret_cast<ngtcp2_sockaddr*>(const_cast<sockaddr_in*>(&local));
+            batch[i].path.local.addrlen = sizeof(local);
+            batch[i].path.remote.addr = reinterpret_cast<ngtcp2_sockaddr*>(const_cast<sockaddr_in*>(&peer));
+            batch[i].path.remote.addrlen = sizeof(peer);
+            batch[i].data = payload;
+            batch[i].len = payload_len;
+        }
+    }
+
+    static std::string takeErr(ExceptionSink& xsink) {
+        if (!xsink) {
+            return {};
+        }
+        QoreStringValueHelper e(xsink.getExceptionErr());
+        std::string rv = e ? e->c_str() : "";
+        xsink.clear();
+        return rv;
+    }
+
+    static void run(UnitTestCounters& c) {
+        struct HookState {
+            QuicSession* target = nullptr;
+            int fail_idx = -1;
+            int fail_rv = 0;
+            bool push_verify_err = false;
+            int calls = 0;
+        };
+        static HookState state;
+        auto hook_fn = [](QuicSession* s, int idx, bool& handled) -> int {
+            if (s != state.target) {
+                return 0;
+            }
+            ++state.calls;
+            if (state.fail_idx < 0) {
+                // passthrough to real ngtcp2_conn_read_pkt() while counting calls
+                handled = false;
+                return 0;
+            }
+            handled = true;
+            if (idx == state.fail_idx) {
+                if (state.push_verify_err) {
+                    ERR_put_error(ERR_LIB_SSL, 0, SSL_R_CERTIFICATE_VERIFY_FAILED, __FILE__, __LINE__);
+                }
+                return state.fail_rv;
+            }
+            return 0;
+        };
+        struct HookGuard {
+            HookGuard(QuicReadPktTestHook fn) {
+                qore_dbg_quic_read_pkt_hook.store(fn, std::memory_order_release);
+            }
+            ~HookGuard() {
+                qore_dbg_quic_read_pkt_hook.store(nullptr, std::memory_order_release);
+                state = {};
+            }
+        } hook_guard(hook_fn);
+
+        const uint8_t garbage[32] = {0x40, 0xde, 0xad, 0xbe, 0xef};
+
+        // 1. Terminal TLS error (NGTCP2_ERR_CRYPTO) on packet 1 of 3: stops batch, raises QUIC-READ-ERROR,
+        // does not set pending_write_, and writeConnectionClose() transitions session to closed.
+        {
+            sockaddr_in local, peer;
+            auto s = makeSession(c, local, peer);
+            if (s) {
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), 1, NGTCP2_ERR_CRYPTO, false, 0};
+                ExceptionSink xsink;
+                int rv = s->readPacketBatch(batch, 3, &xsink);
+                UT_ASSERT_EQ(c, -1, rv, "QUIC batch recv (CRYPTO): returns -1");
+                UT_ASSERT_EQ(c, 2, state.calls, "QUIC batch recv (CRYPTO): stops at packet 1 (packet 2 not read)");
+                std::string err = takeErr(xsink);
+                UT_ASSERT(c, err == "QUIC-READ-ERROR",
+                    ("QUIC batch recv (CRYPTO): raises QUIC-READ-ERROR, got: " + err).c_str());
+                UT_ASSERT(c, !s->hasPendingWrite(), "QUIC batch recv (CRYPTO): pending_write_ not set");
+                uint8_t close_buf[1280];
+                ssize_t close_len = s->writeConnectionClose(close_buf, sizeof(close_buf));
+                UT_ASSERT(c, close_len > 0, "QUIC batch recv (CRYPTO): writeConnectionClose emits terminal packet");
+                UT_ASSERT(c, s->isClosed(), "QUIC batch recv (CRYPTO): session is closed after writeConnectionClose");
+            }
+        }
+
+        // 2. Terminal TLS certificate verification error (NGTCP2_ERR_CRYPTO + SSL_R_CERTIFICATE_VERIFY_FAILED)
+        {
+            sockaddr_in local, peer;
+            auto s = makeSession(c, local, peer);
+            if (s) {
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), 0, NGTCP2_ERR_CRYPTO, true, 0};
+                ExceptionSink xsink;
+                int rv = s->readPacketBatch(batch, 3, &xsink);
+                UT_ASSERT_EQ(c, -1, rv, "QUIC batch recv (TLS verify): returns -1");
+                UT_ASSERT_EQ(c, 1, state.calls, "QUIC batch recv (TLS verify): stops at packet 0");
+                std::string err = takeErr(xsink);
+                UT_ASSERT(c, err == "SOCKET-SSL-ERROR",
+                    ("QUIC batch recv (TLS verify): raises SOCKET-SSL-ERROR, got: " + err).c_str());
+            }
+        }
+
+        // 3. Transport/protocol error (NGTCP2_ERR_FRAME_ENCODING) on packet 0 of 3
+        {
+            sockaddr_in local, peer;
+            auto s = makeSession(c, local, peer);
+            if (s) {
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), 0, NGTCP2_ERR_FRAME_ENCODING, false, 0};
+                ExceptionSink xsink;
+                int rv = s->readPacketBatch(batch, 3, &xsink);
+                UT_ASSERT_EQ(c, -1, rv, "QUIC batch recv (FRAME_ENCODING): returns -1");
+                UT_ASSERT_EQ(c, 1, state.calls, "QUIC batch recv (FRAME_ENCODING): stops at packet 0");
+                std::string err = takeErr(xsink);
+                UT_ASSERT(c, err == "QUIC-READ-ERROR",
+                    ("QUIC batch recv (FRAME_ENCODING): raises QUIC-READ-ERROR, got: " + err).c_str());
+                UT_ASSERT(c, !s->hasPendingWrite(), "QUIC batch recv (FRAME_ENCODING): pending_write_ not set");
+                uint8_t close_buf[1280];
+                ssize_t close_len = s->writeConnectionClose(close_buf, sizeof(close_buf));
+                UT_ASSERT(c, close_len > 0 && s->isClosed(),
+                    "QUIC batch recv (FRAME_ENCODING): writeConnectionClose closes session");
+            }
+        }
+
+        // 4. Fatal ngtcp2 errors (NGTCP2_ERR_CALLBACK_FAILURE, NGTCP2_ERR_NOMEM): ngtcp2_err_is_fatal() is true,
+        // stops batch, raises QUIC-READ-ERROR, marks session dropped/closed immediately, rejects subsequent batches.
+        for (int fatal_rv : {NGTCP2_ERR_CALLBACK_FAILURE, NGTCP2_ERR_NOMEM}) {
+            sockaddr_in local, peer;
+            auto s = makeSession(c, local, peer);
+            if (s) {
+                UT_ASSERT(c, ngtcp2_err_is_fatal(fatal_rv) != 0, "QUIC batch recv (fatal): ngtcp2_err_is_fatal");
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), 0, fatal_rv, false, 0};
+                ExceptionSink xsink;
+                int rv = s->readPacketBatch(batch, 3, &xsink);
+                UT_ASSERT_EQ(c, -1, rv, "QUIC batch recv (fatal): returns -1");
+                UT_ASSERT_EQ(c, 1, state.calls, "QUIC batch recv (fatal): stops at packet 0");
+                std::string err = takeErr(xsink);
+                UT_ASSERT(c, err == "QUIC-READ-ERROR",
+                    ("QUIC batch recv (fatal): raises QUIC-READ-ERROR, got: " + err).c_str());
+                UT_ASSERT(c, s->isDropped() && s->isClosed(),
+                    "QUIC batch recv (fatal): session is dropped/closed immediately");
+                UT_ASSERT(c, !s->hasPendingWrite(), "QUIC batch recv (fatal): pending_write_ not set");
+                // Subsequent batch must process 0 packets
+                state.calls = 0;
+                int rv2 = s->readPacketBatch(batch, 3, &xsink);
+                UT_ASSERT_EQ(c, 0, rv2, "QUIC batch recv (fatal follow-up): returns 0");
+                UT_ASSERT_EQ(c, 0, state.calls, "QUIC batch recv (fatal follow-up): 0 packets processed");
+                UT_ASSERT(c, !xsink, "QUIC batch recv (fatal follow-up): no exception");
+                xsink.clear();
+            }
+        }
+
+        // 5. Graceful close (NGTCP2_ERR_DRAINING, NGTCP2_ERR_CLOSING): stops batch, returns 0, no exception,
+        // does not set pending_write_.
+        for (int close_rv : {NGTCP2_ERR_DRAINING, NGTCP2_ERR_CLOSING}) {
+            sockaddr_in local, peer;
+            auto s = makeSession(c, local, peer);
+            if (s) {
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), 0, close_rv, false, 0};
+                ExceptionSink xsink;
+                int rv = s->readPacketBatch(batch, 3, &xsink);
+                UT_ASSERT_EQ(c, 0, rv, "QUIC batch recv (draining/closing): returns 0");
+                UT_ASSERT_EQ(c, 1, state.calls, "QUIC batch recv (draining/closing): stops at packet 0");
+                UT_ASSERT(c, !xsink, "QUIC batch recv (draining/closing): no exception");
+                UT_ASSERT(c, !s->hasPendingWrite(), "QUIC batch recv (draining/closing): pending_write_ not set");
+                xsink.clear();
+            }
+        }
+
+        // 6. Server NGTCP2_ERR_DROP_CONN and NGTCP2_ERR_RETRY: stops batch, raises QUIC-DROP-CONN, sets dropped_
+        // and retry_requested_, does not set pending_write_, subsequent batch processes 0 packets.
+        for (int drop_rv : {NGTCP2_ERR_DROP_CONN, NGTCP2_ERR_RETRY}) {
+            sockaddr_in local, peer;
+            auto s = makeSession(c, local, peer, true);
+            if (s) {
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), 0, drop_rv, false, 0};
+                ExceptionSink xsink;
+                int rv = s->readPacketBatch(batch, 3, &xsink);
+                UT_ASSERT_EQ(c, -1, rv, "QUIC batch recv (server drop/retry): returns -1");
+                UT_ASSERT_EQ(c, 1, state.calls, "QUIC batch recv (server drop/retry): stops at packet 0");
+                std::string err = takeErr(xsink);
+                UT_ASSERT(c, err == "QUIC-DROP-CONN",
+                    ("QUIC batch recv (server drop/retry): raises QUIC-DROP-CONN, got: " + err).c_str());
+                UT_ASSERT(c, s->isDropped() && s->isClosed(),
+                    "QUIC batch recv (server drop/retry): session is dropped/closed");
+                UT_ASSERT_EQ(c, drop_rv == NGTCP2_ERR_RETRY, s->isRetryRequested(),
+                    "QUIC batch recv (server drop/retry): retry_requested_ matches");
+                UT_ASSERT(c, !s->hasPendingWrite(), "QUIC batch recv (server drop/retry): pending_write_ not set");
+                state.calls = 0;
+                int rv2 = s->readPacketBatch(batch, 3, &xsink);
+                UT_ASSERT_EQ(c, 0, rv2, "QUIC batch recv (server drop/retry follow-up): returns 0");
+                UT_ASSERT_EQ(c, 0, state.calls, "QUIC batch recv (server drop/retry follow-up): 0 packets processed");
+                xsink.clear();
+            }
+        }
+
+        // 7. Recoverable-drop control: real garbage datagrams passed to real ngtcp2_conn_read_pkt() return 0 and
+        // allow all 3 packets in the batch to be processed without closing the session.
+        {
+            sockaddr_in local, peer;
+            auto s = makeSession(c, local, peer);
+            if (s) {
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), -1, 0, false, 0};
+                ExceptionSink xsink;
+                int rv = s->readPacketBatch(batch, 3, &xsink);
+                UT_ASSERT_EQ(c, 0, rv, "QUIC batch recv (recoverable drop): returns 0");
+                UT_ASSERT_EQ(c, 3, state.calls, "QUIC batch recv (recoverable drop): all 3 packets processed");
+                UT_ASSERT(c, !xsink, "QUIC batch recv (recoverable drop): no exception");
+                UT_ASSERT(c, s->hasPendingWrite(), "QUIC batch recv (recoverable drop): pending_write_ set");
+                UT_ASSERT(c, !s->isClosed(), "QUIC batch recv (recoverable drop): session stays open");
+                xsink.clear();
+            }
+        }
+    }
+};
+
+static QoreValue f_dbg_run_quic_batch_recv_error_tests(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    UnitTestCounters c;
+    QuicBatchRecvErrorTest::run(c);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("test_count", static_cast<int64>(c.test_count), xsink);
+    rv->setKeyValue("pass_count", static_cast<int64>(c.pass_count), xsink);
+    rv->setKeyValue("fail_count", static_cast<int64>(c.fail_count), xsink);
+    return rv.release();
+}
+
 //! Each datagram of a batch is sent to the address of its own path, and the datagrams without one to the address
 //! given to the send (qore#7847)
 /** A server connection writes datagrams for more than one path in a batch (the PATH_CHALLENGE of a path being
@@ -45175,6 +45443,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_run_variant_search_tests", f_dbg_run_variant_search_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_run_http_pool_hit_readiness_tests", f_dbg_run_http_pool_hit_readiness_tests,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_run_quic_batch_recv_error_tests", f_dbg_run_quic_batch_recv_error_tests,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_run_tls_duplex_tests", f_dbg_run_tls_duplex_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
