@@ -6314,17 +6314,15 @@ public:
     /** @param loc the location of its declaration, if known (code read from an AOT image)
     */
     DLLLOCAL void addMember(const char* mem, ClassAccess access, const QoreTypeInfo* n_typeinfo, QoreValue initial_value,
-            const QoreProgramLocation* loc = nullptr) {
-        assert(!members.inList(mem));
-        if (!has_sig_changes) {
-            has_sig_changes = true;
-        }
-        members.addNoCheck(strdup(mem), new QoreMemberInfo(loc ? loc : &loc_builtin, n_typeinfo, nullptr,
-            initial_value, access, this));
-        if (access == Public && !has_public_memdecl) {
-            has_public_memdecl = true;
-        }
-    }
+            const QoreProgramLocation* loc = nullptr);
+
+    //! adds a member, which the map owns from here on, with a copy of its name; the name and \a info are freed if
+    //! the map does not keep them (qore#7701)
+    /** The flag of a public member declaration is set before the member is added, as the map of a class that is not
+        finalized keeps the member also if its index cannot be updated; it is cleared again if the map does not keep
+        the member, as it makes the objects of the class reject the members that it does not declare
+    */
+    DLLLOCAL void addOwnedMember(const char* mem, ClassAccess access, QoreMemberInfo* info);
 
     DLLLOCAL void insertBuiltinStaticMethod(QoreMethod* m) {
         assert(m->isStatic());

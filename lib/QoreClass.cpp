@@ -7277,18 +7277,40 @@ void qore_class_private::addBuiltinMemberWithAccessors(const char* mem, ClassAcc
     if (!has_sig_changes) {
         has_sig_changes = true;
     }
-    // the flags are set before the member is added: a map that is not frozen keeps the member also if its index
-    // cannot be updated, and the member's accessors must then be found; a flag left set when the member is not added
-    // only makes member accesses take the slower path of a class with accessors
-    if (access == Public && !has_public_memdecl) {
-        has_public_memdecl = true;
-    }
-    // written only when it changes: a member added to a published class (module-jni) is added while other threads
-    // read the class's flags without a lock
+    // the accessor flags are set before the member is added: a map that is not frozen keeps the member also if its
+    // index cannot be updated, and the member's accessors must then be found; a flag left set when the member is not
+    // added only makes member accesses take the slower path of a class with accessors.  Written only when it
+    // changes: a member added to a published class (module-jni) is added while other threads read the class's flags
+    // without a lock
     setHasMemberAccessors();
     // the name and the member (with the accessors, which release the module data) are freed if the map does not keep
     // them, as when the index of a published map cannot be built (qore#7701)
-    add_owned_member(members, mem, mi.release());
+    addOwnedMember(mem, access, mi.release());
+}
+
+void qore_class_private::addMember(const char* mem, ClassAccess access, const QoreTypeInfo* n_typeinfo,
+        QoreValue initial_value, const QoreProgramLocation* loc) {
+    assert(!members.inList(mem));
+    if (!has_sig_changes) {
+        has_sig_changes = true;
+    }
+    addOwnedMember(mem, access, new QoreMemberInfo(loc ? loc : &loc_builtin, n_typeinfo, nullptr, initial_value,
+        access, this));
+}
+
+void qore_class_private::addOwnedMember(const char* mem, ClassAccess access, QoreMemberInfo* info) {
+    bool set_public = access == Public && !has_public_memdecl;
+    if (set_public) {
+        has_public_memdecl = true;
+    }
+    try {
+        add_owned_member(members, mem, info);
+    } catch (...) {
+        if (set_public && !members.inList(mem)) {
+            has_public_memdecl = false;
+        }
+        throw;
+    }
 }
 
 QoreValue qore_class_private::evalMemberAccessorGet(QoreObject* self, const char* mem, const QoreMemberInfo& mi,
@@ -9018,7 +9040,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_dbg_class_member_index_error(const Qor
 //! built again, QoreMemberMap::dbgGenerations()), \c indexed (true if the map has an index), and the state of its
 //! accessor check: \c accessor_error (qore_class_private::dbgCheckAccessorState(), an empty string if
 //! member_accessor_check agrees with has_member_accessors and data_final), \c has_member_accessors, \c data_final and
-//! \c may_have_accessors (qore#7701); debug builds only, for tests (see dlsym())
+//! \c may_have_accessors, and \c has_public_memdecl (the class or a parent class declares a public member;
+//! qore#7701); debug builds only, for tests (see dlsym())
 extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_member_map_state(const QoreClass* qc) {
     const qore_class_private* priv = qore_class_private::get(*qc);
     // the hash is filled without an error: a sink is given to its setters, which require one
@@ -9031,6 +9054,7 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_member_map_state(const QoreCla
     rv->setKeyValue("has_member_accessors", priv->has_member_accessors.load(std::memory_order_acquire), &xsink);
     rv->setKeyValue("data_final", priv->dataFinal(), &xsink);
     rv->setKeyValue("may_have_accessors", priv->mayHaveMemberAccessors(), &xsink);
+    rv->setKeyValue("has_public_memdecl", priv->has_public_memdecl, &xsink);
     return rv.release();
 }
 
@@ -10115,10 +10139,12 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
         printd(5, "qore_class_private::parseImportMembers() this: %p '%s' importing <- '%s::%s' ('%s') new " \
             "access: '%s' old: '%s'\n", this, name.c_str(), qc.name.c_str(), i.first, i.second->exp.getTypeName(),
             privpub(nmi->access), privpub(i.second->access));
-        add_inherited(i.first, holder);
+        // the accessor flag is set before the member is added: the map of a class that is not finalized keeps the
+        // member also if its index cannot be updated, and the member's accessors must then be found (qore#7701)
         if (nmi->getAccessors()) {
             setHasMemberAccessors();
         }
+        add_inherited(i.first, holder);
     }
 }
 

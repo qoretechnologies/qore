@@ -854,8 +854,8 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
         assertEq(0, h.gen_generations);
     }
 
-    #! a member with accessors added to a finalized class, as the jni module adds the fields of a Java class, with the
-    #! build of the new index of the members failing (qore#7701)
+    #! a member with accessors added to a class that is not finalized, with the update of the index of its members
+    #! failing (qore#7701)
     openAccessorFaultTest() {
         *hash<auto> h = AncestryProbe::openAccessorFault();
         if (!h) {
@@ -869,8 +869,11 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
         assertEq("", h.open_index_error);
         assertEq("", h.open_accessor_error);
         assertTrue(h.open_has_member_accessors);
+        assertTrue(h.open_has_public_memdecl);
     }
 
+    #! a member with accessors added to a finalized class, as the jni module adds the fields of a Java class, with the
+    #! build of the new index of the members failing (qore#7701)
     lateAccessorFaultTest() {
         *hash<auto> h = AncestryProbe::lateAccessorFault();
         if (!h) {
@@ -881,10 +884,20 @@ public class ListPlain { int m() { return 1; } }", "list-copy-source");
         assertTrue(h.threw);
         assertEq(1, h.releases_after_fault);
         assertFalse(h.found_after_fault);
+        # the class, whose other members are private, still declares no public member
+        assertFalse(h.fault_has_public_memdecl);
+        assertEq("", h.fault_index_error);
+        # a public member without accessors added with the same fault is not added either
+        assertTrue(h.plain_threw);
+        assertFalse(h.plain_found);
+        assertFalse(h.plain_has_public_memdecl);
+        assertEq("", h.plain_index_error);
         # the same addition without the fault succeeds; the accessors keep the module data
         assertEq(0, h.retry_rc);
         assertTrue(h.retry_found);
         assertEq(1, h.releases_after_retry);
+        assertTrue(h.retry_has_public_memdecl);
+        assertEq("", h.retry_accessor_error);
     }
 
     gapObjectTest() {

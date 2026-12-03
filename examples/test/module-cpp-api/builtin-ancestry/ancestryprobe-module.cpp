@@ -2384,9 +2384,12 @@ void fault_accessor_release(const void*) {
 //! AncestryProbe::lateAccessorFault(): a member with accessors is added to a class that is finalized (its members
 //! are frozen), as the jni module adds the fields of a Java class, with the build of the new index of the members
 //! failing (debug builds: qore_dbg_arm_member_index_fault(); qore#7701); returns nothing in a release build
-/** Returns \c threw (the addition raised std::bad_alloc), \c releases_after_fault (the calls of the release function
-    of the module data then: 1, as the member and its accessors are freed), \c found_after_fault, \c retry_rc,
-    \c retry_found and \c releases_after_retry (the same addition without the fault)
+/** The class has private members only.  Returns \c threw (the addition raised std::bad_alloc),
+    \c releases_after_fault (the calls of the release function of the module data then: 1, as the member and its
+    accessors are freed), \c found_after_fault, the state of the class's member map then (add_map_state(), prefix
+    \c fault), \c plain_threw and \c plain_found (a public member without accessors added with the same fault),
+    the state then (prefix \c plain), \c retry_rc, \c retry_found, \c releases_after_retry (the addition of the
+    member with accessors without the fault) and the state then (prefix \c retry)
 */
 QoreValue f_late_accessor_fault(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
     typedef void (*arm_t)(int);
@@ -2404,7 +2407,7 @@ QoreValue f_late_accessor_fault(const QoreListNode*, RuntimeConfig&, ExceptionSi
     // whose build the fault point fails
     for (int i = 0; i < 8; ++i) {
         std::string mname = "plain" + std::to_string(i);
-        if (qc->addMember(mname.c_str(), Public, bigIntTypeInfo, QoreValue(1), xsink)) {
+        if (qc->addMember(mname.c_str(), Private, bigIntTypeInfo, QoreValue(1), xsink)) {
             return QoreValue();
         }
     }
@@ -2427,26 +2430,45 @@ QoreValue f_late_accessor_fault(const QoreListNode*, RuntimeConfig&, ExceptionSi
     rv->setKeyValue("threw", threw, xsink);
     rv->setKeyValue("releases_after_fault", static_cast<int64>(fault_accessor_releases.load()), xsink);
     rv->setKeyValue("found_after_fault", class_has_member(*qc, "acc"), xsink);
+    add_map_state(**rv, "fault", qc, xsink);
     if (!threw) {
         // the fault point was not reached: the member was added, and adding it again is not allowed
         return rv.release();
     }
+    // a public member without accessors, with the same fault: freed, and the class still declares no public member
+    bool plain_threw = false;
+    arm(1);
+    try {
+        qc->addMember("plainLate", Public, bigIntTypeInfo, QoreValue(2), xsink);
+    } catch (std::bad_alloc&) {
+        plain_threw = true;
+    }
+    arm(0);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("plain_threw", plain_threw, xsink);
+    rv->setKeyValue("plain_found", class_has_member(*qc, "plainLate"), xsink);
+    add_map_state(**rv, "plain", qc, xsink);
     int rc = qc->addBuiltinMemberWithAccessors("acc", Public, bigIntOrNothingTypeInfo, accessor_get, accessor_set,
         &data, fault_accessor_release, xsink);
     rv->setKeyValue("retry_rc", static_cast<int64>(rc), xsink);
     rv->setKeyValue("retry_found", class_has_member(*qc, "acc"), xsink);
     rv->setKeyValue("releases_after_retry", static_cast<int64>(fault_accessor_releases.load()), xsink);
+    add_map_state(**rv, "retry", qc, xsink);
     return rv.release();
 #else
     return QoreValue();
 #endif
 }
+
 //! AncestryProbe::openAccessorFault(): a member with accessors is added to a class that is not finalized, with the
 //! update of the index of its members failing (debug builds: qore_dbg_arm_member_index_fault(); qore#7701); returns
 //! nothing in a release build
 /** The map of a class that is not finalized keeps a member whose index update fails (it drops its index, and its
     lookups search the list): the member is kept with its accessors, whose module data are not released, and the class
-    has the flags of a class with members with accessors.  Returns \c threw, \c found_after_fault,
+    has the flags of a class with members with accessors and of a class with a public member (its other members are
+    private).  Returns \c threw, \c found_after_fault,
     \c releases_after_fault and the state of the class's member map and accessor check (add_map_state(), prefix
     \c open)
 */
@@ -2464,7 +2486,7 @@ QoreValue f_open_accessor_fault(const QoreListNode*, RuntimeConfig&, ExceptionSi
     // enough members that the map has an index (QoreMemberMap::IndexThreshold, 8), which the addition below updates
     for (int i = 0; i < 8; ++i) {
         std::string mname = "plain" + std::to_string(i);
-        if (qc->addMember(mname.c_str(), Public, bigIntTypeInfo, QoreValue(1), xsink)) {
+        if (qc->addMember(mname.c_str(), Private, bigIntTypeInfo, QoreValue(1), xsink)) {
             return QoreValue();
         }
     }
