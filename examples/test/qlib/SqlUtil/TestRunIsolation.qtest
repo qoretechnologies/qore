@@ -91,10 +91,12 @@ class TestRunIsolationTest inherits QUnit::Test {
         sf.close();
         # when the holder has ended, however it ended, the shell that runs it says so, so that a holder that fails
         # before it holds the lock is reported instead of waited for
-        system(sprintf("sh -c '%s %s > %s/out 2>&1; echo ended > %s' &", TestInterpreter::qore_interpreter(), script, dir,
+        # Keep the shell's ready writer open across both messages so EOF means it has finished reporting.
+        system(sprintf("sh -c '%s %s > %s/out 2>&1; echo ended' > %s &", TestInterpreter::qore_interpreter(), script, dir,
             ready));
         File r();
         r.open2(ready);
+        on_exit r.read(-1);
         string line = r.readLine(False);
         if (line != "held") {
             File out();
