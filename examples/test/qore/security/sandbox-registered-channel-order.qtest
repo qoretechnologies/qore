@@ -23,6 +23,13 @@ class Model {
     }
 }
 
+#! a class of the host that holds a value in a member
+class Holder {
+    public {
+        auto v;
+    }
+}
+
 our auto given;
 
 #! the value that the governed Program registers
@@ -53,6 +60,7 @@ class SandboxRegisteredChannelOrderTest inherits QUnit::Test {
         gp.importFunction("get_given");
         gp.importFunction("host_make");
         gp.importClass("Model");
+        gp.importClass("Holder");
         gp.setSandboxManager(sm);
         gp.parse("
 string sub reg(string name) {
@@ -64,10 +72,14 @@ string sub reg(string name) {
     }
 }
 
-#! attaches an object of the governed Program to the given object of the registered value
-string sub attach(string path) {
+#! attaches an object of the governed Program to the object at the given path of the registered value
+string sub attach(list<string> path) {
     try {
-        Model m = get_given(){path};
+        auto v = get_given();
+        foreach string k in (path) {
+            v = v{k};
+        }
+        Model m = v;
         m.v = new Model();
         return 'attached';
     } catch (hash<ExceptionInfo> ex) {
@@ -85,27 +97,49 @@ hash<auto> sub make_detached() {
         addTestCase("governed: the object before a Queue", \governedTest(), "m-first");
         addTestCase("governed: a Queue in a Queue before the object", \governedTest(), "nested");
         addTestCase("governed: a Queue before the object in a list", \governedTest(), "list");
+        addTestCase("governed: a hash first reached in a Queue", \governedTest(), "hash");
+        addTestCase("governed: an object member reached after a Queue", \governedTest(), "member");
+        addTestCase("governed: a Queue that holds itself, held by an object", \governedTest(), "cycle");
+        addTestCase("governed: the objects that an object first reached in a Queue holds", \depthTest());
         addTestCase("governed: a value that governed code made in callDetached()", \detachedTest());
         addTestCase("host: a Queue before the object", \hostTest());
         set_return_value(main());
     }
 
-    #! the value to register: \a m is reachable through a Queue's contents and outside them
+    #! the value to register: \a m is reachable through a Queue's contents and outside them; returns the value and
+    #! the path to \a m outside the Queue
     private hash<auto> make(string kind, Model m, Model control) {
         Queue q();
         q.push(m);
         switch (kind) {
             case "q-first":
-                return {"q": q, "m": m, "r": control};
+                return {"v": {"q": q, "m": m, "r": control}, "path": ("m",)};
             case "m-first":
-                return {"m": m, "q": q, "r": control};
+                return {"v": {"m": m, "q": q, "r": control}, "path": ("m",)};
             case "nested": {
                 Queue outer();
                 outer.push(q);
-                return {"q": outer, "m": m, "r": control};
+                return {"v": {"q": outer, "m": m, "r": control}, "path": ("m",)};
             }
             case "list":
-                return {"l": (q, m), "m": m, "r": control};
+                return {"v": {"l": (q, m), "m": m, "r": control}, "path": ("m",)};
+            case "hash": {
+                # the hash itself is first reached in the Queue, and m only through it
+                hash<auto> h = {"m": m};
+                q.push(h);
+                return {"v": {"q": q, "h": h, "r": control}, "path": ("h", "m")};
+            }
+            case "member": {
+                Holder holder();
+                holder.v = m;
+                return {"v": {"q": q, "holder": holder, "r": control}, "path": ("holder", "v")};
+            }
+            case "cycle": {
+                q.push(q);
+                Holder holder();
+                holder.v = q;
+                return {"v": {"q": q, "holder": holder, "m": m, "r": control}, "path": ("m",)};
+            }
         }
         throw "TEST-ERROR", kind;
     }
@@ -113,15 +147,30 @@ hash<auto> sub make_detached() {
     governedTest(string kind) {
         Model m();
         Model r();
-        given = make(kind, m, r);
+        hash<auto> h = make(kind, m, r);
+        given = h.v;
         assertEq("OK", gp.callFunction("reg", "q7882-f1-" + kind));
         assertTrue(SandboxManager::isRegisteredObject(r), "control");
         assertTrue(SandboxManager::isRegisteredObject(m), "the object reached through the Queue first");
         # governed code cannot attach its own objects to either
-        assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", "r"));
-        assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", "m"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", ("r",)));
+        assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", h.path));
         assertNothing(m.v);
         assertNothing(r.v);
+    }
+
+    depthTest() {
+        Model m();
+        Model inner();
+        m.v = inner;
+        Queue q();
+        q.push(m);
+        given = {"q": q, "m": m};
+        assertEq("OK", gp.callFunction("reg", "q7882-f1-depth"));
+        assertTrue(SandboxManager::isRegisteredObject(m));
+        assertTrue(SandboxManager::isRegisteredObject(inner), "an object two levels below the Queue's contents");
+        assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", ("m", "v")));
+        assertNothing(inner.v);
     }
 
     detachedTest() {
@@ -129,18 +178,18 @@ hash<auto> sub make_detached() {
         assertEq("OK", gp.callFunction("reg", "q7882-f1-detached"));
         assertTrue(SandboxManager::isRegisteredObject(given.q));
         assertTrue(SandboxManager::isRegisteredObject(given.m));
-        assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", "m"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", ("m",)));
         assertNothing(given.m.v);
     }
 
     hostTest() {
         Model m();
         Model r();
-        given = make("q-first", m, r);
+        given = make("q-first", m, r).v;
         SandboxManager::checkProcessWideRegistrationOf("q7882-f1-host", given);
         assertTrue(SandboxManager::isRegisteredObject(r));
         assertTrue(SandboxManager::isRegisteredObject(m));
-        assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", "m"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", ("m",)));
         assertNothing(m.v);
     }
 }
