@@ -387,6 +387,18 @@
           "source": "Name reported to Unstructured for the document and returned in `metadata.filename`.  Defaults to the base name of `file_path`, or to `document` when `file_data` is used.",
           "message": "Name, der Unstructured für das Dokument gemeldet und in `metadata.filename` zurückgegeben wird.  Standardmäßig der Basisname von `file_path` bzw. `document`, wenn `file_data` verwendet wird."
         },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "Ligaturen im Text auflösen"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Alphabetische Ligaturen im Elementtext auflösen"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "Löst typografische Ligaturen wie `ﬁ` im Feld `text` jedes Elements in ihre einzelnen Buchstaben (`fi`) auf. Verwenden Sie diese Option für durchsuchbare Texte. Standardmäßig bleibt der Originaltext erhalten. Element-IDs, Metadaten und Quelldokumente bleiben immer erhalten."
+        },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",
           "message": "Strategie"
@@ -790,6 +802,18 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dGV4dA.desc": {
           "source": "Raw text content of the document to partition.\n\nSet `content_type` when the text carries structure — Markdown, HTML or CSV — otherwise it is submitted as plain text and its markup is not parsed.",
           "message": "Rohtextinhalt des zu partitionierenden Dokuments.\n\nSetzen Sie `content_type`, wenn der Text Struktur trägt — Markdown, HTML oder CSV — andernfalls wird er als reiner Text übermittelt und sein Markup nicht geparst."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "Ligaturen im Text auflösen"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Alphabetische Ligaturen im Elementtext auflösen"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "Löst typografische Ligaturen wie `ﬁ` im Feld `text` jedes Elements in ihre einzelnen Buchstaben (`fi`) auf. Verwenden Sie diese Option für durchsuchbare Texte. Standardmäßig bleibt der Originaltext erhalten. Element-IDs, Metadaten und Quelldokumente bleiben immer erhalten."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",

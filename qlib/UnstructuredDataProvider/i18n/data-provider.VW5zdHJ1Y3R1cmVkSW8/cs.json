@@ -387,6 +387,18 @@
           "source": "Name reported to Unstructured for the document and returned in `metadata.filename`.  Defaults to the base name of `file_path`, or to `document` when `file_data` is used.",
           "message": "Název nahlášený službě Unstructured pro tento dokument a vrácený v `metadata.filename`.  Ve výchozím stavu základní název z `file_path`, nebo `document`, pokud se použije `file_data`."
         },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "Rozložit ligatury v textu"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Rozložit abecední ligatury v textu prvků"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "V poli `text` každého prvku rozloží typografické ligatury, například `ﬁ`, na jednotlivá písmena (`fi`). Volbu použijte pro text určený k vyhledávání. Ve výchozím nastavení se zachová původní text. Identifikátory prvků, metadata a zdrojové dokumenty se zachovají vždy."
+        },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",
           "message": "Strategie"
@@ -790,6 +802,18 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dGV4dA.desc": {
           "source": "Raw text content of the document to partition.\n\nSet `content_type` when the text carries structure — Markdown, HTML or CSV — otherwise it is submitted as plain text and its markup is not parsed.",
           "message": "Nezpracovaný textový obsah dokumentu k rozdělení.\n\nNastavte `content_type`, pokud text nese strukturu — Markdown, HTML nebo CSV — jinak se odešle jako prostý text a jeho značky se neanalyzují."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "Rozložit ligatury v textu"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Rozložit abecední ligatury v textu prvků"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "V poli `text` každého prvku rozloží typografické ligatury, například `ﬁ`, na jednotlivá písmena (`fi`). Volbu použijte pro text určený k vyhledávání. Ve výchozím nastavení se zachová původní text. Identifikátory prvků, metadata a zdrojové dokumenty se zachovají vždy."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",

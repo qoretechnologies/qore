@@ -120,6 +120,8 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         addTestCase("constructor requires an API key", \constructorOptionsTest());
         addTestCase("request and response types", \providerTypesTest());
         addTestCase("partition-text forwards to partitionText()", \partitionTextTest());
+        addTestCase("partition actions optionally expand presentation ligatures in element text",
+            \partitionLigaturesTest());
         addTestCase("partition-file accepts inline data and a path", \partitionFileTest());
         addTestCase("partition-file rejects an ambiguous document argument",
             \partitionFileArgumentTest());
@@ -360,6 +362,39 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         assertEq("Title", resp.elt_list[0].type);
         assertEq("Section One", resp.elt_list[0].text);
         assertEq(1, resp.elt_list[0].metadata.page_number);
+    }
+
+    private partitionLigaturesTest() {
+        # An invoice and a library catalogue; compatibility characters in amounts and shelf marks are significant.
+        list<hash<auto>> raw = (
+            {"type": "Table", "text": "ﬁrst oﬀer £45.00 ¼ ① INV-Ａ12",
+                "element_id": "id-ﬁ", "metadata": {"text_as_html": "<td>ﬁrst</td>", "filename": "ﬁle.pdf"}},
+            {"type": "NarrativeText", "text": "ﬂora / oﬃce / baﬄe / ﬅ / ﬆ / ﬓﬔﬕﬖﬗ / ﭏ"},
+            {"type": "Image", "metadata": {"image_base64": "AA=="}},
+            {"type": "Text", "text": ""},
+        );
+        list<hash<auto>> expected = raw;
+        expected[0].text = "first offer £45.00 ¼ ① INV-Ａ12";
+        expected[1].text = "flora / office / baffle / st / st / մնմեմիվնմխ / אל";
+        FakeUnstructuredRestClientIo fake();
+        fake.canned_elements = raw;
+        foreach string kind in (("file", "text")) {
+            AbstractDataProvider prov = kind == "file"
+                ? new UnstructuredDataProvider::UnstructuredPartitionFileDataProvider(fake)
+                : new UnstructuredDataProvider::UnstructuredPartitionTextDataProvider(fake);
+            hash<auto> input = kind == "file" ? {"file_data": binary("ﬁle")} : {"text": "ﬁle"};
+            assertEq(make_json(raw), make_json(prov.doRequest(input).elt_list));
+            assertEq(expected, prov.doRequest(input + {"expand_text_ligatures": True}).elt_list);
+            assertFalse(fake.last_options.hasKey("expand_text_ligatures"));
+            assertEq(raw, prov.doRequest(input + {"expand_text_ligatures": False}).elt_list);
+            assertFalse(fake.last_options.hasKey("expand_text_ligatures"));
+            assertEq(raw, fake.canned_elements);
+            if (kind == "file") {
+                assertEq(binary("ﬁle"), fake.last_body);
+            } else {
+                assertEq("ﬁle", fake.last_text);
+            }
+        }
     }
 
     private partitionFileTest() {
