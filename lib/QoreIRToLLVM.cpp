@@ -5894,6 +5894,18 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
     }
     llvm::CallInst* clear = ab.CreateMemSet(frame, llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), count * 8,
         llvm::Align(8));
+    if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+        // the users of the frame that the optimizer sees (each slot address, the memset and each helper call given
+        // the frame) and the uses of the slot addresses: LLVM's function passes walk these, and the compile cost of a
+        // function grows with them (qore#8317)
+        size_t slot_uses = 0;
+        for (const auto& [addr, index] : replaced) {
+            (void)index;
+            slot_uses += addr->getNumUses();
+        }
+        fprintf(stderr, "IR-OPT-LLVM: cleanup-frame function=%s slots=%zu frame-users=%u slot-uses=%zu\n",
+            fn_name.c_str(), count, frame->getNumUses(), slot_uses);
+    }
     // erased once nothing is inserted before them anymore (the insertion point can be one of them)
     for (llvm::Value* slot : cleanup_frame_slots) {
         llvm::cast<llvm::AllocaInst>(slot)->eraseFromParent();

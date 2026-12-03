@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the JIT's cleanup frame and the release of the temporaries of native code through it, on the exception path too
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class JITCleanupFrameCostTest
+
+#! the size of the JIT's cleanup frame grows linearly with the function (qore#8317)
+/** The temporaries of a function whose exits release them with a table are slots of its cleanup frame, an alloca of
+    the entry block (QoreIRToLLVM::finalizeCleanupFrame()).  LLVM's function passes walk the users of the frame (the
+    address of each slot, the memset that clears it and each helper call given it) and the uses of the addresses of
+    the slots, so the compile cost of a function grows with them: they must grow linearly with the statements of the
+    function, each statement having temporaries of its own that are released at its end.  A lowering that kept the
+    temporaries of a statement live in the later statements, gave each use of a slot an address of its own, or gave
+    the frame to helper calls for each slot would make them grow faster, and the compile superlinear
+    (QORE_IR_OPT_STATS).
+*/
+class JITCleanupFrameCostTest inherits QUnit::Test {
+    public {
+        #! the line of QORE_IR_OPT_STATS for the cleanup frame of a function
+        const StatsPattern = "^IR-OPT-LLVM: cleanup-frame function=([^ ]+) slots=([0-9]+) frame-users=([0-9]+) "
+            "slot-uses=([0-9]+)$";
+
+        #! the statements of the smaller function
+        const Small = 60;
+
+        #! the statements of the larger function
+        const Large = 2 * Small;
+
+        #! the most that a count may grow, x10, when the statements double
+        /** Measured: x1.96 for the slots, frame users and slot uses (626/635/6181 at 60 statements, 1226/1235/12181 at
+            120 statements); a superlinear growth gives more than x2 plus the constant part
+        */
+        const MaxGrowth10 = 22;
+
+        #! the most users of the frame other than the slot addresses: the memset and the helper calls given the frame
+        /** Measured: 9 at both sizes (the memset and the calls of the shared exits)
+        */
+        const MaxOtherFrameUsers = 32;
+
+        #! the most uses of the address of a slot on average, x10
+        /** Measured: x9.9 (6181 uses of 626 slots, 12181 of 1226): the stores, loads and release of each temporary,
+            on the normal path and the exception path of its statement
+        */
+        const MaxUsesPerSlot10 = 150;
+    }
+
+    private {
+        string qore_bin;
+    }
+
+    constructor() : QUnit::Test("JIT cleanup frame cost", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        addTestCase("the frame and the uses of its slots grow linearly with the function", \testScaling());
+        addTestCase("native code releases its temporaries through the frame as the AST does", \testOutput());
+        addTestCase("negative: a function without temporaries released by a table has no frame", \testNoFrame());
+        set_return_value(main());
+    }
+
+    #! the slots, the users of the frame and the uses of the slots of big() grow linearly with its statements
+    testScaling() {
+        hash<auto> small = getStats(getCode(Small), True);
+        hash<auto> large = getStats(getCode(Large), True);
+        string both = small.line + " / " + large.line;
+        # the frame has a slot for each temporary of each statement at least
+        assertTrue(small.slots >= Small, "a slot for each statement at least: " + small.line);
+        assertTrue(large.slots * 10 >= small.slots * 18, "the slots grow with the function: " + both);
+        # linear growth
+        foreach string key in ("slots", "frame_users", "slot_uses") {
+            assertTrue(large{key} * 10 <= small{key} * MaxGrowth10, sprintf("%s grows linearly: %s", key, both));
+        }
+        # one user of the frame for each slot address, and a few more
+        foreach hash<auto> s in (small, large) {
+            assertTrue(s.frame_users > s.slots, "a user for each slot address and the memset: " + s.line);
+            assertTrue(s.frame_users - s.slots <= MaxOtherFrameUsers, "few other users of the frame: " + s.line);
+            assertTrue(s.slot_uses * 10 <= s.slots * MaxUsesPerSlot10, "few uses of each slot: " + s.line);
+        }
+    }
+
+    #! the output of the function is that of the AST, also when it throws in the middle of its statements
+    testOutput() {
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(getCode(Small));
+        tmp.file.close();
+        string ast = ExecModeHarness::run(sprintf("%s --enable-debug --exec-mode=ast %s", qore_bin, tmp.path));
+        assertRegex("^rv0:", ast, "the AST ran the function");
+        assertRegex("rv2:NEG", ast, "the exception path ran");
+        foreach string mode in ("jit", "tiered") {
+            assertEq(ast, ExecModeHarness::run(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 %s --enable-debug --exec-mode=%s "
+                "%s", qore_bin, mode, tmp.path)), mode);
+        }
+    }
+
+    #! negative: a function whose temporaries need no table has no cleanup frame
+    testNoFrame() {
+        string code = "%modern
+int sub big(int n) {
+    int r = 0;
+    for (int i = 0; i < n; ++i) {
+        r += i * 2;
+    }
+    return r;
+}
+printf(\"rv:%d\\n\", big(10));
+";
+        hash<auto> r = getStats(code, False);
+        assertEq({}, r, "no cleanup frame");
+    }
+
+    #! returns the statistics of the cleanup frame of big() in \a code, compiled in the jit mode
+    /** @param code the script
+        @param expect True if big() must have a cleanup frame; if False, it must have none, and an empty hash is
+        returned
+    */
+    private hash<auto> getStats(string code, bool expect) {
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(code);
+        tmp.file.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 "
+            "QORE_IR_OPT_STATS=1 %s --enable-debug --exec-mode=jit %s", qore_bin, tmp.path));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, "exit status: " + r.stderr);
+        assertRegex("^rv", r.stdout, "the script ran");
+        list<hash<auto>> stats = ();
+        foreach string line in (r.stderr.split("\n")) {
+            *list<*string> m = regex_extract(line, StatsPattern);
+            if (m && m[0] =~ /^big@/) {
+                stats += {
+                    "line": line,
+                    "slots": m[1].toInt(),
+                    "frame_users": m[2].toInt(),
+                    "slot_uses": m[3].toInt(),
+                };
+            }
+        }
+        # the function was compiled natively
+        assertRegex("IR-OPT-LLVM: [^\n]*function=big@", r.stderr, "big() was lowered to LLVM");
+        assertEq(expect ? 1 : 0, stats.size(), "the cleanup frame lines of big(): " + r.stderr);
+        return stats[0] ?? {};
+    }
+
+    #! Returns a script with a function of \a stmts straight-line statements with temporaries and calls that can throw
+    /** Each statement adds the result of a call that can throw to one of ten locals whose references are taken, which
+        keeps them on the runtime stack: each statement has temporaries with slots in the cleanup frame, which the
+        exception path releases; the third call of the function throws in the middle of its statements
+    */
+    private static string getCode(int stmts) {
+        string code = "%modern
+int sub may_throw(int i) { if (!i) { throw \"NEG\", \"zero\"; } return i + 1; }
+sub touch(reference<auto> z) {}
+auto sub big(int n) {
+    auto r = 0;
+";
+        for (int i = 0; i < 10; ++i) {
+            code += sprintf("    auto l%d = 0; touch(\\l%d);\n", i, i);
+        }
+        for (int i = 0; i < stmts; ++i) {
+            code += sprintf("    l%d += may_throw(n + %d) + (\"x\" + string(r)).size(); r += l%d;\n", i % 10, i,
+                i % 10);
+        }
+        code += "    return r;
+}
+for (int c = 0; c < 3; ++c) {
+    try {
+        printf(\"rv%d:%y\\n\", c, big(c == 2 ? -" + (stmts / 2) + " : c + 1));
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"rv%d:%s\\n\", c, ex.err);
+    }
+}
+";
+        return code;
+    }
+}

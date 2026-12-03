@@ -58,6 +58,28 @@ of CPU on a release build:
 |2|66000
 |3|52000
 
+The caps were kept after the slot simplification (qore#8317, see below). The calibration series was run again with
+the simplification on and off in the same release build (6 kinds of 100 to 1600 statements, levels 0 to 3, the
+minimum of 2 runs, `I` the size reference size). The size of one function that compiles in 3 s by the fit over all
+kinds, and by the fit of the slowest kind:
+
+|!level|!all kinds, on|!all kinds, off|!slowest kind, on|!slowest kind, off
+|0|109208|122312|61232 (intlocals)|64827 (intlocals)
+|1|87458|83887|64349 (intlocals)|58492 (intlocals)
+|2|91434|82453|75384 (intlocals)|42628 (intlocals)
+|3|91630|73083|65568 (rtstack)|60940 (calls)
+
+- A cap bounds the slowest kind. The simplification makes the compile of the generated chain, locals and budget
+  functions 2.1x to 2.4x faster at level 3, but leaves the functions with locals on the runtime stack, long call chains
+  and native int locals as they were (callgrind of the whole compile: rtstack -0.2%, calls +0.09%).
+- The timing varied by about +-30% between the runs (two heavy jobs at a time on the host): the kinds that the
+  simplification cannot change differ by that much between on and off, and so do the fits.
+- The host is faster than that of the first calibration (3 s at about 73000 instructions at level 3 without the
+  simplification), so its sizes are not caps as they are.
+
+Raising the caps waits for qore#8380, which addresses the cost of register allocation and of the cleanup frame in
+those functions.
+
 - **Environment variable:** `QORE_JIT_MAX_LLVM_INSTRUCTIONS` sets the cap for every level. `0` means no limit. An
   invalid or empty value is ignored.
 - **No IR budget:** when the variable is not set and `QORE_JIT_MAX_IR_INSTRUCTIONS` is `0`, there is no limit either.
@@ -131,6 +153,18 @@ testing native code generation.
 
 The passes that make the quadratic term are register allocation (`RegAllocBase::allocatePhysRegs`, 22% to 40% of
 the compile of 800 to 1600 straight-line statements, growing 6x to 11x per doubling) and, for functions with many
-promotable locals, `SROA`, `PromoteMemToReg` and `IDFCalculator` (about 4x per doubling together). A change that
-shortens the live ranges of the values that cross the calls of long straight-line code would lower `b` and could raise
-the caps: qore#8317.
+promotable locals, `SROA`, `PromoteMemToReg` and `IDFCalculator` (about 4x per doubling together). The slot
+simplification removed most of the second part (qore#8317). A change that shortens the live ranges of the values that
+cross the calls of long straight-line code would lower `b` for the rest and could raise the caps: qore#8380.
+
+## The cleanup frame
+
+The temporaries that the exits of a function release with a table are slots of its cleanup frame
+(`QoreIRToLLVM::finalizeCleanupFrame()`). LLVM's function passes walk the users of the frame (the address of each
+slot, the memset that clears it and each helper call given it) and the uses of the slot addresses, so these must grow
+linearly with the function. `QORE_IR_OPT_STATS` prints a `cleanup-frame` line for each function with its slots, the
+users of the frame and the uses of the slot addresses; `ir/JITCleanupFrameCost.qtest` checks that they grow linearly
+and that the frame has few users besides the slot addresses. Hiding the frame from the optimizer with
+`llvm.launder.invariant.group` saved 3% to 5% of the whole compile of functions with thousands of slots, but changed
+the code (the escape of the frame at the entry removes the tail markers that let dead stores be removed), so it was
+not adopted; qore#8380 lowers opaque frame intrinsics late instead.

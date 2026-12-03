@@ -3505,7 +3505,11 @@ uint64_t QoreJIT::getMaxJITIRInstructions() {
 }
 
 uint64_t QoreJIT::getDefaultMaxJITLLVMInstructions(int opt_level) {
-    // the size of one function that compiles in about 3 s of CPU on a release build at each level (qore#8296)
+    // the size of one function that compiles in about 3 s of CPU on a release build at each level (qore#8296).  Kept
+    // after the slot simplification (qore#8317): a cap bounds the slowest kind of function, and the simplification
+    // leaves the compile of functions with locals on the runtime stack, long call chains and native int locals as
+    // it was (callgrind); the timing of the recalibration varied by +-30%, and raising the caps waits for qore#8380
+    // (see design/jit-compile-cost-budget.md)
     switch (opt_level) {
         case 0: return 73000;
         case 1: return 64000;
