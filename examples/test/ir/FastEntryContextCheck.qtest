@@ -25,6 +25,7 @@ class FastEntryContextCheckTest inherits QUnit::Test {
 
     constructor() : Test("fast entry context check", "1.0", \ARGV) {
         addTestCase("results in every mode and with and without the fast entries", \results());
+        addTestCase("fast entry accept and refuse decisions in jit and tiered", \fastEntryDecisions());
         set_return_value(main());
     }
 
@@ -64,6 +65,62 @@ class FastEntryContextCheckTest inherits QUnit::Test {
             string executable = dir.path + "/fixture" + level;
             run((qcc, level, "--strip-source", "-o", executable, source));
             assertEq(expected, run((executable,)), level);
+        }
+    }
+
+    private static hash<string, hash<auto>> parseFastEntries(string out) {
+        hash<string, hash<auto>> rv;
+        foreach string line in (out.split("\n")) {
+            *list<*string> m = (line =~ x/^fe ([a-z_.]+): result=(.*) delta=(-?[0-9]+)$/);
+            if (m) {
+                rv{m[0]} = {"result": m[1], "delta": m[2].toInt()};
+            }
+        }
+        return rv;
+    }
+
+    private fastEntryDecisions() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_method_fast_entry_count() is only available in debug builds");
+        }
+        foreach string mode in (("jit", "tiered")) {
+            hash<string, hash<auto>> fe = parseFastEntries(run((qore, "--exec-mode=" + mode, source, "fast-entries")));
+
+            # Same-Program unsandboxed calls take the fast entry
+            assertEq("6", fe."plain.method".result, mode + " plain.method result");
+            assertGt(0, fe."plain.method".delta, mode + " plain.method takes fast entry");
+            assertEq("12", fe."plain.self".result, mode + " plain.self result");
+            assertGe(2, fe."plain.self".delta, mode + " plain.self takes typed + self fast entries");
+
+            # Sandboxed Program calls are refused to the runtime path
+            assertEq("6", fe."sandbox.method".result, mode + " sandbox.method result");
+            assertEq(0, fe."sandbox.method".delta, mode + " sandbox.method refused by fast entry");
+            assertEq("12", fe."sandbox.self".result, mode + " sandbox.self result");
+            assertEq(0, fe."sandbox.self".delta, mode + " sandbox.self refused by fast entry");
+
+            # Cross-Program calls (imported class from another Program) are refused to the runtime path
+            assertEq("6", fe."cross.method".result, mode + " cross.method result");
+            assertEq(0, fe."cross.method".delta, mode + " cross.method refused by fast entry");
+            assertEq("12", fe."cross.self".result, mode + " cross.self result");
+            assertEq(0, fe."cross.self".delta, mode + " cross.self refused by fast entry");
+
+            # Foreign-owner object (sandbox provenance) at a warmed host call site: own object takes fast entry,
+            # foreign object is refused to the runtime path
+            assertEq("6", fe."foreign.own".result, mode + " foreign.own result");
+            assertGt(0, fe."foreign.own".delta, mode + " foreign.own takes fast entry");
+            assertEq("6", fe."foreign.sandbox_obj".result, mode + " foreign.sandbox_obj result");
+            assertEq(0, fe."foreign.sandbox_obj".delta, mode + " foreign.sandbox_obj refused by fast entry");
+
+            # Deleted-source Program: refused by fast entry and runtime path raises PROGRAM-ERROR
+            assertRegex("^PROGRAM-ERROR:", fe."deleted.method".result, mode + " deleted.method raises PROGRAM-ERROR");
+            assertEq(0, fe."deleted.method".delta, mode + " deleted.method refused by fast entry");
+
+            # Disabling JIT method fast entries drops the accepted counts to 0
+            hash<string, hash<auto>> disabled = parseFastEntries(run((qore, "--exec-mode=" + mode, source, "fast-entries"),
+                "QORE_DISABLE_JIT_METHOD_FAST_ENTRY=1 "));
+            assertEq(0, disabled."plain.method".delta, mode + " disabled plain.method delta");
+            assertEq(0, disabled."plain.self".delta, mode + " disabled plain.self delta");
+            assertEq(0, disabled."foreign.own".delta, mode + " disabled foreign.own delta");
         }
     }
 }
