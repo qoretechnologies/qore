@@ -2487,6 +2487,15 @@ public:
     }
 };
 
+#ifdef DEBUG
+//! debug builds: throws std::bad_alloc at the armed step of the index builds of member maps (qore#7701); see
+//! qore_dbg_member_map_faults()
+DLLLOCAL void qore_member_index_fault_point();
+#define QORE_MEMBER_INDEX_FAULT_POINT() qore_member_index_fault_point()
+#else
+#define QORE_MEMBER_INDEX_FAULT_POINT()
+#endif
+
 //! The members of a class (#6272)
 /** The members are kept in a list, whose order the AOT serializer, the signatures and reflection rely on.  Once the
     class's members are frozen (freeze(): when the class is committed, published or copied), find() reads an index by
@@ -2508,15 +2517,6 @@ public:
     that list directly, without loading the current generation, and a reader that finds no index reads the members of
     the first generation, which are kept.
 */
-#ifdef DEBUG
-//! debug builds: throws std::bad_alloc at the armed step of the index builds of member maps (qore#7701); see
-//! qore_dbg_member_map_faults()
-DLLLOCAL void qore_member_index_fault_point();
-#define QORE_MEMBER_INDEX_FAULT_POINT() qore_member_index_fault_point()
-#else
-#define QORE_MEMBER_INDEX_FAULT_POINT()
-#endif
-
 class QoreMemberMap : protected QoreMemberMapBase<QoreMemberInfo> {
 public:
     typedef QoreMemberMapBase<QoreMemberInfo> base_t;
@@ -2596,14 +2596,14 @@ public:
 
     //! Freezes the members: builds the index once the list is complete (#6272)
     /** Called when the class is committed (user classes), published (builtin classes) or copied; idempotent.
-    */
-    /** @param assume_internal true if the members can be built again with those of later ancestors once the map is
+
+        Strong exception guarantee: the index is built before anything changes, so that a map whose members were
+        built again keeps its index if the new one cannot be built (qore#7701)
+
+        @param assume_internal true if the members can be built again with those of later ancestors once the map is
         published (qore#7701): hasInternalEntries() is then true from the start, so that a reader that loads the flag
         before it finds a member is never given a false one for a member of a later generation (the flag is never
         cleared for a published map, see publishGeneration())
-    */
-    /** Strong exception guarantee: the index is built before anything changes, so that a map whose members were
-        built again keeps its index if the new one cannot be built (qore#7701)
     */
     DLLLOCAL void freeze(bool assume_internal = false) {
         if (frozen) {
@@ -2656,7 +2656,12 @@ public:
     }
 
     //! adds a member imported from a base class at the start of the list; see addEntry() for the exception guarantee
+    /** Only for a map that is not frozen (a class that is parsed or built, or a map in which the members of a class
+        are built again): the number of the members imported, which it changes, is read without a lock by the
+        readers of a published map (localRange())
+    */
     DLLLOCAL void addInheritedNoCheck(char* name, QoreMemberInfo* info) {
+        assert(!frozen);
         assertChangeAllowed();
         addEntry(name, info, true);
     }
@@ -2679,11 +2684,15 @@ public:
     }
 
     //! replaces the value of a member; the name, which the index refers to, is kept
-    /** The map is left unchanged if the index cannot be updated: the caller keeps \a info.  A map that publishes its
-        index (publishesIndex()) publishes the new index, with \a info, before the list refers to \a info
-        (qore#7701)
+    /** Only for a map that is not frozen (a class that is parsed or built, or a map in which the members of a class
+        are built again): the caller frees the member replaced, which a reader of a published map could still use.
+
+        The map is left unchanged if the index cannot be updated: the caller keeps \a info.  A map that publishes its
+        index (publishesIndex(): here, one whose members were built again) publishes the new index, with \a info,
+        before the list refers to \a info (qore#7701)
     */
     DLLLOCAL QoreMemberInfo* replace(const char* name, QoreMemberInfo* info) {
+        assert(!frozen);
         assertChangeAllowed();
         member_list_t& l = *writerGen().list;
         size_t len = strlen(name);
@@ -2753,7 +2762,7 @@ public:
     //! debug builds: checks the index against the list; returns an error message, or an empty string
     DLLLOCAL std::string dbgCheckIndex() const;
 
-    //! debug builds: adds a member after the freeze, to test that a new index is published (see afterChange()) while
+    //! debug builds: adds a member after the freeze, to test that a new index is published (see addEntry()) while
     //! threads read the members; returns the number of indexes replaced so far
     DLLLOCAL size_t dbgLateAdd(char* name, QoreMemberInfo* info) {
         addEntry(name, info, false);

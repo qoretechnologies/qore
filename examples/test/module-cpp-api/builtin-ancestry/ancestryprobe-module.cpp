@@ -90,6 +90,8 @@
       complete (qore#7701, qore#7702)
     - <tt>AncestryProbe::memberMapFaults()</tt>: the changes of member maps whose members were built again, with the
       build of their new index failing (qore#7701)
+    - <tt>AncestryProbe::lateAccessorFault()</tt>: a member with accessors added to a finalized class, as the jni
+      module adds the fields of a Java class, with the build of the new index failing (qore#7701)
 
     Qore Programming Language
 
@@ -2088,13 +2090,17 @@ QoreValue f_copy_in_gap(const QoreListNode* args, RuntimeConfig&, ExceptionSink*
 
 //! AncestryProbe::memberMapFaults(): the changes of member maps whose members were built again, with the build of
 //! their new index failing (debug builds: qore_dbg_member_map_faults(); qore#7701); returns nothing in a release build
-QoreValue f_member_map_faults(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+QoreValue f_member_map_faults(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
     typedef QoreHashNode* (*faults_t)();
     faults_t faults = reinterpret_cast<faults_t>(dlsym(RTLD_DEFAULT, "qore_dbg_member_map_faults"));
     if (!faults) {
         return QoreValue();
     }
-    return faults();
+    QoreHashNode* rv = faults();
+    if (!rv) {
+        xsink->raiseException("ANCESTRY-PROBE-ERROR", "qore_dbg_member_map_faults() ran out of memory");
+    }
+    return rv;
 }
 //! AncestryProbe::openIntermediate(bool a_first): C inherits B, which is open and inherits A, which is open too; A
 //! and B get later ancestors with members, and B gets a member of its own after it is closed, then they are
@@ -2365,6 +2371,74 @@ QoreValue accessor_get(QoreObject*, AbstractPrivateData*, const char*, const voi
 void accessor_set(QoreObject*, AbstractPrivateData*, const char*, const void*, QoreValue, ExceptionSink*) {
 }
 
+//! the number of calls of the release function of the module data of lateAccessorFault()
+std::atomic<int> fault_accessor_releases{0};
+
+//! the release function of the module data of the accessors of lateAccessorFault()
+void fault_accessor_release(const void*) {
+    ++fault_accessor_releases;
+}
+
+//! AncestryProbe::lateAccessorFault(): a member with accessors is added to a class that is finalized (its members
+//! are frozen), as the jni module adds the fields of a Java class, with the build of the new index of the members
+//! failing (debug builds: qore_dbg_arm_member_index_fault(); qore#7701); returns nothing in a release build
+/** Returns \c threw (the addition raised std::bad_alloc), \c releases_after_fault (the calls of the release function
+    of the module data then: 1, as the member and its accessors are freed), \c found_after_fault, \c retry_rc,
+    \c retry_found and \c releases_after_retry (the same addition without the fault)
+*/
+QoreValue f_late_accessor_fault(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
+    typedef void (*arm_t)(int);
+    arm_t arm = reinterpret_cast<arm_t>(dlsym(RTLD_DEFAULT, "qore_dbg_arm_member_index_fault"));
+    if (!arm) {
+        return QoreValue();
+    }
+#ifdef _QORE_HAS_QORECLASS_FINALIZE_WITHOUT_REGISTRATION
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    std::string name = "AccFault" + std::to_string(++class_seq);
+    std::string path = "AncestryProbeScenario::" + name;
+    QoreClassHolder c(new QoreBuiltinClass(name.c_str(), path.c_str()));
+    QoreClass* qc = c;
+    // enough members that the addition below builds an index of the members (QoreMemberMap::IndexThreshold, 8),
+    // whose build the fault point fails
+    for (int i = 0; i < 8; ++i) {
+        std::string mname = "plain" + std::to_string(i);
+        if (qc->addMember(mname.c_str(), Public, bigIntTypeInfo, QoreValue(1), xsink)) {
+            return QoreValue();
+        }
+    }
+    // the members are frozen; the class is not reachable, so a module can still add members to it
+    qc->finalizeBuiltinWithoutRegistration();
+    fault_accessor_releases = 0;
+    static int data;
+    bool threw = false;
+    arm(1);
+    try {
+        qc->addBuiltinMemberWithAccessors("acc", Public, bigIntOrNothingTypeInfo, accessor_get, accessor_set, &data,
+            fault_accessor_release, xsink);
+    } catch (std::bad_alloc&) {
+        threw = true;
+    }
+    arm(0);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("threw", threw, xsink);
+    rv->setKeyValue("releases_after_fault", static_cast<int64>(fault_accessor_releases.load()), xsink);
+    rv->setKeyValue("found_after_fault", class_has_member(*qc, "acc"), xsink);
+    if (!threw) {
+        // the fault point was not reached: the member was added, and adding it again is not allowed
+        return rv.release();
+    }
+    int rc = qc->addBuiltinMemberWithAccessors("acc", Public, bigIntOrNothingTypeInfo, accessor_get, accessor_set,
+        &data, fault_accessor_release, xsink);
+    rv->setKeyValue("retry_rc", static_cast<int64>(rc), xsink);
+    rv->setKeyValue("retry_found", class_has_member(*qc, "acc"), xsink);
+    rv->setKeyValue("releases_after_retry", static_cast<int64>(fault_accessor_releases.load()), xsink);
+    return rv.release();
+#else
+    return QoreValue();
+#endif
+}
 //! returns a new registered class that has the private data of a later ancestor (a constructor) and a member with
 //! accessors, as the jni module declares the fields of a Java class
 QoreClass* create_accessor_class(Scenario& s) {
@@ -2788,6 +2862,8 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         objectTypeInfo, QORE_PARAM_NO_ARG, "target", codeTypeInfo, QORE_PARAM_NO_ARG, "cb", boolTypeInfo,
         QORE_PARAM_NO_ARG, "abstract");
     module_ns->addBuiltinVariant("memberMapFaults", f_member_map_faults, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo);
+    module_ns->addBuiltinVariant("lateAccessorFault", f_late_accessor_fault, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo);
 }
 

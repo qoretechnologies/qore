@@ -2478,8 +2478,12 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         }
     }
 #ifdef DEBUG
-    // the copy is not reachable yet: both flags of its accessor check agree with its state
-    assert(dbgCheckAccessorState().empty());
+    // a copy that is not registered with the registry of the data is not reachable by other threads yet: both flags of
+    // its accessor check agree with its state; a registered copy can be completed by another thread meanwhile, and is
+    // checked by relinkCopiedData() under the lock of the registry
+    if (!old_data_partial) {
+        assert(dbgCheckAccessorState().empty());
+    }
 #endif
     undo.committed = true;
     // the class that this class is injected in place of is kept as long as this class: its Program can be deleted
@@ -7244,6 +7248,12 @@ QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* 
     return *xsink ? QoreValue() : result.release();
 }
 
+namespace {
+//! adds a member and its name, copied, to a map, which frees them when it is destroyed; they are freed here if they
+//! are not added (defined below)
+void add_owned_member(QoreMemberMap& map, const char* name, QoreMemberInfo* info);
+}
+
 void qore_class_private::addBuiltinMemberWithAccessors(const char* mem, ClassAccess access,
         const QoreTypeInfo* n_typeinfo, q_member_get_t get, q_member_set_t set, const void* ptr,
         q_member_del_t del) {
@@ -7258,7 +7268,9 @@ void qore_class_private::addBuiltinMemberWithAccessors(const char* mem, ClassAcc
     if (!has_sig_changes) {
         has_sig_changes = true;
     }
-    members.addNoCheck(strdup(mem), mi.release());
+    // the name and the member (with the accessors, which release the module data) are freed if the map does not keep
+    // them, as when the index of a published map cannot be built (qore#7701)
+    add_owned_member(members, mem, mi.release());
     if (access == Public && !has_public_memdecl) {
         has_public_memdecl = true;
     }
@@ -9091,7 +9103,25 @@ void qore_member_index_fault_point() {
     failure), \c <case>_indexed (the map has an index after the failure), and \c <case>_retry_error and
     \c <case>_retry_found (after the same change without the fault)
 */
+//! the cases of qore_dbg_member_map_faults()
+static QoreHashNode* dbg_member_map_faults();
+
 extern "C" DLLEXPORT QoreHashNode* qore_dbg_member_map_faults() {
+    // no exception leaves the function: nullptr if memory runs out outside the cases
+    try {
+        return dbg_member_map_faults();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+//! arms the fault of the index builds of member maps in the current thread: the build \a step from now throws
+//! std::bad_alloc, 0 disarms it (qore#7701); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT void qore_dbg_arm_member_index_fault(int step) {
+    arm_member_index_fault(step);
+}
+
+static QoreHashNode* dbg_member_map_faults() {
     // the hash is filled without an error: a sink is given to its setters, which require one
     ExceptionSink xsink;
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), &xsink);
@@ -9104,7 +9134,8 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_member_map_faults() {
     for (bool front : {false, true}) {
         std::string c = front ? "inherited" : "add";
         QoreMemberMap m;
-        fault_rebuilt_map(m, {"a", "b"}, {"a", "b", "late"}, true);
+        // a member imported from a base class is only added to a map that is not frozen
+        fault_rebuilt_map(m, {"a", "b"}, {"a", "b", "late"}, !front);
         arm_member_index_fault(1);
         set(c + "_threw", !fault_add(m, "added", front));
         arm_member_index_fault(0);
@@ -9119,7 +9150,8 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_member_map_faults() {
     }
     {
         QoreMemberMap m;
-        fault_rebuilt_map(m, {"a", "b"}, {"a", "b", "late"}, true);
+        // a member is only replaced in a map that is not frozen
+        fault_rebuilt_map(m, {"a", "b"}, {"a", "b", "late"}, false);
         QoreMemberInfo* old_info = m.find("late");
         std::unique_ptr<QoreMemberInfo> info(new QoreMemberInfo(&loc_builtin));
         arm_member_index_fault(1);
@@ -9409,7 +9441,12 @@ void qore_class_private::relinkCopiedData(const qore_class_private& old) {
         r.unlinkFromParents(this);
         throw;
     }
+#ifdef DEBUG
+    // with the lock held, no other thread completes the copy: both flags of its accessor check agree with its state
+    assert(dbgCheckAccessorState().empty());
+#endif
 }
+
 void QoreMemberMap::publishGeneration(QoreMemberMap& staging) {
     assert(staging.owned_gens.empty());
     // the allocations first: the new generation, its index and the room to keep what it replaces
