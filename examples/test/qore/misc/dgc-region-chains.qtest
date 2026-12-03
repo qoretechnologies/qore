@@ -43,6 +43,7 @@ class DgcRegionChainsTest inherits QUnit::Test {
     }
 
     walkTest() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("region walk counts require a debug build");
         }

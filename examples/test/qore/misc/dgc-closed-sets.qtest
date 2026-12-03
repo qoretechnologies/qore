@@ -120,6 +120,7 @@ class DgcClosedSetsTest inherits QUnit::Test {
     }
 
     scanSkipsClosedSet() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("scan object counts require a debug build");
         }

@@ -38,10 +38,10 @@ class Http1ConnectionCycles inherits QUnit::Test {
     }
 
     checkCycle(bool through_socket) {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("attaching a backlink to the private transport requires a Debug build");
         }
-        requireGc();
         Socket listener();
         listener.bind("127.0.0.1:0");
         listener.listen();

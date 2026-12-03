@@ -91,6 +91,7 @@ public class DgcCollectHandoffRaceTest inherits QUnit::Test {
     }
 
     handoffTest() {
+        requireGc();
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the hooks that order the dereferences are only in debug builds");
         }

@@ -131,10 +131,10 @@ class DgcRemoveScanTest inherits QUnit::Test {
     }
 
     testScanCountsInProgram() {
+        requireGc();
         if (!DgcRemoveScanChecks::have_scan_count()) {
             testSkip("scan counts require a debug build");
         }
-        requireGc();
         checkResults("in-program", ExpectedScanCounts, DgcRemoveScanChecks::get_scan_counts());
     }
 
