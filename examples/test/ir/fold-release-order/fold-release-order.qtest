@@ -75,6 +75,17 @@
     over lists, typed lists and a select, the first element as the accumulator, chains of Phis, Phis that can give
     either value, temporaries of the expression and nested foldrs.
 
+    issue #8095: a select, map-select or takewhile that is a stage of a fused pipeline (a map stage before it), whose
+    predicate read the stage's input through a Phi (<tt>($2 ?? $1).n</tt>), released the input after the pipeline's
+    iterator when its map expression or a later stage raised with a handler in the function: the pipeline's exception
+    cleanup released no Phi, which kept its reference to the statement's temporaries.  The cleanup now releases the
+    Phis of the stages' predicates that give their inputs first, as the cleanup of a map-select or a select over a
+    list or an iterator does (qore#8006).  The fs_* cases run such stages after one and two map stages, over
+    iterators and typed lists, with ??, ?:, ?* and chained Phis, predicates that are the Phi or give its object, a
+    raise in the map expression, in the pipeline's map and in a later stage, a fold over such a pipeline, and foreach
+    statements over such stages; fs_msel_phi, fs_msel_ternary, fs_sel_ternary, fs_sel_fold and the fs_foreach_*
+    cases gave the order of the AST interpreter already and check that it stays so.
+
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
     destructor, before a raise, in a foreach statement, in two and three operators (two and three maps with their
@@ -246,6 +257,28 @@ class FoldReleaseOrderTest inherits QUnit::Test {
             "sx_v_ternary: rel vh3; rel vh1; rel vh2; catch BODY",
             "sx_v_ternary_h: rel vi3; rel vi1; rel vi2; inner catch",
             "sx_v_foreach: rel vj1; rel vj2; rel vj3; catch BODY",
+            "fs_msel: rel fsa1; rel fsa2; rel fsa2x; rel fsa1x; rel iterator fsa; inner catch",
+            "fs_msel_me: rel fsb1; rel fsb2; rel fsb2x; rel fsb1x; rel iterator fsb; inner catch",
+            "fs_msel_phi: rel fsc1; rel fsc2; rel fsc2x; rel fsc1x; rel iterator fsc; inner catch",
+            "fs_msel_ternary: rel fsd1; rel fsd2; rel fsd2x; rel fsd1x; rel iterator fsd; inner catch",
+            "fs_msel_vcoalesce: rel fse1; rel fse2; rel fse2x; rel fse1x; rel iterator fse; inner catch",
+            "fs_msel_chain: rel fsf1; rel fsf2; rel fsf2x; rel fsf1x; rel iterator fsf; inner catch",
+            "fs_msel_two_maps: rel fsg1; rel fsg1x; rel fsg2; rel fsg2x; rel fsg2xx; rel fsg1xx; rel iterator fsg;"
+                " inner catch",
+            "fs_msel_list: rel fsh2x; rel fsh1x; rel fsh1; rel fsh2; rel fsh3; inner catch",
+            "fs_msel_later: rel fsi1; rel fsi1x; rel fsi1xx; rel iterator fsi; inner catch",
+            "fs_msel_later_stage: rel fsj1; rel fsj1x; rel fsj1xx; rel iterator fsj; inner catch",
+            "fs_sel: rel fsk1; rel fsk2; rel fsk2x; rel fsk1x; rel iterator fsk; inner catch",
+            "fs_sel_ternary: rel fsl1; rel fsl2; rel fsl2x; rel fsl1x; rel iterator fsl; inner catch",
+            "fs_sel_stage: rel fsm1; rel fsm1x; rel iterator fsm; inner catch",
+            "fs_sel_two_maps: rel fsn1; rel fsn1x; rel fsn2; rel fsn2x; rel fsn2xx; rel fsn1xx; rel iterator fsn;"
+                " inner catch",
+            "fs_sel_list: rel fso2x; rel fso1x; rel fso1; rel fso2; rel fso3; inner catch",
+            "fs_sel_fold: rel fst1; rel fst2; rel fst1x; rel fst2x; rel iterator fst; inner catch",
+            "fs_takewhile: rel fss1; rel fss2; rel fss2x; rel fss1x; rel iterator fss; inner catch",
+            "fs_foreach_msel: body fsp1; rel fsp2; rel iterator fsp; rel fsp1; inner catch",
+            "fs_foreach_sel: body fsq1; rel fsq2; rel iterator fsq; rel fsq1; inner catch",
+            "fs_foreach_sel_body: body fsr1; rel fsr1; rel iterator fsr; rel fsr2; inner catch",
             "sx_sel: rel sa3; rel sa1; rel sa2; catch BODY",
             "sx_sel_list: rel sb1; rel sb2; rel sb3; catch BODY",
             "sx_sel_lit: rel sq3; rel sq1; rel sq2; rel iterator sq; catch BODY",
