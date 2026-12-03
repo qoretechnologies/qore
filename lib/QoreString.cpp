@@ -3685,14 +3685,13 @@ void QoreString::concat(const std::string& str) {
 
 void QoreString::concat(const char* str, size_t size) {
     QORE_ASSERT_MUTABLE(this);
-    if (!size) {
-        return;
-    }
     // only growth or a view moves the text (the test is the one that check_char() makes)
     if (priv->view_parent || priv->len + size >= priv->allocated) {
         str = priv->growKeepingSource(priv->len + size, str);
     }
-    memcpy(priv->ownedBuffer() + priv->len, str, size);
+    if (size) {
+        memcpy(priv->ownedBuffer() + priv->len, str, size);
+    }
     priv->len += size;
     priv->ownedBuffer()[priv->len] = '\0';
 }
