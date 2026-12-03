@@ -2595,6 +2595,18 @@
           "source": "The page with its print styles",
           "message": "The page with its print styles"
         },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.display_name": {
+          "source": "Convert form fields",
+          "message": "Convert form fields"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.short_desc": {
+          "source": "Create fillable PDF fields from HTML form controls",
+          "message": "Create fillable PDF fields from HTML form controls"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.desc": {
+          "source": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`.",
+          "message": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`."
+        },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.TG9hZExhenlDb250ZW50.display_name": {
           "source": "Load Lazy Content",
           "message": "Load Lazy Content"

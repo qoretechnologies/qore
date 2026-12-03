@@ -4014,6 +4014,18 @@
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.desc": {
           "source": "Other parameters of the converter, as a hash of ConvertAPI parameter names to values.\n\nThe parameters of each converter are listed in the [ConvertAPI documentation](https://docs.convertapi.com) and returned by the `get-converter-info` action.\n\n- Scalar values are sent as they are\n- A file hash (`name` and `content`) is sent as a file\n- A list of file hashes is sent as a list of files\n\n**Example**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`",
           "message": "Autres paramètres du convertisseur, sous forme de hash associant les noms de paramètres ConvertAPI à leurs valeurs.\n\nLes paramètres de chaque convertisseur sont listés dans la [documentation ConvertAPI](https://docs.convertapi.com) et renvoyés par l'action `get-converter-info`.\n\n- Les valeurs scalaires sont envoyées telles quelles\n- Un hash de fichier (`name` et `content`) est envoyé comme un fichier\n- Une liste de hashs de fichiers est envoyée comme une liste de fichiers\n\n**Exemple** : `{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.display_name": {
+          "source": "Convert form fields",
+          "message": "Convertir les champs de formulaire"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.short_desc": {
+          "source": "Create fillable PDF fields from HTML form controls",
+          "message": "Créer des champs PDF à remplir à partir des contrôles de formulaire HTML"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.desc": {
+          "source": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`.",
+          "message": "Définissez cette option sur `True` pour convertir les contrôles de formulaire HTML en champs PDF à remplir. La valeur par défaut est `False`."
         }
       }
     }

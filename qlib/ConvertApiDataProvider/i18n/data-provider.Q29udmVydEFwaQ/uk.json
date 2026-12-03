@@ -4014,6 +4014,18 @@
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.desc": {
           "source": "Other parameters of the converter, as a hash of ConvertAPI parameter names to values.\n\nThe parameters of each converter are listed in the [ConvertAPI documentation](https://docs.convertapi.com) and returned by the `get-converter-info` action.\n\n- Scalar values are sent as they are\n- A file hash (`name` and `content`) is sent as a file\n- A list of file hashes is sent as a list of files\n\n**Example**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`",
           "message": "Інші параметри конвертера у вигляді хешу назв параметрів ConvertAPI та їхніх значень.\n\nПараметри кожного конвертера наведено в [документації ConvertAPI](https://docs.convertapi.com), їх також повертає дія `get-converter-info`.\n\n- Скалярні значення надсилаються як є\n- Хеш файлу (`name` і `content`) надсилається як файл\n- Список хешів файлів надсилається як список файлів\n\n**Приклад**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.display_name": {
+          "source": "Convert form fields",
+          "message": "Перетворити поля форми"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.short_desc": {
+          "source": "Create fillable PDF fields from HTML form controls",
+          "message": "Створити з елементів форми HTML поля PDF, які можна заповнювати"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.desc": {
+          "source": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`.",
+          "message": "Установіть значення `True`, щоб перетворити елементи форми HTML на поля PDF, які можна заповнювати. Типове значення — `False`."
         }
       }
     }

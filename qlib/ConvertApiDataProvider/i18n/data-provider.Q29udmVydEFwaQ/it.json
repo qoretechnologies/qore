@@ -4014,6 +4014,18 @@
         "app.Q29udmVydEFwaQ.action.Y29tcHJlc3MtcGRm.option.cGFyYW1ldGVycw.desc": {
           "source": "Other parameters of the converter, as a hash of ConvertAPI parameter names to values.\n\nThe parameters of each converter are listed in the [ConvertAPI documentation](https://docs.convertapi.com) and returned by the `get-converter-info` action.\n\n- Scalar values are sent as they are\n- A file hash (`name` and `content`) is sent as a file\n- A list of file hashes is sent as a list of files\n\n**Example**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`",
           "message": "Altri parametri del convertitore, come hash di nomi di parametri ConvertAPI con i relativi valori.\n\nI parametri di ciascun convertitore sono elencati nella [documentazione di ConvertAPI](https://docs.convertapi.com) e restituiti dall'azione `get-converter-info`.\n\n- I valori scalari vengono inviati così come sono\n- Un hash di file (`name` e `content`) viene inviato come file\n- Un elenco di hash di file viene inviato come elenco di file\n\n**Esempio**: `{\"PageRange\": \"1-3\", \"Pdfa\": true}`"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.display_name": {
+          "source": "Convert form fields",
+          "message": "Converti i campi del modulo"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.short_desc": {
+          "source": "Create fillable PDF fields from HTML form controls",
+          "message": "Crea campi PDF compilabili a partire dai controlli dei moduli HTML"
+        },
+        "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.Q29udmVydEZvcm1GaWVsZHM.desc": {
+          "source": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`.",
+          "message": "Imposta il valore su `True` per convertire i controlli dei moduli HTML in campi PDF compilabili. Il valore predefinito è `False`."
         }
       }
     }

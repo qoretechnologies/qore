@@ -336,6 +336,12 @@ public class ConvertApiConvertHtmlToPdfRequestDataType inherits HashDataType {
                 "allowed_values_creatable": True,
                 "example_value": "print",
             },
+            "ConvertFormFields": {
+                "type": SoftBoolOrNothingType,
+                "display_name": "Convert form fields",
+                "short_desc": "Create fillable PDF fields from HTML form controls",
+                "desc": "Set to `True` to turn HTML form controls into fillable PDF fields. The default is `False`.",
+            },
             "LoadLazyContent": {
                 "type": SoftBoolOrNothingType,
                 "display_name": "Load Lazy Content",
