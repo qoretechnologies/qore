@@ -2814,7 +2814,8 @@ sm.addFilesystemDeniedPath("/data/uploads/secrets");
     only and another sandbox wrote it; code that lends an unnamed file whose data must stay unreadable to the borrower
     must therefore not lend it to code that may create files in that directory.  The policy of the code that created a
     lent @ref Qore::File "File" object does not narrow this: a copy that the borrower makes with
-    @ref Qore::File::redirect() "File::redirect()" is its own object, checked with its own policy only.  Under a policy,
+    @ref Qore::File::redirect() "File::redirect()" is its own object, checked only with the policy of the code that
+    uses it.  Under a policy,
     @ref Qore::File::chmod() "File::chmod()" and @ref Qore::File::chown() "File::chown()" check both the name of a file
     and the file that it is open on, which the name may no longer reach, and refuse a file without a name that the
     policy can check, such as a standard stream that another file was redirected to.

@@ -912,13 +912,21 @@ string sub trunc(string path) {
             }
             string path = drop + DirSep + "x" + dbg_mode;
             File f = sandbox.callFunction("create", drop, path);
+            # a file with the name that /proc/self/fd gives the linked file, which is another file
+            string decoy = drop + DirSep + "#" + f.hstat().inode + " (deleted)";
+            writeFile(decoy, "decoy");
+            chmod(decoy, 0600);
             assertEq("ok", sandbox.callFunction("attr", f, 0640), "mode " + dbg_mode);
             assertEq(0640, hstat(path).mode & 07777, "mode " + dbg_mode);
+            assertEq(0600, hstat(decoy).mode & 07777, "the other file is unchanged; mode " + dbg_mode);
             # once the file is moved where the policy only allows reading, its name no longer reaches it
             string moved = ro + DirSep + "x" + dbg_mode;
             rename(path, moved);
             assertRegex("^FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("attr", f, 0666), "mode " + dbg_mode);
             assertEq(0640, hstat(moved).mode & 07777, "mode " + dbg_mode);
+            assertEq(0600, hstat(decoy).mode & 07777, "the other file is unchanged; mode " + dbg_mode);
+            assertEq("decoy", readFile(decoy));
+            unlink(decoy);
             f.close();
         }
 

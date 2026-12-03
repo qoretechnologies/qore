@@ -1309,8 +1309,9 @@ int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_pat
             // the target of an object without a path (ex: "pipe:[1234]") is not absolute
             canon.assign(buf, static_cast<size_t>(len));
             // an unnamed file (O_TMPFILE) that was linked keeps the name of its creation, marked as deleted, while it
-            // has a name now: unless the path reaches the file (a file whose name ends so), the name that it was
-            // linked to is resolved instead, and checked against the file below
+            // has a name now: unless the path reaches the file (a file whose real name ends so, or any entry at that
+            // name that reaches the same file), the name that it was linked to is resolved instead, and checked
+            // against the file below
             static const char deleted[] = " (deleted)";
             static constexpr size_t deleted_len = sizeof deleted - 1;
             struct stat dbuf;
