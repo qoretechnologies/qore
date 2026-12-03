@@ -315,6 +315,9 @@ private:
 */
 DLLLOCAL extern std::atomic<void (*)(const char* name)> qore_fork_prepare_hook;
 
+//! a test hook called when a fork prepare handler tries to lock a std::mutex and finds it contended
+DLLLOCAL extern std::atomic<void (*)(const std::mutex* m)> qore_fork_contended_hook;
+
 //! returns the registered handler with the given name, or nullptr; for tests
 DLLLOCAL QoreForkHandler* qore_fork_find_handler(const char* name);
 #endif

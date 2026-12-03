@@ -250,7 +250,7 @@ class ForkLeafLocksTest inherits QUnit::Test {
             # limit), so cache_stripes are not acquired before fork() and the helper does not hold them across fork().
             assertEq(0, waited, "under TSan QFLM_STRIPED is QFLM_RESET so stripes are not held across fork()");
         } else {
-            assertEq(Stripes, waited, "fork() waited for the thread holding each stripe");
+            assertEq(Stripes, waited, "fork() observed contention and waited for the thread holding each stripe");
         }
     }
 
