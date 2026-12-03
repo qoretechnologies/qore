@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the C library's printf() formatting of a negative NaN differs (glibc writes the sign, macOS not)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class FloatNanStringTest
+
+#! Tests that the string form of a float NaN carries its sign on every platform
+/** The string conversion of a float writes a NaN itself (\c "nan" or \c "-nan" by its sign bit) instead of passing it
+    to the C library's printf(), which writes a negative NaN as \c "-nan" with glibc and as \c "nan" on macOS.
+*/
+public class FloatNanStringTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FloatNanString", "1.0") {
+        addTestCase("string() of a float NaN", \stringTest());
+        addTestCase("concatenation with a float NaN", \concatTest());
+        addTestCase("softstring arguments of a float NaN", \softStringTest());
+        addTestCase("formatting a float NaN", \formatTest());
+        addTestCase("finite and infinite floats are unchanged", \otherValuesTest());
+        set_return_value(main());
+    }
+
+    stringTest() {
+        float pos = @nan@;
+        float neg = -@nan@;
+        assertEq("nan.0", string(pos));
+        assertEq("-nan.0", string(neg));
+        assertEq("nan.0", string(@nan@));
+        assertEq("-nan.0", string(-@nan@));
+        auto a = neg;
+        assertEq("-nan.0", string(a));
+        assertEq("-nan.0", cast<string>(neg));
+    }
+
+    concatTest() {
+        float neg = -@nan@;
+        float pos = @nan@;
+        assertEq("-nan.03", neg + "3");
+        assertEq("x-nan.0", "x" + neg);
+        assertEq("nan.03", pos + "3");
+        auto a = neg;
+        auto s = "3";
+        assertEq("-nan.03", a + s);
+        string str = "y";
+        str += neg;
+        assertEq("y-nan.0", str);
+        list<string> l = map $1 + "", (pos, neg);
+        assertEq(("nan.0", "-nan.0"), l);
+    }
+
+    softStringTest() {
+        code f = string sub (softstring s) { return s; };
+        code g = *string sub (*softstring s) { return s; };
+        assertEq("-nan.0", f(-@nan@));
+        assertEq("nan.0", f(@nan@));
+        assertEq("-nan.0", g(-@nan@));
+        hash<auto> h = {"a": -@nan@};
+        assertEq("-nan.0", f(h.a));
+        softstring ss = -@nan@;
+        assertEq("-nan.0", ss);
+    }
+
+    formatTest() {
+        float neg = -@nan@;
+        assertEq("-nan.0", neg.format(""));
+        assertEq("nan.0", (@nan@).format(""));
+        assertEq("-nan.0", sprintf("%s", neg));
+        # the YAML formats write NaN without a sign, as before
+        assertEq(".nan", sprintf("%y", neg));
+        assertEq(".nan", sprintf("%y", @nan@));
+        # the round-trip string is unchanged
+        assertEq("NaN", neg.toStringRoundTrip());
+    }
+
+    otherValuesTest() {
+        assertEq("inf.0", string(@inf@));
+        assertEq("-inf.0", string(-@inf@));
+        assertEq("1.5", string(1.5));
+        assertEq("-0.0", string(-0.0));
+        assertEq("1e+300", string(1e300));
+        assertEq("-2.25x", -2.25 + "x");
+    }
+}
