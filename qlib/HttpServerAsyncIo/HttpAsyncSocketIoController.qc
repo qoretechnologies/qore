@@ -1012,7 +1012,7 @@ public class HttpAsyncSocketIoController {
     signalPersistentQueuesToClose() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         foreach string key in (keys persistent_queues) {
             persistent_queues{key}.queue.push({"type": "close"});
         }
@@ -3037,7 +3037,7 @@ public class HttpAsyncSocketIoController {
         string attempt = get_random_bytes(16).toHex();
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         session_attempts{attempt} = {"key": key, "owner": owner};
         pending_attempts_by_key{key} = attempt;
         return attempt;
@@ -3047,7 +3047,7 @@ public class HttpAsyncSocketIoController {
     *Counter closePersistentSessionAttempt(string attempt, object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         if (!session_attempts{attempt} || session_attempts{attempt}.owner !== owner) {
             return NOTHING;
         }
@@ -3069,7 +3069,7 @@ public class HttpAsyncSocketIoController {
     bool registerPersistentAttemptQueue(string attempt, string key, Queue q, object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         if (pending_attempts_by_key{key} != attempt || session_attempts{attempt}.owner !== owner
                 || session_attempts{attempt}.done) {
             return False;
@@ -3086,7 +3086,7 @@ public class HttpAsyncSocketIoController {
         {
             # pinned for the method: see @ref httpasyncio_lock_pin
             Mutex pqm_pin = persistent_queue_mutex;
-            AutoLock pqm_al(persistent_queue_mutex);
+            AutoLock pqm_al(pqm_pin);
             state = remove session_attempts{attempt};
             if (state && pending_attempts_by_key{state.key} == attempt) {
                 remove pending_attempts_by_key{state.key};
@@ -3110,7 +3110,7 @@ public class HttpAsyncSocketIoController {
     registerPersistentQueue(string key, Queue q, *code<bool(hash<auto>)> filter, *object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         registerPersistentQueueIntern(key, q, filter, owner);
     }
 
@@ -3157,7 +3157,7 @@ public class HttpAsyncSocketIoController {
     deregisterPersistentQueue(string key, *Queue expected_queue) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         if (expected_queue && persistent_queues{key}.queue !== expected_queue) {
             return;
         }
@@ -3184,7 +3184,7 @@ public class HttpAsyncSocketIoController {
         *code<bool(hash<auto>)> filter;
         *Queue queue;
         {
-            AutoLock pqm_al(persistent_queue_mutex);
+            AutoLock pqm_al(pqm_pin);
             if (!persistent_queues{key}) {
                 return False;
             }
@@ -3196,7 +3196,7 @@ public class HttpAsyncSocketIoController {
             return False;
         }
 
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         *string attempt = persistent_queues{key}.attempt;
         if (!persistent_queues{key} || persistent_queues{key}.queue !== queue
                 || (attempt && session_attempts{attempt}.done)) {
@@ -3277,7 +3277,7 @@ public class HttpAsyncSocketIoController {
     bool signalPersistentQueuesForConnection(string uh, *Queue close_ack, *object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         # A disconnect or drain can arrive while the owner is still setting up the session.
         *string pending = (!owner && !close_ack) ? pending_attempts_by_key{uh} : NOTHING;
         if (pending) {
@@ -3304,7 +3304,7 @@ public class HttpAsyncSocketIoController {
     bool signalPersistentQueuesForSessionToken(string token, *Queue close_ack, *object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         *string uh = persistent_session_tokens{token};
         if (!uh) {
             return False;
@@ -3342,7 +3342,7 @@ public class HttpAsyncSocketIoController {
     private signalPersistentQueuesForPrefix(string prefix) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pqm_pin = persistent_queue_mutex;
-        AutoLock pqm_al(persistent_queue_mutex);
+        AutoLock pqm_al(pqm_pin);
         foreach string key in (keys persistent_queues) {
             if (key.startsWith(prefix)) {
                 log(LoggerLevel::DEBUG, "signalling persistent queue for closed connection: %y", key);
@@ -3454,7 +3454,7 @@ public class HttpAsyncSocketIoController {
             RWLock ctrl_m_pin = ctrl.m;
             bool go;
             {
-                AutoWriteLock cal(ctrl.m);
+                AutoWriteLock cal(ctrl_m_pin);
                 ctrl.forgetAcceptTimer(owner, timer.id);
                 # the registration that scheduled the retry must still be the listener's: a listener that was
                 # removed and added again under the same hash is not served by it
@@ -3708,7 +3708,7 @@ public class HttpAsyncSocketIoController {
         # the submission of accept operations and with the removal of the listener (and so its addition again under the
         # same hash): they reach only the claimed registration (qore#8199)
         {
-            AutoLock asm_al(accept_submit_m);
+            AutoLock asm_al(asm_pin);
             {
                 AutoWriteLock al(m_pin);
                 linfo = listeners{lhash};
@@ -4299,7 +4299,7 @@ public class HttpAsyncSocketIoController {
         {
             # pinned for the method: see @ref httpasyncio_lock_pin
             Mutex asm_pin = accept_submit_m;
-            AutoLock asm_al(accept_submit_m);
+            AutoLock asm_al(asm_pin);
             if (linfo) {
                 AutoWriteLock al(m_pin);
                 if (listeners{lhash}) {
@@ -4699,7 +4699,7 @@ public class HttpAsyncSocketIoController {
         # serialized with stopAccepting() and removeListener(): no accept operation is submitted for a listener whose
         # stop or removal has started (qore#7690), nor for a registration that is not the listener's: a listener that
         # was removed and added again under the same hash is not served by work of its earlier registration (qore#8029)
-        AutoLock asm_al(accept_submit_m);
+        AutoLock asm_al(asm_pin);
         int seq;
         int ssl_verify_flags = SSL_VERIFY_NONE;
         bool ssl_accept_all_certs = True;
@@ -6707,7 +6707,7 @@ public class HttpAsyncSocketIoController {
                 RWLock ctrl_m_pin = ctrl.m;
                 bool dispatch;
                 {
-                    AutoWriteLock wl(ctrl.m);
+                    AutoWriteLock wl(ctrl_m_pin);
                     *hash<HttpDelayedResponseInfo> delayed =
                         remove ctrl.delayed_responses{delay_key};
                     dispatch = exists delayed && !ctrl.stopping
@@ -10860,7 +10860,7 @@ public class HttpAsyncSocketIoController {
     list<hash<auto>> getRecentConnectionCloses() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex rcl_pin = recent_closes_lock;
-        AutoLock al(recent_closes_lock);
+        AutoLock al(rcl_pin);
         return recent_closes;
     }
 
@@ -10876,7 +10876,7 @@ public class HttpAsyncSocketIoController {
             "desc": error.desc,
             "closed": now_us(),
         };
-        AutoLock al(recent_closes_lock);
+        AutoLock al(rcl_pin);
         push recent_closes, entry;
         if (recent_closes.size() > RecentCloseMax) {
             splice recent_closes, 0, 1;

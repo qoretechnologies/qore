@@ -438,8 +438,9 @@ class HttpCompletionLockLifetimeTest inherits QUnit::Test {
         assertEq((), mlog.matching("LOCK-ERROR"), "no lock error was logged (" + what + ")");
     }
 
-    #! Controller deleted during refuseUncountedDispatchOf(): ctrl is live at if (ctrl), then deleted while
-    #! ctrl.refuseUncountedDispatch() is running; catch closes the socket, returns True, and caller rethrows
+    #! Controller deleted while ctrl.refuseUncountedDispatch() is running (entered live via refuseUncountedDispatchOf):
+    #! refuseUncountedDispatch() catches OBJECT-ALREADY-DELETED from sendBadRequest() in its own try/catch, closes
+    #! cinfo.sock, and returns cleanly so refuseUncountedDispatchOf() returns False (no rethrow, no LOCK-ERROR)
     deletedDuringRefuseTest(string what) {
         MessageLog mlog();
         Logger logger("completion-delete-during-refuse", LoggerLevel::getLevelInfo());
