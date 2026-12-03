@@ -1310,6 +1310,19 @@ authenticate();
     reflection API, in every execution mode.  A binary module applies the same owner check to its own state with
     \c qore_caller_owns_object() and \c qore_check_caller_owns_object() (\c QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK).
 
+    @anchor sandbox_file_redirect
+    @ref Qore::File::redirect() "File::redirect()" makes a file refer to the descriptor of another, and the file
+    keeps its own provenance, not that of the other file: code that redirects a file that it created to a file that
+    another owner lends it would get a file of its own on the lent file's descriptor, and redirecting a lent file
+    changes the descriptor of an object of another owner.  Code that is sandboxed at the enforcement level of tenant
+    isolation, or that acts for such code, therefore redirects only between files that its sandbox created, in either
+    direction; a file that the host or another tenant created is refused with \c SANDBOX-OBJECT-ACCESS-ERROR and left
+    unchanged (<a href="https://github.com/qoretechnologies/qore/issues/8356">issue 8356</a>).  Code that no
+    sandbox governs, and code that only sandboxes at the enforcement level of code safety govern, redirect any file.
+    The standard I/O objects (@ref Qore::stdin "stdin", @ref Qore::stdout "stdout" and @ref Qore::stderr "stderr"),
+    which no sandbox creates, are not subject to this rule: the standard-stream guard decides which code may redirect
+    to or from them (see @ref sandbox_manager_classes).
+
     @anchor sandbox_lent_object_private_access
     The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
     host grant lends (the file system, the network or external information) declared, also when only its parse options

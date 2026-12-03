@@ -158,8 +158,9 @@ class HttpServerScanSizeTest inherits QUnit::Test {
         if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
             string var = PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH" : "LD_LIBRARY_PATH";
             string paths = libqore_dir;
-            if (ENV{var}) {
-                paths += ":" + ENV{var};
+            *string old_paths = PlatformOS == "Darwin" ? ENV.DYLD_LIBRARY_PATH : ENV.LD_LIBRARY_PATH;
+            if (old_paths) {
+                paths += ":" + old_paths;
             }
             loader = var + "=" + quote(paths) + " ";
         }

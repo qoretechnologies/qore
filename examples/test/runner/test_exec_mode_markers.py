@@ -265,6 +265,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   calls can close or redirect the standard streams of the process that makes them
         # - stdio-redirect-sandbox (#8338): its checks run in child interpreters that set their own --exec-mode, whose
         #   standard streams are /dev/null, as the calls redirect and reopen the standard streams of the process
+        # - stdio-std-descriptor-sandbox (#8347): its checks run in child interpreters that set their own --exec-mode,
+        #   started with a standard descriptor closed
         # - short-string-native-access (#7038): its probes run in child processes that set their own --exec-mode and
         #   as qcc executables
         # - short-string-access of the dataframe, i18n, logger_bin and tokenizer modules (#7062): their probes run in
@@ -302,9 +304,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - LibraryMemberRefusal-<part> (#8205): its checks run in child processes of its own binary started without an
         #   execution mode, whose restricted Programs set their own execution modes, as a module is loaded once in a
         #   process
-        self.assertEqual(sorted(["examples/test/ir/AOTBorrowedLocalLoadMutation.qtest",
-                                 "examples/test/ir/IRReferencedLocalIndex.qtest",
-                                 "examples/test/ir/AOTConstantImportStale.qtest",
+        self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/functions/openssl-missing-provider.qtest",
@@ -338,6 +338,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/security/method-call-program-context.qtest",
                                  "examples/test/qore/security/stdio-sandbox-change.qtest",
                                  "examples/test/qore/security/stdio-redirect-sandbox.qtest",
+                                 "examples/test/qore/security/stdio-std-descriptor-sandbox.qtest",
                                  "examples/test/qore/classes/FtpClient/FtpPortAcceptUnreferenced.qtest",
                                  "examples/test/qore/functions/user-functional-domains/library-registry-origin.qtest",
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",

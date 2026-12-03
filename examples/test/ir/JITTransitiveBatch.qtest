@@ -22,7 +22,8 @@ string qore_bin = TestInterpreter::qore_interpreter();
 if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
     string var = PlatformOS == "Linux" ? "LD_LIBRARY_PATH" : "DYLD_LIBRARY_PATH";
     string dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-    setenv(var, dir + (ENV{var} ? ":" + ENV{var} : ""));
+    *string old_paths = PlatformOS == "Linux" ? ENV.LD_LIBRARY_PATH : ENV.DYLD_LIBRARY_PATH;
+    setenv(var, dir + (old_paths ? ":" + old_paths : ""));
 }
 
 string code = "%modern

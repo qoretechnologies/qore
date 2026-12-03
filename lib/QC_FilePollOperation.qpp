@@ -45,7 +45,7 @@
 
     @since %Qore 1.19
 */
-qclass FilePollOperation [arg=SocketPollOperationBase* op; vparent=SocketPollOperationBase<auto>];
+qclass FilePollOperation [dom=FILESYSTEM; arg=SocketPollOperationBase* op; vparent=SocketPollOperationBase<auto>];
 
 //! Creates the object with the given goal
 /** @param file the File object to poll
@@ -67,7 +67,7 @@ FilePollOperation::constructor(ReadOnlyFile[File] file, string path, bool as_str
         [flags=NAMED_ARGS] {
     // the file is reopened as by File::open() (qore#8338)
     if (check_terminal_io(obj_file, "FilePollOperation::constructor", xsink)
-        || check_system_object_change(obj_file, "FilePollOperation::constructor", xsink)) {
+        || check_standard_descriptor_change(obj_file, **file, "FilePollOperation::constructor", xsink)) {
         return;
     }
     TempEncodingHelper npath(path, QCS_DEFAULT, xsink);

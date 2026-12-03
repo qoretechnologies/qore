@@ -153,9 +153,20 @@ private:
 //! The record of an open file description that File objects share after File::redirect() (qore#8338)
 /** File::redirect() is the only way that Qore code can make two File objects share an open file description; the
     files then share this record, so that a mark of the record reaches every File of the description, also a File that
-    joined it before a standard stream did.  The mark tells that a standard stream (stdin, stdout, stderr) shares or
-    shared the description; it is never cleared (fails closed).  The pointer of a File to its record is read and
-    changed with the lock of the File held; the mark is atomic, as the Files of a description are locked independently
+    joined it before a standard stream did.  The mark tells that a standard stream (stdin, stdout, stderr, or a File
+    whose descriptor is number 0, 1 or 2) shares or shared the description.
+
+    The mark is never cleared while the record exists (fails closed): once a standard stream took part in a redirect
+    with a File of the description, every File that keeps sharing the record stays refused by the standard-stream
+    rule, also after the standard stream was redirected elsewhere and the description no longer is a standard
+    stream's (ex: a capture File that a host redirected stdout onto and back).  Whether a description still refers to
+    a standard stream cannot be decided reliably from the descriptors: another descriptor of the process (made by a
+    module, a duplicate that the File tracking does not see, a child that shares it) can keep it a standard stream's.
+    A File leaves the record, and with it the mark, only when its own descriptor is closed or replaced (close(),
+    open(), a redirect onto another description) or when it is destroyed; the record is freed with its last File.
+
+    The pointer of a File to its record is read and changed with the lock of the File held; the mark is atomic, as the
+    Files of a description are locked independently
 */
 class QoreFileDescriptionShare {
 public:
@@ -371,6 +382,46 @@ struct qore_qf_private {
         return desc_share && desc_share->isStandard();
     }
 
+    //! returns true if the object is a standard stream object or its own descriptor is a standard descriptor of the
+    //! process (number 0, 1 or 2) (qore#8347); call with the lock held
+    /** A descriptor numbered 0, 1 or 2 is a process standard stream whatever object holds it: the standard I/O objects,
+        C stdio and the programs that the process starts use these numbers.  A File other than the standard I/O objects
+        holds one when it was opened while the process had that standard descriptor closed (code that the
+        standard-stream rule restricts never gets one from an open: openFd() moves it above them)
+    */
+    DLLLOCAL bool hasStandardDescriptor() const {
+        return isStandardStream() || (is_open && fd >= 0 && fd <= 2);
+    }
+
+    //! returns true if the descriptor of the file is or shares the open file description of a standard stream
+    //! (qore#8338, qore#8347); call with the lock held
+    DLLLOCAL bool refersToStandardStream() const {
+        return hasStandardDescriptor() || sharesStandardStream();
+    }
+
+    //! moves a descriptor numbered 0, 1 or 2 that code restricted by the standard-stream rule received above the
+    //! standard descriptors (qore#8347)
+    /** A descriptor that the process gets while one of its standard descriptors is closed takes that number and would
+        become the process's standard stream for every Program; for code that the rule of the standard I/O objects
+        (qore_check_system_object_change()) restricts, the descriptor is duplicated above 2 (close-on-exec) and the
+        original is closed.  Any other descriptor, and any descriptor of code that the rule allows, is returned as is.
+
+        @param fd a descriptor that the caller owns
+
+        @return the descriptor to use, or -1 if it could not be duplicated (errno is set; \a fd is closed)
+    */
+    DLLLOCAL static int moveFromStandardDescriptor(int fd);
+
+    //! returns true if the rule of the standard I/O objects (qore_check_system_object_change()) restricts the caller
+    //! (qore#8347)
+    DLLLOCAL static bool callerRestrictedForStandardStreams();
+
+    //! raises SHARED-OBJECT-ERROR for File::redirect() if the rule of the standard I/O objects restricts the caller
+    //! (qore#8347)
+    /** @return 0 if the redirect is allowed, -1 (with the exception raised) if not
+    */
+    DLLLOCAL static int checkStandardStreamRedirect(ExceptionSink* xsink);
+
     //! gives up the record of the shared open file description, if any; call with the lock held
     DLLLOCAL void dropDescriptionShare() {
         if (desc_share) {
@@ -379,7 +430,20 @@ struct qore_qf_private {
         }
     }
 
-    DLLLOCAL int redirect(qore_qf_private& file, ExceptionSink* xsink) {
+    //! makes the descriptor of the file refer to the open file description of the given file with dup2()
+    /** @param file the target of the redirect
+        @param xsink for exceptions
+        @param guard_standard if true, the standard-stream rule (qore_check_system_object_change()) is applied, with
+        both files locked, to a file that is not a standard I/O object and whose own descriptor is a standard
+        descriptor (number 0, 1 or 2) and to a target that is not a standard I/O object and is or shares a standard
+        stream (qore#8338, qore#8347); File::redirect() checks the standard I/O objects themselves
+        @param self_obj if not null, the object of this file, which the calling code must own (qore#8356)
+        @param target_obj if not null, the object of \a file, which the calling code must own (qore#8356)
+
+        @return 0 for success, -1 for an error (an exception is raised)
+    */
+    DLLLOCAL int redirect(qore_qf_private& file, ExceptionSink* xsink, bool guard_standard = false,
+            const QoreObject* self_obj = nullptr, const QoreObject* target_obj = nullptr) {
         if (&file == this)
             return 0;
 
@@ -397,6 +461,23 @@ struct qore_qf_private {
 #endif
         AutoLocker al2(second->m);
         if (checkNonBlock(xsink) || file.checkNonBlock(xsink)) {
+            return -1;
+        }
+
+        // the standard-stream rule is checked with both files locked, so that the answer holds for the dup2() below
+        // and the two locks are taken only in address order (qore#8347)
+        if (guard_standard && ((!isStandardStream() && hasStandardDescriptor())
+                || (!file.isStandardStream() && file.refersToStandardStream()))
+            && checkStandardStreamRedirect(xsink)) {
+            return -1;
+        }
+
+        // the file made to refer to the other's descriptor is an object of the code that redirects it: sandboxed code
+        // redirects only between files that its sandbox owns, so that a file that another owner lends it is neither
+        // copied into a file of its own nor changed (qore#8356); after the standard-stream rule, whose refusal comes
+        // first, and with both files locked, as that rule is
+        if ((self_obj && qore_check_caller_owns_object(*self_obj, "redirect", xsink))
+                || (target_obj && qore_check_caller_owns_object(*target_obj, "redirect a File to", xsink))) {
             return -1;
         }
 
@@ -438,9 +519,10 @@ struct qore_qf_private {
         // text from the new target starts in the initial shift state
         decoder.reset();
 
-        // the file now shares the open file description of the target; when a standard stream is on either side, the
-        // description is a standard stream's for every File that shares it
-        if (isStandardStream() || file.isStandardStream()) {
+        // the file now shares the open file description of the target; when a standard stream is on either side (also a
+        // File whose descriptor is number 0, 1 or 2: qore#8347), the description is a standard stream's for every File
+        // that shares it
+        if (hasStandardDescriptor() || file.hasStandardDescriptor()) {
             file.desc_share->setStandard();
         }
         if (desc_share != file.desc_share) {
@@ -495,13 +577,17 @@ struct qore_qf_private {
 
     //! opens a file descriptor (close-on-exec) for a name that the sandbox filesystem policy, if any, allowed
     /** With a policy, the file actually opened is checked too (q_check_opened_file_policy()), and O_TRUNC is applied
-        only once it is allowed
+        only once it is allowed.  For code that the standard-stream rule restricts, the descriptor is never numbered 0,
+        1 or 2 (moveFromStandardDescriptor(); qore#8347)
 
         @param xsink a denial is raised here; if nullptr, the open fails with errno EACCES
 
         @return the descriptor, or -1 for an error: errno is set, or an exception has been raised in xsink
     */
     DLLLOCAL static int openFd(const char* fn, int flags, int mode, ExceptionSink* xsink);
+
+    //! opens a file descriptor as openFd() without moving it from a standard descriptor number
+    DLLLOCAL static int openFdIntern(const char* fn, int flags, int mode, ExceptionSink* xsink);
 
 #ifndef _Q_WINDOWS
     //! opens a file under a sandbox policy relative to its pinned path (qore#7518)
@@ -1721,13 +1807,21 @@ struct qore_qf_private {
             return -1;
         }
 
-        int rc = fd;
         // special files (stdout/stderr/stdin) are never closed, so they are not detached either: the object keeps its
-        // descriptor and stays open; any other file (an end of File::getPipe() included) is left closed and without a
-        // descriptor, so it can never close the descriptor the caller now owns, and a second call returns -1
-        if (!special_file || owned_special) {
-            close_intern(true);
+        // descriptor and stays open
+        if (isStandardStream()) {
+            return fd;
         }
+        // a descriptor that is or shares the open file description of a standard stream is not handed over for code
+        // that the standard-stream rule restricts: the owner of a detached descriptor acts on it outside the checks of
+        // the File (qore#8347); the object is left unchanged
+        if (refersToStandardStream() && callerRestrictedForStandardStreams()) {
+            return -1;
+        }
+        int rc = fd;
+        // any other file (an end of File::getPipe() included) is left closed and without a descriptor, so it can never
+        // close the descriptor the caller now owns, and a second call returns -1
+        close_intern(true);
         return rc;
     }
 

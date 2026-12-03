@@ -244,6 +244,10 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         @ref Qore::EventNotifier::acknowledge() "acknowledge()" to drain the notifier's fd, matching the @c Socket::poll
         pattern the caller is replacing.
 
+        In a debug build, if a completed wait exceeds \a to by more than two seconds, this method logs a warning.
+        When timing data is available, the warning reports the interval from submission to the controller's
+        deadline, when it queued the completion relative to that deadline, and how long the waiter took to resume.
+
         @param notifier the notifier to wait on
         @param to the maximum time to wait; a negative value means wait indefinitely
         @param queue_safety_timeout an @b explicit, opt-in upper bound on the

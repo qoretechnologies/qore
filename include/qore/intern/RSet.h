@@ -1216,6 +1216,16 @@ public:
         return scan_skipped;
     }
 
+    //! Returns true if the scan failed: it collided with a lock held by a thread that does not exist in this child of
+    //! fork()
+    /** The lock is never released, so the scan neither waits for it nor retries; nothing was committed, and the
+        graph is not collectable: a dereference that made the scan decides nothing.  See design/fork-handlers.md,
+        "What the child repairs".
+    */
+    DLLLOCAL bool failed() const {
+        return scan_failed;
+    }
+
     //! Reports a value referenced by the node being scanned; always returns false
     DLLLOCAL bool checkNode(AbstractQoreNode* n);
 
@@ -1358,6 +1368,8 @@ private:
     bool scan_deferred = false;
     // true if another thread scanned the object while this one waited; see skipped()
     bool scan_skipped = false;
+    // true if the scan collided with a lock held by a thread that does not exist in this child of fork(); see failed()
+    bool scan_failed = false;
     //! Set when this pass skipped the values of a container whose lock another thread held; see containerContended()
     /** The commit of such a pass advances no scan generation: a scan waiting for this one would otherwise take its
         result as current (RScanHelper::needScan()) and skip the scan that reads the container.
