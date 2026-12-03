@@ -78,9 +78,9 @@ Publication mode of `QoreDetachedValueCheck`:
   `QoreLazyShared`: a closure or call reference with the provenance of a sandbox, or a function of a sandboxed
   Program), not only when governed code created the value: the builder decides what the value holds. A value that
   the host creates with such a builder is not built in a detached call: an object that the builder creates keeps the
-  sandbox's provenance, so the depth check of the value refuses it (`SHARED-INIT-ERROR`), and an object of the host
-  that the builder returns is registered but not frozen (`lazy: the host's value with a governed builder` in
-  `sandbox-published-objects.qtest`)
+  sandbox's provenance, so the check of the value refuses it (`SHARED-INIT-ERROR`), and an object of the host that
+  the builder returns is registered but not frozen (`lazy: the host's value with a governed builder` in
+  `sandbox-published-objects.qtest`).
 
 The walk keeps everything that it read referenced until it ends, so no destructor runs inside it; it calls no Qore
 code, method, gate or iterator of the value, and holds no lock while Qore code runs. The locks of objects and closure

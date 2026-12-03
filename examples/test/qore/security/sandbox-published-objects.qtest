@@ -319,6 +319,11 @@ code sub given_builder_ref() {
     return \\get_given();
 }
 
+# a function of the tenant's Program that returns the value that the host gives
+auto sub tenant_given() {
+    return get_given();
+}
+
 string sub write(object m) {
     return run(sub () { m.v = 'tenant'; return 'written'; });
 }
@@ -1031,9 +1036,10 @@ string sub get_lazy(LazySharedValue v) {
             assertEq("SHARED-INIT-ERROR", err(sub () { v.get(); }), f + ": created object refused");
             assertFalse(v.isBuilt(), f + ": not built");
         }
-        foreach string f in (("make_given_builder", "given_builder_ref")) {
+        # and with a call reference that the host takes to a function of the sandboxed Program
+        foreach string f in (("make_given_builder", "given_builder_ref", "tenant_given")) {
             given = new Model();
-            LazySharedValue v(gp.callFunction(f));
+            LazySharedValue v(f == "tenant_given" ? gp.getCallReference(f) : gp.callFunction(f));
             assertTrue(v.isProcessShared(), f + ": process-shared");
             v.setPublicationClasses(Classes);
             object o = v.get();
