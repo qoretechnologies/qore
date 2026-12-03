@@ -99,6 +99,7 @@ bool sub creation_allowed() {
         addTestCase("the policy is read at each open", \testLive());
         addTestCase("a composition allows only if every member allows", \testComposition());
         addTestCase("a creator snapshot chooses for its creator", \testSnapshot());
+        addTestCase("a pool made from a pool is the caller's own", \testNewPoolOwn());
         set_return_value(main());
     }
 
@@ -261,10 +262,29 @@ bool sub creation_allowed() {
                 SandboxManager::callGovernedComposed(make_open, pb);
             }, pa);
         };
+        DbiTargetProbe::reset();
         assertThrows("DATASOURCE-ACCESS-DENIED", composed, NOTHING, "a member denies");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect when a member denies");
         b.setRawDatasourcePolicy(True);
         composed();
-        assertTrue(True, "every member allows");
+        assertEq(1, DbiTargetProbe::opens(), "the driver connected when every member allows");
+    }
+
+    testNewPoolOwn() {
+        DatasourcePool pool({"type": "dbitargetprobe", "db": "db", "host": "127.0.0.1", "options": {"min": 1,
+            "max": 1}});
+        on_exit delete pool;
+        Queue q();
+        pool.setEventQueue(q, "owner");
+        pool.setWarningCallback(1000, sub () {}, "owner");
+        assertEq(1000, pool.getUsageInfo().timeout, "the source pool's warning callback");
+        # a pool made from the pool keeps neither the warning callback nor the event queue of its source's owner
+        AbstractDatasource np = pool.newPool(1, 1);
+        on_exit delete np;
+        hash<auto> info = cast<DatasourcePool>(np).getUsageInfo();
+        assertFalse(exists info.callback, "no warning callback on the new pool");
+        assertFalse(exists info.timeout, "no warning timeout on the new pool");
+        assertEq(1000, pool.getUsageInfo().timeout, "the source pool keeps its warning callback");
     }
 
     testSnapshot() {

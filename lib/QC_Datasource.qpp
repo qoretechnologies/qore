@@ -1112,6 +1112,10 @@ AbstractDatasource Datasource::newDatasource() {
 
     @throw DATASOURCEPOOL-CONSTRUCTOR-ERROR \a min is not positive or \a max is less than \a min
 
+    @note the limits are the calling code's: code that holds a datasource can open more connections to its target in
+    any case (with copy(), newDatasource() or newPool(), any number of times), so a host that lends one to other code
+    lends that ability too; the limits of the database (connections per user, for example) bound it
+
     @par Example:
     @code{.py}
 DatasourcePool pool = cast<DatasourcePool>(ds.newPool(1, 5));

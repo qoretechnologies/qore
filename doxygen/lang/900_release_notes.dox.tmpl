@@ -1628,6 +1628,12 @@
     selecting those variants as a call in that code does, instead of the public variant of the object's class's method
     (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
 
+    @par Datasources Chosen for Code Restricted from Databases Are Refused at Open
+    A datasource whose connection target was chosen for code restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE",
+    also by library code that it calls, raises \c DATASOURCE-ACCESS-DENIED when it opens; hosts create the datasources
+    that they serve to such code beforehand (see @ref sandbox_raw_datasource_host_duties;
+    <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Strict List and Hash Element Reads
     @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or

@@ -990,6 +990,29 @@ authenticate();
     while the network and filesystem policy of the destinations stays that of the running code.  A value or option
     that the running code sets on the datasource afterwards is its own.
 
+    @anchor sandbox_raw_datasource_host_duties
+    The duties of a host that lends datasources to sandboxed code:
+    - a @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" is a capability: whoever holds it creates
+      datasources and pools for any target as the code that created the proof.  The host creates it during its own
+      initialization, keeps it where sandboxed code cannot reach it (a \c private:internal member, a module-private
+      variable), never lends it, and never passes it a target that sandboxed code chose; a
+      @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" that the host created is bound to its
+      configuration and can be lent
+    - host code that creates a datasource while it serves sandboxed code (a callback that the sandboxed code calls, an
+      object or a cache that is filled on its first use) runs governed by the sandbox, so the datasource is recorded
+      as the sandbox's choice: it is refused at every open, also later for trusted code that uses the same cached
+      object.  Such code creates its datasources before any sandboxed code runs, or from a snapshot or a proof that
+      it created then, or creates them as trusted code: inside
+      @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()" or in a function made
+      with @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", which
+      deliberately lend the host's trust, so the host must not pass them a target that the sandboxed code chose
+    - the policy is read at each open: a connection that is open when the host denies raw datasources later stays
+      open, as do the open connections of a pool; a host that revokes a sandbox's access closes or destroys the
+      datasources and pools that its code created
+    - code that holds a datasource or pool can open more connections to its target (with \c copy(),
+      \c newDatasource() or \c newPool(), any number of times, with limits of its choice); lending one lends that
+      ability, which the limits of the database bound (its connections per user, for example), not the sandbox
+
     A datasource name that a datasource provider module resolves for sandboxed code (a module of
     \c QORE_DATASOURCE_PROVIDERS that resolves names for the calling code) gives a target that the sandboxed code
     chose: the datasource that it creates from the resolved string, or that library code creates for it (such as a
