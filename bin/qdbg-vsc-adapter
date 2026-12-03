@@ -102,8 +102,7 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         ResponseSync sync();
         int pendingUid;
         WebSocketClient wsc;
-        #! how long to wait for an answer of the debug server; @ref nothing: until it arrives or the connection ends
-        *timeout wscTimeout;
+        timeout wscTimeout;
         bool connecting;
         string serverName;
         string url;
@@ -115,12 +114,7 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
     }
 
     constructor(hash<auto> opts, *Logger::LoggerInterface logger) : VscDebugAdapter(logger) {
-        # a negative response timeout waits for the answer until it arrives or the connection ends
-        if (!exists opts.response_timeout) {
-            wscTimeout = WSC_TIMEOUT;
-        } else if (opts.response_timeout >= 0) {
-            wscTimeout = opts.response_timeout;
-        }
+        wscTimeout = opts.response_timeout ?? WSC_TIMEOUT;
         opts.log = \wscLog();
         opts.errlog = \wscErr();
         opts.debuglog = \wscDebug();
@@ -148,12 +142,7 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         sync.prepare();
         logger.debug("send: %y", d);
         wsc.send(d);
-        *hash<auto> ret = sync.waitForResponse(wscTimeout);
-        if (!exists ret && sync.isClosed()) {
-            throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without an answer to the command",
-                url);
-        }
-        return ret;
+        return sync.waitForResponse(wscTimeout);
     }
 
     public nothing connect() {
@@ -171,9 +160,6 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
         }
         *auto resp = sync.waitForResponse(wscTimeout);
         if (!exists resp) {
-            if (sync.isClosed()) {
-                throw "QORE-DEBUG", sprintf("the debug server %y closed the connection without a welcome", url);
-            }
             throw "QORE-DEBUG", "No response from debug server";
         } else {
             serverName = resp.result;
@@ -183,9 +169,7 @@ class VscDebugAdapterRemote inherits VscDebugAdapter {
     public wscEvent(*data msg) {
         logger.debug("received: %y", msg);
         if (!exists msg) {
-            # the debug server closed the connection: the session ends, and a wait for an answer ends at once, and so
-            # does every later one
-            sync.close();
+            # the debug server closed the connection: the session ends
             if (!connecting && !closing) {
                 serverClosed(sprintf("the connection to the debug server at %s was closed", url));
             }
@@ -414,8 +398,7 @@ class DebugWrapper {
             "                               milliseconds\n"
             "  -c, --conn-timeout=<ms>      how long opening the connection may take, in milliseconds\n"
             "  -w, --resp-timeout=<ms>      how long to wait for the answer of the debug server to a command, in\n"
-            "                               milliseconds; the default is %d; a negative value waits until the\n"
-            "                               answer arrives or the connection ends\n"
+            "                               milliseconds; the default is %d\n"
             "  -X, --execute=pgmlist        list the programs of the debug server as JSON and end\n"
             "\n"
             "Examples:\n"
