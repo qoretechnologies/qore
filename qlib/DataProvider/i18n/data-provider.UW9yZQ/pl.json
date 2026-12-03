@@ -136,7 +136,7 @@
           "message": "Wykonaj operację znajdź i zamień na polu tekstowym w każdym rekordzie; obsługuje zarówno dopasowywanie dosłownego ciągu, jak i wzorce wyrażeń regularnych"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Nazwa pola"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Lista nazw pól numerycznych, pomiędzy którymi mają zostać obliczone korelacje; wymagane są co najmniej 2 pola; obsługuje notację z kropką dla pól zagnieżdżonych (np. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Rozmiar okna"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Drugie pole numeryczne; dodatnie przesunięcie oznacza, że to pole jest opóźnione względem `field_x`; obsługuje notację z kropką dla pól zagnieżdżonych"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Rozmiar okna"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {

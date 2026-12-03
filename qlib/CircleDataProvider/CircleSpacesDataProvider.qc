@@ -52,7 +52,7 @@ public class CircleSpacesDataProvider inherits CircleDataProviderBase {
                 "desc": "The space ID to retrieve. When provided, returns a single record",
             },
             "sort": <DataProviderOptionInfo>{
-                "display_name": "Sort Order",
+                "display_name": "Sort order",
                 "short_desc": "Sort order for spaces",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Sort order for the results",

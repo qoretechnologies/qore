@@ -136,7 +136,7 @@ public class DeepSeekFimRequestDataType inherits HashDataType {
                 "preselected": True,
             },
             "max_tokens": {
-                "display_name": "Max Tokens",
+                "display_name": "Max tokens",
                 "short_desc": "Max tokens",
                 "desc": "Maximum generated tokens, including reasoning. Check the selected model limits.",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -288,7 +288,7 @@ public class DeepSeekTextConfigDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "format": {
-                "display_name": "Output Format",
+                "display_name": "Output format",
                 "short_desc": "Output format",
                 "desc": "Output Format.",
                 "type": new DeepSeekTextFormatDataType(True),
@@ -312,7 +312,7 @@ public class DeepSeekResponseToolDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Tool Type",
+                "display_name": "Tool type",
                 "short_desc": "Tool type",
                 "desc": "Tool Type.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -368,7 +368,7 @@ public class DeepSeekResponseInputDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Item Type",
+                "display_name": "Item type",
                 "short_desc": "Item type",
                 "desc": "Item Type.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -732,7 +732,7 @@ public class DeepSeekModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object Type.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -747,7 +747,7 @@ public class DeepSeekModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "name": {
-                "display_name": "Model Name",
+                "display_name": "Model name",
                 "short_desc": "The display name of the model",
                 "desc": "The display name of the model, for example `DeepSeek-V4-Pro`.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -810,7 +810,7 @@ public class DeepSeekListModelsResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object Type.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -925,7 +925,7 @@ public class DeepSeekFileDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object Type.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -985,7 +985,7 @@ public class DeepSeekListFilesResponseDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object Type.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1042,7 +1042,7 @@ public class DeepSeekDeleteFileResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object Type.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1087,7 +1087,7 @@ public class DeepSeekFimChoiceDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "finish_reason": {
-                "display_name": "Finish Reason",
+                "display_name": "Finish reason",
                 "short_desc": "Finish reason",
                 "desc": "Finish Reason.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1129,7 +1129,7 @@ public class DeepSeekFimResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object Type.",
                 "type": AbstractDataProviderTypeMap."string",
@@ -1235,7 +1235,7 @@ public class DeepSeekResponseOutputDataType inherits HashDataType {
         #! Field definitions
         const Fields = {
             "type": {
-                "display_name": "Item Type",
+                "display_name": "Item type",
                 "short_desc": "Item type",
                 "desc": "Item Type.",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -1348,7 +1348,7 @@ public class DeepSeekResponseUsageDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."int",
             },
             "total_tokens": {
-                "display_name": "Total Tokens",
+                "display_name": "Total tokens",
                 "short_desc": "Total tokens",
                 "desc": "Total Tokens.",
                 "type": AbstractDataProviderTypeMap."int",
@@ -1390,7 +1390,7 @@ public class DeepSeekCreateResponseDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "object": {
-                "display_name": "Object Type",
+                "display_name": "Object type",
                 "short_desc": "Object type",
                 "desc": "Object Type.",
                 "type": AbstractDataProviderTypeMap."string",

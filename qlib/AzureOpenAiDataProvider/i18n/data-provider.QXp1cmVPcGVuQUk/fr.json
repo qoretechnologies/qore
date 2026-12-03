@@ -448,7 +448,7 @@
           "message": "Scintillement"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.YXBpLXZlcnNpb24.short_desc": {
@@ -608,7 +608,7 @@
           "message": "\"Le temps d'expiration relatif en secondes.\\r\\nPlage : [1209600 - 2592000]."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Lister les lots de votre organisation."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1iYXRjaGVz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1iYXRjaGVz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -732,7 +732,7 @@
           "message": "L'identifiant du lot à récupérer."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -776,7 +776,7 @@
           "message": "L'identifiant du lot à annuler."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Capture l'adresse IP originale du client."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Prompt"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "Lister les conteneurs."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXJz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXJz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2688,7 +2688,7 @@
           "message": "liste blanche"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2732,7 +2732,7 @@
           "message": "L'identifiant du conteneur à récupérer."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "L'identifiant du conteneur à supprimer."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "L'identifiant du conteneur dont lister les fichiers."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXItZmlsZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXItZmlsZXM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3064,7 +3064,7 @@
           "message": "Le nom du fichier"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3120,7 +3120,7 @@
           "message": "L'identifiant du fichier à récupérer."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3176,7 +3176,7 @@
           "message": "L'identifiant du fichier à supprimer."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3232,7 +3232,7 @@
           "message": "L'identifiant du fichier dont récupérer le contenu."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -14424,7 +14424,7 @@
           "message": "Un identifiant unique représentant votre utilisateur final, ce qui peut aider OpenAI à surveiller et détecter les abus. [En savoir plus](/docs/guides/safety-best-practices#end-user-ids)."
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.YXBpLXZlcnNpb24.short_desc": {
@@ -14456,7 +14456,7 @@
           "message": "Lister les évaluations pour un projet."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9ucw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9ucw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15388,7 +15388,7 @@
           "message": "L'URL HTTPS du point de terminaison à appeler pour la notation"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15424,7 +15424,7 @@
           "message": "ID d'évaluation"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15476,7 +15476,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être attachées à un objet. Cela peut être\nutile pour stocker des informations supplémentaires sur l'objet dans un format structuré,\net interroger les objets via l'API ou le tableau de bord.\nLes clés sont des chaînes d'une longueur maximale de 64 caractères. Les valeurs sont des chaînes\navec une longueur maximale de 512 caractères."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15512,7 +15512,7 @@
           "message": "ID d'évaluation"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15548,7 +15548,7 @@
           "message": "ID d'évaluation"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLXJ1bnM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLXJ1bnM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18372,7 +18372,7 @@
           "message": "réponses"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18412,7 +18412,7 @@
           "message": "ID d'exécution"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18452,7 +18452,7 @@
           "message": "ID d'exécution"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18492,7 +18492,7 @@
           "message": "ID d'exécution"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18532,7 +18532,7 @@
           "message": "ID d'exécution"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLW91dHB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLW91dHB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18608,7 +18608,7 @@
           "message": "ID de l'élément de sortie"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVuLW91dHB1dC1pdGVt.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVuLW91dHB1dC1pdGVt.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18816,7 +18816,7 @@
           "message": "évaluations"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18848,7 +18848,7 @@
           "message": "Lister les fichiers."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18916,7 +18916,7 @@
           "message": "L'identifiant du fichier à utiliser pour cette requête."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18960,7 +18960,7 @@
           "message": "L'identifiant du fichier à utiliser pour cette requête."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
@@ -19004,7 +19004,7 @@
           "message": "L'identifiant du fichier à utiliser pour cette requête."
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtZmlsZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtZmlsZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -20020,7 +20020,7 @@
           "message": "L'exemple de modèle à évaluer. Cette valeur sera utilisée pour remplir\n  l'espace de noms `sample`. Voir [le guide](/docs/guides/graders) pour plus de détails.\n  La variable `output_json` sera remplie si l'exemple de modèle est une\n  chaîne JSON valide."
         },
         "app.QXp1cmVPcGVuQUk.action.cnVuLWdyYWRlcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.cnVuLWdyYWRlcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21004,7 +21004,7 @@
           "message": "L'URL HTTPS du point de terminaison à appeler pour la notation"
         },
         "app.QXp1cmVPcGVuQUk.action.dmFsaWRhdGUtZ3JhZGVy.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.dmFsaWRhdGUtZ3JhZGVy.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21048,7 +21048,7 @@
           "message": "L'ID du point de contrôle du modèle affiné pour lequel obtenir les autorisations."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1jaGVja3BvaW50LXBlcm1pc3Npb25z.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1jaGVja3BvaW50LXBlcm1pc3Npb25z.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21160,7 +21160,7 @@
           "message": "Les identifiants de projet auxquels accorder l'accès."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21216,7 +21216,7 @@
           "message": "L'ID de l'autorisation du point de contrôle du modèle affiné à supprimer."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22248,7 +22248,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être attachées à un objet. Cela peut être\nutile pour stocker des informations supplémentaires sur l'objet dans un format structuré,\net interroger les objets via l'API ou le tableau de bord.\nLes clés sont des chaînes d'une longueur maximale de 64 caractères. Les valeurs sont des chaînes\navec une longueur maximale de 512 caractères."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22280,7 +22280,7 @@
           "message": "Lister les travaux de fine-tuning de votre organisation."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2Jz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2Jz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22348,7 +22348,7 @@
           "message": "L'ID de la tâche d'affinage."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22392,7 +22392,7 @@
           "message": "L'ID de la tâche d'affinage à annuler."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22436,7 +22436,7 @@
           "message": "L'ID de la tâche d'affinage pour laquelle obtenir les points de contrôle."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2ItY2hlY2twb2ludHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2ItY2hlY2twb2ludHM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22524,7 +22524,7 @@
           "message": "La région vers laquelle copier le modèle."
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22580,7 +22580,7 @@
           "message": "ID du point de contrôle de l'affinage"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22640,7 +22640,7 @@
           "message": "L'ID de la tâche d'affinage pour laquelle obtenir les événements."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1ldmVudHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1ldmVudHM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22708,7 +22708,7 @@
           "message": "L'ID de la tâche d'affinage à mettre en pause."
         },
         "app.QXp1cmVPcGVuQUk.action.cGF1c2UtZmluZS10dW5pbmctam9i.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.cGF1c2UtZmluZS10dW5pbmctam9i.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22752,7 +22752,7 @@
           "message": "L'ID de la tâche d'affinage à reprendre."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVzdW1lLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVzdW1lLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23368,7 +23368,7 @@
           "message": "standard"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23568,7 +23568,7 @@
           "message": "Un identifiant unique représentant votre utilisateur final, ce qui peut aider OpenAI à surveiller et détecter les abus. [En savoir plus](/docs/guides/safety-best-practices#end-user-ids)."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23600,7 +23600,7 @@
           "message": "Lister le catalogue de modèles exposé par cette ressource. **Ces ID de modèles ne sont pas des noms de déploiement.** Trouvez les déploiements réels dans le portail Azure Foundry sous Modèles et points de terminaison."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1tb2RlbHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1tb2RlbHM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23644,7 +23644,7 @@
           "message": "ID du modèle issu du catalogue de ressources. Ce n'est pas un nom de déploiement Azure."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23688,7 +23688,7 @@
           "message": "ID du modèle issu du catalogue de ressources. Ce n'est pas un nom de déploiement Azure."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.YXBpLXZlcnNpb24.short_desc": {
@@ -24536,7 +24536,7 @@
           "message": "temps_réel"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25380,7 +25380,7 @@
           "message": "Version"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25424,7 +25424,7 @@
           "message": "L'identifiant de l'appel."
         },
         "app.QXp1cmVPcGVuQUk.action.aGFuZ3VwLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.aGFuZ3VwLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25480,7 +25480,7 @@
           "message": "URI qui doit apparaître dans l'en-tête SIP Refer-To. Supporte des valeurs comme\n  `tel:+14155550123` ou `sip:agent\\@example.com`."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVmZXItcmVhbHRpbWUtY2FsbA.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVmZXItcmVhbHRpbWUtY2FsbA.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25536,7 +25536,7 @@
           "message": "Code de réponse SIP à renvoyer à l'appelant. Par défaut `603` (Refus)\n  si omis."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVqZWN0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVqZWN0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25604,7 +25604,7 @@
           "message": "Configuration de session à utiliser pour le secret client. Choisissez soit une session en temps réel\n  soit une session de transcription."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNsaWVudC1zZWNyZXQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNsaWVudC1zZWNyZXQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25932,7 +25932,7 @@
           "message": "Nom d'un déploiement de modèle Azure en temps réel. Le service génère le secret client retourné par cette action."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -26144,7 +26144,7 @@
           "message": "L'ensemble des éléments à inclure dans la transcription. Les éléments actuellement disponibles sont :\n  `item.input_audio_transcription.logprobs`"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXRyYW5zY3JpcHRpb24tc2Vzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXRyYW5zY3JpcHRpb24tc2Vzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33060,7 +33060,7 @@
           "message": "Jetons de sortie max"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33096,7 +33096,7 @@
           "message": "ID de la réponse"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33180,7 +33180,7 @@
           "message": "ID de la réponse"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33216,7 +33216,7 @@
           "message": "ID de la réponse"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33252,7 +33252,7 @@
           "message": "ID de la réponse"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1yZXNwb25zZS1pbnB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1yZXNwb25zZS1pbnB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33340,7 +33340,7 @@
           "message": "Retourne une liste de magasins vectoriels."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmVz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmVz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33528,7 +33528,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être attachées à un objet. Cela peut être\nutile pour stocker des informations supplémentaires sur l'objet dans un format structuré,\net interroger les objets via l'API ou le tableau de bord.\nLes clés sont des chaînes d'une longueur maximale de 64 caractères. Les valeurs sont des chaînes\navec une longueur maximale de 512 caractères."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33572,7 +33572,7 @@
           "message": "L'ID du magasin vectoriel à récupérer."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33680,7 +33680,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être attachées à un objet. Cela peut être\nutile pour stocker des informations supplémentaires sur l'objet dans un format structuré,\net interroger les objets via l'API ou le tableau de bord.\nLes clés sont des chaînes d'une longueur maximale de 64 caractères. Les valeurs sont des chaînes\navec une longueur maximale de 512 caractères."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33724,7 +33724,7 @@
           "message": "L'ID du magasin vectoriel à supprimer."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33948,7 +33948,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être attachées à un objet. Cela peut être\nutile pour stocker des informations supplémentaires sur l'objet dans un format structuré,\net interroger les objets via l'API ou le tableau de bord. Les clés sont des chaînes\nd'une longueur maximale de 64 caractères. Les valeurs sont des chaînes avec une longueur\nmaximale de 512 caractères, des booléens ou des nombres."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34004,7 +34004,7 @@
           "message": "L'identifiant du lot de fichiers en cours de récupération."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34060,7 +34060,7 @@
           "message": "L'identifiant du lot de fichiers à annuler."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34116,7 +34116,7 @@
           "message": "L'identifiant du lot de fichiers auquel appartiennent les fichiers."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcy1pbi12ZWN0b3Itc3RvcmUtYmF0Y2g.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcy1pbi12ZWN0b3Itc3RvcmUtYmF0Y2g.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34244,7 +34244,7 @@
           "message": "L'ID du magasin vectoriel auquel appartiennent les fichiers."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmUtZmlsZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmUtZmlsZXM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34468,7 +34468,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être attachées à un objet. Cela peut être\nutile pour stocker des informations supplémentaires sur l'objet dans un format structuré,\net interroger les objets via l'API ou le tableau de bord. Les clés sont des chaînes\nd'une longueur maximale de 64 caractères. Les valeurs sont des chaînes avec une longueur\nmaximale de 512 caractères, des booléens ou des nombres."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34524,7 +34524,7 @@
           "message": "L'identifiant du fichier en cours de récupération."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34576,7 +34576,7 @@
           "message": "Ensemble de 16 paires clé-valeur pouvant être attachées à un objet. Cela peut être\nutile pour stocker des informations supplémentaires sur l'objet dans un format structuré,\net interroger les objets via l'API ou le tableau de bord. Les clés sont des chaînes\nd'une longueur maximale de 64 caractères. Les valeurs sont des chaînes avec une longueur\nmaximale de 512 caractères, des booléens ou des nombres."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZS1maWxlLWF0dHJpYnV0ZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZS1maWxlLWF0dHJpYnV0ZXM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34632,7 +34632,7 @@
           "message": "L'identifiant du fichier à supprimer."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34688,7 +34688,7 @@
           "message": "L'identifiant du fichier pour lequel récupérer le contenu."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34980,7 +34980,7 @@
           "message": "Seuil de score"
         },
         "app.QXp1cmVPcGVuQUk.action.c2VhcmNoLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.c2VhcmNoLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35192,7 +35192,7 @@
           "message": "Le nom du fichier"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35224,7 +35224,7 @@
           "message": "Parcourez les vidéos générées dans cette ressource Azure pour vérifier leur statut et sélectionner une vidéo à télécharger ou supprimer."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12aWRlb3M.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12aWRlb3M.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35288,7 +35288,7 @@
           "message": "L'ID de la vidéo à utiliser pour la requête Azure OpenAI."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35332,7 +35332,7 @@
           "message": "L'ID de la vidéo à utiliser pour la requête Azure OpenAI."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35376,7 +35376,7 @@
           "message": "L'ID de la vidéo à utiliser pour la requête Azure OpenAI."
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtdmlkZW8.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtdmlkZW8.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35604,7 +35604,7 @@
           "message": "Un texte optionnel pour guider le style du modèle ou continuer un segment audio précédent. L’invite doit correspondre à la langue de l’audio."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Format de réponse"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -35672,7 +35672,7 @@
           "message": "Granularités des horodatages à renseigner pour cette transcription. `response_format` doit être réglé sur `verbose_json` pour utiliser les granularités d’horodatage. Une ou les deux options suivantes sont supportées : `word` ou `segment`. Remarque : il n’y a pas de latence supplémentaire pour les horodatages de segments, mais générer des horodatages de mots entraîne une latence supplémentaire."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35852,7 +35852,7 @@
           "message": "Un texte optionnel pour guider le style du modèle ou continuer un segment audio précédent. L’invite doit être en anglais."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Format de réponse"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -35896,7 +35896,7 @@
           "message": "Température d’échantillonnage, entre 0 et 1. Des valeurs plus élevées comme 0,8 rendent la sortie plus aléatoire, tandis que des valeurs plus basses comme 0,2 la rendent plus ciblée et déterministe. Si réglée à 0, le modèle utilisera la probabilité logarithmique pour augmenter automatiquement la température jusqu’à atteindre certains seuils."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.YXBpLXZlcnNpb24.short_desc": {

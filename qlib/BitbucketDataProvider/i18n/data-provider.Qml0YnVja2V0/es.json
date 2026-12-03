@@ -400,7 +400,7 @@
           "message": "propietario"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Ordenar por"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.c29ydA.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "Una [expresión de filtro](https://developer.atlassian.com/cloud/bitbucket/rest/intro/#filtering) de Bitbucket, ej.: `state = \"OPEN\"` o `updated_on > 2026-01-01`.\n\nLos campos que un filtro puede nombrar varían según la colección y se documentan con el endpoint."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Ordenar por"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.c29ydA.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Una [expresión de filtro](https://developer.atlassian.com/cloud/bitbucket/rest/intro/#filtering) de Bitbucket, ej.: `state = \"OPEN\"` o `updated_on > 2026-01-01`.\n\nLos campos que un filtro puede nombrar varían según la colección y se documentan con el endpoint."
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Ordenar por"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.c29ydA.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "El espacio de trabajo en el que trabajar, indicado como su slug o como su UUID entre llaves.\n\nTodo lo demás limitado al ámbito de un espacio de trabajo (repositorios, miembros) se enumera a partir de este espacio de trabajo, por lo que cambiarlo vuelve a leerlos."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Consulta de búsqueda"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "El UUID de la cuenta entre llaves, por ejemplo `{account UUID}`, O un ID de cuenta de Atlassian."
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Consulta de búsqueda"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3932,7 +3932,7 @@
           "message": "La cuenta en la que buscar; ya sea el nombre de usuario o el UUID entre llaves"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "Consulta de búsqueda"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "Filtra espacios de trabajo según si la persona que llama tiene permisos de administrador o no."
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "Ordenar por"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.c29ydA.short_desc": {

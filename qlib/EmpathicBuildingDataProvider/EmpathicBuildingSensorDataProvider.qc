@@ -321,7 +321,7 @@ public class EmpathicBuildingSensorType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."date",
             },
             "last_status": {
-                "display_name": "Last Status",
+                "display_name": "Last status",
                 "short_desc": "Last status",
                 "desc": "Last status",
                 "type": AbstractDataProviderTypeMap."hash",

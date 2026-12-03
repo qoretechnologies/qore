@@ -524,7 +524,7 @@
           "message": "Czy włączyć polubienia dla posta. Wartość domyślna: `True`"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "Data publikacji"
         },
         "app.Q2lyY2xl.action.Y3JlYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -668,7 +668,7 @@
           "message": "Określa, czy włączyć polubienia posta"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.display_name": {
-          "source": "Published At",
+          "source": "Published at",
           "message": "Data publikacji"
         },
         "app.Q2lyY2xl.action.dXBkYXRlLXBvc3Q.option.cHVibGlzaGVkX2F0.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Pobierz określoną przestrzeń"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.display_name": {
-          "source": "Sort Order",
+          "source": "Sort order",
           "message": "Kolejność sortowania"
         },
         "app.Q2lyY2xl.action.bGlzdC1zcGFjZXM.option.c29ydA.short_desc": {

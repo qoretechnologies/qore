@@ -448,7 +448,7 @@
           "message": "要傳回的符合項目數量上限"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "最近修改者優先"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9zdGF0dXM.display_name": {
-          "source": "File Status",
+          "source": "File status",
           "message": "檔案狀態"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9zdGF0dXM.short_desc": {
@@ -568,7 +568,7 @@
           "message": "擷取檔案或資料夾的中繼資料：名稱、大小、修訂版本、時間戳記與內容雜湊。\n\n使用 `download-file` 來擷取內容本身。"
         },
         "app.RHJvcGJveA.action.Z2V0LW1ldGFkYXRh.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.Z2V0LW1ldGFkYXRh.option.cGF0aA.short_desc": {
@@ -592,7 +592,7 @@
           "message": "下載檔案內容。\n\n內容會以 base64 編碼形式連同檔案的中繼資料一起傳回。"
         },
         "app.RHJvcGJveA.action.ZG93bmxvYWQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.ZG93bmxvYWQtZmlsZQ.option.cGF0aA.short_desc": {
@@ -928,7 +928,7 @@
           "message": "傳回檔案的直接下載連結，有效期限為四小時，無需登入即可使用。\n\n可用於將檔案提供給無法向 Dropbox 進行驗證的系統；若需要長期有效的連結，請使用 `create-shared-link`。"
         },
         "app.RHJvcGJveA.action.Z2V0LWZpbGUtbGluaw.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.Z2V0LWZpbGUtbGluaw.option.cGF0aA.short_desc": {
@@ -988,7 +988,7 @@
           "message": "刪除檔案或資料夾。\n\n**刪除資料夾會刪除其中的所有內容。** Dropbox 保留已刪除檔案的時間長短取決於帳戶類型，因此通常可以從 Dropbox 網頁介面復原刪除操作，但無法透過此 API 復原。"
         },
         "app.RHJvcGJveA.action.ZGVsZXRlLWZpbGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.ZGVsZXRlLWZpbGU.option.cGF0aA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "列出檔案的歷史修訂版本，最新的排在最前。\n\n修訂版本的保留時間取決於帳戶類型。"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.cGF0aA.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "將檔案還原至較早的版本（由 `list-file-revisions` 列出）。\n\n目前的內容隨後會成為一個新版本，因此還原操作本身也可以復原。"
         },
         "app.RHJvcGJveA.action.cmVzdG9yZS1maWxlLXJldmlzaW9u.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.cmVzdG9yZS1maWxlLXJldmlzaW9u.option.cGF0aA.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "建立授予檔案或資料夾存取權限的連結。\n\n**`public` 連結可讓任何持有該連結的人存取檔案，無需登入。** `team_only`、密碼與到期日都需要 Dropbox 付費帳戶；若帳戶不支援所請求的瀏覽權限，Dropbox 會自動限縮範圍，因此 Dropbox 實際套用的瀏覽權限會在 `visibility` 中返回。"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cGF0aA.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "列出帳戶中的共用連結，或授予單一檔案/資料夾存取權的連結。\n\n預設情況下也會列出上層資料夾的連結（因為它同樣授予了存取權）；設定 `direct_only` 以僅列出為該路徑本身建立的連結。"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.cGF0aA.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "要檢查的工作識別碼，由啟動該操作的呼叫所返回"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.display_name": {
-          "source": "Job Type",
+          "source": "Job type",
           "message": "工作類型"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "完全移除檔案或資料夾，略過垃圾桶。\n\n`delete-file` 會保留可復原的檔案，且仍計入帳戶的儲存空間；此操作則不會。**此操作無法復原。**\n\nDropbox 應用程式必須已獲授予此權限；若無此權限，Dropbox 會拒絕請求，而非靜默不做任何事。"
         },
         "app.RHJvcGJveA.action.cGVybWFuZW50bHktZGVsZXRl.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.cGVybWFuZW50bHktZGVsZXRl.option.cGF0aA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "傳回檔案的縮圖影像。\n\n由 Dropbox 進行算繪，因此無需下載檔案本身即可顯示預覽。縮圖適用於圖片及常見的文件格式。"
         },
         "app.RHJvcGJveA.action.Z2V0LXRodW1ibmFpbA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.Z2V0LXRodW1ibmFpbA.option.cGF0aA.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "傳回文件的 PDF 預覽。\n\n由 Dropbox 進行算繪，因此即使此系統無法讀取該格式的文件（例如 Word 檔案、試算表、簡報），仍可以 PDF 形式顯示或封存。"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "包含子資料夾以及該資料夾本身的內容"
         },
         "app.RHJvcGJveA.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.RHJvcGJveA.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "僅在此資料夾中搜尋；空字串會搜尋整個帳戶"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9zdGF0dXM.display_name": {
-          "source": "File Status",
+          "source": "File status",
           "message": "檔案狀態"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9zdGF0dXM.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "僅比對檔案名稱，而不搜尋內容"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "僅比對具有這些副檔名的檔案，以逗號分隔且開頭不含 `.`"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "頁面大小"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.cGFnZV9zaXpl.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "當受監視的資料夾中建立檔案時觸發。\n\n使用 Dropbox 的增量摘要 (delta feed)，因此輪詢的負擔取決於變更內容而非資料夾包含的檔案數量。\n\n已存在且後續被編輯的檔案改由 `file-modified` 回報。設定 `path` 以監視單一資料夾，並清除 `recursive` 以忽略其子資料夾。"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2236,7 +2236,7 @@
           "message": "當受監視的資料夾中建立資料夾時觸發。\n\n已存在且後續被重新命名或移動的資料夾**不會**被回報。設定 `path` 以監視單一資料夾，並清除 `recursive` 以忽略其子資料夾。"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "當受監視資料夾中既有的檔案發生變更時觸發。\n\n首次出現的檔案則會改由 `new-file` 回報。移入受監視資料夾的檔案會保留其 Dropbox 身分識別，因此會在此處觸發，而非作為新檔案回報。"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

@@ -376,7 +376,7 @@
           "message": "Načíst jednu instanci zdroje FHIR pomocí jejího `resource_type` a logického `id`."
         },
         "app.RkhJUg.action.cmVhZC1yZXNvdXJjZQ.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.RkhJUg.action.cmVhZC1yZXNvdXJjZQ.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -412,7 +412,7 @@
           "message": "Vyhledat typ zdroje FHIR. Hash `params` přijímá názvy parametrů vyhledávání FHIR, včetně modifikátorů, zřetězených parametrů, `_include` a `_revinclude`."
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -448,7 +448,7 @@
           "message": "Usnadňující pole mapované na vyhledávací parametr FHIR `_id`"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "Naposledy aktualizováno"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -580,7 +580,7 @@
           "message": "Vyhledat typ prostředku FHIR a sledovat stránkovací odkazy Bundle `next`. Haš `params` zůstává k dispozici pro pokročilé vyhledávací parametry."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -616,7 +616,7 @@
           "message": "Usnadňující pole mapované na vyhledávací parametr FHIR `_id`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "Naposledy aktualizováno"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -760,7 +760,7 @@
           "message": "Vytvořit zdroj FHIR s volitelnou hlavičkou podmíněného vytvoření `If-None-Exist` pro idempotentní zápisy."
         },
         "app.RkhJUg.action.Y3JlYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.RkhJUg.action.Y3JlYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "Aktualizovat zdroj FHIR podle typu a ID. Zadáním `etag` odešlete hlavičku `If-Match` pro optimistické řízení souběhu."
         },
         "app.RkhJUg.action.dXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.RkhJUg.action.dXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "Podmíněně aktualizovat prostředek FHIR podle typu a vyhledávacích parametrů."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Aplikovat patch na zdroj FHIR podle typu a ID. Zadáním `etag` odešlete hlavičku `If-Match` pro optimistické řízení souběhu."
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "Tělo dokumentu FHIR patche. Použijte `content_type` k výběru kódování JSON Patch, XML Patch nebo FHIRPath Patch."
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ obsahu"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.Y29udGVudF90eXBl.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "Smazat zdroj FHIR podle typu a ID. Zadejte `etag` pro odeslání hlavičky `If-Match` pro optimistické řízení souběhu."
         },
         "app.RkhJUg.action.ZGVsZXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.RkhJUg.action.ZGVsZXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "Tělo zdroje FHIR k ověření. Hash musí obsahovat `resourceType`.\n\n**Příklad**: `{\"resourceType\": \"Patient\", \"id\": \"example\"}`"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "Typ prostředku"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "Usnadňující pole mapované na vyhledávací parametr FHIR `_id`"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "Naposledy aktualizováno"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "Usnadňující pole mapované na vyhledávací parametr FHIR `_id`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "Naposledy aktualizováno"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "Tělo dokumentu FHIR patche. Použijte `content_type` k výběru kódování JSON Patch, XML Patch nebo FHIRPath Patch."
         },
         "app.RkhJUg.action.cGF0Y2gtYnVuZGxl.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ obsahu"
         },
         "app.RkhJUg.action.cGF0Y2gtYnVuZGxl.option.Y29udGVudF90eXBl.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "Usnadňující pole mapované na vyhledávací parametr FHIR `_id`"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "Naposledy aktualizováno"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -2648,7 +2648,7 @@
           "message": "Usnadňující pole mapované na vyhledávací parametr FHIR `_id`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "Naposledy aktualizováno"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -4604,7 +4604,7 @@
           "message": "Tělo dokumentu FHIR patche. Použijte `content_type` k výběru kódování JSON Patch, XML Patch nebo FHIRPath Patch."
         },
         "app.RkhJUg.action.cGF0Y2gtb2JzZXJ2YXRpb24.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ obsahu"
         },
         "app.RkhJUg.action.cGF0Y2gtb2JzZXJ2YXRpb24.option.Y29udGVudF90eXBl.short_desc": {
@@ -5316,7 +5316,7 @@
           "message": "Usnadňující pole mapované na vyhledávací parametr FHIR `_id`"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "Naposledy aktualizováno"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -5472,7 +5472,7 @@
           "message": "Usnadňující pole mapované na vyhledávací parametr FHIR `_id`"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "Naposledy aktualizováno"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -6744,7 +6744,7 @@
           "message": "Tělo dokumentu FHIR patche. Použijte `content_type` k výběru kódování JSON Patch, XML Patch nebo FHIRPath Patch."
         },
         "app.RkhJUg.action.cGF0Y2gtcGF0aWVudA.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Typ obsahu"
         },
         "app.RkhJUg.action.cGF0Y2gtcGF0aWVudA.option.Y29udGVudF90eXBl.short_desc": {

@@ -122,7 +122,7 @@ public class ElevenLabsGetPronunciationDictionaryResponseType inherits HashDataT
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "created_by": {
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "The user who created the dictionary",
                 "desc": "The user ID of the person who created the dictionary",
                 "type": AbstractDataProviderTypeMap."*string",

@@ -143,6 +143,9 @@ public class CircleDataProviderTest inherits QUnit::Test {
     }
 
     metadataTests() {
+        assertEq("Sort order",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Circle", "list-spaces")
+                .options{"sort"}.display_name);
         # Test data type metadata
         CircleDataProvider::CirclePostDataType postType();
         hash<string, AbstractDataField> fields = postType.getFields();

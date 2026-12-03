@@ -448,7 +448,7 @@
           "message": "Le nombre maximal de correspondances à renvoyer"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Les plus récemment modifiés en premier"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9zdGF0dXM.display_name": {
-          "source": "File Status",
+          "source": "File status",
           "message": "État du fichier"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9zdGF0dXM.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Récupère les métadonnées d'un fichier ou d'un dossier : son nom, sa taille, sa révision, ses horodatages et son hachage de contenu.\n\nUtilisez `download-file` pour récupérer le contenu lui-même."
         },
         "app.RHJvcGJveA.action.Z2V0LW1ldGFkYXRh.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.Z2V0LW1ldGFkYXRh.option.cGF0aA.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Télécharge le contenu d'un fichier.\n\nLe contenu est renvoyé encodé en base64, accompagné des métadonnées du fichier."
         },
         "app.RHJvcGJveA.action.ZG93bmxvYWQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.ZG93bmxvYWQtZmlsZQ.option.cGF0aA.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Renvoie un lien de téléchargement direct pour un fichier, valide pendant quatre heures et utilisable sans connexion.\n\nUtilisez cette action pour transmettre un fichier à un système qui ne peut pas s'authentifier auprès de Dropbox ; utilisez `create-shared-link` pour un lien permanent."
         },
         "app.RHJvcGJveA.action.Z2V0LWZpbGUtbGluaw.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.Z2V0LWZpbGUtbGluaw.option.cGF0aA.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Supprime un fichier ou un dossier.\n\n**La suppression d'un dossier supprime tout son contenu.** Dropbox conserve les fichiers supprimés pendant une période qui dépend du compte, une suppression peut donc généralement être annulée depuis l'interface web de Dropbox, mais pas via cette API."
         },
         "app.RHJvcGJveA.action.ZGVsZXRlLWZpbGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.ZGVsZXRlLWZpbGU.option.cGF0aA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Répertorie les versions antérieures d'un fichier, de la plus récente à la plus ancienne.\n\nLa durée de conservation des versions dépend du compte."
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.cGF0aA.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Restaure un fichier à une révision antérieure, listée par `list-file-revisions`.\n\nLe contenu actuel devient à son tour une révision, une restauration peut donc elle-même être annulée."
         },
         "app.RHJvcGJveA.action.cmVzdG9yZS1maWxlLXJldmlzaW9u.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.cmVzdG9yZS1maWxlLXJldmlzaW9u.option.cGF0aA.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Crée un lien accordant l'accès à un fichier ou un dossier.\n\n**Un lien `public` rend le fichier accessible à toute personne qui le possède, sans avoir à se connecter.** `team_only`, un mot de passe et une date d'expiration nécessitent tous un compte Dropbox payant ; lorsque le compte ne prend pas en charge la visibilité demandée, Dropbox la restreint silencieusement, de sorte que la visibilité réellement appliquée par Dropbox est renvoyée dans `visibility`."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cGF0aA.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Répertorie les liens partagés du compte ou les liens accordant l'accès à un fichier ou dossier spécifique.\n\nPar défaut, un lien vers un dossier parent est également répertorié puisqu'il accorde aussi l'accès ; définissez `direct_only` pour ne lister que les liens créés spécifiquement pour ce chemin."
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.cGF0aA.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "L'identifiant de la tâche à vérifier, tel que renvoyé par l'opération qui l'a démarrée"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.display_name": {
-          "source": "Job Type",
+          "source": "Job type",
           "message": "Type de tâche"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Supprime définitivement un fichier ou un dossier, en contournant la corbeille.\n\n`delete-file` laisse le fichier récupérable et continuant à être comptabilisé dans le stockage du compte ; cette opération ne le fait pas.  **Cette action est irréversible.**\n\nL'application Dropbox doit avoir reçu l'autorisation pour cela ; sans elle, Dropbox refuse la requête plutôt que de ne rien faire silencieusement."
         },
         "app.RHJvcGJveA.action.cGVybWFuZW50bHktZGVsZXRl.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.cGVybWFuZW50bHktZGVsZXRl.option.cGF0aA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Renvoie une image miniature d'un fichier.\n\nDropbox effectue le rendu, ce qui permet d'afficher un aperçu sans télécharger le fichier lui-même. Les miniatures sont disponibles pour les images et les formats de document courants."
         },
         "app.RHJvcGJveA.action.Z2V0LXRodW1ibmFpbA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.Z2V0LXRodW1ibmFpbA.option.cGF0aA.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Renvoie un aperçu PDF d'un document.\n\nDropbox effectue le rendu, de sorte qu'un document dans un format non pris en charge par ce système (fichier Word, feuille de calcul, présentation) peut tout de même être affiché ou archivé au format PDF."
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Chemin du fichier"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "Inclure le contenu des sous-dossiers ainsi que celui du dossier lui-même"
         },
         "app.RHJvcGJveA.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de la page"
         },
         "app.RHJvcGJveA.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Rechercher uniquement dans ce dossier ; la chaîne vide recherche dans l'ensemble du compte"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9zdGF0dXM.display_name": {
-          "source": "File Status",
+          "source": "File status",
           "message": "État du fichier"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9zdGF0dXM.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Faire correspondre uniquement les noms de fichiers plutôt que de rechercher également dans le contenu"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Trier par"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "Ne faire correspondre que les fichiers avec ces extensions, séparées par des virgules et sans `.` initial"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Taille de la page"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.cGFnZV9zaXpl.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "Se déclenche lorsqu'un fichier est créé dans le dossier surveillé.\n\nUtilise le flux delta de Dropbox, ainsi le coût d'une interrogation dépend de ce qui a changé plutôt que de la taille totale du dossier.\n\nUn fichier qui existait déjà et qui a été modifié depuis est signalé par `file-modified` à la place. Définissez `path` pour surveiller un dossier, et désactivez `recursive` pour ignorer ses sous-dossiers."
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalle de sondage"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2236,7 +2236,7 @@
           "message": "Se déclenche lorsqu'un dossier est créé dans le dossier surveillé.\n\nUn dossier qui existait déjà et a été renommé ou déplacé depuis n'est **pas** signalé. Définissez `path` pour surveiller un dossier, et désactivez `recursive` pour ignorer ses sous-dossiers."
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalle de sondage"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Se déclenche lorsqu'un fichier déjà présent dans le dossier surveillé est modifié.\n\nUn fichier apparaissant pour la première fois est signalé par `new-file` à la place. Un fichier déplacé dans le dossier surveillé conserve son identité Dropbox, il arrive donc ici plutôt qu'en tant que nouveau fichier."
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Intervalle de sondage"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

@@ -136,7 +136,7 @@
           "message": "Suchen und Ersetzen für ein Zeichenfolgenfeld in jedem Datensatz ausführen; unterstützt sowohl literalen Zeichenfolgenabgleich als auch Muster für reguläre Ausdrücke"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Feldname"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Eine Liste numerischer Feldnamen, zwischen denen Korrelationen berechnet werden sollen; mindestens 2 Felder sind erforderlich; unterstützt Punktnotation für verschachtelte Felder (z. B. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Fenstergröße"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Das zweite numerische Feld; eine positive Verzögerung bedeutet, dass dieses Feld relativ zu `field_x` verzögert ist; unterstützt Punktnotation für verschachtelte Felder"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Fenstergröße"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {

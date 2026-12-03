@@ -376,7 +376,7 @@
           "message": "`resource_type` 및 논리적 `id`을(를) 사용하여 하나의 FHIR 리소스 인스턴스를 읽습니다."
         },
         "app.RkhJUg.action.cmVhZC1yZXNvdXJjZQ.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.cmVhZC1yZXNvdXJjZQ.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -412,7 +412,7 @@
           "message": "FHIR 리소스 유형을 검색합니다. `params` 해시는 수정자, 체인 매개변수, `_include` 및 `_revinclude`를 포함한 FHIR 검색 매개변수 이름을 허용합니다."
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -448,7 +448,7 @@
           "message": "FHIR `_id` 검색 매개변수에 매핑된 편의 필드"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "최종 업데이트 날짜"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -580,7 +580,7 @@
           "message": "FHIR 리소스 유형을 검색하고 Bundle `next` 페이지 네비게이션 링크를 따라갑니다. 고급 검색 매개변수에는 `params` 해시를 계속 사용할 수 있습니다."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -616,7 +616,7 @@
           "message": "FHIR `_id` 검색 매개변수에 매핑된 편의 필드"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "최종 업데이트 날짜"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -760,7 +760,7 @@
           "message": "멱등성 쓰기를 위한 선택적 `If-None-Exist` 조건부 생성 헤더를 사용하여 FHIR 리소스를 생성합니다."
         },
         "app.RkhJUg.action.Y3JlYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.Y3JlYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -832,7 +832,7 @@
           "message": "유형 및 ID로 FHIR 리소스를 업데이트합니다. 낙관적 동시성을 위한 `If-Match` 헤더를 전송하려면 `etag`을(를) 제공하십시오."
         },
         "app.RkhJUg.action.dXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.dXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -892,7 +892,7 @@
           "message": "유형 및 검색 매개변수에 따라 FHIR 리소스를 조건부로 업데이트합니다."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -940,7 +940,7 @@
           "message": "유형 및 ID로 FHIR 리소스를 패치합니다. 낙관적 동시성을 위한 `If-Match` 헤더를 전송하려면 `etag`을(를) 제공하십시오."
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -976,7 +976,7 @@
           "message": "FHIR 패치 문서 본문입니다. `content_type`을(를) 사용하여 JSON Patch, XML Patch 또는 FHIRPath Patch 인코딩을 선택합니다."
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.Y29udGVudF90eXBl.short_desc": {
@@ -1012,7 +1012,7 @@
           "message": "유형 및 ID별로 FHIR 리소스를 삭제합니다. 낙관적 동시성을 위한 `If-Match` 헤더를 전송하려면 `etag`을(를) 제공하세요."
         },
         "app.RkhJUg.action.ZGVsZXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.ZGVsZXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -1072,7 +1072,7 @@
           "message": "검증할 FHIR 리소스 본문입니다. 해시에는 `resourceType`이 포함되어야 합니다.\n\n**예시**: `{\"resourceType\": \"Patient\", \"id\": \"example\"}`"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
+          "source": "Resource type",
           "message": "리소스 유형"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
@@ -1300,7 +1300,7 @@
           "message": "FHIR `_id` 검색 매개변수에 매핑된 편의 필드"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "최종 업데이트 날짜"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -1456,7 +1456,7 @@
           "message": "FHIR `_id` 검색 매개변수에 매핑된 편의 필드"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "최종 업데이트 날짜"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "FHIR 패치 문서 본문입니다. `content_type`을(를) 사용하여 JSON Patch, XML Patch 또는 FHIRPath Patch 인코딩을 선택합니다."
         },
         "app.RkhJUg.action.cGF0Y2gtYnVuZGxl.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.RkhJUg.action.cGF0Y2gtYnVuZGxl.option.Y29udGVudF90eXBl.short_desc": {
@@ -2492,7 +2492,7 @@
           "message": "FHIR `_id` 검색 매개변수에 매핑된 편의 필드"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "최종 업데이트 날짜"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -2648,7 +2648,7 @@
           "message": "FHIR `_id` 검색 매개변수에 매핑된 편의 필드"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "최종 업데이트 날짜"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -4604,7 +4604,7 @@
           "message": "FHIR 패치 문서 본문입니다. `content_type`을(를) 사용하여 JSON Patch, XML Patch 또는 FHIRPath Patch 인코딩을 선택합니다."
         },
         "app.RkhJUg.action.cGF0Y2gtb2JzZXJ2YXRpb24.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.RkhJUg.action.cGF0Y2gtb2JzZXJ2YXRpb24.option.Y29udGVudF90eXBl.short_desc": {
@@ -5316,7 +5316,7 @@
           "message": "FHIR `_id` 검색 매개변수에 매핑된 편의 필드"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "최종 업데이트 날짜"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -5472,7 +5472,7 @@
           "message": "FHIR `_id` 검색 매개변수에 매핑된 편의 필드"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
+          "source": "Last updated",
           "message": "최종 업데이트 날짜"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bGFzdF91cGRhdGVk.short_desc": {
@@ -6744,7 +6744,7 @@
           "message": "FHIR 패치 문서 본문입니다. `content_type`을(를) 사용하여 JSON Patch, XML Patch 또는 FHIRPath Patch 인코딩을 선택합니다."
         },
         "app.RkhJUg.action.cGF0Y2gtcGF0aWVudA.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "콘텐츠 유형"
         },
         "app.RkhJUg.action.cGF0Y2gtcGF0aWVudA.option.Y29udGVudF90eXBl.short_desc": {

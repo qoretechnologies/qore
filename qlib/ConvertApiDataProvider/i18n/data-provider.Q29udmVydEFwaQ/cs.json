@@ -1328,7 +1328,7 @@
           "message": "Na šířku"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.short_desc": {
@@ -1484,7 +1484,7 @@
           "message": "Desetinný oddělovač v číslech v PDF; výchozí hodnota je `.`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGF0ZUZvcm1hdA.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formát data"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGF0ZUZvcm1hdA.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "Měřítko webové stránky v procentech, od `10` do `200`; výchozí hodnota je `100`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVNpemU.short_desc": {
@@ -2436,7 +2436,7 @@
           "message": "Na šířku"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVdpZHRo.display_name": {
-          "source": "Page Width",
+          "source": "Page width",
           "message": "Šířka stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVdpZHRo.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "Vlastní šířka stránky v milimetrech, od `10` do `30000`, která má přednost před `PageSize`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZUhlaWdodA.display_name": {
-          "source": "Page Height",
+          "source": "Page height",
           "message": "Výška stránky"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZUhlaWdodA.short_desc": {
@@ -2880,7 +2880,7 @@
           "message": "Rozlišení obrázku v DPI; výchozí hodnota je `200`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VXaWR0aA.display_name": {
-          "source": "Image Width",
+          "source": "Image width",
           "message": "Šířka obrázku"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VXaWR0aA.short_desc": {
@@ -2892,7 +2892,7 @@
           "message": "Šířka obrázků v pixelech, od `10` do `10000`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VIZWlnaHQ.display_name": {
-          "source": "Image Height",
+          "source": "Image height",
           "message": "Výška obrázku"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VIZWlnaHQ.short_desc": {
@@ -3456,7 +3456,7 @@
           "message": "Nastavte na `True` pro zahrnutí písem používaných několika sloučenými soubory pouze jednou"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZVNpemU.short_desc": {

@@ -388,7 +388,7 @@
           "message": "若為 `True`，回應將包含適合混合檢索（結合 BM25 風格詞彙評分與稠密語意相似度）的詞彙權重對應表 `sparse` 陣列。邊車（sidecar）上預設為 `True`；若只需要稠密向量，請傳入 `False`。"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "批次大小"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

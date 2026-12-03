@@ -47,7 +47,7 @@ public class ConstantContactCustomFieldsDataProvider inherits ConstantContactDat
         #! Search options
         const SearchOptions = {
             "custom_field_id": <DataProviderOptionInfo>{
-                "display_name": "Custom Field ID",
+                "display_name": "Custom field ID",
                 "short_desc": "Get a specific custom field by ID",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
                 "desc": "Filter by custom field ID for single record lookup",

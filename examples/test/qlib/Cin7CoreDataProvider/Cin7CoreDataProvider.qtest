@@ -305,6 +305,8 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Line items",
+            (new Cin7CoreSaleDataType()).getFields(){"Lines"}.getDisplayName());
         checkJson();
         # Test customer data type
         Cin7CoreDataProvider::Cin7CoreCustomerDataType customerType();

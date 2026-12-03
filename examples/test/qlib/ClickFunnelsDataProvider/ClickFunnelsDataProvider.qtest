@@ -191,6 +191,8 @@ public class ClickFunnelsDataProviderTest inherits QUnit::Test {
 
     #! Data type tests
     dataTypeTests() {
+        assertEq("Created at",
+            (new ClickFunnelsFormDataType()).getFields(){"created_at"}.getDisplayName());
         # Test contact data type
         ClickFunnelsDataProvider::ClickFunnelsContactDataType contact_type();
         hash<auto> fields = contact_type.getFields();

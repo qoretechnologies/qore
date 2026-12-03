@@ -42,7 +42,7 @@ public class ClickFunnelsWebhookEventDataType inherits HashDataType {
             },
             "event_type": {
                 "type": StringOrNothingType,
-                "display_name": "Event Type",
+                "display_name": "Event type",
                 "short_desc": "The type of event",
                 "desc": "The type of event that triggered the webhook",
                 "allowed_values": (
@@ -64,13 +64,13 @@ public class ClickFunnelsWebhookEventDataType inherits HashDataType {
             },
             "subject_type": {
                 "type": StringOrNothingType,
-                "display_name": "Subject Type",
+                "display_name": "Subject type",
                 "short_desc": "The subject resource type",
                 "desc": "The type of resource that triggered the event",
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the event occurred",
                 "desc": "The timestamp when the event occurred",
             },

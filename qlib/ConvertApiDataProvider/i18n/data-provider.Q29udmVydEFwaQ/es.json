@@ -1328,7 +1328,7 @@
           "message": "Horizontal"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Tamaño de página"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.UGFnZVNpemU.short_desc": {
@@ -1484,7 +1484,7 @@
           "message": "El separador decimal de los números en el PDF; el valor predeterminado es `.`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGF0ZUZvcm1hdA.display_name": {
-          "source": "Date Format",
+          "source": "Date format",
           "message": "Formato de fecha"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1leGNlbC10by1wZGY.option.RGF0ZUZvcm1hdA.short_desc": {
@@ -2320,7 +2320,7 @@
           "message": "La escala de la página web en porcentaje, de `10` a `200`; el valor predeterminado es `100`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Tamaño de página"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVNpemU.short_desc": {
@@ -2436,7 +2436,7 @@
           "message": "Horizontal"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVdpZHRo.display_name": {
-          "source": "Page Width",
+          "source": "Page width",
           "message": "Ancho de página"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZVdpZHRo.short_desc": {
@@ -2448,7 +2448,7 @@
           "message": "Un ancho de página personalizado en milímetros, de `10` a `30000`, que anula `PageSize`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZUhlaWdodA.display_name": {
-          "source": "Page Height",
+          "source": "Page height",
           "message": "Alto de página"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1odG1sLXRvLXBkZg.option.UGFnZUhlaWdodA.short_desc": {
@@ -2880,7 +2880,7 @@
           "message": "La resolución de la imagen en DPI; el valor predeterminado es `200`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VXaWR0aA.display_name": {
-          "source": "Image Width",
+          "source": "Image width",
           "message": "Ancho de la imagen"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VXaWR0aA.short_desc": {
@@ -2892,7 +2892,7 @@
           "message": "El ancho de las imágenes en píxeles, de `10` a `10000`"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VIZWlnaHQ.display_name": {
-          "source": "Image Height",
+          "source": "Image height",
           "message": "Alto de la imagen"
         },
         "app.Q29udmVydEFwaQ.action.Y29udmVydC1wZGYtdG8taW1hZ2U.option.SW1hZ2VIZWlnaHQ.short_desc": {
@@ -3456,7 +3456,7 @@
           "message": "Establecer en `True` para incluir una sola vez las fuentes usadas por varios de los archivos combinados"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Tamaño de página"
         },
         "app.Q29udmVydEFwaQ.action.bWVyZ2UtcGRm.option.UGFnZVNpemU.short_desc": {

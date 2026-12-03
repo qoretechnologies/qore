@@ -448,7 +448,7 @@
           "message": "Třpyt"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXNwZWVjaA.option.YXBpLXZlcnNpb24.short_desc": {
@@ -608,7 +608,7 @@
           "message": "\"Relativní doba expirace v sekundách.\\r\\nRozsah: [1209600 - 2592000]."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -640,7 +640,7 @@
           "message": "Seznam dávkových úloh vaší organizace."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1iYXRjaGVz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1iYXRjaGVz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -732,7 +732,7 @@
           "message": "ID dávky k načtení."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -776,7 +776,7 @@
           "message": "ID dávky k zrušení."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Zachycuje původní IP adresu klienta."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2hhdC1jb21wbGV0aW9u.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2332,7 +2332,7 @@
           "message": "Prompt"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbXBsZXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2364,7 +2364,7 @@
           "message": "Seznam kontejnerů."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXJz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXJz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2688,7 +2688,7 @@
           "message": "povolený seznam"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2732,7 +2732,7 @@
           "message": "ID kontejneru k načtení."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "ID kontejneru k odstranění."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -2820,7 +2820,7 @@
           "message": "ID kontejneru, ze kterého se mají vypsat soubory."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXItZmlsZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1jb250YWluZXItZmlsZXM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3064,7 +3064,7 @@
           "message": "Název souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3120,7 +3120,7 @@
           "message": "ID souboru k načtení."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3176,7 +3176,7 @@
           "message": "ID souboru k odstranění."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWNvbnRhaW5lci1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -3232,7 +3232,7 @@
           "message": "ID souboru, ze kterého se má načíst obsah."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWNvbnRhaW5lci1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -14424,7 +14424,7 @@
           "message": "Jedinečný identifikátor představující vašeho koncového uživatele, který může pomoci OpenAI monitorovat a detekovat zneužití. [Více informací](/docs/guides/safety-best-practices#end-user-ids)."
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZW1iZWRkaW5n.option.YXBpLXZlcnNpb24.short_desc": {
@@ -14456,7 +14456,7 @@
           "message": "Seznam hodnocení pro projekt."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9ucw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9ucw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15388,7 +15388,7 @@
           "message": "HTTPS URL koncového bodu pro volání hodnocení"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15424,7 +15424,7 @@
           "message": "ID hodnocení"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15476,7 +15476,7 @@
           "message": "Sada 16 párů klíč-hodnota, které lze připojit k objektu. To může být užitečné pro ukládání dodatečných informací o objektu ve strukturovaném formátu a pro dotazování na objekty přes API nebo dashboard. Klíče jsou řetězce s maximální délkou 64 znaků. Hodnoty jsou řetězce s maximální délkou 512 znaků."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15512,7 +15512,7 @@
           "message": "ID hodnocení"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -15548,7 +15548,7 @@
           "message": "ID hodnocení"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLXJ1bnM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLXJ1bnM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18372,7 +18372,7 @@
           "message": "odpovědi"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18412,7 +18412,7 @@
           "message": "ID provedení"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18452,7 +18452,7 @@
           "message": "ID provedení"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18492,7 +18492,7 @@
           "message": "ID provedení"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWV2YWx1YXRpb24tcnVu.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18532,7 +18532,7 @@
           "message": "ID provedení"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLW91dHB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1ldmFsdWF0aW9uLW91dHB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18608,7 +18608,7 @@
           "message": "ID výstupní položky"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVuLW91dHB1dC1pdGVt.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWV2YWx1YXRpb24tcnVuLW91dHB1dC1pdGVt.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18816,7 +18816,7 @@
           "message": "hodnocení"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18848,7 +18848,7 @@
           "message": "Seznam souborů."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18916,7 +18916,7 @@
           "message": "ID souboru k použití pro tento požadavek."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
@@ -18960,7 +18960,7 @@
           "message": "ID souboru k použití pro tento požadavek."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbGU.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbGU.option.YXBpLXZlcnNpb24.short_desc": {
@@ -19004,7 +19004,7 @@
           "message": "ID souboru k použití pro tento požadavek."
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtZmlsZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtZmlsZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -20020,7 +20020,7 @@
           "message": "Vzor modelu, který se má hodnotit. Tato hodnota bude použita k naplnění\n  jmenného prostoru `sample`. Podrobnosti najdete v [návodu](/docs/guides/graders).\n  Proměnná `output_json` bude naplněna, pokud je vzor modelu\n  platným JSON řetězcem."
         },
         "app.QXp1cmVPcGVuQUk.action.cnVuLWdyYWRlcg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.cnVuLWdyYWRlcg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21004,7 +21004,7 @@
           "message": "HTTPS URL koncového bodu pro volání hodnocení"
         },
         "app.QXp1cmVPcGVuQUk.action.dmFsaWRhdGUtZ3JhZGVy.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.dmFsaWRhdGUtZ3JhZGVy.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21048,7 +21048,7 @@
           "message": "ID kontrolního bodu doladěného modelu, pro který se mají získat oprávnění."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1jaGVja3BvaW50LXBlcm1pc3Npb25z.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1jaGVja3BvaW50LXBlcm1pc3Npb25z.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21160,7 +21160,7 @@
           "message": "Identifikátory projektů, kterým se má udělit přístup."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -21216,7 +21216,7 @@
           "message": "ID oprávnění kontrolního bodu doladěného modelu k odstranění."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtcGVybWlzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22248,7 +22248,7 @@
           "message": "Sada 16 párů klíč-hodnota, které lze připojit k objektu. To může být užitečné pro ukládání dodatečných informací o objektu ve strukturovaném formátu a pro dotazování na objekty přes API nebo dashboard. Klíče jsou řetězce s maximální délkou 64 znaků. Hodnoty jsou řetězce s maximální délkou 512 znaků."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22280,7 +22280,7 @@
           "message": "Seznam úloh doladění vaší organizace."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2Jz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2Jz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22348,7 +22348,7 @@
           "message": "ID úlohy doladění."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22392,7 +22392,7 @@
           "message": "ID úlohy doladění k zrušení."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22436,7 +22436,7 @@
           "message": "ID úlohy doladění pro získání kontrolních bodů."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2ItY2hlY2twb2ludHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1qb2ItY2hlY2twb2ludHM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22524,7 +22524,7 @@
           "message": "Region, do kterého se má model zkopírovat."
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y29weS1maW5lLXR1bmluZy1jaGVja3BvaW50.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22580,7 +22580,7 @@
           "message": "ID kontrolního bodu doladění"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LWZpbmUtdHVuaW5nLWNoZWNrcG9pbnQtY29weQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22640,7 +22640,7 @@
           "message": "ID úlohy doladění pro získání událostí."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1ldmVudHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maW5lLXR1bmluZy1ldmVudHM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22708,7 +22708,7 @@
           "message": "ID úlohy doladění k pozastavení."
         },
         "app.QXp1cmVPcGVuQUk.action.cGF1c2UtZmluZS10dW5pbmctam9i.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.cGF1c2UtZmluZS10dW5pbmctam9i.option.YXBpLXZlcnNpb24.short_desc": {
@@ -22752,7 +22752,7 @@
           "message": "ID úlohy doladění k obnovení."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVzdW1lLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVzdW1lLWZpbmUtdHVuaW5nLWpvYg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23368,7 +23368,7 @@
           "message": "standardní"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdlLWVkaXQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23568,7 +23568,7 @@
           "message": "Jedinečný identifikátor představující vašeho koncového uživatele, který může pomoci OpenAI monitorovat a detekovat zneužití. [Více informací](/docs/guides/safety-best-practices#end-user-ids)."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLWltYWdl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23600,7 +23600,7 @@
           "message": "Seznam katalogu modelů zpřístupněných tímto zdrojem. **Tyto ID modelů nejsou názvy nasazení.** Skutečná nasazení najdete v portálu Azure Foundry pod Modely a koncovými body."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1tb2RlbHM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1tb2RlbHM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23644,7 +23644,7 @@
           "message": "ID modelu z katalogu zdrojů. Toto není název nasazení Azure."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LW1vZGVs.option.YXBpLXZlcnNpb24.short_desc": {
@@ -23688,7 +23688,7 @@
           "message": "ID modelu z katalogu zdrojů. Toto není název nasazení Azure."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLW1vZGVs.option.YXBpLXZlcnNpb24.short_desc": {
@@ -24536,7 +24536,7 @@
           "message": "v_reálném_čase"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25380,7 +25380,7 @@
           "message": "Verze"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.YWNjZXB0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25424,7 +25424,7 @@
           "message": "Identifikátor hovoru."
         },
         "app.QXp1cmVPcGVuQUk.action.aGFuZ3VwLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.aGFuZ3VwLXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25480,7 +25480,7 @@
           "message": "URI, které by mělo být v hlavičce SIP Refer-To. Podporuje hodnoty jako\n  `tel:+14155550123` nebo `sip:agent\\@example.com`."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVmZXItcmVhbHRpbWUtY2FsbA.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVmZXItcmVhbHRpbWUtY2FsbA.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25536,7 +25536,7 @@
           "message": "SIP kód odpovědi, který se odešle volajícímu. Výchozí hodnota je `603` (Odmítnutí), pokud není uvedeno."
         },
         "app.QXp1cmVPcGVuQUk.action.cmVqZWN0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.cmVqZWN0LXJlYWx0aW1lLWNhbGw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25604,7 +25604,7 @@
           "message": "Konfigurace relace pro použití s klientským tajemstvím. Vyberte buď relaci v reálném čase nebo relaci přepisu."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNsaWVudC1zZWNyZXQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLWNsaWVudC1zZWNyZXQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -25932,7 +25932,7 @@
           "message": "Název nasazení Azure realtime modelu. Služba generuje klientský tajný klíč vrácený touto akcí."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXNlc3Npb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -26144,7 +26144,7 @@
           "message": "Sada položek, které mají být zahrnuty do přepisu. Aktuálně dostupné položky jsou:\n  `item.input_audio_transcription.logprobs`"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXRyYW5zY3JpcHRpb24tc2Vzc2lvbg.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlYWx0aW1lLXRyYW5zY3JpcHRpb24tc2Vzc2lvbg.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33060,7 +33060,7 @@
           "message": "Maximální počet výstupních tokenů"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33096,7 +33096,7 @@
           "message": "ID odpovědi"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33180,7 +33180,7 @@
           "message": "ID odpovědi"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33216,7 +33216,7 @@
           "message": "ID odpovědi"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXJlc3BvbnNl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33252,7 +33252,7 @@
           "message": "ID odpovědi"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1yZXNwb25zZS1pbnB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1yZXNwb25zZS1pbnB1dC1pdGVtcw.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33340,7 +33340,7 @@
           "message": "Vrátit seznam vektorových úložišť."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmVz.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmVz.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33528,7 +33528,7 @@
           "message": "Sada 16 párů klíč-hodnota, které lze připojit k objektu. To může být užitečné pro ukládání dodatečných informací o objektu ve strukturovaném formátu a pro dotazování na objekty přes API nebo dashboard. Klíče jsou řetězce s maximální délkou 64 znaků. Hodnoty jsou řetězce s maximální délkou 512 znaků."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33572,7 +33572,7 @@
           "message": "ID vektorového úložiště k načtení."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33680,7 +33680,7 @@
           "message": "Sada 16 párů klíč-hodnota, které lze připojit k objektu. To může být užitečné pro ukládání dodatečných informací o objektu ve strukturovaném formátu a pro dotazování na objekty přes API nebo dashboard. Klíče jsou řetězce s maximální délkou 64 znaků. Hodnoty jsou řetězce s maximální délkou 512 znaků."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33724,7 +33724,7 @@
           "message": "ID vektorového úložiště k odstranění."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -33948,7 +33948,7 @@
           "message": "Sada 16 párů klíč-hodnota, které lze připojit k objektu. To může být užitečné pro ukládání dodatečných informací o objektu ve strukturovaném formátu a pro dotazování na objekty přes API nebo dashboard. Klíče jsou řetězce s maximální délkou 64 znaků. Hodnoty jsou řetězce s maximální délkou 512 znaků, booleovské hodnoty nebo čísla."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34004,7 +34004,7 @@
           "message": "ID dávky souborů, která se načítá."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34060,7 +34060,7 @@
           "message": "ID dávky souborů k zrušení."
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y2FuY2VsLXZlY3Rvci1zdG9yZS1maWxlLWJhdGNo.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34116,7 +34116,7 @@
           "message": "ID dávky souborů, ke které soubory patří."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcy1pbi12ZWN0b3Itc3RvcmUtYmF0Y2g.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC1maWxlcy1pbi12ZWN0b3Itc3RvcmUtYmF0Y2g.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34244,7 +34244,7 @@
           "message": "ID vektorového úložiště, ke kterému soubory patří."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmUtZmlsZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12ZWN0b3Itc3RvcmUtZmlsZXM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34468,7 +34468,7 @@
           "message": "Sada 16 párů klíč-hodnota, které lze připojit k objektu. To může být užitečné pro ukládání dodatečných informací o objektu ve strukturovaném formátu a pro dotazování na objekty přes API nebo dashboard. Klíče jsou řetězce s maximální délkou 64 znaků. Hodnoty jsou řetězce s maximální délkou 512 znaků, booleovské hodnoty nebo čísla."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34524,7 +34524,7 @@
           "message": "ID souboru, který se načítá."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34576,7 +34576,7 @@
           "message": "Sada 16 párů klíč-hodnota, které lze připojit k objektu. To může být užitečné pro ukládání dodatečných informací o objektu ve strukturovaném formátu a pro dotazování na objekty přes API nebo dashboard. Klíče jsou řetězce s maximální délkou 64 znaků. Hodnoty jsou řetězce s maximální délkou 512 znaků, booleovské hodnoty nebo čísla."
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZS1maWxlLWF0dHJpYnV0ZXM.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.dXBkYXRlLXZlY3Rvci1zdG9yZS1maWxlLWF0dHJpYnV0ZXM.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34632,7 +34632,7 @@
           "message": "ID souboru k odstranění."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZlY3Rvci1zdG9yZS1maWxl.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34688,7 +34688,7 @@
           "message": "ID souboru, pro který se má načíst obsah."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZlY3Rvci1zdG9yZS1maWxlLWNvbnRlbnQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -34980,7 +34980,7 @@
           "message": "Prahová hodnota skóre"
         },
         "app.QXp1cmVPcGVuQUk.action.c2VhcmNoLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.c2VhcmNoLXZlY3Rvci1zdG9yZQ.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35192,7 +35192,7 @@
           "message": "Název souboru"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35224,7 +35224,7 @@
           "message": "Prohlédněte si videa vytvořená v tomto zdroji Azure, zkontrolujte jejich stav a vyberte video ke stažení nebo odstranění."
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12aWRlb3M.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.bGlzdC12aWRlb3M.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35288,7 +35288,7 @@
           "message": "ID videa k použití pro požadavek Azure OpenAI."
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Z2V0LXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35332,7 +35332,7 @@
           "message": "ID videa k použití pro požadavek Azure OpenAI."
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZpZGVv.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZGVsZXRlLXZpZGVv.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35376,7 +35376,7 @@
           "message": "ID videa k použití pro požadavek Azure OpenAI."
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtdmlkZW8.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.ZG93bmxvYWQtdmlkZW8.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35604,7 +35604,7 @@
           "message": "Volitelný text pro vedení stylu modelu nebo pokračování předchozího audio segmentu. Prompt by měl odpovídat jazyku audia."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovědi"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -35672,7 +35672,7 @@
           "message": "Granularity časových značek, které se mají vyplnit pro tento přepis. `response_format` musí být nastaven na `verbose_json` pro použití granularit časových značek. Podporována je jedna nebo obě tyto možnosti: `word` nebo `segment`. Poznámka: Pro časové značky segmentů není žádné další zpoždění, ale generování časových značek slov způsobuje další latenci."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zY3JpcHRpb24.option.YXBpLXZlcnNpb24.short_desc": {
@@ -35852,7 +35852,7 @@
           "message": "Volitelný text pro vedení stylu modelu nebo pokračování předchozího audio segmentu. Prompt by měl být v angličtině."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "Formát odpovědi"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -35896,7 +35896,7 @@
           "message": "Teplota vzorkování, mezi 0 a 1. Vyšší hodnoty jako 0,8 způsobí náhodnější výstup, zatímco nižší hodnoty jako 0,2 výstup více zaměří a učiní deterministickým. Pokud je nastavena na 0, model automaticky zvýší teplotu pomocí logaritmické pravděpodobnosti, dokud nejsou dosaženy určité prahy."
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.YXBpLXZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verze API"
         },
         "app.QXp1cmVPcGVuQUk.action.Y3JlYXRlLXRyYW5zbGF0aW9u.option.YXBpLXZlcnNpb24.short_desc": {

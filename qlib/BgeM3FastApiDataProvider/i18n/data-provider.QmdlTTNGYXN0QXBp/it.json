@@ -388,7 +388,7 @@
           "message": "Se `True`, la risposta include un array `sparse` di mappe termine-peso adatte al recupero ibrido (combinando lo scoring lessicale in stile BM25 con la similarità semantica densa). Valore predefinito `True` sul sidecar; passare `False` se sono necessari solo vettori densi."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "Dimensione batch"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

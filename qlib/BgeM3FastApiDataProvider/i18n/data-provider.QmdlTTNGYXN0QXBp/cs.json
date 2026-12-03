@@ -388,7 +388,7 @@
           "message": "Pokud je `True`, odpověď obsahuje pole `sparse` map vah termů vhodných pro hybridní vyhledávání (kombinující lexikální skórování ve stylu BM25 s hustou sémantickou podobností). Výchozí hodnota na sidecaru je `True`; předejte `False`, pokud potřebujete pouze husté vektory."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "Velikost dávky"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

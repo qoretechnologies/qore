@@ -232,7 +232,7 @@
           "message": "Volitelné ID kontextu pro filtrování úloh"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Velikost stránky"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVNpemU.short_desc": {
@@ -244,7 +244,7 @@
           "message": "Volitelná velikost stránky pro stránkování pomocí kurzoru"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token stránky"
         },
         "app.QTJB.action.bGlzdC10YXNrcw.option.cGFnZVRva2Vu.short_desc": {

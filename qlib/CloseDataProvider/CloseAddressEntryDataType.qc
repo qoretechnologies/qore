@@ -39,14 +39,14 @@ public class CloseAddressEntryDataType inherits HashDataType {
             },
             "address_1": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 1",
+                "display_name": "Address line 1",
                 "short_desc": "The first address line",
                 "desc": "The first line of the street address",
                 "example_value": "123 Main St",
             },
             "address_2": {
                 "type": StringOrNothingType,
-                "display_name": "Address Line 2",
+                "display_name": "Address line 2",
                 "short_desc": "The second address line",
                 "desc": "The second line of the street address (e.g., suite, floor)",
             },

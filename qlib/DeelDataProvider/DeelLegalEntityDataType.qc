@@ -77,7 +77,7 @@ public class DeelLegalEntityDataType inherits HashDataType {
             },
             "created_at": {
                 "type": StringOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the entity was created",
                 "desc": "The timestamp when the legal entity was added to Deel (ISO 8601 format)",
             },

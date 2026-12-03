@@ -617,6 +617,9 @@ public class BitlyDataProviderTest inherits QUnit::Test {
 
     #! the actions that only read declare it, and the catalogue reports them as read-only (qore#7454)
     readOnlyActionTests() {
+        assertEq("Modified after",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("Bitly", "list-bitlinks")
+                .options{"modified_after"}.display_name);
         list<string> read_only = (
             "get-bitlink-clicks",
         );

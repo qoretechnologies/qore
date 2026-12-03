@@ -448,7 +448,7 @@
           "message": "Maximálny počet vrátených výsledkov"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Zoradiť podľa"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.b3JkZXJfYnk.short_desc": {
@@ -484,7 +484,7 @@
           "message": "Najnovšie upravené ako prvé"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9zdGF0dXM.display_name": {
-          "source": "File Status",
+          "source": "File status",
           "message": "Stav súboru"
         },
         "app.RHJvcGJveA.action.c2VhcmNo.option.ZmlsZV9zdGF0dXM.short_desc": {
@@ -568,7 +568,7 @@
           "message": "Načíta metaúdaje súboru alebo priečinka: jeho názov, veľkosť, revíziu, časové pečiatky a hash obsahu.\n\nNa načítanie samotného obsahu použite `download-file`."
         },
         "app.RHJvcGJveA.action.Z2V0LW1ldGFkYXRh.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.Z2V0LW1ldGFkYXRh.option.cGF0aA.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Stiahne obsah súboru.\n\nObsah sa vracia kódovaný v base64 spolu s metaúdajmi súboru."
         },
         "app.RHJvcGJveA.action.ZG93bmxvYWQtZmlsZQ.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.ZG93bmxvYWQtZmlsZQ.option.cGF0aA.short_desc": {
@@ -928,7 +928,7 @@
           "message": "Vráti priamy odkaz na stiahnutie súboru, ktorý je platný štyri hodiny a použiteľný bez prihlásenia.\n\nPoužite to na odovzdanie súboru systému, ktorý sa nemôže overiť v službe Dropbox; na trvalejší odkaz použite `create-shared-link`."
         },
         "app.RHJvcGJveA.action.Z2V0LWZpbGUtbGluaw.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.Z2V0LWZpbGUtbGluaw.option.cGF0aA.short_desc": {
@@ -988,7 +988,7 @@
           "message": "Odstráni súbor alebo priečinok.\n\n**Odstránením priečinka sa odstráni všetko v ňom.** Dropbox uchováva odstránené súbory po dobu závisiacu od typu účtu, takže odstránenie možno zvyčajne vrátiť späť z webového rozhrania Dropboxu, nie však cez toto API."
         },
         "app.RHJvcGJveA.action.ZGVsZXRlLWZpbGU.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.ZGVsZXRlLWZpbGU.option.cGF0aA.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "Zobrazí staršie revízie súboru, od najnovších.\n\nAko dlho sa revízie uchovávajú, závisí od typu účtu."
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.bGlzdC1maWxlLXJldmlzaW9ucw.option.cGF0aA.short_desc": {
@@ -1180,7 +1180,7 @@
           "message": "Obnoví súbor na staršiu revíziu uvedenú v zozname `list-file-revisions`.\n\nAktuálny obsah sa zasa stane revíziou, takže samotné obnovenie je možné vrátiť späť."
         },
         "app.RHJvcGJveA.action.cmVzdG9yZS1maWxlLXJldmlzaW9u.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.cmVzdG9yZS1maWxlLXJldmlzaW9u.option.cGF0aA.short_desc": {
@@ -1216,7 +1216,7 @@
           "message": "Vytvorí odkaz, ktorý udeľuje prístup k súboru alebo priečinku.\n\n**Odkaz typu `public` sprístupní súbor komukoľvek, kto ho má, bez nutnosti prihlásenia.** `team_only`, heslo a dátum vypršania platnosti vyžadujú platený účet Dropbox; ak účet nepodporuje požadovanú viditeľnosť, Dropbox ju bez upozornenia obmedzí, takže skutočne použitá viditeľnosť sa vráti v `visibility`."
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.Y3JlYXRlLXNoYXJlZC1saW5r.option.cGF0aA.short_desc": {
@@ -1312,7 +1312,7 @@
           "message": "Zobrazí zoznam zdieľaných odkazov v účte alebo odkazov poskytujúcich prístup k jednému súboru či priečinku.\n\nV predvolenom nastavení sa zobrazuje aj odkaz na nadradený priečinok, keďže tiež poskytuje prístup; nastavením `direct_only` zobrazíte iba odkazy vytvorené pre samotnú cestu."
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.bGlzdC1zaGFyZWQtbGlua3M.option.cGF0aA.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "Identifikátor úlohy na kontrolu, ako ho vrátila operácia, ktorá ju spustila"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.display_name": {
-          "source": "Job Type",
+          "source": "Job type",
           "message": "Typ úlohy"
         },
         "app.RHJvcGJveA.action.Y2hlY2stam9iLXN0YXR1cw.option.am9iX3R5cGU.short_desc": {
@@ -1612,7 +1612,7 @@
           "message": "Úplne odstráni súbor alebo priečinok bez použitia koša.\n\n`delete-file` ponecháva súbor obnoviteľný a stále sa započítava do úložiska účtu; toto nie. **Túto akciu nemožno vrátiť späť.**\n\nAplikácia Dropbox musí mať na to udelené povolenie; bez neho Dropbox požiadavku odmietne namiesto toho, aby potichu nič neurobil."
         },
         "app.RHJvcGJveA.action.cGVybWFuZW50bHktZGVsZXRl.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.cGVybWFuZW50bHktZGVsZXRl.option.cGF0aA.short_desc": {
@@ -1636,7 +1636,7 @@
           "message": "Vráti miniatúru súboru.\n\nDropbox ju vykreslí, takže je možné zobraziť ukážku bez stiahnutia samotného súboru. Miniatúry sú k dispozícii pre obrázky a bežné formáty dokumentov."
         },
         "app.RHJvcGJveA.action.Z2V0LXRodW1ibmFpbA.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.Z2V0LXRodW1ibmFpbA.option.cGF0aA.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Vráti ukážku dokumentu vo formáte PDF.\n\nDropbox ju vykreslí, takže dokument vo formáte, ktorý tento systém nedokáže prečítať – súbor programu Word, tabuľku, prezentáciu – je stále možné zobraziť alebo archivovať ako PDF."
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
-          "source": "File Path",
+          "source": "File path",
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "Zahrnúť obsah podpriečinkov aj samotného priečinka"
         },
         "app.RHJvcGJveA.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.RHJvcGJveA.action.ZmluZC1maWxlcw.option.cGFnZV9zaXpl.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Hľadať iba v tomto priečinku; prázdny reťazec prehľadáva celý účet"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9zdGF0dXM.display_name": {
-          "source": "File Status",
+          "source": "File status",
           "message": "Stav súboru"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.ZmlsZV9zdGF0dXM.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Porovnávať iba názvy súborov namiesto prehľadávania aj obsahu"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "Zoradiť podľa"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.b3JkZXJfYnk.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "Hľadať iba súbory s týmito príponami, oddelené čiarkami a bez úvodnej `.`"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť stránky"
         },
         "app.RHJvcGJveA.action.ZmluZC1ieS1zZWFyY2g.option.cGFnZV9zaXpl.short_desc": {
@@ -2176,7 +2176,7 @@
           "message": "Spustí sa pri vytvorení súboru v sledovanom priečinku.\n\nPoužíva delta feed služby Dropbox, takže náročnosť dopytovania zodpovedá zmenám, nie celkovej veľkosti priečinka.\n\nSúbor, ktorý už existoval a bol odvtedy upravený, je namiesto toho hlásený pomocou `file-modified`. Nastavte `path` na sledovanie jedného priečinka a zrušte nastavenie `recursive`, ak chcete ignorovať jeho podpriečinky."
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.RHJvcGJveA.action.bmV3LWZpbGU.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2236,7 +2236,7 @@
           "message": "Spustí sa pri vytvorení priečinka v sledovanom priečinku.\n\nPriečinok, ktorý už existoval a bol odvtedy premenovaný alebo presunutý, sa **nehlási**. Nastavte `path` na sledovanie jedného priečinka a zrušte nastavenie `recursive`, ak chcete ignorovať jeho podpriečinky."
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.RHJvcGJveA.action.bmV3LWZvbGRlcg.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2296,7 +2296,7 @@
           "message": "Spustí sa, keď sa zmení súbor, ktorý sa už nachádzal v sledovanom priečinku.\n\nSúbor, ktorý sa objaví prvýkrát, namiesto toho hlási `new-file`. Súbor presunutý do sledovaného priečinka si zachová svoju identitu v Dropboxe, takže príde sem a nie ako nový súbor."
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Interval sledovania"
         },
         "app.RHJvcGJveA.action.ZmlsZS1tb2RpZmllZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

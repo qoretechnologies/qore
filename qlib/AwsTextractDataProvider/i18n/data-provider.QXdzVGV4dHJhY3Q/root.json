@@ -364,8 +364,8 @@
           "message": "Raw bytes of the document.  Supported formats: PNG, JPEG, PDF, TIFF.  Maximum 10 MB for sync calls.  Mutually exclusive with `document_path` and the `s3_*` fields."
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
-          "message": "Document Path"
+          "source": "Document path",
+          "message": "Document path"
         },
         "app.QXdzVGV4dHJhY3Q.action.ZGV0ZWN0LWRvY3VtZW50LXRleHQ.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
           "source": "Local file path to read and upload as bytes",
@@ -516,8 +516,8 @@
           "message": "Raw bytes of the document.  See `AwsTextractDetectDocumentTextRequestDataType.document_bytes` for source-selection rules."
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.display_name": {
-          "source": "Document Path",
-          "message": "Document Path"
+          "source": "Document path",
+          "message": "Document path"
         },
         "app.QXdzVGV4dHJhY3Q.action.YW5hbHl6ZS1kb2N1bWVudA.option.ZG9jdW1lbnRfcGF0aA.short_desc": {
           "source": "Local file path to read and upload as bytes",

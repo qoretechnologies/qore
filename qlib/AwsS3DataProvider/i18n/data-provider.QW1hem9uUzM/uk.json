@@ -508,7 +508,7 @@
           "message": "Максимальна кількість ключів для повернення на сторінку; Amazon S3 обмежує це значення до `1000`"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.display_name": {
-          "source": "Start After",
+          "source": "Start after",
           "message": "Почати після"
         },
         "app.QW1hem9uUzM.action.bGlzdC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "Текстовий вміст для збереження в об'єкті"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
+          "source": "Content type",
           "message": "Тип вмісту"
         },
         "app.QW1hem9uUzM.action.Y3JlYXRlLXRleHQtZmlsZQ.option.Y29udGVudF90eXBl.short_desc": {
@@ -1528,7 +1528,7 @@
           "message": "Конкретна версія об'єкта для звернення; має сенс лише для бакетів із підтримкою версійності. Якщо не встановлено, використовується поточна версія"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF90eXBl.display_name": {
-          "source": "Response Content Type",
+          "source": "Response content type",
           "message": "Content-Type відповіді"
         },
         "app.QW1hem9uUzM.action.cHJlc2lnbmVkLXVybA.option.cmVzcG9uc2VfY29udGVudF90eXBl.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "Групувати ключі зі спільним префіксом до першого входження цього символу; встановіть значення `/` разом із `prefix`, щоб зчитати один рівень ієрархії ключів замість усіх ключів під ним"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.display_name": {
-          "source": "Start After",
+          "source": "Start after",
           "message": "Почати після"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.c3RhcnRfYWZ0ZXI.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "Почати зчитування після цього ключа; Amazon S3 повертає ключі в лексикографічному порядку, тому це дозволяє відновити обхід з місця, де зупинився попередній"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Розмір сторінки"
         },
         "app.QW1hem9uUzM.action.ZmluZC1vYmplY3Rz.option.cGFnZV9zaXpl.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Спрацьовує, коли в обліковому записі створюється бакет.\n\nAmazon S3 не надає стрічки змін, тому цей тригер перевіряє список бакетів облікового запису під час кожного інтервалу опитування; про бакет, створений і видалений між двома опитуваннями, не повідомляється.\n\nОдин запит охоплює весь обліковий запис, тому вартість однакова незалежно від вмісту облікового запису."
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2068,7 +2068,7 @@
           "message": "Як часто перевіряти наявність змін, у секундах (мінімум `30`, за замовчуванням `60`).\n\nAmazon S3 стягує плату за кожен запит, тому короткий інтервал для великого бакета призводить до витрат коштів і часу"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Дата початку"
         },
         "app.QW1hem9uUzM.action.bmV3LWJ1Y2tldA.option.c3RhcnRfZGF0ZQ.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "Бакет для відстеження нових та оновлених об'єктів"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "Інтервал опитування"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Як часто перевіряти наявність змін, у секундах (мінімум `30`, за замовчуванням `60`).\n\nAmazon S3 стягує плату за кожен запит, тому короткий інтервал для великого бакета призводить до витрат коштів і часу"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.display_name": {
-          "source": "Start Date",
+          "source": "Start date",
           "message": "Дата початку"
         },
         "app.QW1hem9uUzM.action.bmV3LW9yLXVwZGF0ZWQtZmlsZQ.option.c3RhcnRfZGF0ZQ.short_desc": {

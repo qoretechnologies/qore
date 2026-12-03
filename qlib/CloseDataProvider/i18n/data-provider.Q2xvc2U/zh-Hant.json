@@ -460,7 +460,7 @@
           "message": "聯絡人的全名"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.cGhvbmVz.display_name": {
-          "source": "Phone Numbers",
+          "source": "Phone numbers",
           "message": "電話號碼"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.Y29udGFjdHM.field.cGhvbmVz.short_desc": {
@@ -556,7 +556,7 @@
           "message": "潛在客戶的地址物件清單"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.YWRkcmVzc18x.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址行 1"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.YWRkcmVzc18x.short_desc": {
@@ -568,7 +568,7 @@
           "message": "街道地址的第一行"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.YWRkcmVzc18y.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWxlYWQ.option.YWRkcmVzc2Vz.field.YWRkcmVzc18y.short_desc": {
@@ -884,7 +884,7 @@
           "message": "電子郵件位址類型（例如 `office`、`home`、`direct`）"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVz.display_name": {
-          "source": "Phone Numbers",
+          "source": "Phone numbers",
           "message": "電話號碼"
         },
         "app.Q2xvc2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmVz.short_desc": {
@@ -1036,7 +1036,7 @@
           "message": "電子郵件位址類型（例如 `office`、`home`、`direct`）"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVz.display_name": {
-          "source": "Phone Numbers",
+          "source": "Phone numbers",
           "message": "電話號碼"
         },
         "app.Q2xvc2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmVz.short_desc": {
@@ -2832,7 +2832,7 @@
           "message": "在 Close CRM 中建立新潛在客戶時觸發。使用輪詢 Event Log API 來偵測新記錄。"
         },
         "app.Q2xvc2U.action.bGVhZC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.Q2xvc2U.action.bGVhZC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "在 Close CRM 中更新潛在客戶時觸發。使用輪詢 Event Log API 來偵測變更。"
         },
         "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.Q2xvc2U.action.bGVhZC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2880,7 +2880,7 @@
           "message": "在 Close CRM 中刪除潛在客戶時觸發。使用輪詢 Event Log API 來偵測刪除操作。"
         },
         "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.Q2xvc2U.action.bGVhZC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2904,7 +2904,7 @@
           "message": "在 Close CRM 中建立新聯絡人時觸發。使用輪詢 Event Log API 來偵測新記錄。"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1jcmVhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2928,7 +2928,7 @@
           "message": "在 Close CRM 中更新聯絡人時觸發。使用輪詢 Event Log API 來偵測變更。"
         },
         "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.Q2xvc2U.action.Y29udGFjdC11cGRhdGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2952,7 +2952,7 @@
           "message": "在 Close CRM 中刪除聯絡人時觸發。使用輪詢 Event Log API 來偵測刪除項目。"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.Q2xvc2U.action.Y29udGFjdC1kZWxldGVk.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -2976,7 +2976,7 @@
           "message": "在 Close CRM 中建立新商機時觸發。使用輪詢 Event Log API 來偵測新記錄。"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktY3JlYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -3000,7 +3000,7 @@
           "message": "在 Close CRM 中更新商機時觸發。使用輪詢 Event Log API 來偵測變更。"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktdXBkYXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
@@ -3024,7 +3024,7 @@
           "message": "在 Close CRM 中刪除商機時觸發。使用輪詢 Event Log API 來偵測刪除操作。"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll Interval",
+          "source": "Poll interval",
           "message": "輪詢間隔"
         },
         "app.Q2xvc2U.action.b3Bwb3J0dW5pdHktZGVsZXRlZA.option.cG9sbF9pbnRlcnZhbA.short_desc": {

@@ -423,6 +423,8 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify request and response type field definitions
     dataTypeTests() {
+        assertEq("File size",
+            ConvertApiFileResultDataType.getFields(){"FileSize"}.getDisplayName());
         ConvertApiDataProvider::ConvertApiConversionResponseDataType resp();
         hash<string, AbstractDataField> fields = resp.getFields();
         assertTrue(fields.hasKey("ConversionCost"));

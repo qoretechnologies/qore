@@ -380,7 +380,7 @@
           "message": "Filtra i clienti per indirizzo email"
         },
         "app.Q2hhcmdlYmVl.action.ZmluZC1jdXN0b21lcnM.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Nome"
         },
         "app.Q2hhcmdlYmVl.action.ZmluZC1jdXN0b21lcnM.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -392,7 +392,7 @@
           "message": "Filtra i clienti per nome"
         },
         "app.Q2hhcmdlYmVl.action.ZmluZC1jdXN0b21lcnM.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Cognome"
         },
         "app.Q2hhcmdlYmVl.action.ZmluZC1jdXN0b21lcnM.option.bGFzdF9uYW1l.short_desc": {
@@ -444,7 +444,7 @@
           "message": "Indirizzo email del cliente"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Nome"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -452,7 +452,7 @@
           "message": "Nome del cliente"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Cognome"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWN1c3RvbWVy.option.bGFzdF9uYW1l.short_desc": {
@@ -488,7 +488,7 @@
           "message": "Indirizzo email del cliente"
         },
         "app.Q2hhcmdlYmVl.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Nome"
         },
         "app.Q2hhcmdlYmVl.action.dXBkYXRlLWN1c3RvbWVy.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -940,7 +940,7 @@
           "message": "Filtra per nome coupon"
         },
         "app.Q2hhcmdlYmVl.action.ZmluZC1jb3Vwb25z.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Tipo di sconto"
         },
         "app.Q2hhcmdlYmVl.action.ZmluZC1jb3Vwb25z.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -1008,7 +1008,7 @@
           "message": "Nome visualizzato del coupon"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount Type",
+          "source": "Discount type",
           "message": "Tipo di sconto"
         },
         "app.Q2hhcmdlYmVl.action.Y3JlYXRlLWNvdXBvbg.option.ZGlzY291bnRfdHlwZQ.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "Importo del credito in centesimi"
         },
         "app.Q2hhcmdlYmVl.action.YWRkLXByb21vdGlvbmFsLWNyZWRpdA.option.Y3VycmVuY3lfY29kZQ.display_name": {
-          "source": "Currency Code",
+          "source": "Currency code",
           "message": "Codice valuta"
         },
         "app.Q2hhcmdlYmVl.action.YWRkLXByb21vdGlvbmFsLWNyZWRpdA.option.Y3VycmVuY3lfY29kZQ.short_desc": {
@@ -1220,7 +1220,7 @@
           "message": "Importo del credito in centesimi"
         },
         "app.Q2hhcmdlYmVl.action.ZGVkdWN0LXByb21vdGlvbmFsLWNyZWRpdA.option.Y3VycmVuY3lfY29kZQ.display_name": {
-          "source": "Currency Code",
+          "source": "Currency code",
           "message": "Codice valuta"
         },
         "app.Q2hhcmdlYmVl.action.ZGVkdWN0LXByb21vdGlvbmFsLWNyZWRpdA.option.Y3VycmVuY3lfY29kZQ.short_desc": {
@@ -1256,7 +1256,7 @@
           "message": "Importo del credito in centesimi"
         },
         "app.Q2hhcmdlYmVl.action.c2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.Y3VycmVuY3lfY29kZQ.display_name": {
-          "source": "Currency Code",
+          "source": "Currency code",
           "message": "Codice valuta"
         },
         "app.Q2hhcmdlYmVl.action.c2V0LXByb21vdGlvbmFsLWNyZWRpdA.option.Y3VycmVuY3lfY29kZQ.short_desc": {

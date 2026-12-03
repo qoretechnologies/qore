@@ -56,7 +56,7 @@ public class DropboxWatchDataProviderBase inherits DropboxDataProviderBase,
         #! Options shared by every Dropbox watch provider
         const CommonWatchOptions = ConstructorOptions + {
             "poll_interval": <DataProviderOptionInfo>{
-                "display_name": "Poll Interval",
+                "display_name": "Poll interval",
                 "short_desc": "How often to check for changes, in seconds",
                 "type": AbstractDataProviderType::get(SoftIntOrNothingType),
                 "desc": "How often to check for changes, in seconds (minimum `" + MinPollInterval + "`, "

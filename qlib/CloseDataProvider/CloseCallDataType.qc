@@ -136,13 +136,13 @@ public class CloseCallDataType inherits HashDataType {
             },
             "date_created": {
                 "type": StringOrNothingType,
-                "display_name": "Date Created",
+                "display_name": "Date created",
                 "short_desc": "When the call was created",
                 "desc": "The timestamp when the call was created (ISO 8601 format)",
             },
             "date_updated": {
                 "type": StringOrNothingType,
-                "display_name": "Date Updated",
+                "display_name": "Date updated",
                 "short_desc": "When the call was last updated",
                 "desc": "The timestamp when the call was last updated (ISO 8601 format)",
             },
@@ -154,13 +154,13 @@ public class CloseCallDataType inherits HashDataType {
             },
             "created_by": {
                 "type": StringOrNothingType,
-                "display_name": "Created By",
+                "display_name": "Created by",
                 "short_desc": "The user who created the call",
                 "desc": "The unique identifier of the user who created this call",
             },
             "updated_by": {
                 "type": StringOrNothingType,
-                "display_name": "Updated By",
+                "display_name": "Updated by",
                 "short_desc": "The user who last updated the call",
                 "desc": "The unique identifier of the user who last updated this call",
             },

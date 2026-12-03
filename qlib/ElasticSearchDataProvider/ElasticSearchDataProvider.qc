@@ -62,7 +62,7 @@ public class ElasticSearchDataProvider inherits ElasticSearchDataProviderBase {
         #! Constructor options
         const ConstructorOptions = {
             "restclient": <DataProviderOptionInfo>{
-                "display_name": "REST Client",
+                "display_name": "REST client",
                 "short_desc": "The REST client for accessing the ElasticSearch server",
                 "type": AbstractDataProviderType::get(new Type("AbstractRestClient")),
                 "desc": "The REST client for accessing the ElasticSearch server; must be an "
@@ -77,7 +77,7 @@ public class ElasticSearchDataProvider inherits ElasticSearchDataProviderBase {
                     "passed as an option",
             },
             "restclient_options": <DataProviderOptionInfo>{
-                "display_name": "REST Client Options",
+                "display_name": "REST client options",
                 "short_desc": "Options to any REST client created",
                 "type": AbstractDataProviderTypeMap."*hash",
                 "desc": "Options to the `RestClientIo` constructor; only used if a `RestClientIo` object is created "

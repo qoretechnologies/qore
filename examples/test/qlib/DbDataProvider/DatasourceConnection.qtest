@@ -318,6 +318,8 @@ public class DatasourceConnectionTest inherits QUnit::Test {
 %endif
 
     testVendorApps() {
+        assertEq("Primary key",
+            (new DbDataProviderFactory()).getProviderInfo().child_create_options{"primary_key"}.display_name);
         # verify all vendor apps are registered
         list<string> vendor_names = ("PostgreSQL", "MySQL", "Oracle", "SQL-Server", "SQLite",
             "CockroachDB", "Amazon-Redshift", "MariaDB", "Snowflake", "ClickHouse", "H2");

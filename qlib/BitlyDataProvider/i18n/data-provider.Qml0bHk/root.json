@@ -784,8 +784,8 @@
           "message": "Filter by creation date"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.bW9kaWZpZWRfYWZ0ZXI.display_name": {
-          "source": "Modified After",
-          "message": "Modified After"
+          "source": "Modified after",
+          "message": "Modified after"
         },
         "app.Qml0bHk.action.bGlzdC1iaXRsaW5rcw.option.bW9kaWZpZWRfYWZ0ZXI.short_desc": {
           "source": "Filter by modification date",

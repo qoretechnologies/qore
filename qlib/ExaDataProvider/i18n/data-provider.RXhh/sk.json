@@ -968,7 +968,7 @@
           "message": "Ďalšie varianty dotazu pre režimy hĺbkového hľadania. Funguje iba s typom hĺbkového hľadania. Ak sú zadané, použijú sa tieto dotazy spolu s hlavným dotazom pre širšie výsledky."
         },
         "app.RXhh.action.c2VhcmNo.option.dXNlckxvY2F0aW9u.display_name": {
-          "source": "User Location",
+          "source": "User location",
           "message": "Umiestnenie používateľa"
         },
         "app.RXhh.action.c2VhcmNo.option.dXNlckxvY2F0aW9u.short_desc": {
@@ -996,7 +996,7 @@
           "message": "HIPAA"
         },
         "app.RXhh.action.c2VhcmNo.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Schéma výstupu"
         },
         "app.RXhh.action.c2VhcmNo.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -1132,7 +1132,7 @@
           "message": "Ak je true, vráti plný text stránky so štandardnými nastaveniami. Ak je false, vypne vrátenie textu."
         },
         "app.RXhh.action.YW5zd2Vy.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Schéma výstupu"
         },
         "app.RXhh.action.YW5zd2Vy.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -1228,7 +1228,7 @@
           "message": "Doplňujúce pokyny, ktoré riadia generovaný výstup alebo správanie agenta. Použite ich pre preferencie zdrojov, požiadavky na novosť, obmedzenia duplicít alebo iné pokyny k správaniu."
         },
         "app.RXhh.action.YW5zd2Vy.option.dXNlckxvY2F0aW9u.display_name": {
-          "source": "User Location",
+          "source": "User location",
           "message": "Umiestnenie používateľa"
         },
         "app.RXhh.action.YW5zd2Vy.option.dXNlckxvY2F0aW9u.short_desc": {
@@ -2300,7 +2300,7 @@
           "message": "Maximálna"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Schéma výstupu"
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -2508,7 +2508,7 @@
           "message": "Vypíše výskumné behy, najnovšie ako prvé.\n\nVýsledky sú stránkované: prečítajte `hasMore` a odovzdajte `nextCursor` ako `cursor`, ak chcete získať ďalšiu stranu."
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW5z.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť strany"
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW5z.option.bGltaXQ.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "ID behu agenta. Nové ID behov sa vracajú s predponou `agent_run_`."
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW4tZXZlbnRz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť strany"
         },
         "app.RXhh.action.bGlzdC1hZ2VudC1ydW4tZXZlbnRz.option.bGltaXQ.short_desc": {
@@ -2856,7 +2856,7 @@
           "message": "Hodnota `nextCursor` z predchádzajúcej odpovede.  Všetky kolekcie v tomto API stránkujú rovnako: prečítajte `hasMore` a sem odovzdajte `nextCursor`, ak chcete získať ďalšiu stranu."
         },
         "app.RXhh.action.bGlzdC1iYXRjaGVz.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť strany"
         },
         "app.RXhh.action.bGlzdC1iYXRjaGVz.option.bGltaXQ.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "HTTPS URL pre prijímanie udalostí webhooku. Nesmie ukazovať na localhost alebo súkromné IP rozsahy."
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Schéma výstupu"
         },
         "app.RXhh.action.Y3JlYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -3684,7 +3684,7 @@
           "message": "Hodnota `nextCursor` z predchádzajúcej odpovede.  Všetky kolekcie v tomto API stránkujú rovnako: prečítajte `hasMore` a sem odovzdajte `nextCursor`, ak chcete získať ďalšiu stranu."
         },
         "app.RXhh.action.bGlzdC1tb25pdG9ycw.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť strany"
         },
         "app.RXhh.action.bGlzdC1tb25pdG9ycw.option.bGltaXQ.short_desc": {
@@ -4296,7 +4296,7 @@
           "message": "interval"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Schéma výstupu"
         },
         "app.RXhh.action.dXBkYXRlLW1vbml0b3I.option.b3V0cHV0U2NoZW1h.short_desc": {
@@ -4596,7 +4596,7 @@
           "message": "Hodnota `nextCursor` z predchádzajúcej odpovede.  Všetky kolekcie v tomto API stránkujú rovnako: prečítajte `hasMore` a sem odovzdajte `nextCursor`, ak chcete získať ďalšiu stranu."
         },
         "app.RXhh.action.bGlzdC1tb25pdG9yLXJ1bnM.option.bGltaXQ.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "Veľkosť strany"
         },
         "app.RXhh.action.bGlzdC1tb25pdG9yLXJ1bnM.option.bGltaXQ.short_desc": {

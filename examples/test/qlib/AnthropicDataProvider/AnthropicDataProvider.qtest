@@ -997,6 +997,8 @@ public class AnthropicDataProviderTest inherits QUnit::Test {
     }
 
     dataTypesTest() {
+        assertEq("Created at",
+            AnthropicModelDataType.getFields(){"created_at"}.getDisplayName());
         checkModule();
         # verify AnthropicJsonSchemaDataType fields
         AnthropicJsonSchemaDataType schema_type();

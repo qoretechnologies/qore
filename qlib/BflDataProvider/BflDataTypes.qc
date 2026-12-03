@@ -9,7 +9,7 @@ public class BflMediaDataType inherits HashDataType {
         const Fields = {
             "data": {"display_name": "Media Bytes", "type": AbstractDataProviderTypeMap."binary", "required": True,
                 "desc": "Downloaded image or video bytes with verified MIME and container metadata."},
-            "content_type": {"display_name": "Content Type", "type": AbstractDataProviderTypeMap."string", "required": True,
+            "content_type": {"display_name": "Content type", "type": AbstractDataProviderTypeMap."string", "required": True,
                 "desc": "Verified MIME type of the downloaded media."},
             "width": {"display_name": "Width", "type": AbstractDataProviderTypeMap."int", "required": True,
                 "desc": "Media width in pixels."},
@@ -37,7 +37,7 @@ public class BflDraftBundleDataType inherits HashDataType {
         const Fields = {
             "data": {"display_name": "Media Bytes", "type": AbstractDataProviderTypeMap."binary", "required": True,
                 "desc": "Encrypted draft bundle bytes. Save them to reproduce the video after its URL expires."},
-            "content_type": {"display_name": "Content Type", "type": AbstractDataProviderTypeMap."string", "required": True,
+            "content_type": {"display_name": "Content type", "type": AbstractDataProviderTypeMap."string", "required": True,
                 "desc": "MIME type of the downloaded draft bundle."},
         };
     }

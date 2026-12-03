@@ -54,7 +54,7 @@ public class ClickFunnelsProductDataType inherits HashDataType {
             },
             "current_path": {
                 "type": StringOrNothingType,
-                "display_name": "Current Path",
+                "display_name": "Current path",
                 "short_desc": "The product URL path",
                 "desc": "The current URL path of the product",
             },
@@ -78,13 +78,13 @@ public class ClickFunnelsProductDataType inherits HashDataType {
             },
             "seo_description": {
                 "type": StringOrNothingType,
-                "display_name": "SEO Description",
+                "display_name": "SEO description",
                 "short_desc": "The SEO description",
                 "desc": "The SEO meta description for the product page",
             },
             "seo_image_url": {
                 "type": UriOrNothingType,
-                "display_name": "SEO Image URL",
+                "display_name": "SEO image URL",
                 "short_desc": "The SEO image URL",
                 "desc": "The SEO image URL for the product page",
             },
@@ -96,13 +96,13 @@ public class ClickFunnelsProductDataType inherits HashDataType {
             },
             "created_at": {
                 "type": DateOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "When the product was created",
                 "desc": "The timestamp when the product was created",
             },
             "updated_at": {
                 "type": DateOrNothingType,
-                "display_name": "Updated At",
+                "display_name": "Updated at",
                 "short_desc": "When the product was last updated",
                 "desc": "The timestamp when the product was last updated",
             },

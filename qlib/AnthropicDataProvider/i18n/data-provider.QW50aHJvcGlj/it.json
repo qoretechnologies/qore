@@ -648,7 +648,7 @@
           "message": "Usa solo il livello standard, mai la capacità con priorità"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Schema di output"
         },
         "app.QW50aHJvcGlj.action.Y3JlYXRlLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.short_desc": {
@@ -1176,7 +1176,7 @@
           "message": "Usa solo il livello standard, mai la capacità con priorità"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Schema di output"
         },
         "app.QW50aHJvcGlj.action.c3RyZWFtLW1lc3NhZ2U.option.b3V0cHV0X3NjaGVtYQ.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "Massimo impegno e accuratezza"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljT3V0cHV0Q29uZmlnRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZmVhZTlkMTRiMzllZWNmYTc4YmUyZGJkODFmZjA0Yjg0NmVkYWNjNDA4OTNkYjk1MDQ1ODEzYjBkN2NmZDk1Mw.field.Zm9ybWF0.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "Formato di output"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljT3V0cHV0Q29uZmlnRGF0YVR5cGU6Kmhhc2g8YXV0bz4jZmVhZTlkMTRiMzllZWNmYTc4YmUyZGJkODFmZjA0Yjg0NmVkYWNjNDA4OTNkYjk1MDQ1ODEzYjBkN2NmZDk1Mw.field.Zm9ybWF0.short_desc": {
@@ -2264,7 +2264,7 @@
           "message": "Limita l'output per corrispondere a uno schema JSON"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X3NjaGVtYQ.display_name": {
-          "source": "Output Schema",
+          "source": "Output schema",
           "message": "Schema di output"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljTWVzc2FnZVJlcXVlc3REYXRhVHlwZTpoYXNoPGF1dG8-IzJmNTg0YjNjZjExYjNkZTdlY2MyYmJlNTU4MDgzYzk4OWZmODk5MjA0ZWVlYzY3YjEwNzhjMzY5MTUzMTkxZTc.field.b3V0cHV0X3NjaGVtYQ.short_desc": {
@@ -2576,7 +2576,7 @@
           "message": "Una descrizione dettagliata di cosa fa lo strumento, quando deve essere utilizzato e cosa significa ogni parametro"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.aW5wdXRfc2NoZW1h.display_name": {
-          "source": "Input Schema",
+          "source": "Input schema",
           "message": "Schema di input"
         },
         "app.QW50aHJvcGlj.type.YWN0aW9uOlkzSmxZWFJsTFdKaGRHTm86QW50aHJvcGljVG9vbERlZmluaXRpb25EYXRhVHlwZTpoYXNoPGF1dG8-I2ZmMzMzODcyMGM1ZGNmMjkxZGJkZWRjM2QzOWUzMzA5NzI3N2UzN2MxNzkxMTJhZjRlNGI5YTE3ODM1ZGM0Zjg.field.aW5wdXRfc2NoZW1h.short_desc": {
@@ -3096,7 +3096,7 @@
           "message": "Solo competenze fornite da Anthropic"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.cGFnZQ.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "Token di pagina"
         },
         "app.QW50aHJvcGlj.action.bGlzdC1za2lsbHM.option.cGFnZQ.short_desc": {

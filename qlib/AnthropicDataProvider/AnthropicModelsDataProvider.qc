@@ -35,7 +35,7 @@ public class AnthropicModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "display_name": {
-                "display_name": "Display Name",
+                "display_name": "Display name",
                 "short_desc": "Human-readable model name",
                 "desc": "A human-readable name for the model",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -47,7 +47,7 @@ public class AnthropicModelDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
             },
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "RFC 3339 datetime when the model was created",
                 "desc": "RFC 3339 datetime string when the model was created",
                 "type": AbstractDataProviderTypeMap."*string",

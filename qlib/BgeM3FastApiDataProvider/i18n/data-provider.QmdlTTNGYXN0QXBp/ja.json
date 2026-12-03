@@ -388,7 +388,7 @@
           "message": "`True` の場合、レスポンスにはハイブリッド検索（BM25スタイルの語彙スコアリングとデンスな意味的類似性の組み合わせ）に適した単語の重みマップの `sparse` 配列が含まれます。サイドカーでのデフォルトは `True` です。デンスベクトルのみが必要な場合は `False` を渡してください。"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

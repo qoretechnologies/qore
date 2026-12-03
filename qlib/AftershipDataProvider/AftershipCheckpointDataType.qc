@@ -29,7 +29,7 @@ public class AftershipCheckpointDataType inherits HashDataType {
     public {
         const Fields = {
             "created_at": {
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Record creation timestamp",
                 "desc": "ISO 8601 timestamp when the checkpoint record was created",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -77,7 +77,7 @@ public class AftershipCheckpointDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "country_region": {
-                "display_name": "Country Region",
+                "display_name": "Country region",
                 "short_desc": "ISO Alpha-3 country code",
                 "desc": "ISO Alpha-3 country code (renamed from `country_iso3` in 2026-01)",
                 "type": AbstractDataProviderTypeMap."*string",
@@ -114,7 +114,7 @@ public class AftershipCheckpointDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*string",
             },
             "raw_tag": {
-                "display_name": "Raw Tag",
+                "display_name": "Raw tag",
                 "short_desc": "Carrier's original tag",
                 "desc": "Carrier's original unprocessed status tag",
                 "type": AbstractDataProviderTypeMap."*string",

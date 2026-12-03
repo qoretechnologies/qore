@@ -136,7 +136,7 @@
           "message": "Effectuer une recherche et remplacement sur un champ de type chaîne dans chaque enregistrement ; prend en charge la correspondance de chaînes littérales et les motifs d'expressions régulières"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.display_name": {
-          "source": "Field Name",
+          "source": "Field name",
           "message": "Nom du champ"
         },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.ZmllbGQ.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Une liste de noms de champs numériques entre lesquels calculer les corrélations ; au moins 2 champs sont requis ; prend en charge la notation par points pour les champs imbriqués (ex. `sensor.temperature`)"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Taille de la fenêtre"
         },
         "app.UW9yZQ.action.Y29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {
@@ -592,7 +592,7 @@
           "message": "Le second champ numérique ; un décalage positif signifie que ce champ est retardé par rapport à `field_x` ; prend en charge la notation par points pour les champs imbriqués"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Taille de la fenêtre"
         },
         "app.UW9yZQ.action.Y3Jvc3MtY29ycmVsYXRpb24.option.d2luZG93X3NpemU.short_desc": {

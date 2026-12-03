@@ -72,14 +72,14 @@ public class ConvertApiConvertPdfToImageRequestDataType inherits HashDataType {
             },
             "ImageWidth": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Image Width",
+                "display_name": "Image width",
                 "short_desc": "The image width in pixels",
                 "desc": "The width of the images in pixels, from `10` to `10000`",
                 "example_value": 800,
             },
             "ImageHeight": {
                 "type": SoftIntOrNothingType,
-                "display_name": "Image Height",
+                "display_name": "Image height",
                 "short_desc": "The image height in pixels",
                 "desc": "The height of the images in pixels, from `10` to `10000`",
                 "example_value": 600,

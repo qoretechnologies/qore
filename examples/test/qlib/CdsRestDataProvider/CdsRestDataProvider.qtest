@@ -417,6 +417,8 @@ class CdsRestDataProviderTest inherits QUnit::Test {
 
     #! Test factory registration
     factoryTests() {
+        assertEq("API version",
+            (new BcRestDataProviderFactory()).getProviderInfo().constructor_options{"api"}.display_name);
         checkModule(self);
         # Test that factories are registered
         AbstractDataProviderFactory cds_factory = DataProvider::getFactory("cdsrest");

@@ -388,7 +388,7 @@
           "message": "Wenn `True`, enthält die Antwort ein `sparse`-Array von Term-Weight-Maps, die für hybrides Retrieval geeignet sind (kombiniert BM25-artiges lexikalisches Scoring mit dichter semantischer Ähnlichkeit). Standard `True` auf dem Sidecar; übergeben Sie `False`, wenn Sie nur Dense-Vektoren benötigen."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "Batch-Größe"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

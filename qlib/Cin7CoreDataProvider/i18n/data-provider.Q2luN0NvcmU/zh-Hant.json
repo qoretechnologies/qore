@@ -480,7 +480,7 @@
           "message": "關於客戶的其他備註"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
+          "source": "Tax number",
           "message": "稅號"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.short_desc": {
@@ -492,7 +492,7 @@
           "message": "客戶的稅號"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.display_name": {
-          "source": "Credit Limit",
+          "source": "Credit limit",
           "message": "信用額度"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.short_desc": {
@@ -528,7 +528,7 @@
           "message": "關於聯絡人的額外註解或留言"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
+          "source": "Is default",
           "message": "是預設"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
@@ -576,7 +576,7 @@
           "message": "聯絡人唯一識別碼"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
+          "source": "Include in email",
           "message": "包含於電子郵件"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
@@ -588,7 +588,7 @@
           "message": "是否將此聯絡人包含在電子郵件通知中"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "聯絡人姓名"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "國家名稱"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址行 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
@@ -672,7 +672,7 @@
           "message": "地址的第一行（街道地址）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
@@ -684,7 +684,7 @@
           "message": "地址的第二行（公寓、套房等）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
@@ -884,7 +884,7 @@
           "message": "關於客戶的其他備註"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
+          "source": "Tax number",
           "message": "稅號"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.short_desc": {
@@ -896,7 +896,7 @@
           "message": "客戶的稅號"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.display_name": {
-          "source": "Credit Limit",
+          "source": "Credit limit",
           "message": "信用額度"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.short_desc": {
@@ -932,7 +932,7 @@
           "message": "關於聯絡人的額外註解或留言"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
+          "source": "Is default",
           "message": "是預設"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
@@ -980,7 +980,7 @@
           "message": "聯絡人唯一識別碼"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
+          "source": "Include in email",
           "message": "包含於電子郵件"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
@@ -992,7 +992,7 @@
           "message": "是否將此聯絡人包含在電子郵件通知中"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "聯絡人姓名"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "國家名稱"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址行 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "地址的第一行（街道地址）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "地址的第二行（公寓、套房等）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "關於供應商的其他備註"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
+          "source": "Tax number",
           "message": "稅號"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "關於聯絡人的額外註解或留言"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
+          "source": "Is default",
           "message": "是預設"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "聯絡人唯一識別碼"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
+          "source": "Include in email",
           "message": "包含於電子郵件"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "是否將此聯絡人包含在電子郵件通知中"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "聯絡人姓名"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "國家名稱"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址行 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "地址的第一行（街道地址）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "地址的第二行（公寓、套房等）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "關於供應商的其他註解或備註"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
+          "source": "Tax number",
           "message": "稅號"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "關於聯絡人的額外註解或留言"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
+          "source": "Is default",
           "message": "是預設"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "聯絡人唯一識別碼"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
+          "source": "Include in email",
           "message": "包含於電子郵件"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "是否將此聯絡人包含在電子郵件通知中"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "聯絡人姓名"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "國家名稱"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址行 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "地址的第一行（街道地址）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "地址的第二行（公寓、套房等）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "客戶電子郵件地址"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "帳單地址"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "國家名稱"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址行 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "地址的第一行（街道地址）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "地址的第二行（公寓、套房等）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "州、省或地區"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.display_name": {
-          "source": "Shipping Address",
+          "source": "Shipping address",
           "message": "收件地址"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "國家名稱"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址行 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "地址的第一行（街道地址）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "地址的第二行（公寓、套房等）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "州、省或地區"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
-          "source": "Order Date",
+          "source": "Order date",
           "message": "訂單日期"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "銷售訂單建立日期（預設為今天）"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.display_name": {
-          "source": "Required By",
+          "source": "Required by",
           "message": "要求送達日"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.short_desc": {
@@ -2248,7 +2248,7 @@
           "message": "物流承運商"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "明細項目"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.short_desc": {
@@ -2452,7 +2452,7 @@
           "message": "訂單預計出貨日期"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.display_name": {
-          "source": "Required By",
+          "source": "Required by",
           "message": "要求送達日"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.short_desc": {
@@ -2500,7 +2500,7 @@
           "message": "此銷售的貨幣代碼（例如 USD、EUR）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.display_name": {
-          "source": "Currency Rate",
+          "source": "Currency rate",
           "message": "貨幣匯率"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "此筆銷售的價格層級"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.display_name": {
-          "source": "Shipping Address",
+          "source": "Shipping address",
           "message": "收件地址"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "國家名稱"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址行 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "地址的第一行（街道地址）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "地址的第二行（公寓、套房等）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.short_desc": {
@@ -2644,7 +2644,7 @@
           "message": "州、省或地區"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "帳單地址"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.short_desc": {
@@ -2680,7 +2680,7 @@
           "message": "國家名稱"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "地址行 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.short_desc": {
@@ -2692,7 +2692,7 @@
           "message": "地址的第一行（街道地址）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "地址行 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.short_desc": {
@@ -2704,7 +2704,7 @@
           "message": "地址的第二行（公寓、套房等）"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "郵遞區號"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.short_desc": {
@@ -2740,7 +2740,7 @@
           "message": "運送備註"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXJSZWZlcmVuY2U.display_name": {
-          "source": "Customer Reference",
+          "source": "Customer reference",
           "message": "客戶參考編號"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXJSZWZlcmVuY2U.short_desc": {
@@ -3088,7 +3088,7 @@
           "message": "付款日期（預設為今天）"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.display_name": {
-          "source": "Payment Method",
+          "source": "Payment method",
           "message": "付款方式"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.short_desc": {
@@ -3184,7 +3184,7 @@
           "message": "用於記錄付款的帳戶"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.display_name": {
-          "source": "Payment Method",
+          "source": "Payment method",
           "message": "付款方式"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.short_desc": {
@@ -3268,7 +3268,7 @@
           "message": "要附加附件之銷售的專屬識別碼 (GUID)"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtYXR0YWNobWVudA.option.RmlsZU5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "檔案名稱"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtYXR0YWNobWVudA.option.RmlsZU5hbWU.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "運送用的箱或紙箱參考編號"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "到期日"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
@@ -3616,7 +3616,7 @@
           "message": "運送用的箱或紙箱參考編號"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "到期日"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
@@ -3676,7 +3676,7 @@
           "message": "產品 SKU"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.display_name": {
-          "source": "Ship Date",
+          "source": "Ship date",
           "message": "出貨日期"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.short_desc": {
@@ -3700,7 +3700,7 @@
           "message": "物流承運商名稱"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdOdW1iZXI.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "追蹤號碼"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdOdW1iZXI.short_desc": {
@@ -3808,7 +3808,7 @@
           "message": "建立新的庫存調整以修改庫存水準。"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
-          "source": "Adjustment Date",
+          "source": "Adjustment date",
           "message": "調整日期"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "倉庫內的儲存位置"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "到期日"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "倉庫內的儲存位置"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "到期日"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
@@ -4132,7 +4132,7 @@
           "message": "調整的單位成本"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
-          "source": "Adjustment Date",
+          "source": "Adjustment date",
           "message": "調整日期"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.short_desc": {

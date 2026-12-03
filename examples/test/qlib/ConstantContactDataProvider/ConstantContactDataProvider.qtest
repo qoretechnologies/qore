@@ -382,6 +382,9 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
 
     #! Data type tests - verify record type definitions
     dataTypeTests() {
+        assertEq("Job title",
+            DataProvider::DataProviderActionCatalog::getAppActionEx("ConstantContact", "create-contact")
+                .options{"job_title"}.display_name);
         checkJson();
         # Test contact data type
         ConstantContactDataProvider::ConstantContactContactDataType contactType();

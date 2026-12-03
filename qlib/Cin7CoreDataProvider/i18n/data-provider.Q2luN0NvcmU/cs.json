@@ -480,7 +480,7 @@
           "message": "Další poznámky k zákazníkovi"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
+          "source": "Tax number",
           "message": "DIČ"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.short_desc": {
@@ -492,7 +492,7 @@
           "message": "Daňové identifikační číslo zákazníka"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.display_name": {
-          "source": "Credit Limit",
+          "source": "Credit limit",
           "message": "Úvěrový limit"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.short_desc": {
@@ -528,7 +528,7 @@
           "message": "Další poznámky nebo komentáře k kontaktu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
+          "source": "Is default",
           "message": "Je výchozí"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
@@ -576,7 +576,7 @@
           "message": "Jedinečný identifikátor kontaktu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
+          "source": "Include in email",
           "message": "Zahrnout do e-mailu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
@@ -588,7 +588,7 @@
           "message": "Zda zahrnout tohoto kontaktu do e-mailových oznámení"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "Jméno kontaktu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Název země"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
@@ -672,7 +672,7 @@
           "message": "První řádek adresy (ulice)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
@@ -684,7 +684,7 @@
           "message": "Druhý řádek adresy (byt, suite, atd.)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
@@ -884,7 +884,7 @@
           "message": "Další poznámky k zákazníkovi"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
+          "source": "Tax number",
           "message": "DIČ"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.VGF4TnVtYmVy.short_desc": {
@@ -896,7 +896,7 @@
           "message": "Daňové identifikační číslo zákazníka"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.display_name": {
-          "source": "Credit Limit",
+          "source": "Credit limit",
           "message": "Úvěrový limit"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q3JlZGl0TGltaXQ.short_desc": {
@@ -932,7 +932,7 @@
           "message": "Další poznámky nebo komentáře k kontaktu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
+          "source": "Is default",
           "message": "Je výchozí"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
@@ -980,7 +980,7 @@
           "message": "Jedinečný identifikátor kontaktu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
+          "source": "Include in email",
           "message": "Zahrnout do e-mailu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
@@ -992,7 +992,7 @@
           "message": "Zda zahrnout tohoto kontaktu do e-mailových oznámení"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "Jméno kontaktu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
@@ -1064,7 +1064,7 @@
           "message": "Název země"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
@@ -1076,7 +1076,7 @@
           "message": "První řádek adresy (ulice)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
@@ -1088,7 +1088,7 @@
           "message": "Druhý řádek adresy (byt, suite, atd.)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLWN1c3RvbWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
@@ -1252,7 +1252,7 @@
           "message": "Další poznámky k dodavateli"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
+          "source": "Tax number",
           "message": "DIČ"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.short_desc": {
@@ -1288,7 +1288,7 @@
           "message": "Další poznámky nebo komentáře k kontaktu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
+          "source": "Is default",
           "message": "Je výchozí"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
@@ -1336,7 +1336,7 @@
           "message": "Jedinečný identifikátor kontaktu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
+          "source": "Include in email",
           "message": "Zahrnout do e-mailu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
@@ -1348,7 +1348,7 @@
           "message": "Zda zahrnout tohoto kontaktu do e-mailových oznámení"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "Jméno kontaktu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
@@ -1420,7 +1420,7 @@
           "message": "Název země"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
@@ -1432,7 +1432,7 @@
           "message": "První řádek adresy (ulice)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
@@ -1444,7 +1444,7 @@
           "message": "Druhý řádek adresy (byt, suite, atd.)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
@@ -1624,7 +1624,7 @@
           "message": "Další komentáře nebo poznámky o dodavateli"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.display_name": {
-          "source": "Tax Number",
+          "source": "Tax number",
           "message": "DIČ"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.VGF4TnVtYmVy.short_desc": {
@@ -1660,7 +1660,7 @@
           "message": "Další poznámky nebo komentáře k kontaktu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.display_name": {
-          "source": "Is Default",
+          "source": "Is default",
           "message": "Je výchozí"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.RGVmYXVsdA.short_desc": {
@@ -1708,7 +1708,7 @@
           "message": "Jedinečný identifikátor kontaktu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.display_name": {
-          "source": "Include in Email",
+          "source": "Include in email",
           "message": "Zahrnout do e-mailu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.SW5jbHVkZUluRW1haWw.short_desc": {
@@ -1720,7 +1720,7 @@
           "message": "Zda zahrnout tohoto kontaktu do e-mailových oznámení"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.display_name": {
-          "source": "Contact Name",
+          "source": "Contact name",
           "message": "Jméno kontaktu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.Q29udGFjdHM.field.TmFtZQ.short_desc": {
@@ -1792,7 +1792,7 @@
           "message": "Název země"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTE.short_desc": {
@@ -1804,7 +1804,7 @@
           "message": "První řádek adresy (ulice)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.TGluZTI.short_desc": {
@@ -1816,7 +1816,7 @@
           "message": "Druhý řádek adresy (byt, suite, atd.)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN1cHBsaWVy.option.QWRkcmVzc2Vz.field.UG9zdGNvZGU.short_desc": {
@@ -1972,7 +1972,7 @@
           "message": "E-mailová adresa zákazníka"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "Fakturační adresa"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.short_desc": {
@@ -2008,7 +2008,7 @@
           "message": "Název země"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.short_desc": {
@@ -2020,7 +2020,7 @@
           "message": "První řádek adresy (ulice)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.short_desc": {
@@ -2032,7 +2032,7 @@
           "message": "Druhý řádek adresy (byt, suite, atd.)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.short_desc": {
@@ -2056,7 +2056,7 @@
           "message": "Stát, provincie nebo region"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.display_name": {
-          "source": "Shipping Address",
+          "source": "Shipping address",
           "message": "Doručovací adresa"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.short_desc": {
@@ -2092,7 +2092,7 @@
           "message": "Název země"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.short_desc": {
@@ -2104,7 +2104,7 @@
           "message": "První řádek adresy (ulice)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.short_desc": {
@@ -2116,7 +2116,7 @@
           "message": "Druhý řádek adresy (byt, suite, atd.)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.short_desc": {
@@ -2140,7 +2140,7 @@
           "message": "Stát, provincie nebo region"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.display_name": {
-          "source": "Order Date",
+          "source": "Order date",
           "message": "Datum objednávky"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.U2FsZU9yZGVyRGF0ZQ.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "Datum vytvoření prodejní objednávky (výchozí je dnešek)"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.display_name": {
-          "source": "Required By",
+          "source": "Required by",
           "message": "Požadováno do"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.short_desc": {
@@ -2248,7 +2248,7 @@
           "message": "Dopravce"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.display_name": {
-          "source": "Line Items",
+          "source": "Line items",
           "message": "Položky"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXNhbGU.option.TGluZXM.short_desc": {
@@ -2452,7 +2452,7 @@
           "message": "Datum, do kterého má být objednávka odeslána"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.display_name": {
-          "source": "Required By",
+          "source": "Required by",
           "message": "Požadováno do"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.UmVxdWlyZWRCeQ.short_desc": {
@@ -2500,7 +2500,7 @@
           "message": "Kód měny pro tento prodej (např. USD, EUR)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.display_name": {
-          "source": "Currency Rate",
+          "source": "Currency rate",
           "message": "Měnový kurz"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VycmVuY3lSYXRl.short_desc": {
@@ -2560,7 +2560,7 @@
           "message": "Cenová úroveň pro tento prodej"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.display_name": {
-          "source": "Shipping Address",
+          "source": "Shipping address",
           "message": "Doručovací adresa"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.short_desc": {
@@ -2596,7 +2596,7 @@
           "message": "Název země"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTE.short_desc": {
@@ -2608,7 +2608,7 @@
           "message": "První řádek adresy (ulice)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.TGluZTI.short_desc": {
@@ -2620,7 +2620,7 @@
           "message": "Druhý řádek adresy (byt, suite, atd.)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.U2hpcHBpbmdBZGRyZXNz.field.UG9zdGNvZGU.short_desc": {
@@ -2644,7 +2644,7 @@
           "message": "Stát, provincie nebo region"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.display_name": {
-          "source": "Billing Address",
+          "source": "Billing address",
           "message": "Fakturační adresa"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.short_desc": {
@@ -2680,7 +2680,7 @@
           "message": "Název země"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.display_name": {
-          "source": "Address Line 1",
+          "source": "Address line 1",
           "message": "Řádek adresy 1"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTE.short_desc": {
@@ -2692,7 +2692,7 @@
           "message": "První řádek adresy (ulice)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.display_name": {
-          "source": "Address Line 2",
+          "source": "Address line 2",
           "message": "Řádek adresy 2"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.TGluZTI.short_desc": {
@@ -2704,7 +2704,7 @@
           "message": "Druhý řádek adresy (byt, suite, atd.)"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.display_name": {
-          "source": "Postal Code",
+          "source": "Postal code",
           "message": "Poštovní směrovací číslo"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.QmlsbGluZ0FkZHJlc3M.field.UG9zdGNvZGU.short_desc": {
@@ -2740,7 +2740,7 @@
           "message": "Poznámky k dopravě"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXJSZWZlcmVuY2U.display_name": {
-          "source": "Customer Reference",
+          "source": "Customer reference",
           "message": "Reference zákazníka"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGU.option.Q3VzdG9tZXJSZWZlcmVuY2U.short_desc": {
@@ -3088,7 +3088,7 @@
           "message": "Datum provedení platby (výchozí je dnešek)"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.display_name": {
-          "source": "Payment Method",
+          "source": "Payment method",
           "message": "Způsob platby"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.short_desc": {
@@ -3184,7 +3184,7 @@
           "message": "Účet pro zaevidování platby"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.display_name": {
-          "source": "Payment Method",
+          "source": "Payment method",
           "message": "Způsob platby"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXNhbGUtcGF5bWVudA.option.UGF5bWVudE1ldGhvZA.short_desc": {
@@ -3268,7 +3268,7 @@
           "message": "Jedinečný identifikátor (GUID) prodeje, ke kterému se má příloha připojit"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtYXR0YWNobWVudA.option.RmlsZU5hbWU.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "Název souboru"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtYXR0YWNobWVudA.option.RmlsZU5hbWU.short_desc": {
@@ -3400,7 +3400,7 @@
           "message": "Odkaz na krabici nebo bednu pro dopravu"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "Datum vypršení platnosti"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtcGFjaw.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
@@ -3616,7 +3616,7 @@
           "message": "Odkaz na krabici nebo bednu pro dopravu"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "Datum vypršení platnosti"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
@@ -3676,7 +3676,7 @@
           "message": "SKU produktu"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.display_name": {
-          "source": "Ship Date",
+          "source": "Ship date",
           "message": "Datum odeslání"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.U2hpcERhdGU.short_desc": {
@@ -3700,7 +3700,7 @@
           "message": "Název dopravce"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdOdW1iZXI.display_name": {
-          "source": "Tracking Number",
+          "source": "Tracking number",
           "message": "Sledovací číslo"
         },
         "app.Q2luN0NvcmU.action.YWRkLXNhbGUtc2hpcG1lbnQ.option.VHJhY2tpbmdOdW1iZXI.short_desc": {
@@ -3808,7 +3808,7 @@
           "message": "Vytvořit novou úpravu skladu pro změnu stavu zásob."
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
-          "source": "Adjustment Date",
+          "source": "Adjustment date",
           "message": "Datum úpravy"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.short_desc": {
@@ -3892,7 +3892,7 @@
           "message": "Umístění skladové poličky ve skladu"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "Datum vypršení platnosti"
         },
         "app.Q2luN0NvcmU.action.Y3JlYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
@@ -4060,7 +4060,7 @@
           "message": "Umístění skladové poličky ve skladu"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.display_name": {
-          "source": "Expiry Date",
+          "source": "Expiry date",
           "message": "Datum vypršení platnosti"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.TGluZXM.field.RXhwaXJ5RGF0ZQ.short_desc": {
@@ -4132,7 +4132,7 @@
           "message": "Jednotková cena úpravy"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.display_name": {
-          "source": "Adjustment Date",
+          "source": "Adjustment date",
           "message": "Datum úpravy"
         },
         "app.Q2luN0NvcmU.action.dXBkYXRlLXN0b2NrLWFkanVzdG1lbnQ.option.QWRqdXN0bWVudERhdGU.short_desc": {

@@ -388,7 +388,7 @@
           "message": "`True`인 경우 응답에는 하이브리드 검색(BM25 스타일 어휘 점수와 밀집 의미적 유사성 결합)에 적합한 용어 가중치 맵의 `sparse` 배열이 포함됩니다. 사이드카의 기본값은 `True`이며, 밀집 벡터만 필요한 경우 `False`을 전달하세요."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "배치 크기"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

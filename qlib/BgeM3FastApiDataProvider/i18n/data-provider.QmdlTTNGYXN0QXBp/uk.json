@@ -388,7 +388,7 @@
           "message": "Якщо `True`, відповідь містить масив `sparse` карт ваг термінів, придатних для гібридного пошуку (поєднання лексичного оцінювання у стилі BM25 зі щільною семантичною схожістю). Типово `True` на sidecar; передайте `False`, якщо потрібні лише щільні вектори."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "Розмір пакета"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

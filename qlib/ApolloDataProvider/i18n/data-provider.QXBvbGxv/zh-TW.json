@@ -352,7 +352,7 @@
           "message": "在 Apollo 中建立新聯絡人"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "聯絡人的名字"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.short_desc": {
@@ -452,7 +452,7 @@
           "message": "要更新的聯絡人"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "聯絡人名字"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.short_desc": {
@@ -544,7 +544,7 @@
           "message": "按電子郵件篩選"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWNvbnRhY3Rz.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWNvbnRhY3Rz.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -552,7 +552,7 @@
           "message": "依名字篩選"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWNvbnRhY3Rz.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWNvbnRhY3Rz.option.bGFzdF9uYW1l.short_desc": {
@@ -988,7 +988,7 @@
           "message": "用於擴充的人員電子郵件地址"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "名字"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "人員名字"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "姓氏"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.bGFzdF9uYW1l.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "頁碼"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "每頁"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.cGVyX3BhZ2U.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "頁碼"
         },
         "app.QXBvbGxv.action.c2VhcmNoLW9yZ2FuaXphdGlvbnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "每頁"
         },
         "app.QXBvbGxv.action.c2VhcmNoLW9yZ2FuaXphdGlvbnM.option.cGVyX3BhZ2U.short_desc": {

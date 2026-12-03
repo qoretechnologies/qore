@@ -223,7 +223,7 @@ module BitlyDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "modified_after": <ActionOptionInfo>{
-                    "display_name": "Modified After",
+                    "display_name": "Modified after",
                     "short_desc": "Filter by modification date",
                     "type": AbstractDataProviderTypeMap."*string",
                 },

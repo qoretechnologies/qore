@@ -400,7 +400,7 @@
           "message": "オーナー"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "並べ替え順"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9nZXQ.option.c29ydA.short_desc": {
@@ -1928,7 +1928,7 @@
           "message": "Bitbucketの[フィルタ式](https://developer.atlassian.com/cloud/bitbucket/rest/intro/#filtering)（例: `state = \"OPEN\"` または `updated_on > 2026-01-01`）。\n\nフィルタで指定可能なフィールドはコレクションごとに異なり、エンドポイントに記載されています。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "並べ替え順"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfcmVmc19icmFuY2hlc19nZXQ.option.c29ydA.short_desc": {
@@ -2204,7 +2204,7 @@
           "message": "Bitbucketの[フィルタ式](https://developer.atlassian.com/cloud/bitbucket/rest/intro/#filtering)（例: `state = \"OPEN\"` または `updated_on > 2026-01-01`）。\n\nフィルタで指定可能なフィールドはコレクションごとに異なり、エンドポイントに記載されています。"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "並べ替え順"
         },
         "app.Qml0YnVja2V0.action.cmVwb3NpdG9yaWVzX3dvcmtzcGFjZV9yZXBvX3NsdWdfY29tbWl0X2NvbW1pdF9jb21tZW50c19nZXQ.option.c29ydA.short_desc": {
@@ -3812,7 +3812,7 @@
           "message": "操作対象のワークスペース（スラッグまたは中括弧付きのUUIDで指定）。\n\nリポジトリ、メンバーなど、ワークスペースをスコープとするその他のすべての項目はこのワークスペースから一覧表示されるため、変更すると再読み込みされます。"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "検索クエリ"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3872,7 +3872,7 @@
           "message": "波括弧で囲まれたアカウントのUUID（例: `{account UUID}`）、またはAtlassianアカウントIDのいずれか。"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "検索クエリ"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoQWNjb3VudA.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3932,7 +3932,7 @@
           "message": "検索対象のアカウント。ユーザー名または波括弧で囲まれたUUIDのいずれか"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.display_name": {
-          "source": "Search Query",
+          "source": "Search query",
           "message": "検索クエリ"
         },
         "app.Qml0YnVja2V0.action.c2VhcmNoVGVhbQ.option.c2VhcmNoX3F1ZXJ5.short_desc": {
@@ -3992,7 +3992,7 @@
           "message": "呼び出し元が管理者権限を持っているかどうかに基づいてワークスペースをフィルタリングします。"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.c29ydA.display_name": {
-          "source": "Sort By",
+          "source": "Sort by",
           "message": "並べ替え順"
         },
         "app.Qml0YnVja2V0.action.d29ya3NwYWNlc19nZXQ.option.c29ydA.short_desc": {

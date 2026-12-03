@@ -352,7 +352,7 @@
           "message": "Vytvořit nový kontakt v Apollo"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -364,7 +364,7 @@
           "message": "Jméno kontaktu"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.QXBvbGxv.action.Y3JlYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.short_desc": {
@@ -452,7 +452,7 @@
           "message": "Kontakt k aktualizaci"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -460,7 +460,7 @@
           "message": "Křestní jméno kontaktu"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.QXBvbGxv.action.dXBkYXRlLWNvbnRhY3Q.option.bGFzdF9uYW1l.short_desc": {
@@ -544,7 +544,7 @@
           "message": "Filtrovat podle e-mailu"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWNvbnRhY3Rz.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWNvbnRhY3Rz.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -552,7 +552,7 @@
           "message": "Filtrovat podle křestního jména"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWNvbnRhY3Rz.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWNvbnRhY3Rz.option.bGFzdF9uYW1l.short_desc": {
@@ -988,7 +988,7 @@
           "message": "E-mailová adresa osoby k obohacení"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.Zmlyc3RfbmFtZQ.display_name": {
-          "source": "First Name",
+          "source": "First name",
           "message": "Křestní jméno"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.Zmlyc3RfbmFtZQ.short_desc": {
@@ -996,7 +996,7 @@
           "message": "Křestní jméno osoby"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.bGFzdF9uYW1l.display_name": {
-          "source": "Last Name",
+          "source": "Last name",
           "message": "Příjmení"
         },
         "app.QXBvbGxv.action.ZW5yaWNoLXBlcnNvbg.option.bGFzdF9uYW1l.short_desc": {
@@ -1172,7 +1172,7 @@
           "message": "Číslo stránky"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Na stránku"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.option.cGVyX3BhZ2U.short_desc": {
@@ -1240,7 +1240,7 @@
           "message": "Číslo stránky"
         },
         "app.QXBvbGxv.action.c2VhcmNoLW9yZ2FuaXphdGlvbnM.option.cGVyX3BhZ2U.display_name": {
-          "source": "Per Page",
+          "source": "Per page",
           "message": "Na stránku"
         },
         "app.QXBvbGxv.action.c2VhcmNoLW9yZ2FuaXphdGlvbnM.option.cGVyX3BhZ2U.short_desc": {

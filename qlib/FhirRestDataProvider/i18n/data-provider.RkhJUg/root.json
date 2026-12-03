@@ -376,8 +376,8 @@
           "message": "Read one FHIR resource instance using its `resource_type` and logical `id`."
         },
         "app.RkhJUg.action.cmVhZC1yZXNvdXJjZQ.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.cmVhZC1yZXNvdXJjZQ.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "FHIR resource type",
@@ -412,8 +412,8 @@
           "message": "Search a FHIR resource type. The `params` hash accepts FHIR search parameter names, including modifiers, chained parameters, `_include`, and `_revinclude`."
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "FHIR resource type",
@@ -448,8 +448,8 @@
           "message": "Convenience field mapped to the FHIR `_id` search parameter"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
-          "message": "Last Updated"
+          "source": "Last updated",
+          "message": "Last updated"
         },
         "app.RkhJUg.action.c2VhcmNoLXJlc291cmNlcw.option.bGFzdF91cGRhdGVk.short_desc": {
           "source": "FHIR _lastUpdated search parameter",
@@ -580,8 +580,8 @@
           "message": "Search a FHIR resource type and follow Bundle `next` pagination links. The `params` hash remains available for advanced search parameters."
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "FHIR resource type",
@@ -616,8 +616,8 @@
           "message": "Convenience field mapped to the FHIR `_id` search parameter"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
-          "message": "Last Updated"
+          "source": "Last updated",
+          "message": "Last updated"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1yZXNvdXJjZXM.option.bGFzdF91cGRhdGVk.short_desc": {
           "source": "FHIR _lastUpdated search parameter",
@@ -760,8 +760,8 @@
           "message": "Create a FHIR resource with an optional `If-None-Exist` conditional create header for idempotent writes."
         },
         "app.RkhJUg.action.Y3JlYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.Y3JlYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "FHIR resource type",
@@ -832,8 +832,8 @@
           "message": "Update a FHIR resource by type and ID. Provide `etag` to send an `If-Match` header for optimistic concurrency."
         },
         "app.RkhJUg.action.dXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.dXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "FHIR resource type",
@@ -892,8 +892,8 @@
           "message": "Conditionally update a FHIR resource by type and search parameters."
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.Y29uZGl0aW9uYWwtdXBkYXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "FHIR resource type",
@@ -940,8 +940,8 @@
           "message": "Patch a FHIR resource by type and ID. Provide `etag` to send an `If-Match` header for optimistic concurrency."
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "FHIR resource type",
@@ -976,8 +976,8 @@
           "message": "FHIR patch document body. Use `content_type` to choose JSON Patch, XML Patch, or FHIRPath Patch encoding."
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
-          "message": "Content Type"
+          "source": "Content type",
+          "message": "Content type"
         },
         "app.RkhJUg.action.cGF0Y2gtcmVzb3VyY2U.option.Y29udGVudF90eXBl.short_desc": {
           "source": "Patch document content type",
@@ -1012,8 +1012,8 @@
           "message": "Delete a FHIR resource by type and ID. Provide `etag` to send an `If-Match` header for optimistic concurrency."
         },
         "app.RkhJUg.action.ZGVsZXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.ZGVsZXRlLXJlc291cmNl.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "FHIR resource type",
@@ -1072,8 +1072,8 @@
           "message": "FHIR resource body to validate. The hash must include `resourceType`.\n\n**Example**: `{\"resourceType\": \"Patient\", \"id\": \"example\"}`"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.display_name": {
-          "source": "Resource Type",
-          "message": "Resource Type"
+          "source": "Resource type",
+          "message": "Resource type"
         },
         "app.RkhJUg.action.dmFsaWRhdGUtcmVzb3VyY2U.option.cmVzb3VyY2VfdHlwZQ.short_desc": {
           "source": "FHIR resource type",
@@ -1300,8 +1300,8 @@
           "message": "Convenience field mapped to the FHIR `_id` search parameter"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
-          "message": "Last Updated"
+          "source": "Last updated",
+          "message": "Last updated"
         },
         "app.RkhJUg.action.c2VhcmNoLWJ1bmRsZQ.option.bGFzdF91cGRhdGVk.short_desc": {
           "source": "FHIR _lastUpdated search parameter",
@@ -1456,8 +1456,8 @@
           "message": "Convenience field mapped to the FHIR `_id` search parameter"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
-          "message": "Last Updated"
+          "source": "Last updated",
+          "message": "Last updated"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1idW5kbGU.option.bGFzdF91cGRhdGVk.short_desc": {
           "source": "FHIR _lastUpdated search parameter",
@@ -2188,8 +2188,8 @@
           "message": "FHIR patch document body. Use `content_type` to choose JSON Patch, XML Patch, or FHIRPath Patch encoding."
         },
         "app.RkhJUg.action.cGF0Y2gtYnVuZGxl.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
-          "message": "Content Type"
+          "source": "Content type",
+          "message": "Content type"
         },
         "app.RkhJUg.action.cGF0Y2gtYnVuZGxl.option.Y29udGVudF90eXBl.short_desc": {
           "source": "Patch document content type",
@@ -2492,8 +2492,8 @@
           "message": "Convenience field mapped to the FHIR `_id` search parameter"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
-          "message": "Last Updated"
+          "source": "Last updated",
+          "message": "Last updated"
         },
         "app.RkhJUg.action.c2VhcmNoLW9ic2VydmF0aW9u.option.bGFzdF91cGRhdGVk.short_desc": {
           "source": "FHIR _lastUpdated search parameter",
@@ -2648,8 +2648,8 @@
           "message": "Convenience field mapped to the FHIR `_id` search parameter"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
-          "message": "Last Updated"
+          "source": "Last updated",
+          "message": "Last updated"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1vYnNlcnZhdGlvbg.option.bGFzdF91cGRhdGVk.short_desc": {
           "source": "FHIR _lastUpdated search parameter",
@@ -4604,8 +4604,8 @@
           "message": "FHIR patch document body. Use `content_type` to choose JSON Patch, XML Patch, or FHIRPath Patch encoding."
         },
         "app.RkhJUg.action.cGF0Y2gtb2JzZXJ2YXRpb24.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
-          "message": "Content Type"
+          "source": "Content type",
+          "message": "Content type"
         },
         "app.RkhJUg.action.cGF0Y2gtb2JzZXJ2YXRpb24.option.Y29udGVudF90eXBl.short_desc": {
           "source": "Patch document content type",
@@ -5316,8 +5316,8 @@
           "message": "Convenience field mapped to the FHIR `_id` search parameter"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
-          "message": "Last Updated"
+          "source": "Last updated",
+          "message": "Last updated"
         },
         "app.RkhJUg.action.c2VhcmNoLXBhdGllbnQ.option.bGFzdF91cGRhdGVk.short_desc": {
           "source": "FHIR _lastUpdated search parameter",
@@ -5472,8 +5472,8 @@
           "message": "Convenience field mapped to the FHIR `_id` search parameter"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bGFzdF91cGRhdGVk.display_name": {
-          "source": "Last Updated",
-          "message": "Last Updated"
+          "source": "Last updated",
+          "message": "Last updated"
         },
         "app.RkhJUg.action.c2VhcmNoLWFsbC1wYXRpZW50.option.bGFzdF91cGRhdGVk.short_desc": {
           "source": "FHIR _lastUpdated search parameter",
@@ -6744,8 +6744,8 @@
           "message": "FHIR patch document body. Use `content_type` to choose JSON Patch, XML Patch, or FHIRPath Patch encoding."
         },
         "app.RkhJUg.action.cGF0Y2gtcGF0aWVudA.option.Y29udGVudF90eXBl.display_name": {
-          "source": "Content Type",
-          "message": "Content Type"
+          "source": "Content type",
+          "message": "Content type"
         },
         "app.RkhJUg.action.cGF0Y2gtcGF0aWVudA.option.Y29udGVudF90eXBl.short_desc": {
           "source": "Patch document content type",

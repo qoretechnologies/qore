@@ -388,7 +388,7 @@
           "message": "Jeśli `True`, odpowiedź zawiera tablicę `sparse` map wag terminów odpowiednich do wyszukiwania hybrydowego (łączenie punktacji leksykalnej w stylu BM25 z gęstym podobieństwem semantycznym). Domyślnie `True` w procesie sidecar; przekaż `False`, jeśli potrzebujesz tylko wektorów gęstych."
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "Rozmiar partii"
         },
         "app.QmdlTTNGYXN0QXBp.action.Y3JlYXRlLWVtYmVkZGluZ3M.option.YmF0Y2hfc2l6ZQ.short_desc": {

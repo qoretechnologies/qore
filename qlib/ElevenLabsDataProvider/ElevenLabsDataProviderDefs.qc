@@ -195,7 +195,7 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."binary",
                 },
                 "content_type": {
-                    "display_name": "Content Type",
+                    "display_name": "Content type",
                     "short_desc": "The MIME type of the audio data",
                     "desc": "The MIME type of the audio data (e.g., `audio/mpeg`)",
                     "type": AbstractDataProviderTypeMap."string",
@@ -348,7 +348,7 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "content_type": {
-                    "display_name": "Content Type",
+                    "display_name": "Content type",
                     "short_desc": "The MIME type of the generated audio",
                     "desc": "The MIME type of the generated audio content",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -384,7 +384,7 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "created_by": {
-                    "display_name": "Created By",
+                    "display_name": "Created by",
                     "short_desc": "The user who created the dictionary",
                     "desc": "The user ID of the person who created the dictionary",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -438,13 +438,13 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                 },
                 "file_name": {
-                    "display_name": "File Name",
+                    "display_name": "File name",
                     "short_desc": "The file name of the sample",
                     "desc": "The file name of the voice sample",
                     "type": AbstractDataProviderTypeMap."*string",
                 },
                 "mime_type": {
-                    "display_name": "MIME Type",
+                    "display_name": "MIME type",
                     "short_desc": "The MIME type of the sample",
                     "desc": "The MIME type of the voice sample audio file",
                     "type": AbstractDataProviderTypeMap."*string",
@@ -613,13 +613,13 @@ public namespace ElevenLabsDataProvider {
                     "type": AbstractDataProviderTypeMap."string",
                 },
                 "start": {
-                    "display_name": "Start Time",
+                    "display_name": "Start time",
                     "short_desc": "Start time in seconds",
                     "desc": "The start time of the word in seconds from the beginning of the audio",
                     "type": AbstractDataProviderTypeMap."*float",
                 },
                 "end": {
-                    "display_name": "End Time",
+                    "display_name": "End time",
                     "short_desc": "End time in seconds",
                     "desc": "The end time of the word in seconds from the beginning of the audio",
                     "type": AbstractDataProviderTypeMap."*float",

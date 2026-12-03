@@ -93,7 +93,10 @@ public class DataTypeRoundTripTest inherits QUnit::Test {
         assertEq("First name", canonical.getDisplayName());
 
         QoreDataField custom({"name": "first_name", "type": StringType, "display_name": "Subscriber name"});
-        assertEq("Subscriber name", custom.getRenamedField("given_name").getDisplayName());
+        AbstractDataField renamed = custom.getRenamedField("given_name");
+        assertEq("Subscriber name", renamed.getDisplayName());
+        assertEq(custom.getDisplayName(), renamed.getDisplayName());
+        assertEq(custom.getInputInfo() - ("name", "unique_key"), renamed.getInputInfo() - ("name", "unique_key"));
         assertEq("First name", custom.getRenamedField("given_name", "First name").getDisplayName());
     }
 

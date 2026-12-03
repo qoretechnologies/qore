@@ -532,6 +532,8 @@ class AftershipDataProviderTest inherits QUnit::Test {
     }
 
     private testDataTypes() {
+        assertEq("Order name",
+            AftershipReturnDataType.getFields(){"order_name"}.getDisplayName());
         # verify tracking data type fields
         AftershipTrackingDataType tracking_type();
         *hash<string, AbstractDataField> fields = tracking_type.getFields();

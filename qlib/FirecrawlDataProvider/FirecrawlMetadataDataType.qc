@@ -113,13 +113,13 @@ public class FirecrawlMetadataDataType inherits HashDataType {
                 "type": SoftListOrNothingType,
             },
             "statusCode": {
-                "display_name": "Status Code",
+                "display_name": "Status code",
                 "short_desc": "HTTP response status code",
                 "desc": "The HTTP response status code from the scraped page",
                 "type": SoftIntOrNothingType,
             },
             "contentType": {
-                "display_name": "Content Type",
+                "display_name": "Content type",
                 "short_desc": "Response content type",
                 "desc": "The MIME content type of the HTTP response",
                 "type": StringOrNothingType,

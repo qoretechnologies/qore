@@ -45,7 +45,7 @@ public class CustomerIoCreateUpdateCustomerRequestDataType inherits HashDataType
             },
             "created_at": {
                 "type": IntOrNothingType,
-                "display_name": "Created At",
+                "display_name": "Created at",
                 "short_desc": "Unix timestamp when customer was created",
                 "desc": "Unix timestamp when customer was created",
             },
