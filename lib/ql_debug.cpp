@@ -1889,6 +1889,31 @@ static void ut_string_compare_soft_and_concat_chars(UnitTestCounters& c) {
         t.concat(&src, 2, &xsink);
         UT_ASSERT(c, t.equal("xäö"), "concat(): the first characters in UTF-8");
     }
+    // QoreString(nullptr, 0), concat(nullptr, 0), set("x", 0), and concat on a view string (Refs #8368)
+    {
+        QoreString s(static_cast<const char*>(nullptr), 0, QCS_UTF8);
+        UT_ASSERT_EQ(c, (size_t)0, s.size(), "QoreString(nullptr, 0): empty string");
+        UT_ASSERT(c, !strcmp(s.c_str(), ""), "QoreString(nullptr, 0): NUL-terminated empty");
+        s.concat(static_cast<const char*>(nullptr), 0);
+        UT_ASSERT_EQ(c, (size_t)0, s.size(), "concat(nullptr, 0) on empty: still empty");
+        s.concat("abc", 3);
+        s.concat(static_cast<const char*>(nullptr), 0);
+        UT_ASSERT(c, !strcmp(s.c_str(), "abc"), "concat(nullptr, 0) on non-empty: unchanged");
+        // set("x", 0) on a non-empty string must NUL-terminate at 0 (not leave old text in c_str())
+        s.set("x", static_cast<size_t>(0));
+        UT_ASSERT_EQ(c, (size_t)0, s.size(), "set(\"x\", 0): size is 0");
+        UT_ASSERT(c, !strcmp(s.c_str(), ""), "set(\"x\", 0): c_str() is empty");
+        // concat(nullptr, 0) and concat("x", 0) on a view string
+        SimpleRefHolder<QoreStringNode> parent(new QoreStringNode("hello world", QCS_UTF8));
+        SimpleRefHolder<QoreStringNode> v1(QoreStringNode::makeView(*parent, 6, 5));
+        v1->concat(static_cast<const char*>(nullptr), 0);
+        UT_ASSERT_EQ(c, (size_t)5, v1->size(), "view concat(nullptr, 0): size unchanged");
+        UT_ASSERT(c, !strcmp(v1->c_str(), "world"), "view concat(nullptr, 0): text unchanged");
+        SimpleRefHolder<QoreStringNode> v2(QoreStringNode::makeView(*parent, 6, 5));
+        v2->concat("x", 0);
+        UT_ASSERT_EQ(c, (size_t)5, v2->size(), "view concat(\"x\", 0): size unchanged");
+        UT_ASSERT(c, !strcmp(v2->c_str(), "world"), "view concat(\"x\", 0): text unchanged");
+    }
     UT_ASSERT(c, !xsink, "concat(): no exception");
     xsink.clear();
 }

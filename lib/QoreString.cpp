@@ -2259,7 +2259,9 @@ QoreString::QoreString(const char* str, size_t size, const QoreEncoding* new_qor
     priv->allocated = size + STR_CLASS_EXTRA;
     priv->ownedBuffer() = qore_string_ctor_alloc(priv, sizeof(char) * priv->allocated);
     priv->sb.sync(priv->allocated);
-    memcpy(priv->ownedBuffer(), str, size);
+    if (size) {
+        memcpy(priv->ownedBuffer(), str, size);
+    }
     priv->ownedBuffer()[size] = '\0';
     priv->encoding = new_qore_encoding;
 }
@@ -3687,7 +3689,9 @@ void QoreString::concat(const char* str, size_t size) {
     if (priv->view_parent || priv->len + size >= priv->allocated) {
         str = priv->growKeepingSource(priv->len + size, str);
     }
-    memcpy(priv->ownedBuffer() + priv->len, str, size);
+    if (size) {
+        memcpy(priv->ownedBuffer() + priv->len, str, size);
+    }
     priv->len += size;
     priv->ownedBuffer()[priv->len] = '\0';
 }
