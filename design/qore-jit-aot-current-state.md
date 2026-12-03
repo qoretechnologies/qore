@@ -1374,12 +1374,12 @@ The three rules side by side:
 | Rule | Releases | Decided by | Default | Over the budget |
 |---|---|---|---|---|
 | boxed exit cleanup (`prepareBoxedExitCleanupArray()`, qore#8186) | entry, parameter and IR-only local slots at the error return | slots x predecessors of `error_return_block` (`getExitPhiBudget()`) | 192 in the JIT, 4096 in AOT code | all the slots in a table, one call |
-| temporaries at the exits (`inlineExitCleanupCalls()`, qore#8350) | statement temporaries at each exit | inline releases over all exits (`getExitCleanupInlineCap()`) | 256 | the oldest temporaries inline, the newer ones with a call per exit |
+| temporaries at the exits (`inlineExitCleanupCalls()`, qore#8350) | statement temporaries at each exit | inline releases over all exits (`getExitCleanupInlineCap()`) | 128 | the oldest temporaries inline, the newer ones with a call per exit |
 | temporaries of the sequences (`emitTempReleaseSequence()`, qore#8350) | statement temporaries at statement ends and exception or error-return edges | registration index of each temporary (`getTempReleaseInlineTemps()`) | 32 | temporaries from that index with a call for each run of them |
 
 The temporaries registered first are released inline at
 every exit, up to `getExitCleanupInlineCap()` inline releases over all the exits
-(`QORE_JIT_EXIT_CLEANUP_INLINE_CAP`, 256 by default; 0 gates every call), and
+(`QORE_JIT_EXIT_CLEANUP_INLINE_CAP`, 128 by default; 0 gates every call), and
 the calls release the others, with tables of their own
 (`exit_cleanup_subtables`); the inline releases of an exit follow its call, as
 the call releases the newer temporaries, so the order is that of the inline

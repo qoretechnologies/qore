@@ -21,7 +21,7 @@
     register allocation makes the compile time grow with the number of exits times the number of temporaries.  The
     exits are emitted with the call; once the function is lowered (QoreIRToLLVM::inlineExitCleanupCalls()), the
     temporaries registered first are released inline in their place up to QORE_JIT_EXIT_CLEANUP_INLINE_CAP inline
-    releases (256 by default, qore#8350, checked by ir/TempReleaseSplit.qtest), within the budget
+    releases (128 by default, qore#8350, checked by ir/TempReleaseSplit.qtest), within the budget
     (QORE_JIT_CLEANUP_PHI_BUDGET, 4096 by default; 0 is no limit), and when the calls are the only code that reads the
     table, a call that stays is removed where no temporary may hold a value, made conditional on a flag that a
     temporary has held one where that depends on the path, and kept elsewhere (QoreIRToLLVM::gateExitCleanupCalls());
@@ -453,14 +453,12 @@ for (int pass = 0; pass < 2; ++pass) {
             assertEq("gated", stats.many.kept, mode + " many kept");
             assertTrue(stats.many.gated, mode + " many gated");
             assertEq(NOTHING, stats.many.gate_fail, mode + " many gate-fail");
-            # with a cap below the number of its exit calls (about 170: two at each of its 83 returns), the inline
-            # release of even the first temporary of the function with many exits at every exit would exceed it, so
-            # its calls stay, gated (the default cap, 256, is above it)
-            stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()),
-                "QORE_IR_OPT_STATS=1 QORE_JIT_EXIT_CLEANUP_INLINE_CAP=128 "), getNames());
-            assertTrue(stats.many.table, mode + " many low cap");
-            assertEq("gated", stats.many.kept, mode + " many low cap kept");
-            assertTrue(stats.many.gated, mode + " many low cap gated");
+            # by default, the function with many exits has more exits than the cap allows inline releases: the
+            # inline release of even its first temporary at every exit would exceed it, so its calls stay, gated
+            stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()), "QORE_IR_OPT_STATS=1 "), getNames());
+            assertTrue(stats.many.table, mode + " many default");
+            assertEq("gated", stats.many.kept, mode + " many default kept");
+            assertTrue(stats.many.gated, mode + " many default gated");
             # with a budget of 1, every function keeps its calls for their releases, and gates them
             stats = getStats(run((qore, "--exec-mode=" + mode, getFixture()), "QORE_IR_OPT_STATS=1 " + TableEnv),
                 getNames());
