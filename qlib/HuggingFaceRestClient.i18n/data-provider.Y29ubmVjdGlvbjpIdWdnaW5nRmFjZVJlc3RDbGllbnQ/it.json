@@ -8,7 +8,7 @@
           "message": "Una connessione all'API REST di Hugging Face.\n\nRichiede una chiave API (impostata come `apikey`) da [Impostazioni Hugging Face](https://huggingface.co/settings/tokens). La connessione utilizza lo schema di URL `huggingface://` e fornisce l'accesso all'Hub API per modelli, dataset e spazi"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Hugging Face REST Connection",
+          "source": "Hugging Face REST connection",
           "message": "Connessione REST Hugging Face"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.desc": {

@@ -8,7 +8,7 @@
           "message": "이메일 마케팅 및 영업 자동화를 위한 Instantly REST API에 대한 연결입니다.\n\nInstantly는 캠페인, 리드, 이메일 계정 관리 및 참여 지표 추적을 지원하는 플랫폼입니다.\n\n**API 버전:** v2\n**인증 방식:** Bearer 토큰 (API 키)"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Instantly REST Connection",
+          "source": "Instantly REST connection",
           "message": "Instantly REST 연결"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.message.c2V0dXAtMQ.content": {

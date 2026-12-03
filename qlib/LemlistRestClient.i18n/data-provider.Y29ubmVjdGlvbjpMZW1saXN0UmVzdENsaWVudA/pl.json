@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST Lemlist do prowadzenia kampanii sprzedażowych i zarządzania e-mailami.\n\nLemlist to platforma do angażowania sprzedaży umożliwiająca kampanie zindywidualizowanej komunikacji, zarządzanie leadami i automatyzację e-maili.\n\n**Limitowanie szybkości:**\n- 20 żądań co 2 sekundy na klucz API\n- Nagłówki limitów szybkości są zawarte we wszystkich odpowiedziach"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Lemlist REST Connection",
+          "source": "Lemlist REST connection",
           "message": "Połączenie REST Lemlist"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

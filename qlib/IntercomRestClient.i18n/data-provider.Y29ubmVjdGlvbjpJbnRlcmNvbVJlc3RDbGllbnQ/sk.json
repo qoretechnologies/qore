@@ -8,7 +8,7 @@
           "message": "Spojenie s [Intercom](https://www.intercom.com) pre kontakty, spoločnosti, konverzácie, značky, poznámky, dáta o udalostiach a články v centrách pomoci.\n\n**Overenie** je tok autorizácie OAuth2 s `oauth2_client_id` a `oauth2_client_secret` z aplikácie vytvorenej v vývojárskom centrá Intercom, alebo `token` pre integráciu, ktorá funguje vždy len v jej vlastnej pracovnej ploche – Intercom vyhradí jeden kľúč na každú aplikáciu presne pre tento účel. Intercom nevyhlasuje žiadne oprávnenia v toku: čo môže token spraviť, je určené oprávneniami pridelenými aplikácii v jej vlastnom dashboard-e, takže funkciu, ktorú integrácia potrebuje, pridáte tam, nie tu.\n\n**Verzia API je odoslaná pri každom volaní** ako `Intercom-Version: 2.16`, zodpovedajúca popisu, z ktorého boli generované akcie. Bez nej by volanie používalo verziu, ktorú aktuálny balíček aplikácie v pracovnej ploche označil, takže tá istá integrácia by mohla správať inak v dvoch pracovných plochách.\n\n**Regionálne umiestnenie**: pracovná plocha je umiestnená v Spojených štátoch amerických (`api.intercom.io`), Európe (`api.eu.intercom.io`) alebo Austrálii (`api.au.intercom.io`). Intercom presmeruje volanie na príslušný región na správny hostiteľ, takže región obvykle nemusíte zohľadňovať; nastavením URL na regionálny hostiteľ sa priamo obrátite na neho.\n\nIntercom je ochranná známka spoločnosti Intercom, Inc."
         },
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Intercom REST Connection",
+          "source": "Intercom REST connection",
           "message": "Spojenie Intercom REST"
         },
         "connection.SW50ZXJjb21SZXN0Q2xpZW50.scheme.SW50ZXJjb21SZXN0Q29ubmVjdGlvbg.short_desc": {

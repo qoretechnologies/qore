@@ -687,7 +687,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("mailgun");
-        assertEq("Mailgun REST Connection", scheme.display_name);
+        assertEq("Mailgun REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("apikey"));
         assertTrue(scheme.options.hasKey("api_region"));
         assertTrue(scheme.options.hasKey("api_domain"));
