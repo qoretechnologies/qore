@@ -2090,6 +2090,141 @@ static void ut_date_checked_arithmetic(UnitTestCounters& c) {
     }
 }
 
+//! The ISO 8601 duration parser checks for cancellation while it reads a long string (PR #5578)
+/** A number can have any number of leading zeroes or fraction digits and white space can follow a duration, so the
+    scans of the parser are bounded only by the string; each one checks for cancellation at a fixed interval of the
+    characters read.  With a cancellation request of the thread pending, the parse of each long string raises
+    THREAD-CANCELLED (not INVALID-DATE); once the request is cleared, the same string gives its value.  A parse
+    without an exception sink makes no check, and a short string makes none either.
+*/
+static void ut_iso8601_duration_cancellation(UnitTestCounters& c) {
+    struct CancelRequestClearer {
+        ~CancelRequestClearer() {
+            qore_clear_thread_cancel();
+        }
+    };
+    // the error of a sink, cleared
+    auto take_err = [](ExceptionSink& xsink) -> std::string {
+        std::string rc;
+        if (xsink.isException()) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            rc = err->c_str();
+            if (rc == "THREAD-CANCELLED") {
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                if (strncmp(desc->c_str(), "ISO 8601 duration parsing", 25)) {
+                    rc += ": raised outside the parser: ";
+                    rc += desc->c_str();
+                }
+            }
+        }
+        xsink.clear();
+        return rc;
+    };
+    // the seconds of a relative date
+    auto seconds = [](const DateTime& dt) -> int64 {
+        return dt.getRelativeSeconds();
+    };
+
+    const std::string zeroes(1000, '0');
+    const std::string ws(1000, ' ');
+    struct DurationCase {
+        const char* name;
+        std::string str;
+        // the seconds of the value
+        int64 secs;
+        // true if the string gives INVALID-DATE once it is read
+        bool invalid = false;
+    };
+    const DurationCase cases[] = {
+        {"leading zeroes", "P" + zeroes + "1D", 86400},
+        {"time leading zeroes", "PT" + zeroes + "2H", 7200},
+        {"fraction digits", "PT0." + zeroes + "1S", 0},
+        {"fraction digits with a value", "PT1.5" + zeroes + "M", 90},
+        {"negative fraction digits", "PT-1.5" + zeroes + "M", -90},
+        {"trailing white space", "P1D" + ws, 86400},
+        {"alternative fraction", "P0000-00-00T00:00:01." + zeroes + "1", 1},
+        {"alternative white space", "P0000-00-01" + ws, 86400},
+        {"digits before a colon", "P" + zeroes + ":", 0, true},
+    };
+
+    for (const DurationCase& dc : cases) {
+        std::string what = std::string("ISO 8601 duration cancellation: ") + dc.name + ": ";
+        ExceptionSink xsink;
+        {
+            CancelRequestClearer clearer;
+            UT_ASSERT_EQ(c, 0, qore_cancel_thread(q_gettid(), "duration cancellation test"),
+                (what + "the running thread accepts a cancellation request").c_str());
+            DateTime dt;
+            dt.setDate(dc.str.c_str(), &xsink);
+            std::string err = take_err(xsink);
+            UT_ASSERT(c, err == "THREAD-CANCELLED", (what + "the parse is cancelled; got: '" + err + "'").c_str());
+
+            // without a sink, the string is parsed to its end and the request stays pending
+            DateTime nosink;
+            nosink.setDate(dc.str.c_str());
+            UT_ASSERT(c, dc.invalid || seconds(nosink) == dc.secs,
+                (what + "a parse without a sink reads the whole string").c_str());
+            UT_ASSERT(c, qore_is_thread_cancel_requested(),
+                (what + "a parse without a sink leaves the request pending").c_str());
+        }
+        DateTime dt;
+        dt.setDate(dc.str.c_str(), &xsink);
+        std::string err = take_err(xsink);
+        if (dc.invalid) {
+            UT_ASSERT(c, err == "INVALID-DATE", (what + "the string gives INVALID-DATE; got: '" + err + "'").c_str());
+        } else {
+            UT_ASSERT(c, err.empty(), (what + "the string is parsed once the request is cleared; got: '" + err
+                + "'").c_str());
+            UT_ASSERT(c, dt.isRelative() && seconds(dt) == dc.secs, (what + "the value").c_str());
+        }
+#ifdef DEBUG
+        // the checks are made at an interval of the characters read: at least one per interval, and a bounded number
+        int64 start = q_get_cancel_check_count();
+        dt.setDate(dc.str.c_str(), &xsink);
+        take_err(xsink);
+        int64 n = q_get_cancel_check_count() - start;
+        UT_ASSERT(c, n >= 10 && n <= 40, (what + "checks made at an interval of the characters read: "
+            + std::to_string(n)).c_str());
+#endif
+    }
+
+    // the request of a cancellation scope is raised by the parser as any other request
+    {
+        ExceptionSink xsink;
+        const std::string str = "P" + zeroes + "1D";
+        {
+            // a scope with a deadline of 0 is requested at once
+            QoreCancelScopeHelper scope(0, "duration cancellation scope test", &xsink);
+            UT_ASSERT(c, scope.get() && !xsink, "ISO 8601 duration cancellation: the scope is entered");
+            DateTime dt;
+            dt.setDate(str.c_str(), &xsink);
+            UT_ASSERT(c, scope.ownsException(xsink),
+                "ISO 8601 duration cancellation: the parse raises the request of the scope");
+            std::string err = take_err(xsink);
+            UT_ASSERT(c, err == "THREAD-CANCELLED",
+                ("ISO 8601 duration cancellation: the scope's request is THREAD-CANCELLED; got: '" + err + "'").c_str());
+        }
+        // leaving the scope withdraws its request
+        DateTime dt;
+        dt.setDate(str.c_str(), &xsink);
+        UT_ASSERT(c, !xsink && seconds(dt) == 86400,
+            "ISO 8601 duration cancellation: the string is parsed once the scope is left");
+        xsink.clear();
+    }
+
+#ifdef DEBUG
+    // a short string makes no check
+    for (const char* str : {"P1Y2M3DT4H5M6S", "P0001-02-03T04:05:06", "PT1.5S"}) {
+        ExceptionSink xsink;
+        int64 start = q_get_cancel_check_count();
+        DateTime dt;
+        dt.setDate(str, &xsink);
+        UT_ASSERT(c, !xsink && q_get_cancel_check_count() == start,
+            (std::string("ISO 8601 duration cancellation: a short string makes no check: ") + str).c_str());
+    }
+#endif
+}
+
 //! QoreNumberNode::appendExactKey(): equal values at any precision have one key, different values different keys
 static void ut_number_exact_key(UnitTestCounters& c) {
     auto key = [](const QoreNumberNode* n) -> std::string {
@@ -32517,6 +32652,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_qorevalue_null_representations(c);
     ut_string_data_helper(c);
     ut_date_checked_arithmetic(c);
+    ut_iso8601_duration_cancellation(c);
     ut_number_exact_key(c);
     ut_string_compare_soft_and_concat_chars(c);
     ut_external_delete_during_deletion(c);
@@ -33781,6 +33917,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_qorevalue_null_representations(c);
     ut_string_data_helper(c);
     ut_date_checked_arithmetic(c);
+    ut_iso8601_duration_cancellation(c);
     ut_number_exact_key(c);
     ut_string_compare_soft_and_concat_chars(c);
     ut_external_delete_during_deletion(c);
