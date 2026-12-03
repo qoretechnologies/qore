@@ -1169,8 +1169,14 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         parseException(*loc, "CONST-METHOD-ERROR", "static method '%s()' cannot be declared const", name);
     }
 
-    if ((mod & OFM_OVERRIDE) && (mod & OFM_STATIC)) {
+    bool is_override = (mod & OFM_OVERRIDE) != 0;
+    if (is_override && (mod & OFM_STATIC)) {
         parse_error(*loc, "static method '%s()' cannot be declared @override", name);
+        is_override = false;
+    }
+    if (is_override && (mod & OFM_INTERNAL)) {
+        parse_error(*loc, "private:internal method '%s()' cannot be declared @override", name);
+        is_override = false;
     }
 
     if (!strcmp(name, "constructor")) {
@@ -1248,16 +1254,19 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         }
         if (mod & OFM_OVERRIDE) {
             parse_error(*loc, "%s() methods cannot be declared @override; they are not inherited anyway", name);
+            is_override = false;
         }
     }
 
     if (mod & OFM_FINAL && mod & OFM_ABSTRACT)
         parse_error(*loc, "method '%s()' is declared both final and abstract", name);
-    if (mod & OFM_OVERRIDE && mod & OFM_ABSTRACT)
+    if (mod & OFM_OVERRIDE && mod & OFM_ABSTRACT) {
         parse_error(*loc, "method '%s()' cannot be declared both @override and abstract", name);
+        is_override = false;
+    }
 
     return qore_make_user_variant<UserMethodVariant>(params, access, mod & OFM_FINAL, b, n_sig_first_line, n_sig_last_line, params,
-        returnTypeInfo, mod & OFM_SYNCED, flags, mod & OFM_ABSTRACT, const_method, mod & OFM_OVERRIDE);
+        returnTypeInfo, mod & OFM_SYNCED, flags, mod & OFM_ABSTRACT, const_method, is_override);
 }
 
 // keys of a function or method attribute list

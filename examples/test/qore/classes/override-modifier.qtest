@@ -37,8 +37,12 @@ class OverrideModifierTest inherits QUnit::Test {
         return p;
     }
 
-    private assertParseError(string src, string expected_regex, string label) {
+    private assertParseError(string src, string expected_regex, string label, bool single_error = False,
+            bool require_types = True) {
         Program p(PO_NEW_STYLE);
+        if (!require_types) {
+            p.disableParseOptions(PO_REQUIRE_TYPES);
+        }
         *hash<ExceptionInfo> err;
         try {
             p.parse(src, "override-neg");
@@ -47,6 +51,9 @@ class OverrideModifierTest inherits QUnit::Test {
         }
         assertTrue(exists err, label + ": expected parse error");
         assertRegex(expected_regex, sprintf("%s: %s", err.err, err.desc), label);
+        if (single_error) {
+            assertFalse(exists err.next, label + ": expected no duplicate parse error");
+        }
     }
 
     validOverridesTest(string mode) {
@@ -58,6 +65,7 @@ class GrandParent {
     int constMethod(int x) const { return x; }
     int multi(int x) { return x; }
     int multi(int x, *int scale) { return x * (scale ?? 1); }
+    int variadic(int x, ...) { return x + argv.size(); }
 }
 
 # Out-of-order: Child declared before Parent in same Program
@@ -85,16 +93,32 @@ class Child inherits Parent {
     # override specific overload while adding a new unmarked overload
     @override int multi(int x, *int scale) { return GrandParent::multi(x, scale) + 3; }
     int multi(string s) { return s.size(); }
+    @override int variadic(int x, ...) { return x + argv.size() + 100; }
     int callPriv(int x) { return privHelper(x); }
 }
 
-# direct child of private:internal base can @override base methods
+# multiple inheritance: method only in second parent
+class FirstBase {
+    int firstOnly() { return 1; }
+}
+class SecondBase {
+    int secondOnly(int x) { return x * 3; }
+}
+class MultiChild inherits FirstBase, SecondBase {
+    @override int secondOnly(int x) { return SecondBase::secondOnly(x) + 1; }
+}
+
+# direct child of private:internal base can @override base methods and reach override via base-typed call
 class PrivBase {
     int secret(int x) { return x + 2; }
 }
 class PrivChild inherits private:internal PrivBase {
     @override int secret(int x) { return PrivBase::secret(x) + 20; }
     int runSecret(int x) { return secret(x); }
+    int runViaBaseRef(int x) {
+        PrivBase b = self;
+        return b.secret(x);
+    }
 }
 
 # implementing a builtin abstract method with @override
@@ -105,12 +129,24 @@ class SimpleIter inherits AbstractIterator {
     @override bool valid() { return i == 1; }
 }
 
+# overriding a method from a user module parent class
+%requires Logger
+class CustomLayout inherits LoggerLayout {
+    @override string format(LoggerEvent event) {
+        return \"custom:\" + event.getMessage();
+    }
+}
+
 hash<auto> sub runAll() {
     Child c();
     OutOfOrderChild ooc();
+    MultiChild mc();
+    SecondBase sb = mc;
     PrivChild pc();
     SimpleIter it();
     bool has_next = it.next();
+    CustomLayout layout();
+    LoggerEvent ev(\"fqcn\", \"cat\", LoggerLevel::getLevelInfo(), \"hi\");
     return {
         \"gp\": c.gp(5),
         \"priv\": c.callPriv(4),
@@ -119,9 +155,14 @@ hash<auto> sub runAll() {
         \"multi2\": c.multi(4, 3),
         \"multi2_nothing\": c.multi(4, NOTHING),
         \"multi_str\": c.multi(\"abcd\"),
+        \"variadic\": c.variadic(5, 10, 20),
         \"ooc\": ooc.calc(3, 4),
+        \"mi_direct\": mc.secondOnly(4),
+        \"mi_base\": sb.secondOnly(4),
         \"priv_inh\": pc.runSecret(1),
+        \"priv_base_ref\": pc.runViaBaseRef(1),
         \"iter\": has_next && it.valid() ? it.getValue() : -1,
+        \"user_mod\": layout.format(ev),
     };
 }
 ";
@@ -134,9 +175,14 @@ hash<auto> sub runAll() {
         assertEq(15, r.multi2, "multi2 " + mode);
         assertEq(7, r.multi2_nothing, "multi2_nothing " + mode);
         assertEq(4, r.multi_str, "multi_str " + mode);
+        assertEq(107, r.variadic, "variadic " + mode);
         assertEq(17, r.ooc, "out-of-order parent " + mode);
+        assertEq(13, r.mi_direct, "multiple inheritance direct " + mode);
+        assertEq(13, r.mi_base, "multiple inheritance via second parent ref " + mode);
         assertEq(23, r.priv_inh, "private:internal direct child " + mode);
+        assertEq(23, r.priv_base_ref, "private:internal direct child via PrivBase ref " + mode);
         assertEq(1, r.iter, "builtin abstract @override " + mode);
+        assertEq("custom:hi", r.user_mod, "user module parent @override " + mode);
 
         # out-of-line @override definition (requires non-PO_STRONG_ENCAPSULATION Program, AST mode only)
         if (mode == "ast") {
@@ -162,6 +208,35 @@ class Sub inherits Base { @override int m(int x) { return x + 1; } }
 class Base { int m(string s) { return s.size(); } }
 class Sub inherits Base { @override int m(int x) { return x; } }
 ", "does not match any inherited variant of 'm\\(\\)'", "parameter type drift rejected");
+
+        # Varargs drift (base has ..., child does not; and vice versa)
+        assertParseError("%modern
+class Base { int m(int x, ...) { return x; } }
+class Sub inherits Base { @override int m(int x) { return x; } }
+", "does not match any inherited variant of 'm\\(\\)'", "varargs drift (base has ...) rejected");
+
+        assertParseError("%modern
+class Base { int m(int x) { return x; } }
+class Sub inherits Base { @override int m(int x, ...) { return x; } }
+", "does not match any inherited variant of 'm\\(\\)'", "varargs drift (child has ...) rejected");
+
+        # Ambiguous match (QTI_AMBIGUOUS): typed param with default vs auto/untyped must be rejected
+        assertParseError("%modern
+class Base { int m(auto x) { return int(x); } }
+class Sub inherits Base { @override int m(int x = 0) { return x; } }
+", "does not match any inherited variant of 'm\\(\\)'", "auto vs defaulted int rejected");
+
+        assertParseError("
+class Base { int m(int x = 0) { return x; } }
+class Sub inherits Base { @override int m(x) { return int(x); } }
+", "does not match any inherited variant of 'm\\(\\)'", "defaulted int vs untyped (QTI_AMBIGUOUS) rejected",
+            False, False);
+
+        # Return type drift (caught by return-type hierarchy check)
+        assertParseError("%modern
+class Base { int m(int x) { return x; } }
+class Sub inherits Base { @override string m(int x) { return string(x); } }
+", "return type", "return type drift rejected");
 
         # Method name does not exist in any base class
         assertParseError("%modern
@@ -200,7 +275,12 @@ class Sub inherits Base { @override int m(int x) { return x + 1; } }
         assertParseError("%modern
 class Base { static int m() { return 1; } }
 class Sub inherits Base { static @override int m() { return 2; } }
-", "static method 'm\\(\\)' cannot be declared @override", "static @override rejected");
+", "static method 'm\\(\\)' cannot be declared @override", "static @override rejected", True);
+
+        assertParseError("%modern
+class Base { int m(int x) { return x; } }
+class Sub inherits Base { private:internal @override int m(int x) { return x + 1; } }
+", "private:internal method 'm\\(\\)' cannot be declared @override", "private:internal @override rejected", True);
 
         assertParseError("%modern
 class Base {}
@@ -220,12 +300,18 @@ class Sub inherits Base { @override copy() {} }
         assertParseError("%modern
 class Base { int m() { return 1; } }
 class Sub inherits Base { @override abstract int m(); }
-", "cannot be declared both @override and abstract", "abstract @override rejected");
+", "cannot be declared both @override and abstract", "abstract @override rejected", True);
 
         assertParseError("%modern
 class Base {}
 class Sub inherits Base { @override auto methodGate(string m) { return m; } }
-", "methodGate\\(\\) methods cannot be declared @override", "methodGate @override rejected");
+", "methodGate\\(\\) methods cannot be declared @override", "methodGate @override rejected", True);
+
+        # Scanner word boundary: '@overrides' must not lex as '@override' + 's'
+        assertParseError("%modern
+class Base { int m(int x) { return x; } }
+class Sub inherits Base { @overrides int m(int x) { return x; } }
+", "unexpected invalid token", "word boundary on @overrides");
 
         assertParseError("%modern
 @override sub foo() {}

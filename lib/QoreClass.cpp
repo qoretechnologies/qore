@@ -13247,7 +13247,8 @@ int MethodFunctionBase::checkOverride(const std::vector<const MethodFunctionBase
             }
             const AbstractFunctionSignature* msig = nullptr;
             int rc = parseCompareResolvedSignature(am->vlist, csig, msig);
-            if (rc != QTI_NOT_EQUAL && msig) {
+            if (rc == QTI_IDENT && msig && msig->numParams() == csig->numParams()
+                    && msig->hasVarargs() == csig->hasVarargs()) {
                 // find the matched variant and verify it is overridable (not non-abstract private:internal)
                 for (vlist_t::const_iterator avi = am->vlist.begin(), ave = am->vlist.end(); avi != ave; ++avi) {
                     const MethodVariantBase* bv = METHVB_const(*avi);
@@ -13285,7 +13286,7 @@ int qore_class_private::parseCheckOverrideHierarchy() const {
     int err = 0;
     for (const auto& entry : hm) {
         const QoreMethod* qm = entry.second;
-        if (!qm || qm == constructor || qm == destructor || qm == copyMethod) {
+        if (!qm || is_special_method_name(entry.first.c_str())) {
             continue;
         }
         const MethodFunctionBase* func = qore_method_private::get(*qm)->getFunction();
