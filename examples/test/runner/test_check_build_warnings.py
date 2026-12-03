@@ -11,11 +11,13 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
 import http.server
+import io
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -130,7 +132,7 @@ class ParseTest(unittest.TestCase):
 
 class GitLab:
     """A stand-in GitLab API: the jobs of a pipeline and the build.log of their artifacts"""
-    def __init__(self, jobs, logs, job_token_allowed=True):
+    def __init__(self, jobs, logs, job_token_allowed=True, private_trace=False):
         self.jobs = jobs
         self.logs = logs
         self.job_token_allowed = job_token_allowed
@@ -160,6 +162,13 @@ class GitLab:
                     self.end_headers()
                     self.wfile.write(api.logs[(int(m.group(1)), m.group(2))].encode())
                     return
+                m = re.fullmatch(r"/api/v4/projects/7/jobs/(\d+)/trace", self.path)
+                if (m and (int(m[1]), "trace") in api.logs
+                        and (not private_trace or self.headers.get("PRIVATE-TOKEN"))):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(api.logs[int(m[1]), "trace"].encode())
+                    return
                 self.send_response(404)
                 self.end_headers()
 
@@ -185,7 +194,8 @@ class FetchTest(unittest.TestCase):
                "CI_PROJECT_DIR": SRC}
         env.update(env_extra or {})
         report = self.dir / "report.txt"
-        with mock.patch.dict(os.environ, env, clear=False), mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+        self.stdout = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch("sys.stdout", self.stdout), mock.patch("sys.stderr"):
             # the tokens are only the ones that the test gives: a CI job has QORE_CI_READ_API_TOKEN set, and the
             # checker would take it (patch.dict restores it on exit)
             for name in ("QORE_CI_READ_API_TOKEN",):
@@ -233,6 +243,41 @@ class FetchTest(unittest.TestCase):
         text = report.read_text()
         self.assertIn("ubuntu-amd64-release: lib/QuicPollOperations.cpp:648 [-Wunused-variable]", text)
         self.assertTrue(all(r[1] == "jt" for r in api.requests))
+
+    def test_macos_trace_when_runner_cannot_upload(self):
+        src = "/var/tmp/builds/mirror/qore"
+        prefix = "2026-12-03T11:34:18.498654Z 01O "
+        warning = f"{src}/lib/QoreLib.cpp:17:4: warning: missing case [-Wswitch]"
+        lines = ["=== Building Qore on macOS ===", f"-- Build files have been written to: {src}/build",
+                 "\x1b[33m" + warning + "\x1b[0m", warning,
+                 "/opt/homebrew/include/x.h:4:5: warning: unrelated [-Wswitch]",
+                 "=== Running Tests ===", f"{src}/lib/test.cpp:9:1: warning: from a test [-Wswitch]",
+                 "Missing gitlab-runner. Uploading artifacts is disabled."]
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "success"}],
+                     {(6, "trace"): "".join(prefix + line + "\n" for line in lines)}, private_trace=True)
+        self.addCleanup(api.close)
+        rc, report = self.run_fetch(api, {"QORE_CI_READ_API_TOKEN": "rt"})
+        self.assertEqual(cbw.WARNINGS_FOUND, rc)
+        self.assertEqual([("jt", None), (None, "rt")], [(job, private) for path, job, private in api.requests
+                                                      if path.endswith("/trace")])
+        expected = {"file": "lib/QoreLib.cpp", "line": 17, "flag": "-Wswitch", "message": "missing case"}
+        self.assertEqual({"macos-release": [expected]}, json.loads(report.with_suffix(".json").read_text()))
+
+    def test_macos_trace_reports_reused_build(self):
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "success"}],
+                     {(6, "trace"): "this tree already passed in pipeline 123 (commit abc):\nnothing to do\n"})
+        self.addCleanup(api.close)
+        rc, report = self.run_fetch(api)
+        self.assertEqual(0, rc)
+        self.assertEqual({}, json.loads(report.with_suffix(".json").read_text()))
+        self.assertIn("already passed in pipeline 123", self.stdout.getvalue())
+
+    def test_macos_trace_unreadable_success_is_a_failure(self):
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "success"}],
+                     {(6, "trace"): "=== Building Qore on macOS ===\n"})
+        self.addCleanup(api.close)
+        rc, _ = self.run_fetch(api)
+        self.assertEqual(1, rc)
 
     def test_fetch_clean(self):
         api = GitLab([{"id": 1, "name": "build-ubuntu-amd64", "status": "success"}], {(1, "build/build.log"): "ok\n"})
@@ -291,6 +336,25 @@ class CiConfigTest(unittest.TestCase):
     def test_the_gcc_release_build_is_checked(self):
         # warnings that only the optimizations of a release build find (qore#7757) are reported from build-perf
         self.assertEqual(("build-perf", "build/build.log"), cbw.BUILD_JOBS["ubuntu-amd64-release"])
+
+    def test_parallel_compiler_output_is_grouped(self):
+        make = shutil.which("gmake") or shutil.which("make")
+        if not make or subprocess.run([make, "--output-sync=target", "--version"], capture_output=True).returncode:
+            self.skipTest("checks GNU make 4 output grouping")
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            (directory / "Makefile").write_text(
+                "all: first second\n"
+                "first:\n\t@printf 'first diagnostic '; touch ready; "
+                "while test ! -f done; do sleep 0.01; done; echo 'ends here'\n"
+                "second:\n\t@while test ! -f ready; do sleep 0.01; done; "
+                "echo 'second diagnostic'; touch done\n")
+            subprocess.run(["sh", "-ec", '. "$1"; qore_ci_build_logged build.log "$2" -j2', "sh",
+                            str(ROOT / "test/docker_test/ci-build-log.sh"), make], cwd=directory, check=True,
+                           env={**os.environ, "MAKEFLAGS": "", "QORE_SRC_DIR": work},
+                           capture_output=True, timeout=15)
+            self.assertCountEqual(["first diagnostic ends here", "second diagnostic"],
+                                  (directory / "build.log").read_text().splitlines()[1:])
 
     def test_logged_build_keeps_the_status(self):
         # the helper shows the output, keeps it with the source directory in its first line, and returns the

@@ -18,9 +18,9 @@
 The jobs that build Qore keep the compiler output in a log (ci-build-log.sh: build/build.log of the build jobs, of the
 macOS job and of the release build of the performance tests, build-separate-units/build.log of the build of separate
 compilation units); the warnings are reported by platform and build type (BUILD_JOBS).  The check-build-warnings
-job runs this script with --fetch: it downloads that file of each of these jobs (only that file of its artifacts), finds
-the warnings that gcc and clang report for files of the Qore tree (not for bundled third-party code or system
-headers), prints them and writes them to a report.  Local logs are checked with --log LABEL=PATH.
+job runs this script with --fetch. It downloads the build logs and falls back to the build section of the macOS job
+trace when its runner cannot upload artifacts. It reports gcc and clang warnings in the Qore tree, excluding bundled
+third-party code and system headers, and writes them to a report.  Local logs are checked with --log LABEL=PATH.
 
 It also reports the memory of the compiles of the build jobs (build/compile-memory.txt, which build.sh writes with
 ci-compile-memory.py, qore#7780: the peak memory and the limit of the job's container and its largest compiles), and
@@ -264,10 +264,11 @@ def api_get(url, opener, missing_ok=False):
         except urllib.error.HTTPError as e:
             # the error is also the response, whose connection it holds
             e.close()
-            if e.code == 404 and missing_ok:
+            if missing_ok and e.code == 404:
                 return None
             last_error = e
-            if e.code not in (401, 403):
+            # GitLab can hide an endpoint from a job token with a 404, including the job trace.
+            if e.code not in (401, 403, 404):
                 break
     raise RuntimeError(f"GitLab API request failed: {url}: {last_error}")
 
@@ -292,6 +293,42 @@ def pipeline_jobs(opener):
     return jobs
 
 
+def macos_trace_log(body, job_status):
+    """Recovers compiler diagnostics from test-macos.sh when its runner cannot upload artifacts."""
+    building = False
+    source = None
+    warnings = []
+    for line in body.decode(errors="replace").splitlines():
+        # GitLab Runner can prefix the job's stdout/stderr with a timestamp and stream identifier.
+        line = re.sub(r"^(?:\d{4}-\d\d-\d\dT[\d:.]+Z )?\d{2}[OE]\+? ", "", line)
+        line = re.sub(r"\x1b\[[0-9;]*[mK]", "", line)
+        reused = re.fullmatch(r"this tree already passed in pipeline (\d+) \(commit [^)]+\):", line)
+        if reused and not building:
+            print(f"macos-release: tree already passed in pipeline {reused[1]}")
+            return None
+        if line == "=== Building Qore on macOS ===":
+            building = True
+        elif building and source is None and line.startswith("-- Build files have been written to: "):
+            directory = Path(line.removeprefix("-- Build files have been written to: "))
+            if directory.is_absolute() and directory.name == "build":
+                source = directory.parent
+        elif building and line == "=== Running Tests ===":
+            break
+        elif source and WARNING_RE.match(line):
+            warnings.append(line)
+    else:
+        if job_status == "success":
+            raise ValueError("macos-release: successful job trace is missing the build or test boundary")
+    if source is None:
+        if job_status == "failed":
+            print("macos-release: job failed before the compiler log was available")
+            return None
+        raise ValueError("macos-release: cannot determine the macOS build directory from the job trace")
+    # Keep only compiler diagnostics. The rest of the trace includes setup and test output.
+    print("macos-release: reading compiler output from the test-macos job trace")
+    return ("\n".join([f"qore-ci-build-log source-dir={source}", *warnings]) + "\n").encode()
+
+
 def fetch_artifacts(directory, job_files, suffix, opener=urllib.request.urlopen, jobs=None):
     """Downloads a file of the artifacts of each job of job_files ({label: (job name, path)}) of the pipeline into the
     directory as <job name><suffix>; returns {label: path}"""
@@ -307,6 +344,11 @@ def fetch_artifacts(directory, job_files, suffix, opener=urllib.request.urlopen,
             print(f"{label}: no {Path(log_path).name} ({name} {state})")
             continue
         body = api_get(f"{api}/projects/{project}/jobs/{job['id']}/artifacts/{log_path}", opener, missing_ok=True)
+        if body is None and name == "test-macos":
+            trace = api_get(f"{api}/projects/{project}/jobs/{job['id']}/trace", opener)
+            body = macos_trace_log(trace, job["status"])
+            if body is None:
+                continue
         if body is None:
             # the job ended before its build (the tree had already passed, see tree-tested-skip.sh), or failed in it
             print(f"{label}: no {Path(log_path).name} in {name}")
