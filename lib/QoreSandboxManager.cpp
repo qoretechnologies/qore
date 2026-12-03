@@ -3986,20 +3986,31 @@ private:
             }
             held.values.back() = QoreValue(values);
             // the contents of a queue are channel data, not part of the graph: checked, never marked (qore#7882)
-            bool channel = i.first == CID_QUEUE;
-            if (channel) {
-                ++no_collect;
-            }
-            ConstListIterator li(values);
-            bool ok = true;
-            while (li.next()) {
-                if (!check(li.getValue(), depth + 1)) {
-                    ok = false;
-                    break;
+            // the depth is restored on every exit, also if check() throws (std::bad_alloc)
+            struct ChannelScope {
+                int& no_collect;
+                bool channel;
+                ChannelScope(int& no_collect, bool channel) : no_collect(no_collect), channel(channel) {
+                    if (channel) {
+                        ++no_collect;
+                    }
                 }
-            }
-            if (channel) {
-                --no_collect;
+                ~ChannelScope() {
+                    if (channel) {
+                        --no_collect;
+                    }
+                }
+            };
+            bool ok = true;
+            {
+                ChannelScope channel_scope(no_collect, i.first == CID_QUEUE);
+                ConstListIterator li(values);
+                while (li.next()) {
+                    if (!check(li.getValue(), depth + 1)) {
+                        ok = false;
+                        break;
+                    }
+                }
             }
             if (!ok) {
                 return false;
