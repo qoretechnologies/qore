@@ -340,7 +340,9 @@ auto sub open_pool(string host) {
         its only destination option (DBI_CAP_DESTINATION_OPTIONS, QDBI_OPT_DESTINATION): the sandboxed code that sets
         it on a datasource that trusted code configured makes the next open checked against its sandbox, and the
         setter of its other option "other" chooses nothing.  "dbitargetprobe" declares neither: the setter of every
-        option counts (fail-closed)
+        option counts (fail-closed); so does the setter of an option that a declaring driver registers with an option
+        flag that the library does not know ("dbitargetfutureprobe") or without option flags ("dbitargetnoflagprobe");
+        an option that a driver does not register cannot be set (DBI-OPTION-ERROR)
     */
     testDestinationOption() {
         Program p = sandboxed(denyTestNet());
@@ -350,13 +352,12 @@ auto sub open_pool(string host) {
             call(p, "set_option", configured, "host", "203.0.113.1");
             assertEq("NETWORK-ACCESS-DENIED", call(p, "open_ds", configured), type + ": sandboxed option setter");
             # trusted code opens it: the sandboxed setter still chose the destination
-            try {
-                configured.open();
-                configured.close();
-                assertTrue(False, type + ": trusted open of the sandboxed choice");
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("NETWORK-ACCESS-DENIED", ex.err, type + ": trusted open of the sandboxed choice");
-            }
+            assertThrows("NETWORK-ACCESS-DENIED", sub () { configured.open(); configured.close(); }, NOTHING,
+                type + ": trusted open of the sandboxed choice");
+            # a copy that trusted code makes keeps the sandboxed setter of the option: no laundering
+            Datasource copy = configured.copy();
+            assertThrows("NETWORK-ACCESS-DENIED", sub () { copy.open(); copy.close(); }, NOTHING,
+                type + ": a copy keeps the sandboxed setter");
         }
         # an option that chooses nothing, set by the sandboxed code on a trusted datasource to a denied host: the
         # declaring driver does not count its setter, and opens without a check; the driver that declares nothing
@@ -367,10 +368,26 @@ auto sub open_pool(string host) {
         Datasource undecl({"type": "dbitargetprobe", "db": "db", "host": "203.0.113.1"});
         call(p, "set_option", undecl, "other", "x");
         assertEq("NETWORK-ACCESS-DENIED", call(p, "open_ds", undecl), "undeclared driver: every option counts");
+        # a declaring driver: an option registered with an unknown option flag, and one registered without option
+        # flags, count
+        foreach list<string> i in ((("dbitargetfutureprobe", "other"), ("dbitargetnoflagprobe", "other"))) {
+            Datasource ds({"type": i[0], "db": "db", "host": "203.0.113.1"});
+            call(p, "set_option", ds, i[1], "x");
+            assertEq("NETWORK-ACCESS-DENIED", call(p, "open_ds", ds), sprintf("%s: option %y counts", i[0], i[1]));
+        }
         # trusted code sets the destination option: not checked
         Datasource trusted({"type": "dbitargetoptprobe", "db": "db", "host": "127.0.0.1"});
         trusted.setOption("host", "203.0.113.1");
         assertEq(NOTHING, call(p, "open_ds", trusted), "trusted option setter");
+        # an option that is being given to the driver of an open connection counts as set by the code that is setting
+        # it: the driver's option-setting function sees the connection restricted by the sandboxed setter
+        Datasource open_ds({"type": "dbitargetoptprobe", "db": "db", "host": "127.0.0.1"});
+        open_ds.open();
+        on_exit open_ds.close();
+        open_ds.setOption("other", "x");
+        assertEq(False, open_ds.select("restricted_at_set"), "a trusted setter of a non-destination option");
+        call(p, "set_option", open_ds, "host", "127.0.0.2");
+        assertEq(True, open_ds.select("restricted_at_set"), "the pending sandboxed setter of a destination option");
     }
 
     testChooser() {

@@ -571,14 +571,16 @@ struct qore_dbi_private {
     //! returns true if the setter of an option counts as code that chose the connection target (qore#8343)
     /** Fail-closed: for a driver that does not declare @ref DBI_CAP_DESTINATION_OPTIONS, every option counts, as does
         an option that the driver does not register (such as an option of a driver with @ref DBI_CAP_OPTION_PASSTHRU);
-        otherwise only the options that it registers with @ref QDBI_OPT_DESTINATION count
+        otherwise the options that it registers with @ref QDBI_OPT_DESTINATION count, as do the options that it
+        registers without option flags (the variant of registerOption() without flags makes no decision about them,
+        as for their sensitivity)
     */
     DLLLOCAL bool isDestinationOption(const char* opt) const {
         if (!(getCaps() & DBI_CAP_DESTINATION_OPTIONS)) {
             return true;
         }
         dbi_opt_map_t::const_iterator i = omap.find(opt);
-        return i == omap.end() || i->second.isDestination();
+        return i == omap.end() || !i->second.declared || i->second.isDestination();
     }
 
     //! returns true if the value of the option can be shown in a masked description of a datasource

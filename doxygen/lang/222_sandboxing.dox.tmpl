@@ -892,11 +892,17 @@ authenticate();
       server, a file): a driver that declares @ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS"
       names them, and for a driver that does not (one built for an older %Qore library, or not updated yet), the
       setter of every option counts, as does the setter of an option that the driver does not declare (see
-      @ref sandbox_datasource_options; qore#8343)
+      @ref sandbox_datasource_options; qore#8343).  So until a driver declares its destination options, sandboxed code
+      that sets any option of a datasource that trusted code lent it (a time zone or a number format, for example)
+      becomes code that chose the connection: the next open of that datasource, also by trusted code, is judged by the
+      sandboxed code's network and filesystem policy
 
     The setters of the connection values that a connect uses are those of the values that the connection is opened
     with: a value that is set on an open connection judges the next open (\c open(), \c reset(), a reopen after a lost
-    connection), not a driver's own reconnect with the values in use.  A connection is restricted if any of the code
+    connection), not a driver's own reconnect with the values in use.  The setters of the options are read from the
+    options that the datasource stores when the connection is made, also for a driver's own reconnect, as the stored
+    options are what every connection is given; an option that is being given to the driver of an open connection
+    counts as set by the code that is setting it.  A connection is restricted if any of the code
     that chose it may not use uncontrolled APIs (see @ref sandbox_uncontrolled_api); for code that a sandbox governs,
     that is read from the sandbox when the connection is made, so a host that changes
     @ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()" later is

@@ -869,7 +869,9 @@ public:
           the stored values that the connection is given, also while another value of an option is being set
         - a driver must not call setOption() on the datasource from its own open or option-setting functions
         - a driver that judges the destination of a connection by the code that chose it reads
-          getConnectChoosers() and adds the options that choose the destination with addOptionChooser()
+          getConnectChoosers(), which includes the setters of the options that choose the destination (the options
+          that the driver registers with @ref QDBI_OPT_DESTINATION when it declares @ref DBI_CAP_DESTINATION_OPTIONS;
+          every option otherwise); addOptionChooser() adds an option by a rule of the driver's own
     */
     DLLEXPORT const QoreHashNode* getConnectOptions() const;
 
