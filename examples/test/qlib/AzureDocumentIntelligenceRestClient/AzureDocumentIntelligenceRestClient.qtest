@@ -78,7 +78,8 @@ class FakeAzureDocIntelClient
     string getSafeUrl() { return "https://my-docint.cognitiveservices.azure.com"; }
 
     hash<RestClient::RestResponseInfo> restDoRequestWithTimeout(string method, string path,
-            auto body, *hash<auto> hdr, int timeout_ms) {
+            auto body, *hash<auto> hdr, int timeout_ms,
+            *hash<RestClient::RestRequestContext> request_context) {
         deadlines += timeout_ms;
         return method == "POST" ? restPost(path, body, hdr) : restGet(path, hdr);
     }
@@ -94,7 +95,8 @@ class FakeNoOpLocationClient
     }
     string getSafeUrl() { return "https://x.cognitiveservices.azure.com"; }
     hash<RestClient::RestResponseInfo> restDoRequestWithTimeout(string method, string path,
-            auto body, *hash<auto> hdr, int timeout_ms) {
+            auto body, *hash<auto> hdr, int timeout_ms,
+            *hash<RestClient::RestRequestContext> request_context) {
         return restPost(path, body, hdr);
     }
 }
