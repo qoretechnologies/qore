@@ -427,6 +427,31 @@ static hash<auto> MemberAccessorProbe::referenceRemove(reference target, referen
     return result.release();
 }
 
+//! adds a public member without accessors to this class, which is reachable, with a string initial value (qore#8390)
+/** The probe keeps a reference of its own to the initial value, so that it can check that the refused addition
+    released the reference that it passed
+
+    @param name the name of the member
+
+    @return a hash: \c rc (the return value of QoreClass::addMember()), \c err (the error of the exception raised,
+    if any) and \c refs (the number of references of the initial value after the call: 1, the probe's own, if the
+    refusal released the reference passed)
+*/
+static hash<auto> MemberAccessorProbe::addRefusedPlainMember(string name) {
+    SimpleRefHolder<QoreStringNode> value(new QoreStringNode("initial value"));
+    value->ref();
+    ExceptionSink refusal_sink;
+    int rc = QC_MEMBERACCESSORPROBE->addMember(name->c_str(), Public, stringTypeInfo, QoreValue(*value),
+        &refusal_sink);
+    ValueHolder err(refusal_sink ? refusal_sink.getExceptionErr().refSelf() : QoreValue(), xsink);
+    refusal_sink.clear();
+    ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
+    result->setKeyValue("rc", static_cast<int64>(rc), xsink);
+    result->setKeyValue("err", err.release(), xsink);
+    result->setKeyValue("refs", static_cast<int64>(value->reference_count()), xsink);
+    return result.release();
+}
+
 //! adds a public member held in external storage to this class, which is refused: the class is reachable (#6422)
 /** @param name the name of the member
 

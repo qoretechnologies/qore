@@ -1400,7 +1400,9 @@ public:
     DLLEXPORT const QoreTypeInfo* getOrNothingTypeInfo() const;
 
     //! adds a member
-    /** @deprecated use addMember(const char*, ClassAccess, const QoreTypeInfo*, QoreValue, ExceptionSink*), which
+    /** The class takes the reference of \a initial_value also if the addition is refused, and releases it then.
+
+        @deprecated use addMember(const char*, ClassAccess, const QoreTypeInfo*, QoreValue, ExceptionSink*), which
         reports a refused addition to the caller; this form reports it on the standard error output
     */
     DLLEXPORT void addMember(const char* mem, ClassAccess access, const QoreTypeInfo* n_typeInfo, QoreValue initial_value = QoreValue());
@@ -1414,7 +1416,8 @@ public:
         @param mem the name of the member; must not already be declared in the class
         @param access the access of the member
         @param n_typeInfo the type of the member
-        @param initial_value the initial value of the member
+        @param initial_value the initial value of the member; the class takes its reference in every case, and
+        releases it if the member is not added
         @param xsink for the exception if the member cannot be added
 
         @return 0 if the member was added, -1 if not (an exception was raised)
