@@ -54,6 +54,11 @@ class ConnectWaitLog inherits Logger {
         hash<string, hash<auto>> holds;
     }
 
+    public {
+        #! The monotonic timestamp of the last signal
+        int signal_time_us;
+    }
+
     #! Sets the pattern of the message to signal; the counter is decremented when such a message is logged
     Counter signalOn(string pattern) {
         AutoLock al(m);
@@ -105,6 +110,7 @@ class ConnectWaitLog inherits Logger {
             push messages, formatted;
             if (signal_pattern && regex(formatted, signal_pattern)) {
                 remove signal_pattern;
+                signal_time_us = clock_get_monotonic_us();
                 signal.dec();
             }
             foreach string n in (keys holds) {
@@ -180,6 +186,8 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
         addTestCase("a request's timeout bounds the happy-eyeballs race", \testRaceBoundByRequestTimeout());
         addTestCase("a request's timeout bounds the wait for a connection that another request creates",
             \testCreationWaitBoundByRequestTimeout());
+        addTestCase("the connection creation waiter handles negative, zero and positive connect timeouts",
+            \testCreationWaitTimeouts());
         addTestCase("acquireStream() with a timeout bounds the happy-eyeballs race",
             \testAcquireStreamTimeout());
         addTestCase("a request that times out on a pending connection is not sent again",
@@ -748,6 +756,85 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
             "the further request waits for the waiter's creation; got " + describe(err));
         assertEq(2, log.getMatching(race_start).size(), "the caller's race and the waiter's race only");
         assertEq("HTTPCLIENT-TIMEOUT", caller_err.err, "the caller times out; got " + describe(caller_err));
+    }
+
+    #! Zero takes over now, positive takes over after the grace period, and negative respects the request deadline.
+    testCreationWaitTimeouts() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("test", new StallHandler());
+        string url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0,
+        }).port);
+        foreach int connect_timeout in ((-1, 0, 1)) {
+            ConnectWaitLog log();
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": "h1", "connect_timeout": connect_timeout, "logger": log, "max_request_retries": 0,
+            });
+            on_exit mgr.closeAll();
+            string creating = "creating new HTTP/1.1 connection";
+            Counter held = log.holdOn(creating);
+            Counter creator_done(1);
+            Counter waiter_done(1);
+            background sub () {
+                on_exit creator_done.dec();
+                getError(sub () { mgr.request(url, "GET", "/", NOTHING, NOTHING, 5s); });
+            }();
+            on_exit {
+                log.release();
+                creator_done.waitForZero(10s);
+            }
+            assertEq(0, held.waitForZero(5s), "the first request owns the creation");
+            *hash<ExceptionInfo> err;
+            int request_ms = connect_timeout > 0 ? 45000 : 500;
+            log.signalOn("creation wait timed out");
+            int start_us = clock_get_monotonic_us();
+            background sub () {
+                on_exit waiter_done.dec();
+                err = getError(sub () { mgr.request(url, "GET", "/", NOTHING, NOTHING, request_ms); });
+            }();
+            on_exit {
+                log.release();
+                waiter_done.waitForZero(10s);
+            }
+            assertEq(0, waiter_done.waitForZero(request_ms + 5000),
+                sprintf("waiter returned with connect_timeout %d", connect_timeout));
+            if (connect_timeout >= 0) {
+                assertEq(2, log.getMatching(creating).size(), "the waiter takes over before the creator is released");
+                if (connect_timeout > 0) {
+                    assertTrue(log.signal_time_us - start_us >= 30000 * 1000,
+                        "the creator gets its full connection-reporting grace period");
+                }
+            } else {
+                assertEq(1, log.getMatching(creating).size(), "the waiter leaves the connection to the creator");
+                assertEq("HTTPCLIENT-TIMEOUT", err.err);
+                assertRegex("another request is creating the connection", err.desc ?? "");
+
+                # Shutdown must also wake a caller that has no deadline of its own.
+                Counter waiting = log.signalOn("waiting for the connection that another request is creating");
+                Counter stopped(1);
+                Counter closed(1);
+                background sub () {
+                    on_exit stopped.dec();
+                    err = getError(sub () { mgr.request(url, "GET", "/", NOTHING, NOTHING, 0); });
+                }();
+                on_exit {
+                    log.release();
+                    stopped.waitForZero(10s);
+                }
+                assertEq(0, waiting.waitForZero(5s), "the caller is waiting on the creation");
+                background sub () {
+                    on_exit closed.dec();
+                    mgr.closeAll();
+                }();
+                on_exit {
+                    log.release();
+                    closed.waitForZero(10s);
+                }
+                assertEq(0, stopped.waitForZero(5s), "shutdown wakes the caller before the creator is released");
+                assertEq("HTTPCLIENT-SHUTDOWN", err.err);
+            }
+        }
     }
 
     #! Returns a connection manager with the "auto" protocol whose connect timeout is far beyond the requests' ones

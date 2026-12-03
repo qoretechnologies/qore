@@ -2636,6 +2636,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             list<hash<auto>> races;
             {
                 AutoLock al(create_mutex);
+                # The creators can no longer publish a usable connection. Wake their waiters before draining
+                # in-flight calls, including waiters without a deadline.
+                remove creating;
+                create_cond.broadcast();
                 races = (map bg_races{$1}, keys bg_races) ?? ();
             }
             foreach hash<auto> race in (races) {
@@ -3348,6 +3352,8 @@ printf("%d connection(s) migrated\n", migrated);
 
         # Tracks whether this acquisition has waited for a concurrent creator (qore#8309)
         bool waited = False;
+        int waited_claim = 0;
+        int wait_start_us = 0;
         while (True) {
             # Try to find an existing connection with capacity.
             # Dead connections discovered here are collected and evicted
@@ -3407,37 +3413,49 @@ printf("%d connection(s) migrated\n", migrated);
             # Serialize connection creation per key to avoid redundant QUIC handshakes.
             # Without this, N threads all finding no reusable connection would each create
             # their own, flooding the server with N handshakes when 1 suffices.
-            # The wait is bounded by connect_timeout; on timeout, the waiting thread
-            # takes over creation to prevent indefinite blocking when the creator stalls.
+            # A positive connect timeout gives the creator the same grace as its own connection wait.
+            # Zero takes over immediately. A negative timeout leaves the claim with its creator.
             # It is bounded by the caller's deadline as well, which raises HTTPCLIENT-TIMEOUT (#6429).
             int claim;
             {
                 AutoLock al(create_mutex);
-                if (creating{key}) {
+                if (*int owner_claim = creating{key}) {
                     int wait_ms = opts.connect_timeout;
+                    if (wait_ms > 0) {
+                        # Other keys broadcast on the same condition. Keep the start of this claim's wait
+                        # across wakeups so they cannot extend its bound.
+                        int now_us = clock_get_monotonic_us();
+                        if (waited_claim != owner_claim) {
+                            waited_claim = owner_claim;
+                            wait_start_us = now_us;
+                        }
+                        wait_ms = min(wait_ms, MAXINT - AsyncQueueSafetyGraceMs) + AsyncQueueSafetyGraceMs;
+                        wait_ms = max(0, wait_ms - (now_us - wait_start_us) / 1000);
+                    }
                     bool deadline_bound = False;
                     if (deadline) {
                         int remaining = getAcquireWaitMs(deadline, key, waited, \expired_before_wait);
-                        # a connect timeout of 0 waits without a limit
-                        if (!wait_ms || remaining < wait_ms) {
+                        if (wait_ms < 0 || remaining <= wait_ms) {
                             wait_ms = remaining;
                             deadline_bound = True;
                         }
                     }
-                    log(LoggerLevel::DEBUG, "waiting for the connection that another request is creating for %s",
-                        key);
-                    waited = True;
-                    int rc = create_cond.wait(create_mutex, wait_ms);
+                    # Condition::wait uses zero for an unlimited wait, while a zero connect timeout takes over.
+                    int rc = ETIMEDOUT;
+                    if (wait_ms != 0) {
+                        log(LoggerLevel::DEBUG, "waiting for the connection that another request is creating for %s",
+                            key);
+                        waited = True;
+                        rc = create_cond.wait(create_mutex, wait_ms);
+                    }
                     if (rc == ETIMEDOUT && deadline_bound) {
                         throwAcquireTimeout(key, "another request is creating the connection");
                     }
-                    if (rc == ETIMEDOUT) {
-                        # Creator stalled — take over creation
-                        log(LoggerLevel::DEBUG, "creation wait timed out for %s, taking over", key);
-                    } else {
-                        # Woken normally — loop back to check the pool
+                    if (rc != ETIMEDOUT || creating{key} != owner_claim) {
+                        # The creator finished or another waiter already took over. Check the pool and new claim.
                         continue;
                     }
+                    log(LoggerLevel::DEBUG, "creation wait timed out for %s, taking over", key);
                 }
                 claim = claimCreationLocked(key);
             }
@@ -6455,7 +6473,7 @@ printf("%d connection(s) migrated\n", migrated);
     /** Existing pooled connections are not affected; only future connect attempts
         (including H3 setup after a stale-connection close) observe the new value.
 
-        @param ct the new connect timeout (must be positive)
+        @param ct the new connect timeout (see @ref HttpClientConnectionManagerOptions::connect_timeout)
 
     */
     setConnectTimeout(timeout ct) {
