@@ -17,7 +17,12 @@
     - any other value: a comma-separated list of hosts, each with the port of the datasource, or 5432
 
     <tt>select("checked")</tt> returns the checked destinations that the driver was given when the connection was
-    opened (\c NOTHING if it was given none), and <tt>select("current")</tt> those that the datasource has now.
+    opened (\c NOTHING if it was given none), and <tt>select("current")</tt> those that the datasource has now.  Closing
+    a connection to the database \c "close-warning" fails (\c PROBE-CLOSE-WARNING), so that the library reports a
+    warning event on the datasource's event queue when no caller receives the error.  After
+    <tt>DbiTargetProbe::setFailOptions(True)</tt>, setting an option on an open connection fails
+    (\c PROBE-OPTION-ERROR), so an open of a datasource with options fails and closes the connection; the library
+    reports the error closing it to \c "close-warning" as a warning event.
 
     The option \c "host" replaces the host name of the datasource as the destination, and the option \c "other"
     chooses nothing.  The driver \c "dbitargetoptprobe" is \c "dbitargetprobe" declaring DBI_CAP_DESTINATION_OPTIONS
@@ -87,6 +92,9 @@ std::atomic<int64> probe_opens{0};
 //! the number of calls of the destination method
 std::atomic<int64> probe_target_calls{0};
 
+//! when set, setting an option on an open connection fails
+std::atomic<bool> probe_fail_options{false};
+
 //! the connection of a driver: the checked destinations that it was given when it was opened
 struct ProbeConnection {
     QoreListNode* checked = nullptr;
@@ -121,6 +129,20 @@ int probe_close(Datasource* ds) {
     ds->setPrivateData(nullptr);
     return 0;
 }
+
+#ifdef QDBI_METHOD_CLOSE_SINK
+//! as probe_close(), but closing a connection to the database "close-warning" fails, so that the library reports a
+//! warning event on the datasource's event queue when no caller receives the error (qore#8320)
+int probe_close_sink(Datasource* ds, ExceptionSink* xsink) {
+    probe_close(ds);
+    const std::string db = ds->getDBName() ? ds->getDBName() : "";
+    if (db == "close-warning") {
+        xsink->raiseException("PROBE-CLOSE-WARNING", "the probe connection reports an error closing it");
+        return -1;
+    }
+    return 0;
+}
+#endif
 
 #ifdef QDBI_METHOD_GET_CONNECT_TARGETS
 //! returns the destinations of a connection from the host name of the datasource; see the file comment
@@ -350,8 +372,17 @@ QoreValue f_reset(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, 
 int probe_opt_set(Datasource* ds, const char* opt, const QoreValue val, ExceptionSink* xsink) {
     if (ProbeConnection* conn = ds->getPrivateData<ProbeConnection>()) {
         conn->restricted_at_set = qore_dbi_connect_restricted(ds) ? 1 : 0;
+        if (probe_fail_options) {
+            xsink->raiseException("PROBE-OPTION-ERROR", "the probe connection refuses option '%s'", opt);
+            return -1;
+        }
     }
     return 0;
+}
+
+QoreValue f_set_fail_options(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    probe_fail_options = get_param_value(args, 0).getAsBool();
+    return QoreValue();
 }
 
 QoreValue probe_opt_get(const Datasource* ds, const char* opt) {
@@ -382,6 +413,9 @@ void probe_register(const char* name, q_dbi_open_t open, bool targets, int caps,
     qore_dbi_method_list methods;
     methods.add(QDBI_METHOD_OPEN, open);
     methods.add(QDBI_METHOD_CLOSE, probe_close);
+#ifdef QDBI_METHOD_CLOSE_SINK
+    methods.add(QDBI_METHOD_CLOSE_SINK, probe_close_sink);
+#endif
     methods.add(QDBI_METHOD_SELECT, probe_select);
     methods.add(QDBI_METHOD_SELECT_ROWS, probe_select);
     methods.add(QDBI_METHOD_EXEC, probe_exec);
@@ -419,6 +453,8 @@ void dbitargetprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     ProbeNs.addBuiltinVariant(nullptr, "opens", f_opens, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "targetCalls", f_targetCalls, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "reset", f_reset, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "setFailOptions", f_set_fail_options, QCF_NO_FLAGS, QDOM_DEFAULT,
+        nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG);
     probe_register("dbitargetprobe", probe_open, true, DBI_CAP_TRANSACTION_MANAGEMENT);
     // "dbitargetprobe" declaring its destination options (qore#8343)
     probe_register("dbitargetoptprobe", probe_open, true, DBI_CAP_TRANSACTION_MANAGEMENT, POM_DECLARED);

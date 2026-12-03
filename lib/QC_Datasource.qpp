@@ -1068,19 +1068,25 @@ Datasource::destructor() {
 Datasource new_ds = ds.copy();
     @endcode
 
-    @note The code that copies the datasource and the creators of the original are the creators of the copy, and the
-    copy keeps the setters of the values and options that it copies: a copy is never judged less restricted than the
-    original or the code that copied it by a driver that judges a connection by the code that chose it (since %Qore
-    3.0; see @ref sandbox_datasource_connect_choosers)
+    @note
+    - The code that copies the datasource and the creators of the original are the creators of the copy, and the
+      copy keeps the setters of the values and options that it copies: a copy is never judged less restricted than the
+      original or the code that copied it by a driver that judges a connection by the code that chose it (since %Qore
+      3.0; see @ref sandbox_datasource_connect_choosers)
+    - the copy keeps the event queue of the original and its argument (see setEventQueue()), so the events of a copy
+      that other code makes reach the queue of the original's owner; a host that lends a datasource with an event
+      queue to other code accepts that, or lends one without an event queue (newDatasource() does not keep it; see
+      @ref sandbox_raw_datasource_host_duties)
 */
 Datasource::copy() {
     self->setPrivate(CID_DATASOURCE, ds->copy());
 }
 
 //! Returns a new datasource with the configuration of this datasource and the code that chose it
-/** The new datasource is a copy (see copy()): the calling code is recorded as the code that copied it, which does
-    not choose its target (see @ref sandbox_raw_datasources), and the creators and the setters of the connection
-    values and options are kept.  Library code that needs a connection of its own to the target of a datasource or
+/** The new datasource is a copy (see copy()) without the event queue of this datasource (see setEventQueue()): the
+    new datasource is the calling code's own, whose events do not reach the code that set the queue on this datasource.
+    The calling code is recorded as the code that copied it, which does not choose its target (see
+    @ref sandbox_raw_datasources), and the creators and the setters of the connection values and options are kept.  Library code that needs a connection of its own to the target of a datasource or
     pool that it was given uses this method or newPool() instead of creating one from getConfigHash(), which would
     make the calling code the code that chose the target.
 
@@ -1095,6 +1101,8 @@ Datasource exec_ds = cast<Datasource>(ds.newDatasource());
 */
 AbstractDatasource Datasource::newDatasource() {
     ManagedDatasource* nds = ds->copy();
+    // the new datasource is the caller's own: the events of its connection do not reach this datasource's queue
+    nds->setEventQueue(nullptr, QoreValue(), xsink);
     QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
     rv->setPrivate(CID_DATASOURCE, nds);
     return rv;

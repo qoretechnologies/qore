@@ -85,6 +85,16 @@ string sub new_pool(AbstractDatasource ds) {
     }
 }
 
+#! deserializes a datasource or pool and opens it; returns "ok" or the error
+string sub trusted_deser_open(binary data) {
+    try {
+        AbstractDatasource ds = Serializable::deserialize(data);
+        return try_open_ds(ds);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 #! what the calling context may do: the set-time answer and the open-time outcome
 hash<auto> sub probe_context() {
     return {
@@ -241,6 +251,29 @@ Runner sub make_runner() {
     return new Runner();
 }
 
+code sub make_closure() {
+    return string sub () { return try_open(); };
+}
+
+class SandboxOpener {
+    string run() {
+        return try_open();
+    }
+}
+
+SandboxOpener sub make_opener() {
+    return new SandboxOpener();
+}
+
+string sub deser_open(binary data) {
+    try {
+        AbstractDatasource ds = Serializable::deserialize(data);
+        return try_open_ds(ds);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 hash<auto> sub nested(string child_source) {
     hash<auto> rv;
     SandboxManager sm();
@@ -294,6 +327,7 @@ hash<auto> sub probe_context() {
         addTestCase("background threads", \testThreads());
         addTestCase("pool growth after the policy is denied", \testPoolGrowth());
         addTestCase("a nested sandbox", \testNested());
+        addTestCase("deserialization", \testDeserialization());
         addTestCase("set-time and open-time answers agree", \testParity());
         set_return_value(main());
     }
@@ -440,6 +474,17 @@ hash<auto> sub probe_context() {
         # as does a creator proof made at startup
         code with_proof = auto sub () { return try_open_ds(proof.newDatasource(DsConfig)); };
         assertEq("ok", p.callFunction("call", with_proof), "a creator proof made at startup");
+        # a barrier of the host lends trust to the host's own code only: the code and the objects of the sandboxed code
+        # that run inside it stay governed by its sandbox
+        code sb_closure = p.callFunction("make_closure");
+        denied(auto sub () { return SandboxManager::callWithSystemPolicy(sb_closure); },
+            "a sandbox-created closure inside a host barrier");
+        object sb_opener = p.callFunction("make_opener");
+        denied(auto sub () { return SandboxManager::callWithSystemPolicy(auto sub () { return sb_opener.run(); }); },
+            "a method of a sandbox-created object inside a host barrier");
+        # nor can the host make a capability of the sandboxed code
+        assertEq("SANDBOX-CAPABILITY-ERROR", run(sub () { SandboxManager::createSystemPolicyCall(sb_closure); }),
+            "a capability made of a sandbox-created closure");
         # the sandboxed code cannot establish a barrier itself
         assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("system_policy", make_open),
             "callWithSystemPolicy() from sandboxed code");
@@ -517,20 +562,33 @@ hash<auto> sub probe_context() {
     testNested() {
         Program p = sandboxed(open());
         hash<auto> rv = p.callFunction("nested", ChildSource);
-        if (rv.set == "ok") {
-            # the inner sandbox allows raw datasources, the outer one denies them: the composition denies
-            assertTrue(rv.policy, "the inner sandbox's own policy");
-            assertEq(NOTHING, rv.child, "the child Program runs: " + (rv.desc ?? ""));
-            assertFalse(rv.allowed, "the set-time answer in the child");
-            assertEq("DATASOURCE-ACCESS-DENIED", rv.open, "the child's open");
-        } else {
-            # the sandboxed code may not allow what its own sandbox denies
-            assertEq("SANDBOX-ACCESS-ERROR", rv.set, "allowing raw datasources in a nested sandbox");
-            assertFalse(rv.policy);
-            assertEq(NOTHING, rv.child, "the child Program runs: " + (rv.desc ?? ""));
-            assertFalse(rv.allowed, "the set-time answer in the child");
-            assertEq("DATASOURCE-ACCESS-DENIED", rv.open, "the child's open");
-        }
+        # the sandboxed code may allow raw datasources in a sandbox of its own, but the outer sandbox that denies them
+        # still governs the child Program: the composition denies
+        assertEq("ok", rv.set, "allowing raw datasources in a nested sandbox");
+        assertTrue(rv.policy, "the inner sandbox's own policy");
+        assertEq(NOTHING, rv.child, "the child Program runs: " + (rv.desc ?? ""));
+        assertFalse(rv.allowed, "the set-time answer in the child");
+        assertEq("DATASOURCE-ACCESS-DENIED", rv.open, "the child's open");
+    }
+
+    testDeserialization() {
+        Datasource ds(DsConfig);
+        DatasourcePool pool(PoolConfig);
+        on_exit delete pool;
+        binary ds_data = Serializable::serialize(ds);
+        binary pool_data = Serializable::serialize(pool);
+        Program p = sandboxed(open());
+        # the deserializing code is the creator: sandboxed code, and trusted code that the sandbox governs
+        denied(auto sub () { return p.callFunction("deser_open", ds_data); }, "a datasource deserialized by sandboxed code");
+        denied(auto sub () { return p.callFunction("deser_open", pool_data); }, "a pool deserialized by sandboxed code");
+        denied(auto sub () { return SandboxManager::callGovernedComposed(\trusted_deser_open(), p, ds_data); },
+            "a datasource deserialized by governed trusted code");
+        denied(auto sub () { return SandboxManager::callGovernedComposed(\trusted_deser_open(), p, pool_data); },
+            "a pool deserialized by governed trusted code");
+        # trusted code, and a sandbox that allows raw datasources
+        assertEq("ok", trusted_deser_open(ds_data), "a datasource deserialized by trusted code");
+        assertEq("ok", trusted_deser_open(pool_data), "a pool deserialized by trusted code");
+        assertEq("ok", sandboxed(open(True)).callFunction("deser_open", ds_data), "an allowing sandbox");
     }
 
     #! asserts that the set-time answer agrees with the open-time outcome and with the expected one

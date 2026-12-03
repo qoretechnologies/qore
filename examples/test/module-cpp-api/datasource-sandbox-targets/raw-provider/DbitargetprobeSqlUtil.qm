@@ -5,6 +5,9 @@
 # data provider that DataProvider::checkSymbol() creates for a datasource name calls get_database() with the
 # datasource; this one opens the datasource, so that the test sees whether the open is allowed, and raises
 # RAW-PROVIDER-OPENED, as it has no database support
+#
+# datasource-sandbox-targets-qlib/ has another module of this name, as SqlUtil loads the module named for the driver;
+# each test puts only its own directory in its module path
 
 %modern
 
