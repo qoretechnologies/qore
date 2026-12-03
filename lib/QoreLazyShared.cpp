@@ -210,6 +210,11 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         if (!qore_caller_is_sandboxed()) {
             created_by_host = true;
         } else {
+            // only the creator's own code sets the publication classes (qore#6945); with no Program, no code may
+            created_by_sandboxed = true;
+            if (QoreProgram* pgm = getProgram()) {
+                creator_pgm_id = pgm->getProgramId();
+            }
             // checked in depth when it is published, whether or not the build is detached (fails closed: also if
             // the sandbox cannot be resolved)
             deep_publish = true;
@@ -354,7 +359,7 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         // lock: they are set only while no build runs (see setPublicationClasses())
         if (!*xsink && !publication_cids.empty()) {
             qore_freeze_published_objects_intern(*value, publication_cids.data(), publication_cids.size(), true,
-                xsink);
+                deep_publish, xsink);
         }
     }
     // a value that is not published is released before the lock is taken again: no value is released, and so no
@@ -385,6 +390,16 @@ int QoreLazySharedValue::setPublicationClasses(std::vector<qore_classid_t>& cids
         xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot set the publication "
             "classes of a lazy shared value that code which no sandbox governs created");
         return -1;
+    }
+    // the classes of a value that code which a sandbox governs created are the choice of that code: the code of
+    // another Program could otherwise set them first, which the creator's own call could then not change
+    if (created_by_sandboxed) {
+        QoreProgram* pgm = getProgram();
+        if (!creator_pgm_id || !pgm || pgm->getProgramId() != creator_pgm_id) {
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "only the code of the Program that created a lazy "
+                "shared value in a sandbox can set its publication classes");
+            return -1;
+        }
     }
     AutoLocker al(&l);
     // set once: a later call cannot change the classes that the creator chose (qore#6945)

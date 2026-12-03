@@ -146,6 +146,11 @@ protected:
     //! true if code that no sandbox governs created a process-shared value: then only such code sets its publication
     //! classes (qore#6945)
     bool created_by_host = false;
+    //! true if code that a sandbox governs created a process-shared value: then only the code of the Program that
+    //! created it (creator_pgm_id) sets its publication classes (qore#6945)
+    bool created_by_sandboxed = false;
+    //! the ID of the Program whose code created a process-shared value, if created_by_sandboxed
+    qore_program_id_t creator_pgm_id = 0;
     //! the lock of the build state
     mutable QoreThreadLock l;
     //! signaled when a build ends

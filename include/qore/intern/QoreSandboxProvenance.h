@@ -179,9 +179,11 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* des
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
     whose build is trusted: the calling code's admission does not apply (the get() of any caller commits it), and the
     value is published as by code that no sandbox governs
+    @param governed_creator with \a trusted_build: true if code that a sandbox governs created the lazy value; then
+    only the objects that its detached build created are frozen, not an object of the host that the value holds
 */
 DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
-        bool trusted_build, ExceptionSink* xsink);
+        bool trusted_build, bool governed_creator, ExceptionSink* xsink);
 
 //! Resolves the class paths of a publication in the calling code's Program to their class IDs (qore#6945)
 /** @return 0 if all were resolved, -1 with \c UNKNOWN-CLASS (or another exception) raised if not

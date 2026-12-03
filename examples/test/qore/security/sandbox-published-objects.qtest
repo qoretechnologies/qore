@@ -116,6 +116,11 @@ sub keep(auto v) {
     kept = v;
 }
 
+#! the value that the host kept
+auto sub get_kept() {
+    return kept;
+}
+
 #! the host gives a tenant a value
 auto sub get_given() {
     return given;
@@ -131,6 +136,38 @@ list<auto> sub host_value() {
     Holder hidden();
     hidden.setHidden(new ModelChild());
     return (outer, h, hidden);
+}
+
+#! a value with a model object and more than 4096 values, which reaches a checkpoint of the walk
+list<auto> sub host_range_value() {
+    return (new Model(), range(5000));
+}
+
+#! a new model object of the host
+Model sub host_model() {
+    return new Model();
+}
+
+#! a value whose model object a Queue's contents reach before a member does (\a kind: "q-first", "m-first",
+#! "nested": a Queue in a Queue first, "list": a Queue before the object in a list)
+hash<auto> sub host_queue_value(string kind) {
+    Model m();
+    Queue q();
+    q.push(m);
+    switch (kind) {
+        case "q-first":
+            return {"q": q, "m": m};
+        case "m-first":
+            return {"m": m, "q": q};
+        case "nested": {
+            Queue outer();
+            outer.push(q);
+            return {"q": outer, "m": m};
+        }
+        case "list":
+            return {"l": (q, m), "m": m};
+    }
+    throw "TEST-ERROR", kind;
 }
 
 #! the model objects of a value of host_value()
@@ -176,6 +213,57 @@ string sub publish_own() {
         SandboxManager::freezePublishedObjects(l, ('Model',));
         return 'published';
     });
+}
+
+# publishes a value of host_range_value() that the tenant created in a detached call
+string sub publish_detached_range() {
+    return run(sub () {
+        list<auto> l = SandboxManager::callDetached(sub () { return host_range_value(); });
+        keep(l);
+        SandboxManager::freezePublishedObjects(l, ('Model',));
+        return 'published';
+    });
+}
+
+# publishes a value of host_queue_value() that the tenant created in a detached call
+string sub publish_detached_queue(string kind) {
+    return run(sub () {
+        hash<auto> h = SandboxManager::callDetached(sub () { return host_queue_value(kind); });
+        keep(h);
+        SandboxManager::freezePublishedObjects(h, ('Model',));
+        return 'published';
+    });
+}
+
+# attaches an object of the tenant to the model object of the value that it kept
+string sub attach_kept() {
+    return run(sub () {
+        hash<auto> h = get_kept();
+        h.m.v = new Model();
+        return 'attached';
+    });
+}
+
+# publishes an object that the tenant creates itself in a detached call: of the host's class or of its own
+string sub publish_detached_own(bool own_class) {
+    return run(sub () {
+        object o = SandboxManager::callDetached(sub () { return own_class ? new TModel() : new Model(); });
+        keep(o);
+        SandboxManager::freezePublishedObjects(o, ('Model',));
+        return 'published';
+    });
+}
+
+# creates a lazy value whose classes it does not set
+LazySharedValue sub make_lazy() {
+    return new LazySharedValue(auto sub () { return host_model(); });
+}
+
+# creates a lazy value that holds the value that the host gives and a model object that its build creates
+LazySharedValue sub make_lazy_mixed() {
+    LazySharedValue v(auto sub () { return (get_given(), host_model()); });
+    v.setPublicationClasses(('Model',));
+    return v;
 }
 
 # publishes the value that the host gives
@@ -255,6 +343,11 @@ string sub get_lazy(LazySharedValue v) {
         addTestCase("a stop refuses", \stopTest());
         addTestCase("concurrent attaches", \concurrencyTest());
         addTestCase("lazy shared values", \lazyTest());
+        addTestCase("queue contents: host", \queueHostTest());
+        addTestCase("queue contents: governed", \queueGovernedTest());
+        addTestCase("governed: host objects are not frozen", \governedHostObjectTest());
+        addTestCase("governed: a class that the tenant declared", \governedOwnClassTest());
+        addTestCase("lazy: the classes of a governed creator's value", \lazyCreatorTest());
         addTestCase("class paths", \classPathTest());
         set_return_value(main());
     }
@@ -288,7 +381,8 @@ string sub get_lazy(LazySharedValue v) {
     #! returns a new tenant Program with the host's functions and \a sm
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
-        foreach string f in (("keep", "get_given", "host_value")) {
+        foreach string f in (("keep", "get_kept", "get_given", "host_value", "host_range_value", "host_model",
+                "host_queue_value")) {
             p.importFunction(f);
         }
         p.importClass("Model");
@@ -653,14 +747,13 @@ string sub get_lazy(LazySharedValue v) {
         # a governed publication
         current_sm = manager("trusted");
         Program p = tenant(current_sm);
-        given = (new Model(), range(5000));
         remove kept;
         call_function("dbg_registered_change_check_stop");
-        # the host's value records no sandbox, so only the stop refuses it
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("publish_given"));
-        assertFalse(SandboxManager::isSharedObject(given[0]));
-        assertEq("\"published\"", p.callFunction("publish_given"));
-        assertTrue(SandboxManager::isSharedObject(given[0]));
+        # the value records no sandbox, so only the stop refuses it
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("publish_detached_range"));
+        assertFalse(SandboxManager::isSharedObject(kept[0]));
+        assertEq("\"published\"", p.callFunction("publish_detached_range"));
+        assertTrue(SandboxManager::isSharedObject(kept[0]));
         remove current_sm;
     }
 
@@ -785,6 +878,103 @@ string sub get_lazy(LazySharedValue v) {
         object po = pv.get();
         assertFalse(SandboxManager::isSharedObject(po));
         assertFalse(SandboxManager::isRegisteredObject(po));
+    }
+
+    #! a model object that a Queue's contents reach before a member does is frozen as well, in every order; a
+    #! tenant's object in a Queue's contents (channel data) does not refuse a host publication, as it does not refuse
+    #! the host registration
+    queueHostTest() {
+        foreach string kind in (("q-first", "m-first", "nested", "list")) {
+            hash<auto> h = host_queue_value(kind);
+            SandboxManager::freezePublishedObjects(h, Classes);
+            assertTrue(SandboxManager::isRegisteredObject(h.m), kind + ": registered");
+            assertTrue(SandboxManager::isSharedObject(h.m), kind + ": shared");
+        }
+
+        Queue q();
+        q.push(restricted_model);
+        Model m();
+        SandboxManager::checkProcessWideRegistrationOf("q6945-queue", {"q": q, "m": m});
+        Queue q2();
+        q2.push(restricted_model);
+        Model m2();
+        SandboxManager::freezePublishedObjects({"q": q2, "m": m2}, Classes);
+        assertTrue(SandboxManager::isSharedObject(m2));
+        # the channel data is neither registered nor frozen
+        assertFalse(SandboxManager::isRegisteredObject(restricted_model));
+        assertFalse(SandboxManager::isSharedObject(restricted_model));
+    }
+
+    #! a governed publication: the model object is registered and frozen in every order, and the tenant cannot then
+    #! attach its own object to it
+    queueGovernedTest() {
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        foreach string kind in (("q-first", "m-first", "nested", "list")) {
+            remove kept;
+            assertEq("\"published\"", p.callFunction("publish_detached_queue", kind), kind);
+            assertTrue(SandboxManager::isRegisteredObject(kept.m), kind + ": registered");
+            assertTrue(SandboxManager::isSharedObject(kept.m), kind + ": shared");
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_kept"), kind + ": attach");
+            assertNothing(kept.m.v, kind + ": not attached");
+        }
+        remove current_sm;
+    }
+
+    #! a governed publication freezes only the objects created in callDetached(): a host object that the tenant can
+    #! reach is registered but not frozen, so that restricted code still changes it
+    governedHostObjectTest() {
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        given = host_value();
+        assertEq("\"published\"", p.callFunction("publish_given"));
+        foreach object o in (models_of(given)) {
+            assertTrue(SandboxManager::isRegisteredObject(o), "registered: " + $#);
+            assertFalse(SandboxManager::isSharedObject(o), "not frozen: " + $#);
+        }
+        Program rp = tenant(manager("restricting"));
+        assertEq("\"written\"", rp.callFunction("write", given[0]));
+        assertEq("tenant", given[0].v);
+
+        # a value that the tenant created in a detached call is frozen (control)
+        remove kept;
+        assertEq("\"published\"", p.callFunction("publish_detached"));
+        assertAllShared(models_of(kept), "governed, detached");
+        remove current_sm;
+    }
+
+    #! an object of a class that the tenant declared is refused, also one created in callDetached(), which records no
+    #! sandbox (the tenant's object of the host's class created in the same way is published: the control)
+    governedOwnClassTest() {
+        current_sm = manager("trusted");
+        Program p = tenant(current_sm);
+        remove kept;
+        assertEq("\"published\"", p.callFunction("publish_detached_own", False));
+        assertTrue(SandboxManager::isSharedObject(kept));
+        remove kept;
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("publish_detached_own", True));
+        assertFalse(SandboxManager::isSharedObject(kept));
+        assertFalse(SandboxManager::isRegisteredObject(kept));
+        remove current_sm;
+    }
+
+    #! only the code of the Program that created a lazy value in a sandbox sets its classes; its commit freezes only
+    #! what its build created, not an object of the host that the value holds
+    lazyCreatorTest() {
+        Program a = tenant(manager("trusted"));
+        Program b = tenant(manager("trusted"));
+        LazySharedValue v = a.callFunction("make_lazy");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", b.callFunction("set_empty_classes", v));
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { v.setPublicationClasses(()); }));
+        assertEq("\"set\"", a.callFunction("set_classes", v));
+        assertTrue(SandboxManager::isSharedObject(v.get()));
+
+        given = new Model();
+        LazySharedValue mixed = a.callFunction("make_lazy_mixed");
+        list<auto> l = mixed.get();
+        assertTrue(SandboxManager::isRegisteredObject(l[0]), "host object: registered");
+        assertFalse(SandboxManager::isSharedObject(l[0]), "host object: not frozen");
+        assertTrue(SandboxManager::isSharedObject(l[1]), "built object: frozen");
     }
 
     classPathTest() {

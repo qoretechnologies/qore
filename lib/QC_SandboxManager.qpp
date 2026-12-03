@@ -2963,7 +2963,12 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
       of any object (of a selected class or not) at every access level, also \c private:internal members, is marked
       as shared, as shareObject() marks it: code that is restricted or acts for restricted code then cannot change,
       delete, copy or serialize it (see @ref sandbox_shared_objects); code that no sandbox governs changes it as
-      before.  An object of any other class (a logger, a controller, a client) is registered, but not marked as shared
+      before.  An object of any other class (a logger, a controller, a client) is registered, but not marked as shared.
+      Code that a trusted (governed) sandbox governs freezes only the objects created in callDetached(): an object of
+      the host that its value reaches is registered, but not frozen, so that such code cannot take away the changes
+      that other code makes to an object that the host gave it.  The contents of a @ref Qore::Thread::Queue "Queue"
+      are channel data, not part of the published graph: they are neither registered nor frozen (code that a sandbox
+      governs has them checked as checkProcessWideRegistrationOf() checks them)
 
     An object is of a selected class if its class or one of its base classes (at any access level) is a class that
     \a class_paths names: the
@@ -2982,7 +2987,9 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
     The publication waits for no lock that other code can hold: the lock of each object (and of each variable that a
     closure captured) is taken only if it is free, and an object whose members another thread holds locked (or a
     closure's captured variable, or the private data of a builtin class whose lock is held) refuses it with
-    \c SANDBOX-REGISTRATION-BUSY, which the caller can retry; no lock is held while Qore code runs, and no method,
+    \c SANDBOX-REGISTRATION-BUSY, which the caller can retry (the reader of the private data of some builtin classes,
+    such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly and never while
+    Qore code runs); no lock is held while Qore code runs, and no method,
     gate (\c memberGate()) or iterator of the value is called.  The limits of the calling code's sandbox and the
     cancellation and interrupts of the thread are checked every 4096 values; a stop refuses the publication.  The
     shared marks are set last, once the whole walk and all checks succeeded: a refused publication marks nothing as

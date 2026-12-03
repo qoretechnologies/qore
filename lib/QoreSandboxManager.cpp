@@ -4150,6 +4150,12 @@ private:
         // visitor gives; the private data of a class without a rule can hold anything and is refused (fails closed)
         std::vector<const AbstractPrivateData*> visited_pd;
         for (const auto& i : pdl.data) {
+            // the contents of a queue are channel data: a publication of host code does not read them, as the marking
+            // walk of a host registration does not, so the check covers exactly the graph that the walk marks
+            // (qore#6945)
+            if (pub_host && i.first == CID_QUEUE) {
+                continue;
+            }
             q_private_data_values_t visitor = nullptr;
             int rule = private_data_rule(i.first, visitor);
             if (!rule) {
@@ -6069,11 +6075,14 @@ struct QorePublication {
     //! true for the process-shared commit of a lazy value: the build is trusted, so the calling code's admission does
     //! not apply (the get() of any caller commits it)
     bool trusted_build;
+    //! true if code that a sandbox governs publishes the value (or created the lazy value that is committed): only
+    //! the objects created in SandboxManager::callDetached() (or in the detached build) are frozen (see select())
+    bool governed_creator;
     //! the objects of the selected classes, referenced; shared-marked once everything else has succeeded
     QoreRegisteredObjectList selected;
 
-    QorePublication(const qore_classid_t* cids, size_t cid_count, bool trusted_build) : cids(cids),
-            cid_count(cid_count), trusted_build(trusted_build) {
+    QorePublication(const qore_classid_t* cids, size_t cid_count, bool trusted_build, bool governed_creator)
+            : cids(cids), cid_count(cid_count), trusted_build(trusted_build), governed_creator(governed_creator) {
     }
 
     //! true if the object is of a selected class: its class, or a base class, has the ID of a selected class (never
@@ -6091,9 +6100,14 @@ struct QorePublication {
     }
 
     //! adds the objects of the selected classes among \a objs to selected; may throw std::bad_alloc
-    void select(const std::vector<QoreObject*>& objs) {
+    /** @param governed true for the publication of code that a sandbox governs (or of a lazy value that such code
+        created), which freezes only the objects created detached (in SandboxManager::callDetached() or in the
+        detached build): an object of the host that such code can reach is registered, but not frozen, so that such
+        code cannot take the changes of every other user of the object away
+    */
+    void select(const std::vector<QoreObject*>& objs, bool governed) {
         for (QoreObject* o : objs) {
-            if (selects(o)) {
+            if (selects(o) && (!governed || qore_object_private::get(*o)->createdDetached())) {
                 // the entry first, so that a failed allocation leaves no reference behind
                 selected.objects.push_back(nullptr);
                 o->ref();
@@ -6240,7 +6254,7 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
     rc = qore_publication_check(values, count, false, &walked.objects, desc);
     if (!rc) {
         try {
-            pub.select(walked.objects);
+            pub.select(walked.objects, pub.governed_creator);
         } catch (std::bad_alloc&) {
             rc = 4;
         }
@@ -6348,7 +6362,7 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
                     // every object of the value was marked before this walk read it: the walk is final; a
                     // publication selects the objects of its classes in the final graph (qore#6945)
                     if (pub) {
-                        pub->select(again.objects);
+                        pub->select(again.objects, true);
                     }
                     again.markDone();
                     break;
@@ -6385,30 +6399,38 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
 }
 
 int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
-        bool trusted_build, ExceptionSink* xsink) {
+        bool trusted_build, bool governed_creator, ExceptionSink* xsink) {
     assert(xsink);
     assert(cids || !count);
 #ifdef DEBUG
-    // the debug hooks of a publication apply to this call only (tests)
+    // the debug hooks of a publication apply to this call only (tests); the state of an enclosing publication (a hook
+    // that runs Qore code that publishes) is restored
     struct DbgPublicationScope {
+        bool active = qore_dbg_publication_active;
+        int busy_n = qore_dbg_publication_busy_n;
+        bool stop = qore_dbg_registered_change_check_stop;
+
         DbgPublicationScope() {
             qore_dbg_publication_active = true;
         }
         ~DbgPublicationScope() {
-            qore_dbg_publication_active = false;
-            qore_dbg_publication_busy_n = 0;
-            qore_dbg_registered_change_check_stop = false;
+            qore_dbg_publication_active = active;
+            qore_dbg_publication_busy_n = active ? busy_n : 0;
+            qore_dbg_registered_change_check_stop = active ? stop : false;
         }
     } dbg_scope;
 #endif
-    QorePublication pub(cids, count, trusted_build);
+    // code that a sandbox governs, unless this is the trusted commit of a lazy value, whose creator decides
+    QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_is_sandboxed());
     if (qore_process_wide_registration_of_intern("publish a value", &value, 1, xsink, &pub)) {
         return -1;
     }
     // everything succeeded: the shared marks are set last, so that a refused publication marks nothing as shared
     pub.share();
-    pub.selected.release(xsink);
-    return *xsink ? -1 : 0;
+    // the objects were shared: the publication succeeded, also if releasing the last reference to an object that
+    // another thread dropped meanwhile runs a destructor that raises (its exception is not the caller's)
+    pub.selected.release(nullptr);
+    return 0;
 }
 
 int qore_freeze_published_objects(const QoreValue value, const QoreClass** classes, size_t count,
@@ -6428,7 +6450,7 @@ int qore_freeze_published_objects(const QoreValue value, const QoreClass** class
         xsink->outOfMemory();
         return -1;
     }
-    return qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, xsink);
+    return qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, xsink);
 }
 
 int qore_resolve_publication_classes(const QoreListNode* paths, std::vector<qore_classid_t>& cids,

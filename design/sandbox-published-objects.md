@@ -61,12 +61,19 @@ Publication mode of `QoreDetachedValueCheck`:
   walk), and the private data of a builtin class with no rule is not read; governed mode refuses both, as the
   registration check does; the object that a call reference or closure is bound to is skipped by the rule of the
   host marking walk (`QoreDetachedValueCheck::hostSkipsBoundObject()`, the #7882 option A rule of
-  `QoreRegisteredGraphMarker::skipsBoundObject()`), so the check covers exactly the graph that the marking walk
-  registers: the host's own registry object behind a callback is neither checked, registered nor frozen
+  `QoreRegisteredGraphMarker::skipsBoundObject()`), and the contents of a `Queue` are not read (the marking walk does
+  not read them), so the check covers exactly the graph that the marking walk registers: the host's own registry
+  object behind a callback is neither checked, registered nor frozen
 - the walk is deep: it follows lists, hashes, the members of every object at every access level (also
   `private:internal`), closures' captured values and bound objects, and private data through registered visitors only,
   so a selected object under an object of a class that is not selected is frozen too. Queue contents are channel data:
-  checked, never collected or frozen
+  never collected or frozen; governed mode checks them. A node that the collecting walk reaches first in a Queue's
+  contents is walked again, and its objects collected, when the walk reaches it outside them (the #7882 F1 fix in
+  `QoreDetachedValueCheck::seen()`), so the order of the edges does not decide what is frozen
+- governed selection: code that a sandbox governs (and the commit of a lazy value that such code created,
+  `governed_creator`) freezes only the objects created detached (`qore_object_private::createdDetached()`, created in
+  `SandboxManager::callDetached()` or the detached build); an object of the host that the value reaches is registered
+  but not frozen, so that governed code cannot permanently take the changes of every other user of a host object away
 
 The walk keeps everything that it read referenced until it ends, so no destructor runs inside it; it calls no Qore
 code, method, gate or iterator of the value, and holds no lock while Qore code runs. The locks of objects and closure
@@ -97,7 +104,9 @@ without the lock. In `getIntern()`, the process-shared commit (`build_cap`) runs
 next caller builds again). Private objects never publish. Setting the classes is refused to restricted code and code
 under an isolation domain; the classes are set only once (`publication_set`), and for a value that host code created
 (`created_by_host`) only host code sets them, so governed code that holds the value cannot turn the freeze off or
-change the classes, also not after a refused or busy commit.
+change the classes, also not after a refused or busy commit; for a value that governed code created
+(`created_by_sandboxed`) only the code of the creating Program (`creator_pgm_id`) sets them, so trusted code of another
+Program cannot set them first and lock the creator out.
 
 ## Obligation of trusted code
 
