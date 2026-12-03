@@ -2120,7 +2120,7 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
 }
 
 #ifdef DEBUG
-thread_local bool qore_dbg_runtime_chosen_variant = false;
+thread_local constinit bool qore_dbg_runtime_chosen_variant = false;
 #endif
 
 //! Returns the receiver whose unbound type parameters take the type arguments inferred from a call's arguments

@@ -49,7 +49,7 @@
 
 #ifdef DEBUG
 //! the number of completion action locks that the calling thread holds (debug builds); see AsyncActionLocker
-DLLLOCAL extern thread_local int qore_dbg_async_action_locks_held;
+DLLLOCAL extern thread_local constinit int qore_dbg_async_action_locks_held;
 #endif
 
 //! Holds the lock of a completion action

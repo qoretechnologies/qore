@@ -2025,7 +2025,7 @@ struct qore_socket_private : public QoreReferenceCounter {
     friend class PrivateQoreSocketThroughputHelper;
 
     // for client certificate capture
-    static thread_local qore_socket_private* current_socket;
+    static thread_local constinit qore_socket_private* current_socket;
 
     //! The socket's descriptor, or @ref QORE_INVALID_SOCKET if the socket is closed
     /** Read without a lock, for example by isOpen(), while another thread closes the socket, which sets it with

@@ -7032,7 +7032,7 @@ int my_socket_priv::checkOpenAndNotSsl(ExceptionSink* xsink) {
     return 0;
 }
 
-thread_local qore_socket_private* qore_socket_private::current_socket;
+thread_local constinit qore_socket_private* qore_socket_private::current_socket;
 
 static int q_ssl_verify_accept_all(int preverify_ok, X509_STORE_CTX* x509_ctx) {
     //printd(5, "q_ssl_verify_accept_all() preverify_ok: %d x509_ctx: %p\n", preverify_ok, x509_ctx);

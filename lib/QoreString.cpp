@@ -4390,7 +4390,7 @@ void qore_string_private::dec_view_parent() {
 }
 
 #ifdef DEBUG
-thread_local int64 qore_dbg_string_scan_bytes = 0;
+thread_local constinit int64 qore_dbg_string_scan_bytes = 0;
 std::atomic<bool> qore_dbg_ascii_prefix_disabled{false};
 #endif
 

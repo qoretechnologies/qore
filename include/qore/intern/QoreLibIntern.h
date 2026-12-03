@@ -3386,7 +3386,7 @@ DLLLOCAL void qore_thread_local_storage_destroy();
 /** Set with InheritAllUserCodeHelper; the namespace copy constructors, which copy only public user code otherwise,
     check it when a Program is created
 */
-DLLLOCAL extern thread_local bool q_inherit_all_user_code;
+DLLLOCAL extern thread_local constinit bool q_inherit_all_user_code;
 
 //! Makes a Program created in its scope inherit all user code of its parent, also the non-public code
 class InheritAllUserCodeHelper {
