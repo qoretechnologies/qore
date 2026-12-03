@@ -71,7 +71,7 @@ class TransformingFuture<T> inherits Future<T> {
 
     @since %Qore 3.0
  */
-qclass Future<T> [dom=THREAD_CLASS; arg=AbstractFuture* f; ns=Qore::Thread; legacy_raw];
+qclass Future<T> [dom=THREAD_CLASS; arg=AbstractFuture* f; ns=Qore::Thread; legacy_raw; flags=noQoreValues];
 
 //! Blocks the calling thread until the result is available or an error occurs
 /** @param timeout_ms a @ref timeout_type "timeout" value to wait; integers are

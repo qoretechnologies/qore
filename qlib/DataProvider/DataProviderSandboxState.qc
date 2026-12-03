@@ -93,6 +93,17 @@ class DataProviderSandboxState {
                 "that records the provenance of a sandbox or runs the code of a sandboxed Program",
                 removal ? "remove" : "register", what, name);
         }
+        # the value that is registered is marked as registered by the value-aware check, which passes here as the
+        # check above did (for code that no sandbox governs, it only marks the value): a later change of it by code
+        # that a sandbox governs is then checked as the registration was (qore#7882)
+        # a type that code that no sandbox governs registers is marked once the type cache has frozen it (see
+        # DataProviderTypeEntry::freezeShared()), so that its own checks of what it holds come first
+        if (!removal && exists value && !Priv::_trusted_deferred_init
+                && !DataProviderSandboxState::inCheckedRegistration()
+                && (SandboxManager::isSandboxed() || !(value instanceof AbstractDataProviderType))) {
+            SandboxManager::checkProcessWideRegistrationOf(sprintf("register %s %y in the process-wide data provider "
+                "catalog", what, name), value);
+        }
     }
 
     #! Returns True if the calling code may change a process-wide registry or cache

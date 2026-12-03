@@ -1,0 +1,157 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class TypeCacheRegisteredTypesTest
+
+#! The types of the process-wide type cache are frozen, or marked as registered (qore#7882)
+/** Every caller of the process-wide type cache gets the same type object: a type in the cache must be frozen and a
+    shared object, also one that a deferred registration of trusted code places there while it runs for a restricted
+    reader, and a type that code that a trusted (governed) sandbox governs registers is marked as registered, so that
+    the core member-write rule, not only the type's own check, keeps that code from adding its own fields to it later.
+*/
+
+HashDataType sub host_type() {
+    return new HashDataType("q7882-type-cache");
+}
+
+AbstractDataField sub host_field(string name) {
+    return new QoreDataField(name, "a field", AbstractDataProviderType::get(StringType));
+}
+
+class TypeCacheRegisteredTypesTest inherits QUnit::Test {
+    public {
+        const TenantSource = "
+#! the type that the tenant registered
+our HashDataType kept;
+
+auto sub through(code c) {
+    return c();
+}
+
+string sub register(string path) {
+    try {
+        kept = SandboxManager::callDetached(sub () { return host_type(); });
+        DataProvider::DataProvider::registerType(path, kept);
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub add_field() {
+    try {
+        kept.addField(SandboxManager::callDetached(sub () { return host_field('q7882-tenant-field'); }));
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("TypeCacheRegisteredTypesTest", "1.0") {
+        addTestCase("a type that the host registers", \hostTest());
+        addTestCase("a type that trusted (governed) code registers", \trustedTest());
+        addTestCase("a type that a deferred registration of trusted code places for a restricted reader",
+            \deferredTest());
+        set_return_value(main());
+    }
+
+    private static Program tenant(bool trusted) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        Program p(PO_NEW_STYLE);
+        p.importFunction("host_type");
+        p.importFunction("host_field");
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    private static string newPath(string name) {
+        return sprintf("q7882/%s-%s", name, get_random_string(8));
+    }
+
+    hostTest() {
+        string path = newPath("host");
+        HashDataType t = host_type();
+        DataProvider::registerType(path, t);
+        assertEq(t, DataProvider::getTypeEx(path));
+        assertTrue(SandboxManager::isSharedObject(t), "shared");
+        # a registration of the host marks the type too: code that a sandbox governs that gets it from the cache
+        # changes it only with plain data
+        assertTrue(SandboxManager::isRegisteredObject(t), "registered");
+        # restricted code cannot add a field to it
+        Program rp = tenant(False);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            rp.callFunction("through", sub () { t.addField(host_field("q7882-restricted-field")); });
+        });
+        assertNothing(t.getFields(){"q7882-restricted-field"});
+    }
+
+    trustedTest() {
+        string path = newPath("trusted");
+        Program p = tenant(True);
+        assertEq("registered", p.callFunction("register", path));
+        HashDataType t = cast<HashDataType>(DataProvider::getTypeEx(path));
+        assertTrue(SandboxManager::isSharedObject(t), "shared");
+        assertTrue(SandboxManager::isRegisteredObject(t), "registered");
+        # the type's own check allows trusted (governed) code to change a shared type (qore#7879); the core rule of a
+        # registered object refuses the field that the tenant attaches
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("add_field"));
+        assertNothing(t.getFields(){"q7882-tenant-field"});
+        # the host still changes it, and what it adds is marked
+        AbstractDataField f = host_field("q7882-host-field");
+        t.addField(f);
+        assertTrue(SandboxManager::isRegisteredObject(f), "field added by the host");
+    }
+
+    deferredTest() {
+        string app = sprintf("TypeCacheRegisteredTypes_%s", get_random_string(8));
+        string path = newPath("deferred");
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app,
+            "short_desc": "test",
+            "desc": "test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        }));
+        # the registration of trusted code that runs when a restricted reader first reads the app's actions
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            DataProvider::registerType(path, host_type());
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app, "action": "lazy", "path": "/lazy", "display_name": "lazy", "short_desc": "lazy",
+                "desc": "lazy", "action_code": DPAT_API,
+            });
+        });
+        Program rp = tenant(False);
+        assertEq("lazy", rp.callFunction("through", auto sub () {
+            return DataProviderActionCatalog::getAppActionEx(app, "lazy").action;
+        }));
+        HashDataType t = cast<HashDataType>(DataProvider::getTypeEx(path));
+        # the type that every caller of the cache gets is frozen, also when the deferred registration ran for the
+        # restricted reader
+        assertTrue(SandboxManager::isSharedObject(t), "shared");
+        Program rp2 = tenant(False);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            rp2.callFunction("through", sub () { t.addField(host_field("q7882-deferred-field")); });
+        });
+        assertNothing(t.getFields(){"q7882-deferred-field"});
+    }
+}

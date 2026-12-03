@@ -162,7 +162,7 @@ if (!result.valid) {
 
 @since json 1.11
 */
-qclass JsonSchema [arg=JsonSchemaValidator* jschema; ns=Qore::Json];
+qclass JsonSchema [arg=JsonSchemaValidator* jschema; ns=Qore::Json; flags=noQoreValues];
 
 //! Creates a JsonSchema validator from a schema hash
 /** @param schema the JSON Schema as a Qore hash
