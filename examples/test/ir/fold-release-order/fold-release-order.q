@@ -1080,6 +1080,45 @@ sub ff_phi_msel_map() {
         log += "inner catch";
     }
 }
+# handler-less fused foreach (no saved exception target): frame-exit order must match AST (Refs #8096)
+sub ff_no_handler() {
+    foreach H h in (map hs($1.raise("none"), "ffp2x"), (map m($1, "none"), new LIt("ffp"))) {
+        log += "body " + h.n;
+    }
+}
+# predicate-Phi release marked exception-only in a fused foreach with a normal iteration before the raise (Refs #8096)
+sub ff_phi_sel_takeover() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "ffq2x"),
+                (map m($1, "none"), (select new LIt("ffq"), ($2 ?? $1).n != ""))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+#! a logged iterator whose next() raises after yielding the first element (Refs #8096)
+class LNextIt inherits LIt {
+    constructor(string pp) : LIt(pp, 3) {
+    }
+
+    bool next() {
+        if (i == 1) {
+            throw "NEXT";
+        }
+        return LIt::next();
+    }
+}
+# map stage whose value is an element-derived Phi ($2 ?? $1), read by a later select, followed by next() raising
+sub ff_stage_phi_sel_next() {
+    try {
+        foreach H h in (select (map ($2 ?? $1), new LNextIt("ffv")), $1.n != "none") {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
 # folds whose expression gives the accumulator and the element through Phis (($3 ?? $1).n, ($3 ?? $2).n) and
 # raises, with and without a handler: the accumulator is released before the element (qore#8050)
 sub fx_it() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "ka3"), new It("ka", 4); }
@@ -1229,6 +1268,7 @@ const Cases = (
     "ff_two_maps", "ff_new", "ff_three_maps", "ff_three_maps_mid", "ff_list", "ff_map_sel", "ff_map_msel",
     "ff_map_msel_pred", "ff_map_msel_obj", "ff_take", "ff_stage_ternary", "ff_stage_coalesce", "ff_stage_input",
     "ff_direct", "ff_body", "ff_phi_sel", "ff_phi_msel", "ff_phi_takewhile", "ff_phi_msel_map",
+    "ff_no_handler", "ff_phi_sel_takeover", "ff_stage_phi_sel_next",
     "fx_it", "fx_elem", "fx_first", "fx_chain", "fx_list", "fx_tlist", "fx_lit", "fx_nested", "fx_inner_call", "fx_ctx",
     "fx_sel", "fx_h", "fx_first_h", "fx_list_h", "fx_chain_h", "fx_nested_h", "fx_inner_call_h", "fx_ctx_h",
     "fx_foldr_h", "fx_sel_h", "fx_either", "fx_either_h",
