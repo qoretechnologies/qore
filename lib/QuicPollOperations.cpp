@@ -173,21 +173,37 @@ static void clampPollTimeoutToDeadline(QoreHashNode* poll_info, int64_t deadline
     }
 }
 
-#ifdef __linux__
-//! Log and clear a readPacketBatch exception (shared by the recvmmsg() batch recv helpers, which only Linux has)
-static void logBatchError(ExceptionSink* xsink, QuicSession* target, int batch_count) {
+//! Log and clear a packet-read exception from recvAndDispatchQuicPackets(), and emit a terminal
+//! CONNECTION_CLOSE frame when required by the ngtcp2 contract (qore#8355).
+/** Sessions marked dropped_ (NGTCP2_ERR_RETRY, NGTCP2_ERR_DROP_CONN, or ngtcp2_err_is_fatal) must not send
+    CONNECTION_CLOSE; all other terminal read errors emit CONNECTION_CLOSE so the peer is notified and ngtcp2
+    transitions into the closing period (making target->isClosed() true).
+*/
+static void handleDispatchReadError(int fd, QuicSession* target, ExceptionSink* xsink, int batch_count) {
     QoreStringValueHelper err_str(xsink->getExceptionErr());
     QoreStringValueHelper desc_str(xsink->getExceptionDesc());
-    fprintf(stderr, "QUIC WARNING: readPacketBatch error "
-        "(session %lld%s, %d packets): %s: %s\n",
+    xsink->clear();
+
+    if (!target->isDropped() && !target->isClosed()) {
+        uint8_t close_buf[1280];
+        ssize_t close_len = target->writeConnectionClose(close_buf, sizeof(close_buf));
+        if (close_len > 0) {
+            struct sockaddr_storage remote_addr;
+            socklen_t remote_addrlen;
+            target->getRemoteAddrCopy(remote_addr, remote_addrlen);
+            (void)sendto(fd, close_buf, static_cast<size_t>(close_len), 0,
+                reinterpret_cast<const struct sockaddr*>(&remote_addr), remote_addrlen);
+        }
+    }
+
+    fprintf(stderr, "QUIC WARNING: %s error (session %lld%s%s): %s: %s\n",
+        batch_count > 0 ? "readPacketBatch" : "readPacket",
         (long long)target->getSessionId(),
         target->isClosed() ? ", now closed" : "",
-        batch_count,
+        batch_count > 0 ? (", " + std::to_string(batch_count) + " packets").c_str() : "",
         *err_str ? err_str->c_str() : "unknown",
         *desc_str ? desc_str->c_str() : "unknown");
-    xsink->clear();
 }
-#endif
 
 //! Answers a datagram that no connection of the listener takes with a stateless reset, if it is to be answered
 /** RFC 9000 section 10.3 (qore#6931): a short-header packet of a connection that the listener does not know (it
@@ -369,7 +385,7 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
                 if (batch_count > 0) {
                     batch_target->readPacketBatch(batch, batch_count, xsink);
                     if (*xsink) {
-                        logBatchError(xsink, batch_target, batch_count);
+                        handleDispatchReadError(fd, batch_target, xsink, batch_count);
                     }
                 }
                 // Start new batch for the different session.
@@ -401,7 +417,7 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
         if (batch_target && batch_count > 0) {
             batch_target->readPacketBatch(batch, batch_count, xsink);
             if (*xsink) {
-                logBatchError(xsink, batch_target, batch_count);
+                handleDispatchReadError(fd, batch_target, xsink, batch_count);
             }
         }
 
@@ -489,16 +505,9 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
         // an error is reported in xsink
         target->readPacket(recv_buf, static_cast<size_t>(nread), path, xsink);
         if (*xsink) {
-            // Log exception details and continue; a single session error should not
-            // stop the server from receiving packets for other sessions
-            QoreStringValueHelper err_str(xsink->getExceptionErr());
-            QoreStringValueHelper desc_str(xsink->getExceptionDesc());
-            fprintf(stderr, "QUIC WARNING: readPacket error (session %lld%s): %s: %s\n",
-                (long long)target->getSessionId(),
-                target->isClosed() ? ", now closed" : "",
-                *err_str ? err_str->c_str() : "unknown",
-                *desc_str ? desc_str->c_str() : "unknown");
-            xsink->clear();
+            // Log exception details, emit CONNECTION_CLOSE if required, and continue; a single session error
+            // should not stop the server from receiving packets for other sessions
+            handleDispatchReadError(fd, target, xsink, 0);
         }
     }
 #endif

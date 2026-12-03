@@ -1,0 +1,52 @@
+#!/usr/bin/env qore
+# test-platform: macos - QUIC ngtcp2 packet batch error classification and CONNECTION_CLOSE handling
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8355: QuicSession::readPacketBatch() must stop processing packets at the first ngtcp2 error that requires
+    connection termination (TLS errors, transport errors, fatal errors, server drop/retry, draining/closing), report
+    terminal errors through xsink, and allow CONNECTION_CLOSE emission per the ngtcp2 contract.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class QuicBatchRecvErrorsTest
+
+class QuicBatchRecvErrorsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("QuicBatchRecvErrors", "1.0", \ARGV) {
+        addTestCase("QUIC batch receive error classification unit tests", \unitTests());
+        set_return_value(main());
+    }
+
+    unitTests() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build for dbg_run_quic_batch_recv_error_tests()");
+        }
+        hash<auto> res = call_function("dbg_run_quic_batch_recv_error_tests");
+        assertGt(0, res.test_count, "ran QUIC batch recv error unit tests");
+        assertEq(0, res.fail_count, sprintf("passed %d/%d assertions", res.pass_count, res.test_count));
+    }
+}

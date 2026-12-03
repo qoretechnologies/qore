@@ -2593,11 +2593,21 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
         if (is_server_ && (rv == NGTCP2_ERR_RETRY || rv == NGTCP2_ERR_DROP_CONN)) {
             retry_requested_.store(rv == NGTCP2_ERR_RETRY, std::memory_order_release);
             dropped_.store(true, std::memory_order_release);
+            wakeSettingsWaiters();
+            notifyStreamDrain();
             xsink->raiseException("QUIC-DROP-CONN", "the client Initial does not start the ClientHello "
                 "(%s); dropping the connection without CONNECTION_CLOSE so the client retransmits",
                 ngtcp2_strerror(rv));
             return -1;
         }
+        // Per ngtcp2 contract, fatal errors (ngtcp2_err_is_fatal) require immediate connection teardown
+        // without calling ngtcp2_conn_write_connection_close(); mark dropped_ so isClosed() is true
+        // immediately and no further packets are processed (qore#8355).
+        if (ngtcp2_err_is_fatal(rv)) {
+            dropped_.store(true, std::memory_order_release);
+        }
+        wakeSettingsWaiters();
+        notifyStreamDrain();
         raiseReadErrorLocked(rv, xsink);
         return -1;
     }
@@ -2692,6 +2702,10 @@ int QuicSession::readPacket(const uint8_t* data, size_t len,
     return readPacketLocked(data, len, path, xsink);
 }
 
+#ifdef DEBUG
+std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook{nullptr};
+#endif
+
 int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
                                   ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
@@ -2705,6 +2719,7 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
     if (count > 0 && sock_) {
         sock_->markDataReceived();
     }
+    bool any_read = false;
     for (int i = 0; i < count; ++i) {
         ngtcp2_pkt_info pi{};
 
@@ -2715,40 +2730,70 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
         // guard ngtcp2_conn_read_pkt() just like readPacketLocked() so failed packet reads
         // cannot leave stale OpenSSL errors on the thread's error queue (qore#8271)
         QoreOpenSSLErrorClearer err_clearer;
-        int rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
-                                       packets[i].data, packets[i].len, last_rx_ts_);
+        int rv;
+#ifdef DEBUG
+        bool hook_handled = false;
+        if (auto hook = qore_dbg_quic_read_pkt_hook.load(std::memory_order_acquire)) {
+            rv = hook(this, i, hook_handled);
+        }
+        if (!hook_handled) {
+            rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
+                                      packets[i].data, packets[i].len, last_rx_ts_);
+        }
+#else
+        rv = ngtcp2_conn_read_pkt(conn_, &packets[i].path, &pi,
+                                  packets[i].data, packets[i].len, last_rx_ts_);
+#endif
         if (rv != 0) {
             if (rv == NGTCP2_ERR_DRAINING || rv == NGTCP2_ERR_CLOSING) {
-                // see readPacketLocked()
+                // see readPacketLocked(): connection shutting down — no further packets processed or transmitted
                 wakeSettingsWaiters();
                 notifyStreamDrain();
-                break;  // connection shutting down — no more packets can be processed
+                return 0;
             }
             // see readPacketLocked(): drop silently so the client's retransmitted Initial starts
-            // a new connection; the session is reaped as closed
+            // a new connection; the session is reaped as closed without CONNECTION_CLOSE
             if (is_server_ && (rv == NGTCP2_ERR_RETRY || rv == NGTCP2_ERR_DROP_CONN)) {
                 retry_requested_.store(rv == NGTCP2_ERR_RETRY, std::memory_order_release);
                 dropped_.store(true, std::memory_order_release);
-                break;
+                wakeSettingsWaiters();
+                notifyStreamDrain();
+                xsink->raiseException("QUIC-DROP-CONN", "the client Initial does not start the ClientHello "
+                    "(%s); dropping the connection without CONNECTION_CLOSE so the client retransmits",
+                    ngtcp2_strerror(rv));
+                return -1;
             }
-            // Log per-packet errors and continue (matching existing batch error handling)
-            printd(1, "QuicSession::readPacketBatch(): packet %d/%d failed: %s (rv=%d)\n",
-                i, count, ngtcp2_strerror(rv), rv);
-            continue;
+            // Per ngtcp2 contract (ngtcp2_conn_read_pkt), recoverable packet drops already return 0;
+            // every other negative error (NGTCP2_ERR_CRYPTO, transport/protocol errors, and fatal errors
+            // such as NGTCP2_ERR_CALLBACK_FAILURE / NGTCP2_ERR_NOMEM) requires stopping immediately and
+            // terminating the connection (qore#8355).
+            if (ngtcp2_err_is_fatal(rv)) {
+                dropped_.store(true, std::memory_order_release);
+            }
+            wakeSettingsWaiters();
+            notifyStreamDrain();
+            raiseReadErrorLocked(rv, xsink);
+            return -1;
         }
+        if (!is_server_) {
+            noteReceivedDcidLocked(packets[i].data, packets[i].len);
+        }
+        any_read = true;
 #ifdef DEBUG
         quic_test_count_rx(is_server_);
 #endif
     }
 
-    // Signal pending write once for the entire batch
-    pending_write_.store(true, std::memory_order_release);
+    if (any_read) {
+        // Signal pending write once for the entire batch
+        pending_write_.store(true, std::memory_order_release);
 #ifdef DEBUG
-    // the packets can have acknowledged the data in flight (issue #7354)
-    if (qore_dbg_quic_idle_waiters.load(std::memory_order_acquire)) {
-        qore_dbg_quic_notify_idle_waiters();
-    }
+        // the packets can have acknowledged the data in flight (issue #7354)
+        if (qore_dbg_quic_idle_waiters.load(std::memory_order_acquire)) {
+            qore_dbg_quic_notify_idle_waiters();
+        }
 #endif
+    }
 
     return 0;
 }
