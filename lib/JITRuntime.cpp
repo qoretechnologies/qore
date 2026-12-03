@@ -2563,11 +2563,11 @@ static int qore_check_call_target_impl(const QoreValue& call, const QoreValue& t
         // a resolved call reference (as qore_rt_call_closure_fast_impl() dispatches it): an unresolved one is a parse
         // node that needs evaluation, never a value
         assert(dynamic_cast<const ResolvedCallReferenceNode*>(target_node));
-        // a call with positional arguments looks the method of a reference to a method of an object up before it
-        // evaluates the arguments, as CallReferenceCallNode::evalImpl() does; a named call evaluates them first
-        // (CallReferenceCallNode::evalRuntimeNamedWithArgs(), qore#8371)
+        // the method of a reference to a method of an object is looked up before the arguments are evaluated, as the
+        // AST interpreter looks it up (CallReferenceCallNode::evalImpl() -> invokeResolved(): dispatchValue() for
+        // positional arguments, dispatchNamed() for named arguments; qore#8371)
         return qore_call_reference_check_target(static_cast<const ResolvedCallReferenceNode*>(target_node), xsink,
-            !static_cast<const CallReferenceCallNode*>(node)->getRuntimeArgNames());
+            true, static_cast<const CallReferenceCallNode*>(node)->getRuntimeArgNames() != nullptr);
     }
     if (node && node->getType() == NT_SELF_CALL) {
         // an unqualified call to a method: its object is self (issue #5823)

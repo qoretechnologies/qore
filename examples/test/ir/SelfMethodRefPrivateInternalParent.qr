@@ -37,6 +37,51 @@ class MrBase {
         return c(1);
     }
 
+    private:internal int boom() {
+        throw "MR-BOOM", "the argument raised";
+    }
+
+    #! a public method, referenced in the code of this class
+    string pub(int v) {
+        return sprintf("MrBase::pub %d", v);
+    }
+
+    #! named arguments: the method is looked up before them, as for positional arguments
+    string refPinNamed(int v) {
+        code c = \pin();
+        return c(v: v);
+    }
+
+    string refPinNamedArgs() {
+        code c = \pin();
+        return c(v: deleteSelf());
+    }
+
+    string refPinNamedBoom() {
+        code c = \pin();
+        return c(v: boom());
+    }
+
+    string refPinBoom() {
+        code c = \pin();
+        return c(boom());
+    }
+
+    string refPubArgs() {
+        code c = \pub();
+        return c(deleteSelf());
+    }
+
+    string refPubNamedArgs() {
+        code c = \pub();
+        return c(v: deleteSelf());
+    }
+
+    #! returns a reference to the private:internal method, which code outside the class calls
+    code getPinRef() {
+        return \pin();
+    }
+
     #! the reference called many times, so that a check made once per reference is seen to hold
     int refPinRepeated(int n) {
         code c = \pin();
@@ -55,6 +100,13 @@ class MrBase {
             case "pin args": return refPinArgs();
             case "pin deleted": return refPinDeleted();
             case "repeated": return refPinRepeated(20);
+            case "pin named": return refPinNamed(v);
+            case "pin named args": return refPinNamedArgs();
+            case "pin named boom": return refPinNamedBoom();
+            case "pin boom": return refPinBoom();
+            case "pub args": return refPubArgs();
+            case "pub named args": return refPubNamedArgs();
+            case "ref": return getPinRef();
         }
         throw "MR-ERROR", name;
     }
@@ -77,6 +129,13 @@ class MrPrivate inherits private MrBase {
             case "pin args": return refPinArgs();
             case "pin deleted": return refPinDeleted();
             case "repeated": return refPinRepeated(20);
+            case "pin named": return refPinNamed(v);
+            case "pin named args": return refPinNamedArgs();
+            case "pin named boom": return refPinNamedBoom();
+            case "pin boom": return refPinBoom();
+            case "pub args": return refPubArgs();
+            case "pub named args": return refPubNamedArgs();
+            case "ref": return getPinRef();
         }
         throw "MR-ERROR", name;
     }
@@ -90,6 +149,13 @@ class MrInternal inherits private:internal MrBase {
             case "pin args": return refPinArgs();
             case "pin deleted": return refPinDeleted();
             case "repeated": return refPinRepeated(20);
+            case "pin named": return refPinNamed(v);
+            case "pin named args": return refPinNamedArgs();
+            case "pin named boom": return refPinNamedBoom();
+            case "pin boom": return refPinBoom();
+            case "pub args": return refPubArgs();
+            case "pub named args": return refPubNamedArgs();
+            case "ref": return getPinRef();
         }
         throw "MR-ERROR", name;
     }
@@ -112,7 +178,8 @@ sub show(string label, code c) {
     }
 }
 
-foreach string name in (("pin", "pin args", "pin deleted", "repeated")) {
+foreach string name in (("pin", "pin args", "pin deleted", "repeated", "pin named", "pin named args",
+        "pin named boom", "pin boom", "pub args", "pub named args")) {
     show("base " + name, auto sub () { return (new MrBase()).call(name, 1); });
     show("public " + name, auto sub () { return (new MrPublic()).call(name, 2); });
     show("public private " + name, auto sub () { return (new MrPublicPrivate()).call(name, 3); });
@@ -120,4 +187,22 @@ foreach string name in (("pin", "pin args", "pin deleted", "repeated")) {
     show("internal " + name, auto sub () { return (new MrInternal()).run(name, 5); });
     show("internal child " + name, auto sub () { return (new MrInternalChild()).run(name, 6); });
     show("internal child private " + name, auto sub () { return (new MrInternalChildPrivate()).run(name, 7); });
+}
+
+# references called by code outside the class: the method is looked up before the arguments, whose side effect is not
+# seen when the lookup raises an error
+int side_effects = 0;
+int sub side_effect() {
+    ++side_effects;
+    return 1;
+}
+foreach string kind in (("internal child", "internal child private")) {
+    MrInternal o = kind == "internal child" ? new MrInternalChild() : new MrInternalChildPrivate();
+    code c = o.run("ref", 0);
+    side_effects = 0;
+    show("outside " + kind + " positional", auto sub () { return c(side_effect()); });
+    show("outside " + kind + " positional side effects", auto sub () { return side_effects; });
+    side_effects = 0;
+    show("outside " + kind + " named", auto sub () { return c(v: side_effect()); });
+    show("outside " + kind + " named side effects", auto sub () { return side_effects; });
 }
