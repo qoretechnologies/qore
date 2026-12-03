@@ -149,14 +149,18 @@ AutoVLock::AutoVLock(ExceptionSink* n_xsink) : o(0), xsink(n_xsink), priv(0) {
 AutoVLock::~AutoVLock() {
     //printd(5, "AutoVLock::~AutoVLock() this=%p size=%d\n", this, size());
     del();
+    // a lock without member notifications or data breakpoint records ends with this one test (qore#5565)
+    if (!priv) [[likely]] {
+        return;
+    }
     // the records of the writes of the members of watched objects for the other Programs are made after the lock is
     // released, so after the values are stored (qore#5565); the writing thread noted them before the store
-    if (priv && priv->data_watch_notes) {
+    if (priv->data_watch_notes) {
         for (const DataWatchPendingNote& n : *priv->data_watch_notes) {
             qore_data_watch_publish_object_write(n);
         }
     }
-    if (priv && priv->notify_list) {
+    if (priv->notify_list) {
         ExceptionSink xsink2;
 
         for (qore_notify_list_t::iterator i = priv->notify_list->begin(), e = priv->notify_list->end(); i != e; ++i) {
