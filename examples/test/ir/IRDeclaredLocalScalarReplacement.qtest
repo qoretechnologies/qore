@@ -60,6 +60,8 @@ class IRDeclaredLocalScalarReplacementTest inherits QUnit::Test {
         const ReplacedLists = ("rootList",);
         #! the functions whose hash must stay: it is read without a value
         const Kept = ("readUnassigned", "readBeforeAssigned", "reentered", "hashTry");
+        #! the functions whose list must stay: an exception can skip its assignment
+        const KeptLists = ("listTry",);
     }
 
     constructor() : QUnit::Test("IRDeclaredLocalScalarReplacementTest", "1.0", \ARGV) {
@@ -96,6 +98,9 @@ class IRDeclaredLocalScalarReplacementTest inherits QUnit::Test {
         }
         foreach string name in (Kept) {
             assertRegex("IR-OPT: " + name + ":.* scalar-hashes=0 ", stats, name + " hash kept");
+        }
+        foreach string name in (KeptLists) {
+            assertRegex("IR-OPT: " + name + ":.* scalar-lists=0 ", stats, name + " list kept");
         }
     }
 

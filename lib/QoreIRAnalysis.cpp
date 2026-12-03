@@ -4261,6 +4261,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             }
             return exception_reachability->reachesAnyAvoiding(target, store_block, {use_block});
         };
+        // each handler is checked once
+        std::unordered_set<const QoreIRBasicBlock*> checked_handlers;
         const auto& instructions = store_block->instructions;
         for (size_t offset = 0; offset < store.offset; ++offset) {
             const QoreIRInstruction* inst = instructions[offset].get();
@@ -4268,7 +4270,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
             if (!handler && (inst->opcode == QoreIROpcode::Throw || inst->opcode == QoreIROpcode::Rethrow)) {
                 handler = static_cast<const QoreIRThrowInstruction*>(inst)->exception_target;
             }
-            if (handler && bypasses(handler)) {
+            if (handler && checked_handlers.insert(handler).second && bypasses(handler)) {
                 return false;
             }
         }
@@ -4659,6 +4661,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         // (hash<string, int> h;): they read no value that the replacement must give, so no store has to dominate them,
         // and they are removed with the local's other accesses (qore#8348)
         std::vector<const QoreIRInstruction*> unused_loads;
+        std::vector<const InstructionPosition*> unused_load_positions;
         std::vector<const QoreIRInstruction*> local_cleanup;
         bool invalid = false;
         for (const InstructionPosition& position : accesses) {
@@ -4677,6 +4680,7 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 if (!position.inst->exception_target
                         && (load_uses == uses.end() || load_uses->second.empty())) {
                     unused_loads.push_back(position.inst);
+                    unused_load_positions.push_back(&position);
                 } else {
                     load_positions.push_back(&position);
                 }
@@ -4689,7 +4693,10 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
         }
         // without the loads that nothing uses, the store must run on every path to the local's other accesses (see
         // store_runs_before())
-        if (!invalid && store_pos && !unused_loads.empty()) {
+        // (only if the store does not dominate one of those loads, as in the constant-local analysis: otherwise the
+        // checks below are those of a local declared with its value)
+        if (!invalid && store_pos && std::any_of(unused_load_positions.begin(), unused_load_positions.end(),
+                [&](const InstructionPosition* load_pos) { return !dominates(*store_pos, *load_pos, true); })) {
             for (const InstructionPosition* load_pos : load_positions) {
                 if (!store_runs_before(*store_pos, *load_pos)) {
                     invalid = true;
