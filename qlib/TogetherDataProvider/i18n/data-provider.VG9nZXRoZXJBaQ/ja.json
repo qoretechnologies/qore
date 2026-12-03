@@ -524,7 +524,7 @@
           "message": "コマンドはコンテナのEnTRYPOINTをオーバーライドします。 配列として提供(例、 [\"/bin/sh\"、\"-c\"])"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Y3B1.display_name": {
-          "source": "Cpu",
+          "source": "CPU",
           "message": "Cpuの特長"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Y3B1.short_desc": {
@@ -548,7 +548,7 @@
           "message": "説明は、あなたの展開のオプションの人間読みやすい説明です"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.display_name": {
-          "source": "Environment Variables",
+          "source": "Environment variables",
           "message": "環境変数"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.short_desc": {
@@ -596,7 +596,7 @@
           "message": "ValueFromSecretは名前またはIDでシークレットを参照し、その値として使用します。APIキーまたはパスワードなどの機密値に使用します。ValueまたはValueFromSecretのいずれか一方のみを設定する必要があります。両方を設定しないでください"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X2NvdW50.display_name": {
-          "source": "GPU Count",
+          "source": "GPU count",
           "message": "GPU カウント"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X2NvdW50.short_desc": {
@@ -608,7 +608,7 @@
           "message": "GPUCount は、コンテナインスタンスごとに割り当てる GPU の数です。 デフォルトは 0 に指定されていない場合"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.display_name": {
-          "source": "GPU Type",
+          "source": "GPU type",
           "message": "GPU タイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.short_desc": {
@@ -620,23 +620,23 @@
           "message": "GPUType は、 GPU 使用するハードウェア(例えば、「h100-80gb」)。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtODBnYg.display_name": {
-          "source": "H100 80gb",
+          "source": "H100 80GB",
           "message": "H100 80gbの"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtNDBnYi1taWc.display_name": {
-          "source": "H100 40gb Mig",
+          "source": "H100 40GB MIG",
           "message": "H100 40gbのミグ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgyMDAtMTQwZ2I.display_name": {
-          "source": "H200 140gb",
+          "source": "H200 140GB",
           "message": "H200の140gb"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmIyMDAtMTkyZ2I.display_name": {
-          "source": "B200 192gb",
+          "source": "B200 192GB",
           "message": "B200 192gbの特長"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.aGVhbHRoX2NoZWNrX3BhdGg.display_name": {
-          "source": "Health Check Path",
+          "source": "Health check path",
           "message": "健康チェックパス"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.aGVhbHRoX2NoZWNrX3BhdGg.short_desc": {
@@ -660,7 +660,7 @@
           "message": "Image は、レジストリ.together.ai から展開するコンテナイメージです。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWF4X3JlcGxpY2Fz.display_name": {
-          "source": "Max Replicas",
+          "source": "Max replicas",
           "message": "最高のレプリカ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWF4X3JlcGxpY2Fz.short_desc": {
@@ -684,7 +684,7 @@
           "message": "メモリは、GibB(0.5 = 512MiB)のコンテナインスタンスごとに割り当てるRAMの量です。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWluX3JlcGxpY2Fz.display_name": {
-          "source": "Min Replicas",
+          "source": "Min replicas",
           "message": "最低のレプリカ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWluX3JlcGxpY2Fz.short_desc": {
@@ -732,7 +732,7 @@
           "message": "ストレージは、コンテナインスタンスごとに割り当てるエピヘムアルディスクストレージの量(例えば、10 = 10GiB)です。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.display_name": {
-          "source": "Termination Grace Period Seconds",
+          "source": "Termination grace period seconds",
           "message": "終了 グレース期間秒"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "コマンドはコンテナのEnTRYPOINTをオーバーライドします。 配列として提供(例、 [\"/bin/sh\"、\"-c\"])"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Y3B1.display_name": {
-          "source": "Cpu",
+          "source": "CPU",
           "message": "Cpuの特長"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Y3B1.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "説明は、あなたの展開のオプションの人間読みやすい説明です"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.display_name": {
-          "source": "Environment Variables",
+          "source": "Environment variables",
           "message": "環境変数"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "ValueFromSecretは名前またはIDでシークレットを参照し、その値として使用します。APIキーまたはパスワードなどの機密値に使用します。ValueまたはValueFromSecretのいずれか一方のみを設定する必要があります。両方を設定しないでください"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X2NvdW50.display_name": {
-          "source": "GPU Count",
+          "source": "GPU count",
           "message": "GPU カウント"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X2NvdW50.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "GPUCount はコンテナインスタンスごとに割り当てる GPU の数です。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.display_name": {
-          "source": "GPU Type",
+          "source": "GPU type",
           "message": "GPU タイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.short_desc": {
@@ -1120,23 +1120,23 @@
           "message": "GPUType は、 GPU 使用するハードウェア(例:「h100-80gb」)"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtODBnYg.display_name": {
-          "source": "H100 80gb",
+          "source": "H100 80GB",
           "message": "H100 80gbの"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtNDBnYi1taWc.display_name": {
-          "source": "H100 40gb Mig",
+          "source": "H100 40GB MIG",
           "message": "H100 40gbのミグ"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgyMDAtMTQwZ2I.display_name": {
-          "source": "H200 140gb",
+          "source": "H200 140GB",
           "message": "H200の140gb"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmIyMDAtMTkyZ2I.display_name": {
-          "source": "B200 192gb",
+          "source": "B200 192GB",
           "message": "B200 192gbの特長"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aGVhbHRoX2NoZWNrX3BhdGg.display_name": {
-          "source": "Health Check Path",
+          "source": "Health check path",
           "message": "健康チェックパス"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aGVhbHRoX2NoZWNrX3BhdGg.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "Image は、レジストリ.together.ai から展開するコンテナイメージです。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4X3JlcGxpY2Fz.display_name": {
-          "source": "Max Replicas",
+          "source": "Max replicas",
           "message": "最高のレプリカ"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4X3JlcGxpY2Fz.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "メモリは、GibB(0.5 = 512MiB)のコンテナインスタンスごとに割り当てるRAMの量です。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWluX3JlcGxpY2Fz.display_name": {
-          "source": "Min Replicas",
+          "source": "Min replicas",
           "message": "最低のレプリカ"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWluX3JlcGxpY2Fz.short_desc": {
@@ -1232,7 +1232,7 @@
           "message": "ストレージは、コンテナインスタンスごとに割り当てるエピヘムアルディスクストレージの量(例えば、10 = 10GiB)です。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.display_name": {
-          "source": "Termination Grace Period Seconds",
+          "source": "Termination grace period seconds",
           "message": "終了 グレース期間秒"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "クエリするモデルの名前。<br> <br> [全てを見る Together AIチャットモデル](https://docs.together.ai/docs/serverless-models#chat-models)\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "最大トークン数"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "応答のランダム性度を決定する0-1からの小数。 1つ未満の温度は、より正確であり、質問の回答や要約のために適切です。 1 に近い値で、出力のランダム性が向上します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX3A.display_name": {
-          "source": "Top P",
+          "source": "Top p",
           "message": "Top P"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX3A.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "累積確率に基づいて予測されたトークンの選択肢の数を動的に調整するために使用されるパーセンテージ(また、核パラメータと呼ばれる)。 これは、すべての可能性が高いトークンがフィルタアウトされる可能性が高い下にある確率のしきい値を指定します。 この技術は、多様性を維持し、より流暢で自然な文章を生成するのに役立ちます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX2s.display_name": {
-          "source": "Top K",
+          "source": "Top k",
           "message": "Top K"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX2s.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "次の予測された単語やトークンの選択肢の数を制限するために使用される整数。 発生確率に基づいて、各ステップで考慮するトークンの最大数を指定します。 この技術は、生成プロセスを高速化し、最も可能性が高いオプションに焦点を当てて生成されたテキストの品質を向上させることができます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29udGV4dF9sZW5ndGhfZXhjZWVkZWRfYmVoYXZpb3I.display_name": {
-          "source": "Context Length Exceeded Behavior",
+          "source": "Context length exceeded behavior",
           "message": "コンテキスト長超過時の動作"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29udGV4dF9sZW5ndGhfZXhjZWVkZWRfYmVoYXZpb3I.short_desc": {
@@ -2232,7 +2232,7 @@
           "message": "エラー"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.display_name": {
-          "source": "Repetition Penalty",
+          "source": "Repetition penalty",
           "message": "繰り返しペナルティ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.short_desc": {
@@ -2280,7 +2280,7 @@
           "message": "各プロンプトで生成する完了回数。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWluX3A.display_name": {
-          "source": "Min P",
+          "source": "Min p",
           "message": "最小P"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWluX3A.short_desc": {
@@ -2292,7 +2292,7 @@
           "message": "代替として使用できる 0 と 1 の間の数 top_p そしてトップk。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "存在ペナルティ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -2304,7 +2304,7 @@
           "message": "正の値が新しいトピックについて話すモデルの可能性を増加させる -2.0 と 2.0 の間の数。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "頻度ペナルティ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "-2.0と2.0の間の数字で、正の値が既に述べたトークンを繰り返す可能性が低下します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Logitバイアス"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "再現性のためのシード値。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25fY2FsbA.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "関数呼び出し"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25fY2FsbA.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "名前"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "レスポンス形式"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "タイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "ツール選択"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "ヒマラヤ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2hhdF90ZW1wbGF0ZV9rd2FyZ3M.display_name": {
-          "source": "Chat Template Kwargs",
+          "source": "Chat template kwargs",
           "message": "チャットテンプレートKwargs"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2hhdF90ZW1wbGF0ZV9rd2FyZ3M.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "モデルエンジンにパスする追加の構成。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.display_name": {
-          "source": "Safety Model",
+          "source": "Safety model",
           "message": "安全モデル"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "トークンを検証するために使用されるモデレーションモデルの名前。 利用可能なモデレーションモデルから選択 [詳しくはこちら](https://docs.together.ai/docs/inference-models#moderation-models)."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "推論エフォート"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "クエリするモデルの名前。<br> <br> [全てを見る Together AIチャットモデル](https://docs.together.ai/docs/serverless-models#chat-models)\n"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "最大トークン数"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -2692,7 +2692,7 @@
           "message": "応答のランダム性度を決定する0-1からの小数。 1つ未満の温度は、より正確であり、質問の回答や要約のために適切です。 1 に近い値で、出力のランダム性が向上します。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX3A.display_name": {
-          "source": "Top P",
+          "source": "Top p",
           "message": "Top P"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX3A.short_desc": {
@@ -2704,7 +2704,7 @@
           "message": "累積確率に基づいて予測されたトークンの選択肢の数を動的に調整するために使用されるパーセンテージ(また、核パラメータと呼ばれる)。 これは、すべての可能性が高いトークンがフィルタアウトされる可能性が高い下にある確率のしきい値を指定します。 この技術は、多様性を維持し、より流暢で自然な文章を生成するのに役立ちます。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX2s.display_name": {
-          "source": "Top K",
+          "source": "Top k",
           "message": "Top K"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX2s.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "次の予測された単語やトークンの選択肢の数を制限するために使用される整数。 発生確率に基づいて、各ステップで考慮するトークンの最大数を指定します。 この技術は、生成プロセスを高速化し、最も可能性が高いオプションに焦点を当てて生成されたテキストの品質を向上させることができます。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.display_name": {
-          "source": "Repetition Penalty",
+          "source": "Repetition penalty",
           "message": "繰り返しペナルティ"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "各プロンプトで生成する完了回数。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.display_name": {
-          "source": "Safety Model",
+          "source": "Safety model",
           "message": "安全モデル"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "トークンを検証するために使用されるモデレーションモデルの名前。 利用可能なモデレーションモデルから選択 [詳しくはこちら](https://docs.together.ai/docs/inference-models#moderation-models)."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWluX3A.display_name": {
-          "source": "Min P",
+          "source": "Min p",
           "message": "最小P"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWluX3A.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "トップpとトップkの代替として使用できる0と1の数字。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "存在ペナルティ"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -2800,7 +2800,7 @@
           "message": "正の値が新しいトピックについて話すモデルの可能性を増加させる -2.0 と 2.0 の間の数。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "頻度ペナルティ"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "-2.0と2.0の間の数字で、正の値が既に述べたトークンを繰り返す可能性が低下します。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Logitバイアス"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.short_desc": {
@@ -2904,7 +2904,7 @@
           "message": "カスタムモデルやアダプターをアップロードする Hugging Face または S3. **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfbmFtZQ.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "モデル名"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfbmFtZQ.short_desc": {
@@ -2916,7 +2916,7 @@
           "message": "アップロードされたモデルに与える名前"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfc291cmNl.display_name": {
-          "source": "Model Source",
+          "source": "Model source",
           "message": "モデル ソース"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfc291cmNl.short_desc": {
@@ -2928,7 +2928,7 @@
           "message": "モデルのソースの場所(Hugging Face repo か S3 パス)"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfdHlwZQ.display_name": {
-          "source": "Model Type",
+          "source": "Model type",
           "message": "モデルの種類"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfdHlwZQ.short_desc": {
@@ -2948,7 +2948,7 @@
           "message": "アダプター"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.aGZfdG9rZW4.display_name": {
-          "source": "Hugging Face Token",
+          "source": "Hugging Face token",
           "message": "Hugging Face トークン"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.aGZfdG9rZW4.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "モデルの説明"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "ベースモデル"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.YmFzZV9tb2RlbA.short_desc": {
@@ -2984,7 +2984,7 @@
           "message": "サーバレスプールに対して実行するために設定した場合、アダプターに使用するベースモデル。 ご利用に限る model_type `adapter`."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bG9yYV9tb2RlbA.display_name": {
-          "source": "LoRA Model",
+          "source": "LoRA model",
           "message": "LoRA モデル"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bG9yYV9tb2RlbA.short_desc": {
@@ -3140,7 +3140,7 @@
           "message": "ピクセル数で生成する画像の幅。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.bmVnYXRpdmVfcHJvbXB0.display_name": {
-          "source": "Negative Prompt",
+          "source": "Negative prompt",
           "message": "ネガティブプロンプト"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.bmVnYXRpdmVfcHJvbXB0.short_desc": {
@@ -3152,7 +3152,7 @@
           "message": "プロンプトやプロンプトは、画像生成を導きません。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "レスポンス形式"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -3172,7 +3172,7 @@
           "message": "URL"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.Z3VpZGFuY2Vfc2NhbGU.display_name": {
-          "source": "Guidance Scale",
+          "source": "Guidance scale",
           "message": "ガイダンススケール"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.Z3VpZGFuY2Vfc2NhbGU.short_desc": {
@@ -3184,7 +3184,7 @@
           "message": "入力プロンプトで生成された画像のアライメントを調整します。 より高い値(例えば、8-10)は、より低い値(例えば、1-5)がよりクリエイティブな自由を促しながら、より忠実に出力をします。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "出力フォーマット"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -3196,15 +3196,15 @@
           "message": "画像応答の形式。 どちらでも可 `jpeg` または `png`. デフォルト値 `jpeg`."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOmpwZWc.display_name": {
-          "source": "Jpeg",
+          "source": "JPEG",
           "message": "ジャペグ"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOnBuZw.display_name": {
-          "source": "Png",
+          "source": "PNG",
           "message": "パング"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.aW1hZ2VfbG9yYXM.display_name": {
-          "source": "Image Loras",
+          "source": "Image LoRAs",
           "message": "イメージ・ロラス"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.aW1hZ2VfbG9yYXM.short_desc": {
@@ -3240,7 +3240,7 @@
           "message": "LoRAの影響力の強さ。ほとんどのLoRAは1を推奨している。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVmZXJlbmNlX2ltYWdlcw.display_name": {
-          "source": "Reference Images",
+          "source": "Reference images",
           "message": "参考画像"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVmZXJlbmNlX2ltYWdlcw.short_desc": {
@@ -3252,7 +3252,7 @@
           "message": "生成された画像の全体的な外観とスタイルを導く画像のURLの配列。 これらの参照画像は、世代を越えて視覚的特性を一貫して影響します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.ZGlzYWJsZV9zYWZldHlfY2hlY2tlcg.display_name": {
-          "source": "Disable Safety Checker",
+          "source": "Disable safety checker",
           "message": "無効な安全チェッカー"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.ZGlzYWJsZV9zYWZldHlfY2hlY2tlcg.short_desc": {
@@ -3372,7 +3372,7 @@
           "message": "ファイルの目的"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmZpbmUtdHVuZQ.display_name": {
-          "source": "Fine Tune",
+          "source": "Fine tune",
           "message": "微調整（Fine Tune）"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmV2YWw.display_name": {
@@ -3384,7 +3384,7 @@
           "message": "バッチ API"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "ファイル名"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.short_desc": {
@@ -3396,7 +3396,7 @@
           "message": "アップロードされるファイルの名称"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.display_name": {
-          "source": "File Type",
+          "source": "File type",
           "message": "ファイルの種類"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.short_desc": {
@@ -3408,11 +3408,11 @@
           "message": "ファイルの種類"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.allowed-value.c3RyaW5nOmNzdg.display_name": {
-          "source": "Csv",
+          "source": "CSV",
           "message": "ログイン"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.allowed-value.c3RyaW5nOmpzb25s.display_name": {
-          "source": "Jsonl",
+          "source": "JSONL",
           "message": "ジソンル"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.allowed-value.c3RyaW5nOnBhcnF1ZXQ.display_name": {
@@ -3564,7 +3564,7 @@
           "message": "提供されるモデルとトレーニングデータで細かいチューニングジョブを作成します。 **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfZmlsZQ.display_name": {
-          "source": "Training File",
+          "source": "Training file",
           "message": "トレーニングファイル"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfZmlsZQ.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "アップロードされたトレーニングファイルのファイルID Together API"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dmFsaWRhdGlvbl9maWxl.display_name": {
-          "source": "Validation File",
+          "source": "Validation file",
           "message": "検証ファイル"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dmFsaWRhdGlvbl9maWxl.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "トレーニングのためにシーケンスパッキングを使用するかどうか。 トレーニングデータがパーケット形式の場合、このフラグは影響しません。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X3NlcV9sZW5ndGg.display_name": {
-          "source": "Max Seq Length",
+          "source": "Max seq length",
           "message": "最高のSeqの長さ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X3NlcV9sZW5ndGg.short_desc": {
@@ -3624,7 +3624,7 @@
           "message": "ベースモデルの名前で、細かいチューニングジョブを実行する"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9lcG9jaHM.display_name": {
-          "source": "N Epochs",
+          "source": "N epochs",
           "message": "N エポック"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9lcG9jaHM.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "トレーニングデータセットを通した完全パスの数(高値が結果を改善し、過度の費用とリスクを増加させる可能性があります)"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9jaGVja3BvaW50cw.display_name": {
-          "source": "N Checkpoints",
+          "source": "N checkpoints",
           "message": "Nチェックポイント"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9jaGVja3BvaW50cw.short_desc": {
@@ -3648,7 +3648,7 @@
           "message": "トレーニング中に保存された中間モデルのバージョン数"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9ldmFscw.display_name": {
-          "source": "N Evals",
+          "source": "N evals",
           "message": "N 楕円形"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9ldmFscw.short_desc": {
@@ -3660,7 +3660,7 @@
           "message": "トレーニング中に指定したバリデーションで実行する評価の数"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "バッチサイズ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.YmF0Y2hfc2l6ZQ.short_desc": {
@@ -3672,7 +3672,7 @@
           "message": "一緒に処理されるトレーニング例の数(より大きなバッチはより多くのメモリを使用するが、より速く訓練するかもしれない)。 デフォルトは \"max\" です。 私達はパッキングのような訓練の最適化を使用します、従って有効なバッチ サイズはあなたが置いた価値と異なっているかもしれません。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.Z3JhZGllbnRfYWNjdW11bGF0aW9uX3N0ZXBz.display_name": {
-          "source": "Gradient Accumulation Steps",
+          "source": "Gradient accumulation steps",
           "message": "勾配蓄積ステップ数"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.Z3JhZGllbnRfYWNjdW11bGF0aW9uX3N0ZXBz.short_desc": {
@@ -3684,7 +3684,7 @@
           "message": "重みの更新を実行する前に勾配を蓄積する手順の数。 omitted または 0 に設定すると、モデルのデフォルトが使用されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bGVhcm5pbmdfcmF0ZQ.display_name": {
-          "source": "Learning Rate",
+          "source": "Learning rate",
           "message": "学習率"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bGVhcm5pbmdfcmF0ZQ.short_desc": {
@@ -3696,7 +3696,7 @@
           "message": "モデルが新しい情報に素早く適応させる方法を制御する(高すぎると、不安定性を引き起こす可能性が低すぎると収束が遅くなる可能性があります)"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bHJfc2NoZWR1bGVy.display_name": {
-          "source": "Lr Scheduler",
+          "source": "LR scheduler",
           "message": "学習率スケジューラ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bHJfc2NoZWR1bGVy.short_desc": {
@@ -3756,7 +3756,7 @@
           "message": "コサイン"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FybXVwX3JhdGlv.display_name": {
-          "source": "Warmup Ratio",
+          "source": "Warmup ratio",
           "message": "ウォームアップ比"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FybXVwX3JhdGlv.short_desc": {
@@ -3768,7 +3768,7 @@
           "message": "トレーニングの開始時のステップの割合は、学習率を線形に増加させます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X2dyYWRfbm9ybQ.display_name": {
-          "source": "Max Grad Norm",
+          "source": "Max grad norm",
           "message": "マックス グラッド ノーム"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X2dyYWRfbm9ybQ.short_desc": {
@@ -3780,7 +3780,7 @@
           "message": "グラデーション・クリッピングのために使用される最高のグラデーション・ノーム。 0 に設定して無効にします。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2VpZ2h0X2RlY2F5.display_name": {
-          "source": "Weight Decay",
+          "source": "Weight decay",
           "message": "重量の Decay"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2VpZ2h0X2RlY2F5.short_desc": {
@@ -3792,7 +3792,7 @@
           "message": "重量の腐食。 オプティマイザの正規化パラメータ。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.cmFuZG9tX3NlZWQ.display_name": {
-          "source": "Random Seed",
+          "source": "Random seed",
           "message": "ランダムシード"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.cmFuZG9tX3NlZWQ.short_desc": {
@@ -3804,7 +3804,7 @@
           "message": "再現性のあるトレーニングのためのランダムシード。 設定すると、同じシードが同じ実行(例えば、データシャッフル、init)を生成します。 省略または null の場合、サーバーはデフォルトシード (42 など) を適用します。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfZW5hYmxlZA.display_name": {
-          "source": "Early Stopping Enabled",
+          "source": "Early stopping enabled",
           "message": "早期停止可能"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfZW5hYmxlZA.short_desc": {
@@ -3816,7 +3816,7 @@
           "message": "バリデーションロスが改善しなくなったときにトレーニングを早めに停止するかどうか。 必須項目 validation_file, と n_evals 少なくとも少なくとも early_stopping_patience + early_stopping_warmup_evals + 1 従ってプラトーは検出することができます。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfcGF0aWVuY2U.display_name": {
-          "source": "Early Stopping Patience",
+          "source": "Early stopping patience",
           "message": "早い停止忍耐"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfcGF0aWVuY2U.short_desc": {
@@ -3828,7 +3828,7 @@
           "message": "バリデーションロスが改善されず継続的な評価の数で、停止前に許可します。 場合だけ適用して下さい early_stopping_enabled です。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfbWluX2RlbHRh.display_name": {
-          "source": "Early Stopping Min Delta",
+          "source": "Early stopping min delta",
           "message": "最少のデルタを停止する早い停止"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfbWluX2RlbHRh.short_desc": {
@@ -3840,7 +3840,7 @@
           "message": "検証損失が最小減少し、評価が改善としてカウントされます。 より大きな価値は、小さな利益を非改善として扱います, すぐに停止するために訓練を引き起こします. 場合だけ適用して下さい early_stopping_enabled です。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfd2FybXVwX2V2YWxz.display_name": {
-          "source": "Early Stopping Warmup Evals",
+          "source": "Early stopping warmup evals",
           "message": "早期ウォームアップ イーバルを中止"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfd2FybXVwX2V2YWxz.short_desc": {
@@ -3864,7 +3864,7 @@
           "message": "微調整されたモデル名に追加するサフィックス。 文字数が最大64文字以上である。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYXBpX2tleQ.display_name": {
-          "source": "Wandb API Key",
+          "source": "Wandb API key",
           "message": "ワンdb API キー"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYXBpX2tleQ.short_desc": {
@@ -3876,7 +3876,7 @@
           "message": "W&Bプラットフォームで実験とモデルメトリックを追跡するための統合キー"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYmFzZV91cmw.display_name": {
-          "source": "Wandb Base URL",
+          "source": "Wandb base URL",
           "message": "WandbベースURL"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYmFzZV91cmw.short_desc": {
@@ -3888,7 +3888,7 @@
           "message": "専用の重みとバイアスインスタンスのベースURL。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfcHJvamVjdF9uYW1l.display_name": {
-          "source": "Wandb Project Name",
+          "source": "Wandb project name",
           "message": "Wandb プロジェクト名"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfcHJvamVjdF9uYW1l.short_desc": {
@@ -3900,7 +3900,7 @@
           "message": "ウェイト&ビアーズは、あなたの実行のためのプロジェクトをバイアーズします。 未指定の場合、使用 `together` プロジェクト名として。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfbmFtZQ.display_name": {
-          "source": "Wandb Name",
+          "source": "Wandb name",
           "message": "Wandbの名前"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfbmFtZQ.short_desc": {
@@ -3912,7 +3912,7 @@
           "message": "ウェイト&ビアーズの名前が実行されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfZW50aXR5.display_name": {
-          "source": "Wandb Entity",
+          "source": "Wandb entity",
           "message": "Wandbのエンティティティ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfZW50aXR5.short_desc": {
@@ -3924,7 +3924,7 @@
           "message": "ウェイト&ビアーズの実体をあなたの実行のために。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5fb25faW5wdXRz.display_name": {
-          "source": "Train On Inputs",
+          "source": "Train on inputs",
           "message": "インプットのトレイン"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5fb25faW5wdXRz.short_desc": {
@@ -3936,7 +3936,7 @@
           "message": "会話データにユーザーメッセージを隠すか、指示データでプロンプトを表示するか。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfbWV0aG9k.display_name": {
-          "source": "Training Method",
+          "source": "Training method",
           "message": "トレーニング方法"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfbWV0aG9k.short_desc": {
@@ -3996,7 +3996,7 @@
           "message": "Simpo Gamma"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfdHlwZQ.display_name": {
-          "source": "Training Type",
+          "source": "Training type",
           "message": "トレーニングタイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfdHlwZQ.short_desc": {
@@ -4080,7 +4080,7 @@
           "message": "Lora"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bXVsdGltb2RhbF9wYXJhbXM.display_name": {
-          "source": "Multimodal Params",
+          "source": "Multimodal params",
           "message": "多動パラム"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bXVsdGltb2RhbF9wYXJhbXM.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "モデルのビジョンエンコーダーをトレーニングするか。マルチモーダルモデルでのみ利用可能"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9jaGVja3BvaW50.display_name": {
-          "source": "From Checkpoint",
+          "source": "From checkpoint",
           "message": "チェックポイントから"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9jaGVja3BvaW50.short_desc": {
@@ -4112,7 +4112,7 @@
           "message": "チェックポイント識別子は、以前の微調整ジョブからトレーニングを継続します。 フォーマットはあります `{$JOB_ID}` または `{$OUTPUT_MODEL_NAME}` または `{$JOB_ID}:{$STEP}` または `{$OUTPUT_MODEL_NAME}:{$STEP}`. ステップ値はオプションです。それなしでは、最終チェックポイントを使用します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9oZl9tb2RlbA.display_name": {
-          "source": "From Hugging Face Model",
+          "source": "From Hugging Face model",
           "message": "開始日 Hugging Face モデル"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9oZl9tb2RlbA.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ Hugging Face トレーニングを開始するためのハブリポジトリ。 ベースモデルにできるだけ近い(指定) `model` 引数) アーキテクチャとサイズの面で。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfbW9kZWxfcmV2aXNpb24.display_name": {
-          "source": "Hugging Face Model Revision",
+          "source": "Hugging Face model revision",
           "message": "Hugging Face モデルの修正"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfbW9kZWxfcmV2aXNpb24.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "変更の修正 Hugging Face トレーニングを続けるハブモデル。 例) hf_model_revision=main (デフォルトでは、引数が提供されていない場合) または hf_model_revision='607a30d783dfa663caf39e06633721c8d4cfcd7e' (特定のコミット)。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfYXBpX3Rva2Vu.display_name": {
-          "source": "Hugging Face API Token",
+          "source": "Hugging Face API token",
           "message": "Hugging Face API トークン"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfYXBpX3Rva2Vu.short_desc": {
@@ -4148,7 +4148,7 @@
           "message": "ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ザ・ API トークンのための Hugging Face ハブ。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfb3V0cHV0X3JlcG9fbmFtZQ.display_name": {
-          "source": "Hugging Face Output Repo Name",
+          "source": "Hugging Face output repo name",
           "message": "Hugging Face 出力レポの名前"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfb3V0cHV0X3JlcG9fbmFtZQ.short_desc": {
@@ -4184,7 +4184,7 @@
           "message": "微調整作業の料金を見積もります。 **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfZmlsZQ.display_name": {
-          "source": "Training File",
+          "source": "Training file",
           "message": "トレーニングファイル"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfZmlsZQ.short_desc": {
@@ -4196,7 +4196,7 @@
           "message": "アップロードされたトレーニングファイルのファイルID Together API"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dmFsaWRhdGlvbl9maWxl.display_name": {
-          "source": "Validation File",
+          "source": "Validation file",
           "message": "検証ファイル"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dmFsaWRhdGlvbl9maWxl.short_desc": {
@@ -4220,7 +4220,7 @@
           "message": "ベースモデルの名前で、細かいチューニングジョブを実行する"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9lcG9jaHM.display_name": {
-          "source": "N Epochs",
+          "source": "N epochs",
           "message": "N エポック"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9lcG9jaHM.short_desc": {
@@ -4232,7 +4232,7 @@
           "message": "トレーニングデータセットを通した完全パスの数(高値が結果を改善し、過度の費用とリスクを増加させる可能性があります)"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9ldmFscw.display_name": {
-          "source": "N Evals",
+          "source": "N evals",
           "message": "N 楕円形"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9ldmFscw.short_desc": {
@@ -4244,7 +4244,7 @@
           "message": "トレーニング中に指定したバリデーションで実行する評価の数"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfbWV0aG9k.display_name": {
-          "source": "Training Method",
+          "source": "Training method",
           "message": "トレーニング方法"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfbWV0aG9k.short_desc": {
@@ -4304,7 +4304,7 @@
           "message": "Simpo Gamma"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfdHlwZQ.display_name": {
-          "source": "Training Type",
+          "source": "Training type",
           "message": "トレーニングタイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfdHlwZQ.short_desc": {
@@ -4388,7 +4388,7 @@
           "message": "Lora"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.ZnJvbV9jaGVja3BvaW50.display_name": {
-          "source": "From Checkpoint",
+          "source": "From checkpoint",
           "message": "チェックポイントから"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.ZnJvbV9jaGVja3BvaW50.short_desc": {
@@ -4424,7 +4424,7 @@
           "message": "トークナイザーとチャットテンプレートが使用されるベースモデルの名前。"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfZmlsZQ.display_name": {
-          "source": "Training File",
+          "source": "Training file",
           "message": "トレーニングファイル"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfZmlsZQ.short_desc": {
@@ -4436,7 +4436,7 @@
           "message": "アップロードされたファイルのファイルID JSONL プレビューのためのサンプルへのトレーニングファイル。"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfbWV0aG9k.display_name": {
-          "source": "Training Method",
+          "source": "Training method",
           "message": "トレーニング方法"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfbWV0aG9k.short_desc": {
@@ -4452,7 +4452,7 @@
           "message": "SFTの特長"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5fb25faW5wdXRz.display_name": {
-          "source": "Train On Inputs",
+          "source": "Train on inputs",
           "message": "インプットのトレイン"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5fb25faW5wdXRz.short_desc": {
@@ -4464,7 +4464,7 @@
           "message": "プロンプトまたはユーザーメッセージトークンがプレビューの損失のトレーニングに貢献すべきかどうか。"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dG9wX2s.display_name": {
-          "source": "Top K",
+          "source": "Top k",
           "message": "Top K"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dG9wX2s.short_desc": {
@@ -4620,7 +4620,7 @@
           "message": "圧縮された微調整されたモデルまたはチェックポイントを受け取ります。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.ZnRfaWQ.display_name": {
-          "source": "Ft ID",
+          "source": "FT ID",
           "message": "Ft ID 認証"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.ZnRfaWQ.short_desc": {
@@ -4632,7 +4632,7 @@
           "message": "ダウンロードするファインチューンID。 先頭から始まる文字列 `ft-`."
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.Y2hlY2twb2ludF9zdGVw.display_name": {
-          "source": "Checkpoint Step",
+          "source": "Checkpoint step",
           "message": "チェックポイントステップ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.Y2hlY2twb2ludF9zdGVw.short_desc": {
@@ -4664,7 +4664,7 @@
           "message": "アダプター"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.Y2hlY2twb2ludA.allowed-value.c3RyaW5nOm1vZGVsX291dHB1dF9wYXRo.display_name": {
-          "source": "Model Output Path",
+          "source": "Model output path",
           "message": "モデル 出力道"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2FuY2VsLWZpbmUtdHVuZQ.display_name": {
@@ -4716,7 +4716,7 @@
           "message": "業務用ID。 先頭から始まる文字列 `ft-`."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfZnJvbQ.display_name": {
-          "source": "Global Step From",
+          "source": "Global step from",
           "message": "グローバルステップから"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfZnJvbQ.short_desc": {
@@ -4728,7 +4728,7 @@
           "message": "メトリックのみで返す global_step >= この値。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfdG8.display_name": {
-          "source": "Global Step To",
+          "source": "Global step to",
           "message": "グローバル・ステップ"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfdG8.short_desc": {
@@ -4740,7 +4740,7 @@
           "message": "メトリックのみで返す global_step <= この値。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X2Zyb20.display_name": {
-          "source": "Logged At From",
+          "source": "Logged at from",
           "message": "からログオン"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X2Zyb20.short_desc": {
@@ -4752,7 +4752,7 @@
           "message": "このISO-8601のタイムスタンプで記録されたメトリックのみを返します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X3Rv.display_name": {
-          "source": "Logged At To",
+          "source": "Logged at to",
           "message": "ログオン に"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X3Rv.short_desc": {
@@ -4800,7 +4800,7 @@
           "message": "特定の微調整モデルのモデルを制限します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tb2RlbC1saW1pdHM.option.bW9kZWxfbmFtZQ.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "モデル名"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tb2RlbC1saW1pdHM.option.bW9kZWxfbmFtZQ.short_desc": {
@@ -4860,7 +4860,7 @@
           "message": "文字列またはオブジェクトのいずれかの文書のリスト。"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.dG9wX24.display_name": {
-          "source": "Top N",
+          "source": "Top n",
           "message": "上位 N 件"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.dG9wX24.short_desc": {
@@ -4872,7 +4872,7 @@
           "message": "返すためのトップの結果の数。"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "ドキュメントを返す"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -4884,7 +4884,7 @@
           "message": "提供された文書を応答で返すかどうか。"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmFua19maWVsZHM.display_name": {
-          "source": "Rank Fields",
+          "source": "Rank fields",
           "message": "ランク付けフィールド"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmFua19maWVsZHM.short_desc": {
@@ -4944,7 +4944,7 @@
           "message": "音声を生成するために使用する音声。 それぞれのモデルでサポートされる音声は異なります。 たとえば - canopylabs/orpheus-3b-0.1-ft では、サポートされている音声の 1 つが tara で、サポートされる音声の 1 つである hexgrad/Kokoro-82M は、 af_alloy とりあえず、対応する声の1つが「フレンドリーなサイドキック」です。 <br> <br> /v1/voices エンドポイントでモデル名をクエリパラメータとして送信することで、各モデルでサポートされているボイスを表示できます。 [サポートされているすべてのボイスをここに表示する](https://docs.together.ai/docs/text-to-speech#supported-voices). <br> <br> `hexgrad/Kokoro-82M` 音声のミキシングをさらにサポートし、2つ以上の声が1つのブレンドされたボイスに結合され、名前を一緒に結合します。 `+` (例) `af_bella+af_heart`). 子牛1個あたりのオプションの体重は括弧(例:)で提供できます。 `af_bella(2)+af_heart(1)`). 他のモデルは、単一の声名を必要とします。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "レスポンス形式"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -4956,11 +4956,11 @@
           "message": "音声出力の形式。 サポートされている形式は、mp3、wav、ストリーミングが偽の場合の生です。 ストリーミングが真の場合、サポートされているフォーマットのみが生み出されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOm1wMw.display_name": {
-          "source": "Mp3",
+          "source": "MP3",
           "message": "Mp3"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOndhdg.display_name": {
-          "source": "Wav",
+          "source": "WAV",
           "message": "Wav"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnJhdw.display_name": {
@@ -4980,7 +4980,7 @@
           "message": "入力テキストの言語または局部。 ISO 639-1の言語コード(例: `en`, `fr`, `es`, `zh`) および地域固有の variant の locale コード。 ロケールコードは下文字(例、 `zh-hk` 広東語のため。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.display_name": {
-          "source": "Response Encoding",
+          "source": "Response encoding",
           "message": "応答の符号化"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.short_desc": {
@@ -4992,23 +4992,23 @@
           "message": "応答のオーディオエンコーディング。 該当する場合のみ response_format 生かpcmです。 このパラメータを尊重し、すべての値をサポートします。 Orpheus、KokoroおよびMinimaxモデルはいつも戻ります pcm_s16le この設定に関係なく。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9mMzJsZQ.display_name": {
-          "source": "Pcm F32le",
+          "source": "PCM f32le",
           "message": "Pcm F32leの特長"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9zMTZsZQ.display_name": {
-          "source": "Pcm S16le",
+          "source": "PCM s16le",
           "message": "Pcm S16leの特長"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9tdWxhdw.display_name": {
-          "source": "Pcm Mulaw",
+          "source": "PCM mulaw",
           "message": "Pcmのムロー"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9hbGF3.display_name": {
-          "source": "Pcm Alaw",
+          "source": "PCM alaw",
           "message": "Pcm の爪"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.display_name": {
-          "source": "Sample Rate",
+          "source": "Sample rate",
           "message": "サンプリングレート"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.short_desc": {
@@ -5020,7 +5020,7 @@
           "message": "出力可聴周波のためのHzの見本抽出率。 カルテシアとMinimaxモデルは、このパラメータを尊重します。 Orpheus と Kokoro モデルは、この設定に関係なく 24000 Hz で常に出力されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.Yml0X3JhdGU.display_name": {
-          "source": "Bit Rate",
+          "source": "Bit rate",
           "message": "ビットレート"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.Yml0X3JhdGU.short_desc": {
@@ -5052,7 +5052,7 @@
           "message": "192000"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.ZXh0cmFfcGFyYW1z.display_name": {
-          "source": "Extra Params",
+          "source": "Extra params",
           "message": "余分Params"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.ZXh0cmFfcGFyYW1z.short_desc": {
@@ -5232,7 +5232,7 @@
           "message": "トランスクリプションに使用するモデル"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bW9kZWw.allowed-value.c3RyaW5nOm9wZW5haS93aGlzcGVyLWxhcmdlLXYz.display_name": {
-          "source": "Openai Whisper Large V3",
+          "source": "OpenAI Whisper large v3",
           "message": "Openai ウィスパー 大きい V3"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bGFuZ3VhZ2U.display_name": {
@@ -5260,7 +5260,7 @@
           "message": "デコードを偏すためのオプションのテキスト。 Whisper-familyモデルのみ対応(例:Whisper-familyモデル) `openai/whisper-large-v3`). その他のSTTモデル(例:STTモデル) `nvidia/parakeet-tdt-0.6b-v3`) のための分野を受け入れて下さい API 互換性は無視します。"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "レスポンス形式"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -5292,7 +5292,7 @@
           "message": "0.0と1.0の間のサンプリング温度"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "タイムスタンプの粒度"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
@@ -5316,7 +5316,7 @@
           "message": "スピーカーのダイアライゼーションを有効にするかどうか。 有効にすると、各単語の id を、 transform で取得します。 応答では、単語の配列では、各単語のスピーカー ID を取得します。 また、また、返送も行います。 speaker_segments セグメント内のすべての単語とともに、セグメントの開始時刻と終了時刻とともに、各スピーカーセグメントの id を含む配列。 <br> <br> たとえば -... \"speaker_segments\": [\n  \"speaker_id\": \"SPEAKER_00\",\n  \"スタート\": 0,\n  \"end\": 30.02,\n  「言葉」: [\n    {\n      \"id\": 0,\n      \"word\": \"Tijana\",\n      \"start\": 0,\n      \"end\": 11.475,\n      \"speaker_id\": \"SPEAKER_00\"\n    },\n    ...\n"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWluX3NwZWFrZXJz.display_name": {
-          "source": "Min Speakers",
+          "source": "Min speakers",
           "message": "最低のスピーカー"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWluX3NwZWFrZXJz.short_desc": {
@@ -5328,7 +5328,7 @@
           "message": "オーディオで期待されるスピーカーの最小数。 スピーカーの推定数が知られるときの希釈精度を改善するために使用される。"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWF4X3NwZWFrZXJz.display_name": {
-          "source": "Max Speakers",
+          "source": "Max speakers",
           "message": "最高のスピーカー"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWF4X3NwZWFrZXJz.short_desc": {
@@ -5496,7 +5496,7 @@
           "message": "翻訳に使用するモデル"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.bW9kZWw.allowed-value.c3RyaW5nOm9wZW5haS93aGlzcGVyLWxhcmdlLXYz.display_name": {
-          "source": "Openai Whisper Large V3",
+          "source": "OpenAI Whisper large v3",
           "message": "Openai ウィスパー 大きい V3"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.bGFuZ3VhZ2U.display_name": {
@@ -5524,7 +5524,7 @@
           "message": "デコードを偏すためのオプションのテキスト。 Whisper-familyモデルのみ対応(例:Whisper-familyモデル) `openai/whisper-large-v3`). その他のSTTモデル(例:STTモデル) `nvidia/parakeet-tdt-0.6b-v3`) のための分野を受け入れて下さい API 互換性は無視します。"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "レスポンス形式"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -5556,7 +5556,7 @@
           "message": "0.0と1.0の間のサンプリング温度"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "タイムスタンプの粒度"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
@@ -5604,7 +5604,7 @@
           "message": "インスタントクラスターを作成する Together's ハイパフォーマンス GPU クラスター。 **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.display_name": {
-          "source": "Cluster Type",
+          "source": "Cluster type",
           "message": "クラスタのタイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.short_desc": {
@@ -5636,7 +5636,7 @@
           "message": "地域を創造する GPU クラスター 使用可能な地域は、から見つけることができます `client.clusters.list_regions()`"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.display_name": {
-          "source": "GPU Type",
+          "source": "GPU type",
           "message": "GPU タイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.short_desc": {
@@ -5648,35 +5648,35 @@
           "message": "タイプの GPU クラスターで使用するため"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDBfU1hN.display_name": {
-          "source": "H100 Sxm",
+          "source": "H100 SXM",
           "message": "H100のSxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgyMDBfU1hN.display_name": {
-          "source": "H200 Sxm",
+          "source": "H200 SXM",
           "message": "H200のSxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOlJUWF82MDAwX1BDSQ.display_name": {
-          "source": "Rtx 6000 Pci",
+          "source": "RTX 6000 PCI",
           "message": "Rtx 6000のPci"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkw0MF9QQ0lF.display_name": {
-          "source": "L40 Pcie",
+          "source": "L40 PCIe",
           "message": "L40 の Pcie"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIyMDBfU1hN.display_name": {
-          "source": "B200 Sxm",
+          "source": "B200 SXM",
           "message": "B200 の Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDBfU1hNX0lORg.display_name": {
-          "source": "H100 Sxm Inf",
+          "source": "H100 SXM inf",
           "message": "H100 の Sxm の Inf"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIzMDBfU1hN.display_name": {
-          "source": "B300 Sxm",
+          "source": "B300 SXM",
           "message": "B300 の Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.display_name": {
-          "source": "Num Gpus",
+          "source": "Num GPUs",
           "message": "Num Gpusの特長"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.short_desc": {
@@ -5688,7 +5688,7 @@
           "message": "クラスターに割り当てる GPU の数。 これは、8の倍数でなければなりません。 例えば、8,16,24"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9uYW1l.display_name": {
-          "source": "Cluster Name",
+          "source": "Cluster name",
           "message": "クラスタ名"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9uYW1l.short_desc": {
@@ -5700,7 +5700,7 @@
           "message": "お名前(名) GPU クラスター。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.ZHVyYXRpb25fZGF5cw.display_name": {
-          "source": "Duration Days",
+          "source": "Duration days",
           "message": "期間の日"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.ZHVyYXRpb25fZGF5cw.short_desc": {
@@ -5712,7 +5712,7 @@
           "message": "クラスターの実行を維持するために、日々の期間。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2hhcmVkX3ZvbHVtZQ.display_name": {
-          "source": "Shared Volume",
+          "source": "Shared volume",
           "message": "株式総数"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2hhcmVkX3ZvbHVtZQ.short_desc": {
@@ -5792,7 +5792,7 @@
           "message": "クラスターの作成で使用する既存のボリュームの ID。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.display_name": {
-          "source": "Billing Type",
+          "source": "Billing type",
           "message": "請求タイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.short_desc": {
@@ -5808,15 +5808,15 @@
           "message": "スタッフ紹介"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.allowed-value.c3RyaW5nOk9OX0RFTUFORA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "オンデマンド"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.allowed-value.c3RyaW5nOlNDSEVEVUxFRF9DQVBBQ0lUWQ.display_name": {
-          "source": "Scheduled Capacity",
+          "source": "Scheduled capacity",
           "message": "スケジュールされた容量"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZWQ.display_name": {
-          "source": "Auto Scaled",
+          "source": "Auto scaled",
           "message": "自動スケール"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZWQ.short_desc": {
@@ -5828,7 +5828,7 @@
           "message": "かどうか GPU クラスターは、ワークロードに基づいて自動スケールされるべきです。 デフォルトでは、自動スケールは行いません。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZV9tYXhfZ3B1cw.display_name": {
-          "source": "Auto Scale Max Gpus",
+          "source": "Auto scale max GPUs",
           "message": "自動スケール 最高の Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZV9tYXhfZ3B1cw.short_desc": {
@@ -5840,7 +5840,7 @@
           "message": "クラスターが自動スケールアップできるGPUの最大数。 この項目は必須項目です。 auto_scaled です。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1fc2htX3NpemVfZ2li.display_name": {
-          "source": "Slurm Shm Size Gib",
+          "source": "Slurm shm size GiB",
           "message": "SlurmのSumのサイズのGib"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1fc2htX3NpemVfZ2li.short_desc": {
@@ -5852,7 +5852,7 @@
           "message": "Slurm クラスターのGibBで共有されたメモリサイズ。 この項目は必須項目です。 cluster_type SLURM です。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2FwYWNpdHlfcG9vbF9pZA.display_name": {
-          "source": "Capacity Pool ID",
+          "source": "Capacity pool ID",
           "message": "容量 プール ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2FwYWNpdHlfcG9vbF9pZA.short_desc": {
@@ -5864,7 +5864,7 @@
           "message": "クラスターに使用する容量プールのID。 容量プールからクラスターが作成されると、このフィールドはオプションでのみ適用されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fc3RhcnRfdGltZQ.display_name": {
-          "source": "Reservation Start Time",
+          "source": "Reservation start time",
           "message": "予約開始時間"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fc3RhcnRfdGltZQ.short_desc": {
@@ -5876,7 +5876,7 @@
           "message": "クラスターの予約開始時刻。 このフィールドは、クラスターの予約開始時刻を指定するために、スケジュールされた請求のために必要です。 提供されていない場合、クラスターの規定はすぐに。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.display_name": {
-          "source": "Reservation End Time",
+          "source": "Reservation end time",
           "message": "予約終了時間"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.short_desc": {
@@ -5900,7 +5900,7 @@
           "message": "クラスターにTrefikイングレッシブコントローラーをインストールするかどうか。 このフィールドは、 Kubernetes デフォルトでは、クラスターと false です。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y3VkYV92ZXJzaW9u.display_name": {
-          "source": "Cuda Version",
+          "source": "CUDA version",
           "message": "Cudaバージョン"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y3VkYV92ZXJzaW9u.short_desc": {
@@ -5912,7 +5912,7 @@
           "message": "レガシー CUDA このクラスターのセレクター。 12.5 などの有利なセマンティック値が ubuntu-22.04 を選択します。既存の OS 接尾辞値は互換性のために受け入れられています。 ペアリングする必要があります。 nvidia_driver_version. プリファー nvidia_version_id 新しいインテグレーションのために。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX2RyaXZlcl92ZXJzaW9u.display_name": {
-          "source": "Nvidia Driver Version",
+          "source": "NVIDIA driver version",
           "message": "Nvidiaの運転者版"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX2RyaXZlcl92ZXJzaW9u.short_desc": {
@@ -5924,7 +5924,7 @@
           "message": "レガシー NVIDIA このクラスターのドライバセレクター。 たとえば、550。 ペアリングする必要があります。 cuda_version. プリファー nvidia_version_id 新しいインテグレーションのために。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX3ZlcnNpb25faWQ.display_name": {
-          "source": "Nvidia Version ID",
+          "source": "NVIDIA version ID",
           "message": "Nvidia 版 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX3ZlcnNpb25faWQ.short_desc": {
@@ -5936,7 +5936,7 @@
           "message": "キヤノン地域特化 NVIDIA バージョンID。 お問い合わせ cuda_version そして、 nvidia_driver_version また、同じカタログエントリに解決する必要があります。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1faW1hZ2U.display_name": {
-          "source": "Slurm Image",
+          "source": "Slurm image",
           "message": "Slurmのイメージ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1faW1hZ2U.short_desc": {
@@ -5948,7 +5948,7 @@
           "message": "Slurmクラスター用のカスタムスルームイメージ。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.b2lkY19jb25maWc.display_name": {
-          "source": "Oidc Config",
+          "source": "OIDC config",
           "message": "Oidc 設定"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.b2lkY19jb25maWc.short_desc": {
@@ -6052,7 +6052,7 @@
           "message": "クラスターのプロジェクトID。 設定されていない場合、リクエストコンテキストからのプロジェクトが使用されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.display_name": {
-          "source": "Acceptance Tests Params",
+          "source": "Acceptance tests params",
           "message": "受諾テスト パラム"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.short_desc": {
@@ -6076,19 +6076,19 @@
           "message": "DCGM診断深度。SHORT = 読み取り可能；MEDIUM = デフォルト；LONG = システム検証；EXTENDED = メモリテスト。値が省略された場合、有効な場合はMEDIUMが選択されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9TSE9SVA.display_name": {
-          "source": "Dcgm Diag Level Short",
+          "source": "DCGM diag level short",
           "message": "Dcgm診断レベル（短時間）"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9NRURJVU0.display_name": {
-          "source": "Dcgm Diag Level Medium",
+          "source": "DCGM diag level medium",
           "message": "Dcgm診断レベル（中程度）"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9MT05H.display_name": {
-          "source": "Dcgm Diag Level Long",
+          "source": "DCGM diag level long",
           "message": "Dcgm診断レベル（長時間）"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9FWFRFTkRFRA.display_name": {
-          "source": "Dcgm Diag Level Extended",
+          "source": "DCGM diag level extended",
           "message": "Dcgm診断レベル（拡張）"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX3NraXBwZWQ.display_name": {
@@ -6176,7 +6176,7 @@
           "message": "ストレージパフォーマンス受入テストをスキップ。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.display_name": {
-          "source": "Cluster Config",
+          "source": "Cluster config",
           "message": "クラスタの設定"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.short_desc": {
@@ -6224,7 +6224,7 @@
           "message": "Traefik"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOk5HSU5Y.display_name": {
-          "source": "Nginx",
+          "source": "NGINX",
           "message": "Nginx"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOklTVElP.display_name": {
@@ -6360,7 +6360,7 @@
           "message": "このクラスタが OIDC 署名付き SSH アクセス用のクラスタごとの SSH 証明書認証局を使用するか"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.display_name": {
-          "source": "Num Capacity Pool Gpus",
+          "source": "Num capacity pool GPUs",
           "message": "Num 容量 プール Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.short_desc": {
@@ -6372,7 +6372,7 @@
           "message": "容量プールから割り当てるGPUの数。 複数回 8 を超えない num_gpus."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZQ.display_name": {
-          "source": "Auto Scale",
+          "source": "Auto scale",
           "message": "自動スケール"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZQ.short_desc": {
@@ -6384,7 +6384,7 @@
           "message": "クラスターのオートスケーリングを有効にするかどうか。 もしtrueなら、クラスターが自動的に数をスケールアップします。 GPU ワーカーノード間 num_gpus そして、 auto_scale_max_gpus ワークロードに基づく。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.display_name": {
-          "source": "Num Preemptible Gpus",
+          "source": "Num preemptible GPUs",
           "message": "Num 可燃性 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.short_desc": {
@@ -6396,7 +6396,7 @@
           "message": "オンデマンド容量と一緒に要求するプレエントブルGPUの数。 8 の複数のものでなければなりません。 無効なノードはより安いですが、オンデマンド容量が他の場所で必要であれば再要求される場合があります。このシステムは、この非同期的に機能し、実際のカウントを直面します。 allocated_preemptible_gpus."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.display_name": {
-          "source": "Num Reserved Gpus",
+          "source": "Num reserved GPUs",
           "message": "Num の Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.short_desc": {
@@ -6408,7 +6408,7 @@
           "message": "プリペイド(PLG)は、このクラスターのGPUを予約しました。 omitted が作成に請求されると、サーバーはこれをデフォルトで設定します。 num_gpus."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.display_name": {
-          "source": "Add Ons",
+          "source": "Add ons",
           "message": "Onsを追加"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.short_desc": {
@@ -6592,7 +6592,7 @@
           "message": "クラスターの ID を更新する"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.display_name": {
-          "source": "Cluster Type",
+          "source": "Cluster type",
           "message": "クラスタのタイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.short_desc": {
@@ -6612,7 +6612,7 @@
           "message": "スルーム"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.display_name": {
-          "source": "Num Gpus",
+          "source": "Num GPUs",
           "message": "Num Gpusの特長"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.short_desc": {
@@ -6624,7 +6624,7 @@
           "message": "ターゲット GPU クラスターのカウント。 省略時は、サーバーは現在の状態を維持します GPU クラスターメタデータからカウント (config-only や decommission-time-only の更新に使用する)。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.display_name": {
-          "source": "Reservation End Time",
+          "source": "Reservation end time",
           "message": "予約終了時間"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.short_desc": {
@@ -6636,7 +6636,7 @@
           "message": "クラスターが解凍されるべきタイムスタンプ。 プリペイドクラスターのみの受付となります。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.display_name": {
-          "source": "Cluster Config",
+          "source": "Cluster config",
           "message": "クラスタの設定"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.short_desc": {
@@ -6684,7 +6684,7 @@
           "message": "Traefik"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOk5HSU5Y.display_name": {
-          "source": "Nginx",
+          "source": "NGINX",
           "message": "Nginx"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOklTVElP.display_name": {
@@ -6820,7 +6820,7 @@
           "message": "このクラスタが OIDC 署名付き SSH アクセス用のクラスタごとの SSH 証明書認証局を使用するか"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.display_name": {
-          "source": "Num Reserved Gpus",
+          "source": "Num reserved GPUs",
           "message": "Num の Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.short_desc": {
@@ -6832,7 +6832,7 @@
           "message": "予約したGPUの数が更新されます。 請求の種類はクラスターのみ適用可能です。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.display_name": {
-          "source": "Num Preemptible Gpus",
+          "source": "Num preemptible GPUs",
           "message": "Num 可燃性 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.short_desc": {
@@ -6844,7 +6844,7 @@
           "message": "クラスターの GPU の優先可能数を更新しました。 省略すると、現在の値が保存されます。 8 の複数のものでなければなりません。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.display_name": {
-          "source": "Num Capacity Pool Gpus",
+          "source": "Num capacity pool GPUs",
           "message": "Num 容量 プール Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.short_desc": {
@@ -6856,7 +6856,7 @@
           "message": "クラスターの容量プールから描画するGPUの数。 作成したクラスターにのみ有効 capacity_pool_id. 複数回 8 を超えない num_gpus. 省略すると、現在の値が保存されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.display_name": {
-          "source": "Add Ons",
+          "source": "Add ons",
           "message": "Onsを追加"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.short_desc": {
@@ -7064,7 +7064,7 @@
           "message": "ボリュームのID。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.display_name": {
-          "source": "Size Tib",
+          "source": "Size TiB",
           "message": "サイズ ティブ"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.short_desc": {
@@ -7088,7 +7088,7 @@
           "message": "インスタントクラスターは、ユーザーデータの永続性を備えた、長寿命、再検証可能なDC共有ストレージをサポートします。 **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.dm9sdW1lX25hbWU.display_name": {
-          "source": "Volume Name",
+          "source": "Volume name",
           "message": "ボリューム名"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.dm9sdW1lX25hbWU.short_desc": {
@@ -7100,7 +7100,7 @@
           "message": "ユーザはボリュームの名前を提供しました。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.display_name": {
-          "source": "Size Tib",
+          "source": "Size TiB",
           "message": "サイズ ティブ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.short_desc": {
@@ -7124,7 +7124,7 @@
           "message": "地域名。 使用可能な地域は、から見つけることができます `clusters.list_regions()`"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.aXNfbGlmZWN5Y2xlX2luZGVwZW5kZW50.display_name": {
-          "source": "Is Lifecycle Independent",
+          "source": "Is lifecycle independent",
           "message": "ライフサイクル独立"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.aXNfbGlmZWN5Y2xlX2luZGVwZW5kZW50.short_desc": {
@@ -7240,7 +7240,7 @@
           "message": "サーバーレス"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.display_name": {
-          "source": "Usage Type",
+          "source": "Usage type",
           "message": "使用タイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.short_desc": {
@@ -7252,7 +7252,7 @@
           "message": "用途タイプでフィルタエンドポイント"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.allowed-value.c3RyaW5nOm9uLWRlbWFuZA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "オンデマンド"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.allowed-value.c3RyaW5nOnJlc2VydmVk.display_name": {
@@ -7284,7 +7284,7 @@
           "message": "モデルをサービングするための新しい専用エンドポイントを作成します。 **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。 これは、v1エンドポイントを使用する API. 専用の Inference アクションは、現在の project-scoped v2 リソースを管理します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "表示名"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -7356,7 +7356,7 @@
           "message": "負荷がない場合でも維持する最小レプリカ数"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9wcm9tcHRfY2FjaGU.display_name": {
-          "source": "Disable Prompt Cache",
+          "source": "Disable prompt cache",
           "message": "無効なプロンプトキャッシュ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9wcm9tcHRfY2FjaGU.short_desc": {
@@ -7368,7 +7368,7 @@
           "message": "このパラメータは非推奨であり、もはや効果はありません。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9zcGVjdWxhdGl2ZV9kZWNvZGluZw.display_name": {
-          "source": "Disable Speculative Decoding",
+          "source": "Disable speculative decoding",
           "message": "投機的デコードを無効化"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9zcGVjdWxhdGl2ZV9kZWNvZGluZw.short_desc": {
@@ -7400,7 +7400,7 @@
           "message": "停止"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.aW5hY3RpdmVfdGltZW91dA.display_name": {
-          "source": "Inactive Timeout",
+          "source": "Inactive timeout",
           "message": "積極的なタイムアウト"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.aW5hY3RpdmVfdGltZW91dA.short_desc": {
@@ -7412,7 +7412,7 @@
           "message": "エンドポイントが自動的に停止した後の非アクティブの分数。 自動タイムアウトを無効にするには、null、omit、または0に設定します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.YXZhaWxhYmlsaXR5X3pvbmU.display_name": {
-          "source": "Availability Zone",
+          "source": "Availability zone",
           "message": "可用性ゾーン"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.YXZhaWxhYmlsaXR5X3pvbmU.short_desc": {
@@ -7472,7 +7472,7 @@
           "message": "エンドポイントのIDを更新する"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "表示名"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -7540,7 +7540,7 @@
           "message": "負荷がない場合でも維持する最小レプリカ数"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.aW5hY3RpdmVfdGltZW91dA.display_name": {
-          "source": "Inactive Timeout",
+          "source": "Inactive timeout",
           "message": "積極的なタイムアウト"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.aW5hY3RpdmVfdGltZW91dA.short_desc": {
@@ -7836,19 +7836,19 @@
           "message": "バッチ処理に使用するエンドポイント。 アップロードした入力ファイルの各行は、このエンドポイントに対してディスパッチされます。\n- `/v1/chat/completions` — チャット完了のバッチ\n- `/v1/audio/transcriptions` — 音声トランスクリプションバッチ(例:) `openai/whisper-large-v3`)\n- `/v1/audio/translations` — 音声翻訳のバッチ\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9jaGF0L2NvbXBsZXRpb25z.display_name": {
-          "source": "V1 Chat Completions",
+          "source": "v1 chat completions",
           "message": "V1チャット完了"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2NyaXB0aW9ucw.display_name": {
-          "source": "V1 Audio Transcriptions",
+          "source": "v1 audio transcriptions",
           "message": "V1 可聴周波トランスクリプション"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2xhdGlvbnM.display_name": {
-          "source": "V1 Audio Translations",
+          "source": "v1 audio translations",
           "message": "V1 音声翻訳"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Input File ID",
+          "source": "Input file ID",
           "message": "入力ファイルID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.short_desc": {
@@ -7860,7 +7860,7 @@
           "message": "バッチリクエストを含むアップロードされた入力ファイルの ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.display_name": {
-          "source": "Completion Window",
+          "source": "Completion window",
           "message": "完成窓"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.short_desc": {
@@ -8996,7 +8996,7 @@
           "message": "モデル一覧を取得する。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1ldmFsdWF0aW9uLW1vZGVscw.option.bW9kZWxfc291cmNl.display_name": {
-          "source": "Model Source",
+          "source": "Model source",
           "message": "モデル ソース"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1ldmFsdWF0aW9uLW1vZGVscw.option.bW9kZWxfc291cmNl.short_desc": {
@@ -9284,7 +9284,7 @@
           "message": "ページネーション用カーソル"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1tb2RlbC1yZXNvdXJjZXM.option.Y3JlYXRlZF9ieQ.display_name": {
-          "source": "Created By",
+          "source": "Created by",
           "message": "作成者"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1tb2RlbC1yZXNvdXJjZXM.option.Y3JlYXRlZF9ieQ.short_desc": {
@@ -9308,7 +9308,7 @@
           "message": "トレーニングセッションを添付できるスタンドアローンモデルリソースの提供。 **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "ベースモデル"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.YmFzZV9tb2RlbA.short_desc": {
@@ -9320,7 +9320,7 @@
           "message": "リソースのプロビジョニングのためのベースモデル"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.display_name": {
-          "source": "Compute Config",
+          "source": "Compute config",
           "message": "計算 Config"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.short_desc": {
@@ -9344,11 +9344,11 @@
           "message": "プロビジョニングするGPUタイプ。省略するとモデルのデフォルトGPUタイプを使用します"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDAtODBHQg.display_name": {
-          "source": "H100 80 Gb",
+          "source": "H100 80 GB",
           "message": "H100 80 Gb"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIyMDAtU1hN.display_name": {
-          "source": "B200 Sxm",
+          "source": "B200 SXM",
           "message": "B200 の Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.field.bnVtX2dlbmVyYXRvcl9yZXBsaWNhcw.display_name": {
@@ -9364,7 +9364,7 @@
           "message": "ジェネレータレプリカ数。0はトレーナーのみを実行し、ジェネレータは実行しません。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.bG9yYV9lbmFibGVk.display_name": {
-          "source": "LoRA Enabled",
+          "source": "LoRA enabled",
           "message": "LoRA 有効"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.bG9yYV9lbmFibGVk.short_desc": {
@@ -9376,7 +9376,7 @@
           "message": "リソースホストかどうか LoRA セッションまたは1つのフルウェイトセッション"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.b3B0aW1pemVyX2NvbmZpZw.display_name": {
-          "source": "Optimizer Config",
+          "source": "Optimizer config",
           "message": "オプティマイザ Config"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.b3B0aW1pemVyX2NvbmZpZw.short_desc": {
@@ -9416,15 +9416,15 @@
           "message": "スケーリング戦略"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnNMWEpsYzI5MWNtTmxjdzoqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Muon Scaling Strategy Unspecified",
+          "source": "Muon scaling strategy unspecified",
           "message": "ミューオンスケーリング戦略：未指定"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnNMWEpsYzI5MWNtTmxjdzoqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9NQVRDSF9BREFNVw.display_name": {
-          "source": "Muon Scaling Strategy Match Adamw",
+          "source": "Muon scaling strategy match AdamW",
           "message": "ミューオンスケーリング戦略：Adamwに一致"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnNMWEpsYzI5MWNtTmxjdzoqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9PUklHSU5BTA.display_name": {
-          "source": "Muon Scaling Strategy Original",
+          "source": "Muon scaling strategy original",
           "message": "ミューオンスケーリング戦略：オリジナル"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.display_name": {
@@ -9440,7 +9440,7 @@
           "message": "作成せずにモデルリソースのオンデマンド時価を推定します。 **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "ベースモデル"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.YmFzZV9tb2RlbA.short_desc": {
@@ -9452,7 +9452,7 @@
           "message": "リソースのプロビジョニングのためのベースモデル"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.display_name": {
-          "source": "Compute Config",
+          "source": "Compute config",
           "message": "計算 Config"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.short_desc": {
@@ -9476,11 +9476,11 @@
           "message": "プロビジョニングするGPUタイプ。省略するとモデルのデフォルトGPUタイプを使用します"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDAtODBHQg.display_name": {
-          "source": "H100 80 Gb",
+          "source": "H100 80 GB",
           "message": "H100 80 Gb"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIyMDAtU1hN.display_name": {
-          "source": "B200 Sxm",
+          "source": "B200 SXM",
           "message": "B200 の Sxm"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.field.bnVtX2dlbmVyYXRvcl9yZXBsaWNhcw.display_name": {
@@ -9496,7 +9496,7 @@
           "message": "ジェネレータレプリカ数。0はトレーナーのみを実行し、ジェネレータは実行しません。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.bG9yYV9lbmFibGVk.display_name": {
-          "source": "LoRA Enabled",
+          "source": "LoRA enabled",
           "message": "LoRA 有効"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.bG9yYV9lbmFibGVk.short_desc": {
@@ -9508,7 +9508,7 @@
           "message": "リソースホストかどうか LoRA セッションまたは1つのフルウェイトセッション"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.b3B0aW1pemVyX2NvbmZpZw.display_name": {
-          "source": "Optimizer Config",
+          "source": "Optimizer config",
           "message": "オプティマイザ Config"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.b3B0aW1pemVyX2NvbmZpZw.short_desc": {
@@ -9548,15 +9548,15 @@
           "message": "スケーリング戦略"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpYTjBhVzFoZEdVdGIyNHRaR1Z0WVc1a0xXMXZaR1ZzTFhKbGMyOTFjbU5sTFdOdmMzUToqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Muon Scaling Strategy Unspecified",
+          "source": "Muon scaling strategy unspecified",
           "message": "ミューオンスケーリング戦略：未指定"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpYTjBhVzFoZEdVdGIyNHRaR1Z0WVc1a0xXMXZaR1ZzTFhKbGMyOTFjbU5sTFdOdmMzUToqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9NQVRDSF9BREFNVw.display_name": {
-          "source": "Muon Scaling Strategy Match Adamw",
+          "source": "Muon scaling strategy match AdamW",
           "message": "ミューオンスケーリング戦略：Adamwに一致"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpYTjBhVzFoZEdVdGIyNHRaR1Z0WVc1a0xXMXZaR1ZzTFhKbGMyOTFjbU5sTFdOdmMzUToqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9PUklHSU5BTA.display_name": {
-          "source": "Muon Scaling Strategy Original",
+          "source": "Muon scaling strategy original",
           "message": "ミューオンスケーリング戦略：オリジナル"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LW1vZGVsLXJlc291cmNlcw.display_name": {
@@ -9572,7 +9572,7 @@
           "message": "ID でモデルリソースを取得し、その詳細を返します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LW1vZGVsLXJlc291cmNlcw.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "モデル リソース ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LW1vZGVsLXJlc291cmNlcw.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9596,7 +9596,7 @@
           "message": "リソースに添付されたすべてのセッションを停止し、そのリソースを破棄 GPU ポッド。 **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。"
         },
         "app.VG9nZXRoZXJBaQ.action.c3RvcC1tb2RlbC1yZXNvdXJjZXM.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "モデル リソース ID"
         },
         "app.VG9nZXRoZXJBaQ.action.c3RvcC1tb2RlbC1yZXNvdXJjZXM.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9668,7 +9668,7 @@
           "message": "調整のためのカーソル(前のページからの最後のセッションのID)"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "モデル リソース ID"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9680,7 +9680,7 @@
           "message": "添付したモデルリソースでフィルタセッション"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.Y3JlYXRlZF9ieQ.display_name": {
-          "source": "Created By",
+          "source": "Created by",
           "message": "作成者"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.Y3JlYXRlZF9ieQ.short_desc": {
@@ -9704,7 +9704,7 @@
           "message": "トレーニングセッションを作成し、詳細を返します。 **利用料金が適用される場合があります。** 提出前にモデル、トレーニング、リソースの設定を見直します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21fY2hlY2twb2ludF9pZA.display_name": {
-          "source": "Resume From Checkpoint ID",
+          "source": "Resume from checkpoint ID",
           "message": "チェックポイントIDから再開"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21fY2hlY2twb2ludF9pZA.short_desc": {
@@ -9716,7 +9716,7 @@
           "message": "チェックポイント ID から再開"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21faGZfY2hlY2twb2ludA.display_name": {
-          "source": "Resume From Hugging Face Checkpoint",
+          "source": "Resume from Hugging Face checkpoint",
           "message": "から再開 Hugging Face チェックポイント"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21faGZfY2hlY2twb2ludA.short_desc": {
@@ -9728,7 +9728,7 @@
           "message": "HuggingFace repo (またはhf://) からモデルの重みを再開します。 フルモデルまたは PEFT アダプター ディレクトリのいずれかを受け付けます。 Mutually 排他的な と resume_from_checkpoint_id."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9yYV9jb25maWc.display_name": {
-          "source": "LoRA Config",
+          "source": "LoRA config",
           "message": "LoRA 設定"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9yYV9jb25maWc.short_desc": {
@@ -9800,7 +9800,7 @@
           "message": "出力ヘッドにも LoRA アダプタをトレーニングするか。デフォルトは true"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "モデル リソース ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9812,7 +9812,7 @@
           "message": "セッションを添付するモデルリソース。 セッションは、そのリソースの上で実行されます GPU ポッド。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "表示名"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -9920,7 +9920,7 @@
           "message": "Weights & Biases実行用のHTTPS URL"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9hZF9vcHRpbWl6ZXI.display_name": {
-          "source": "Load Optimizer",
+          "source": "Load optimizer",
           "message": "ロードオプティマイザ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9hZF9vcHRpbWl6ZXI.short_desc": {
@@ -9992,7 +9992,7 @@
           "message": "トレーニングセッションのID"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "表示名"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -10476,19 +10476,19 @@
           "message": "Agg Type"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Grpo Loss Aggregation Type Unspecified",
+          "source": "GRPO loss aggregation type unspecified",
           "message": "Grpo損失集約タイプ：未指定"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX0ZJWEVEX0hPUklaT04.display_name": {
-          "source": "Grpo Loss Aggregation Type Fixed Horizon",
+          "source": "GRPO loss aggregation type fixed horizon",
           "message": "Grpo損失集約タイプ：固定期間"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX1RPS0VOX01FQU4.display_name": {
-          "source": "Grpo Loss Aggregation Type Token Mean",
+          "source": "GRPO loss aggregation type token mean",
           "message": "Grpo損失集約タイプ：トークン平均"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX1NFUVVFTkNFX01FQU4.display_name": {
-          "source": "Grpo Loss Aggregation Type Sequence Mean",
+          "source": "GRPO loss aggregation type sequence mean",
           "message": "Grpo損失集約タイプ：シーケンス平均"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YmV0YQ.display_name": {
@@ -10540,11 +10540,11 @@
           "message": "GRPO損失がトークンレベルまたはシーケンスレベルの重要度比を使用するかを制御します。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.cmF0aW9fdHlwZQ.allowed-value.c3RyaW5nOkdSUE9fTE9TU19SQVRJT19UWVBFX1RPS0VO.display_name": {
-          "source": "Grpo Loss Ratio Type Token",
+          "source": "GRPO loss ratio type token",
           "message": "Grpo損失比率タイプ：トークン"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.cmF0aW9fdHlwZQ.allowed-value.c3RyaW5nOkdSUE9fTE9TU19SQVRJT19UWVBFX1NFUVVFTkNF.display_name": {
-          "source": "Grpo Loss Ratio Type Sequence",
+          "source": "GRPO loss ratio type sequence",
           "message": "Grpo損失比率タイプ：シーケンス"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.cHBvX3BhcmFtcw.display_name": {
@@ -10588,31 +10588,31 @@
           "message": "RLトレーニングで使用される損失関数のタイプ。"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Loss Type Unspecified",
+          "source": "Loss type unspecified",
           "message": "Loss Type Unspecified"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9DUk9TU19FTlRST1BZ.display_name": {
-          "source": "Loss Type Cross Entropy",
+          "source": "Loss type cross entropy",
           "message": "Loss Type Cross Entropy"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9HUlBP.display_name": {
-          "source": "Loss Type Grpo",
+          "source": "Loss type GRPO",
           "message": "Loss Type Grpo"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9JTVBPUlRBTkNFX1NBTVBMSU5H.display_name": {
-          "source": "Loss Type Importance Sampling",
+          "source": "Loss type importance sampling",
           "message": "Loss Type Importance Sampling"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9QUE8.display_name": {
-          "source": "Loss Type Ppo",
+          "source": "Loss type PPO",
           "message": "Loss Type Ppo"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9DSVNQTw.display_name": {
-          "source": "Loss Type Cispo",
+          "source": "Loss type CISPO",
           "message": "Loss Type Cispo"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9EUk8.display_name": {
-          "source": "Loss Type Dro",
+          "source": "Loss type DRO",
           "message": "Loss Type Dro"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.display_name": {
@@ -10780,19 +10780,19 @@
           "message": "データ型"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "D Type Unspecified",
+          "source": "D type unspecified",
           "message": "D型：未指定"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9JTlQ2NA.display_name": {
-          "source": "D Type Int64",
+          "source": "D type int64",
           "message": "D型：Int64"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9GTE9BVDMy.display_name": {
-          "source": "D Type Float32",
+          "source": "D type float32",
           "message": "D型：Float32"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9CRkxPQVQxNg.display_name": {
-          "source": "D Type Bfloat16",
+          "source": "D type bfloat16",
           "message": "D型：Bfloat16"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWN1c3RvbS1mb3J3YXJkLWJhY2t3YXJkLW9wZXJhdGlvbg.display_name": {
@@ -11028,7 +11028,7 @@
           "message": "トレーニングセッションID"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.YWRhbV9wYXJhbXM.display_name": {
-          "source": "Adam Params",
+          "source": "Adam params",
           "message": "アダム・パラムス"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.YWRhbV9wYXJhbXM.short_desc": {
@@ -11112,7 +11112,7 @@
           "message": "重み減衰係数"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.bXVvbl9wYXJhbXM.display_name": {
-          "source": "Muon Params",
+          "source": "Muon params",
           "message": "ミュン・パラム"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.bXVvbl9wYXJhbXM.short_desc": {
@@ -11292,7 +11292,7 @@
           "message": "トレーニングセッションID"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.display_name": {
-          "source": "Weight Sync Type",
+          "source": "Weight sync type",
           "message": "重量 同期タイプ"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.short_desc": {
@@ -11304,15 +11304,15 @@
           "message": "更新されたポリシーパラメータは、サンプリングのために利用可能になります。 SYNCHRONOUS は、返される前にポリシーの更新を待ちます。 BACKGROUND_PUBLISH 更新をスケジューリングした後に戻ります。 PIPELINEは、可能な限り機内サンプリングで更新をオーバーラップします。"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.allowed-value.c3RyaW5nOldFSUdIVF9TWU5DX1RZUEVfU1lOQ0hST05PVVM.display_name": {
-          "source": "Weight Sync Type Synchronous",
+          "source": "Weight sync type synchronous",
           "message": "重量 同期タイプ 同期"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.allowed-value.c3RyaW5nOldFSUdIVF9TWU5DX1RZUEVfQkFDS0dST1VORF9QVUJMSVNI.display_name": {
-          "source": "Weight Sync Type Background Publish",
+          "source": "Weight sync type background publish",
           "message": "重量 同期タイプ背景 公開"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.allowed-value.c3RyaW5nOldFSUdIVF9TWU5DX1RZUEVfUElQRUxJTkU.display_name": {
-          "source": "Weight Sync Type Pipeline",
+          "source": "Weight sync type pipeline",
           "message": "重量 同期タイプ パイプライン"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.display_name": {
@@ -11340,7 +11340,7 @@
           "message": "トレーニングセッションID"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bW9kZWxfaW5wdXRz.display_name": {
-          "source": "Model Inputs",
+          "source": "Model inputs",
           "message": "モデル入力"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bW9kZWxfaW5wdXRz.short_desc": {
@@ -11388,7 +11388,7 @@
           "message": "事前トークン化されたテキスト入力"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Params",
+          "source": "Sampling params",
           "message": "サンプリングパラム"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
@@ -11468,7 +11468,7 @@
           "message": "ヌクレウスサンプリング確率の閾値"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bnVtX3NhbXBsZXM.display_name": {
-          "source": "Num Samples",
+          "source": "Num samples",
           "message": "Numサンプル"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bnVtX3NhbXBsZXM.short_desc": {
@@ -11480,7 +11480,7 @@
           "message": "プロンプトごとに生成する完了回数"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cHJvbXB0X2xvZ3Byb2Jz.display_name": {
-          "source": "Prompt Logprobs",
+          "source": "Prompt logprobs",
           "message": "プロンプトのログプロブ"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cHJvbXB0X2xvZ3Byb2Jz.short_desc": {
@@ -11492,7 +11492,7 @@
           "message": "真の場合、モデル入力トークンの教師強制ログ処理能力を計算し、それらを返す `SampleResult.prompt_logprobs`."
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.dG9wa19wcm9tcHRfbG9ncHJvYnM.display_name": {
-          "source": "Topk Prompt Logprobs",
+          "source": "Topk prompt logprobs",
           "message": "Topk プロンプト ログプロブ"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.dG9wa19wcm9tcHRfbG9ncHJvYnM.short_desc": {
@@ -11504,7 +11504,7 @@
           "message": "モデルの入力トークンごとに返す可能性が高い代替トークンの数 `SampleResult.topk_prompt_logprobs`. 0 は、トップ K プロンプトのログ確率を無効にします。 最大 20."
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRz.display_name": {
-          "source": "Return Routed Experts",
+          "source": "Return routed experts",
           "message": "ルートされたエキスパートを返す"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRz.short_desc": {
@@ -11516,7 +11516,7 @@
           "message": "真の場合、生成し、それらを戻しながら、行われた混合エキスパートのルーティング決定をキャプチャし、 `SampledSequence.routed_experts`そのため、トレーニングは、同じ専門家の選定を再利用することができます。 混在するフリートモデルでのみ使用可能です。そうしないと無視します。 キャプチャされたバッファは、シーケンスの長さでスケールアップします。そのため、トレーニング中にルーティングを再生しない限り、オフにします。"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRzX29iamVjdF91cmk.display_name": {
-          "source": "Return Routed Experts Object Uri",
+          "source": "Return routed experts object URI",
           "message": "ルートされたエキスパートを返す オブジェクト Uri"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRzX29iamVjdF91cmk.short_desc": {
@@ -11708,15 +11708,15 @@
           "message": "チェックポイントの変形: 結合される(フル モデル)かアダプター(LoRA 体重のみ)"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtY2hlY2twb2ludA.option.dmFyaWFudA.allowed-value.c3RyaW5nOkNIRUNLUE9JTlRfVkFSSUFOVF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Checkpoint Variant Unspecified",
+          "source": "Checkpoint variant unspecified",
           "message": "チェックポイント 変種 未指定"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtY2hlY2twb2ludA.option.dmFyaWFudA.allowed-value.c3RyaW5nOkNIRUNLUE9JTlRfVkFSSUFOVF9NRVJHRUQ.display_name": {
-          "source": "Checkpoint Variant Merged",
+          "source": "Checkpoint variant merged",
           "message": "チェックポイント・バリアント・マージ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtY2hlY2twb2ludA.option.dmFyaWFudA.allowed-value.c3RyaW5nOkNIRUNLUE9JTlRfVkFSSUFOVF9BREFQVEVS.display_name": {
-          "source": "Checkpoint Variant Adapter",
+          "source": "Checkpoint variant adapter",
           "message": "チェックポイント バリアントアダプター"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1hZGRvbnM.display_name": {
@@ -11780,7 +11780,7 @@
           "message": "このアドオンインスタンスのHuman-readable名。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWFkZG9u.option.YWRkX29uX3R5cGU.display_name": {
-          "source": "Add On Type",
+          "source": "Add on type",
           "message": "タイプで追加する"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWFkZG9u.option.YWRkX29uX3R5cGU.short_desc": {
@@ -12132,7 +12132,7 @@
           "message": "特定のノードにremediationsをリストするには、ノードのインスタンス ID を渡します。\nクラスター内のすべてのノードの修復をリストするには、パス `-` インスタンス ID のワイルドカードとして。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV9zaXpl.short_desc": {
@@ -12144,7 +12144,7 @@
           "message": "戻り値の最大値。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV90b2tlbg.short_desc": {
@@ -12168,7 +12168,7 @@
           "message": "state(s) でフィルタリングします。 指定された状態のどの状態にも一致する修正を返します。\n\n- `PENDING_APPROVAL`: 加工開始前に承認をお待ちしています。\n- `PENDING`: 処理のために承認され、キューに入れられます。\n- `RUNNING`: 能動的に処理される。\n- `SUCCEEDED`: 完了しました。\n- `FAILED`: エラーで失敗しました。\n- `CANCELLED`: ユーザやシステムで取り消し\n- `AUTO_RESOLVED`: 処理の前に、根本的な問題が自動的に解決されました。\n- `QUARANTINING`: 修正前のホストのコードまたは準備。\n- `QUARANTINED`: ホストは、修復のために破損または分離されています。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.b3JkZXJfYnk.short_desc": {
@@ -12244,23 +12244,23 @@
           "message": "是正モードは、是正の実行方法を指定します。\n\n- `REMEDIATION_MODE_VM_ONLY`: VM を削除し、利用可能なホストに新しいホストをプロビジョニングします。\n- `REMEDIATION_MODE_HOST_AWARE`: ホストをコードし、VM を削除し、別のホストに新しいホストをプロビジョニングします。\n- `REMEDIATION_MODE_EVICT_WITHOUT_REPLACEMENT`: VM を置換せずに Evicts します。\n- `REMEDIATION_MODE_REBOOT_VM`: VM を再起動します。\n- `REMEDIATION_MODE_HOST_POWER_CYCLE`: ホストとノードのアイデンティティを維持しながら、Cordons とパワーサイクルのベアメタルホスト。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfVk1fT05MWQ.display_name": {
-          "source": "Remediation Mode Vm Only",
+          "source": "Remediation mode VM only",
           "message": "修正モード Vm だけ"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9BV0FSRQ.display_name": {
-          "source": "Remediation Mode Host Aware",
+          "source": "Remediation mode host aware",
           "message": "Remediationモード ホストのAware"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfRVZJQ1RfV0lUSE9VVF9SRVBMQUNFTUVOVA.display_name": {
-          "source": "Remediation Mode Evict Without Replacement",
+          "source": "Remediation mode evict without replacement",
           "message": "取り替えなしでの是正モードのEvict"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfUkVCT09UX1ZN.display_name": {
-          "source": "Remediation Mode Reboot Vm",
+          "source": "Remediation mode reboot VM",
           "message": "Remediation モード Reboot Vm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9QT1dFUl9DWUNMRQ.display_name": {
-          "source": "Remediation Mode Host Power Cycle",
+          "source": "Remediation mode host power cycle",
           "message": "是正モード ホストの電力周期"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.cmVhc29u.display_name": {
@@ -12384,23 +12384,23 @@
           "message": "承認後に使用するための修正モード。 省略すると、その是正は既存のモードを保持します。\n\n- `REMEDIATION_MODE_VM_ONLY`: VM を削除し、利用可能なホストに新しいホストをプロビジョニングします。\n- `REMEDIATION_MODE_HOST_AWARE`: ホストをコードし、VM を削除し、別のホストに新しいホストをプロビジョニングします。\n- `REMEDIATION_MODE_EVICT_WITHOUT_REPLACEMENT`: VM を置換せずに Evicts します。\n- `REMEDIATION_MODE_REBOOT_VM`: VM を再起動します。\n- `REMEDIATION_MODE_HOST_POWER_CYCLE`: 電源は、それを腐食した後、ベアメタルホストをリサイクルします。 このモードは、承認オーバーライドとして設定することはできません。 ホストのパワーサイクルの直帰を直接作成します。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfVk1fT05MWQ.display_name": {
-          "source": "Remediation Mode Vm Only",
+          "source": "Remediation mode VM only",
           "message": "修正モード Vm だけ"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9BV0FSRQ.display_name": {
-          "source": "Remediation Mode Host Aware",
+          "source": "Remediation mode host aware",
           "message": "Remediationモード ホストのAware"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfRVZJQ1RfV0lUSE9VVF9SRVBMQUNFTUVOVA.display_name": {
-          "source": "Remediation Mode Evict Without Replacement",
+          "source": "Remediation mode evict without replacement",
           "message": "取り替えなしでの是正モードのEvict"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfUkVCT09UX1ZN.display_name": {
-          "source": "Remediation Mode Reboot Vm",
+          "source": "Remediation mode reboot VM",
           "message": "Remediation モード Reboot Vm"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9QT1dFUl9DWUNMRQ.display_name": {
-          "source": "Remediation Mode Host Power Cycle",
+          "source": "Remediation mode host power cycle",
           "message": "是正モード ホストの電力周期"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2FuY2VsLXJlbWVkaWF0aW9u.display_name": {
@@ -12548,7 +12548,7 @@
           "message": "オプションのインスタンス クラスター ID でフィルタリングします。 管理者以外の発信者には必須です。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "ページサイズ"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV9zaXpl.short_desc": {
@@ -12560,7 +12560,7 @@
           "message": "結果の最大数を返します。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "ページトークン"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV90b2tlbg.short_desc": {
@@ -12584,19 +12584,19 @@
           "message": "ライフ サイクル フィルター。 ファイリングアラートを返すために省略します。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9TVEFUVVNfRklSSU5H.display_name": {
-          "source": "Phc Alert Status Firing",
+          "source": "PHC alert status firing",
           "message": "Phc アラートステータスフィリング"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9TVEFUVVNfUkVTT0xWRUQ.display_name": {
-          "source": "Phc Alert Status Resolved",
+          "source": "PHC alert status resolved",
           "message": "Phc アラートステータスの解決"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9TVEFUVVNfQUxM.display_name": {
-          "source": "Phc Alert Status All",
+          "source": "PHC alert status all",
           "message": "Phc アラートステータス すべて"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c2V2ZXJpdHlfZmlsdGVy.display_name": {
-          "source": "Severity Filter",
+          "source": "Severity filter",
           "message": "重度フィルター"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c2V2ZXJpdHlfZmlsdGVy.short_desc": {
@@ -12608,7 +12608,7 @@
           "message": "重度の層を含む。 Omit または空の配列を渡すと、すべての重度を含むことができます。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.short_desc": {
@@ -12620,11 +12620,11 @@
           "message": "返されたアラートの注文をソートします。 最新のアラートを最初に省略します。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9PUkRFUl9TVEFSVEVEX0FUX0FTQw.display_name": {
-          "source": "Phc Alert Order Started At Asc",
+          "source": "PHC alert order started at asc",
           "message": "Phc Alert 注文が Asc で開始"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9PUkRFUl9TVEFSVEVEX0FUX0RFU0M.display_name": {
-          "source": "Phc Alert Order Started At Desc",
+          "source": "PHC alert order started at desc",
           "message": "デスクで始まるPhcアラート注文"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWFwaS1rZXktaWRlbnRpdHk.display_name": {
@@ -12768,7 +12768,7 @@
           "message": "以前のリストの応答からカーソルを移動します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtb3JnYW5pemF0aW9uLWVuZHBvaW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtb3JnYW5pemF0aW9uLWVuZHBvaW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -12864,7 +12864,7 @@
           "message": "プロジェクト識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWxJZA.display_name": {
-          "source": "Reference Model ID",
+          "source": "Reference model ID",
           "message": "参照モデルID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWxJZA.short_desc": {
@@ -12876,7 +12876,7 @@
           "message": "廃止予定。 利用条件 `referenceModel`. 参照モデル識別子フィルター。 両方が設定されている場合、それらは同意しなければなりません。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWw.display_name": {
-          "source": "Reference Model",
+          "source": "Reference model",
           "message": "参照モデル"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWw.short_desc": {
@@ -12996,7 +12996,7 @@
           "message": "前の応答からカーソルを合わせます。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnRz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnRz.option.b3JkZXJCeQ.short_desc": {
@@ -13068,11 +13068,11 @@
           "message": "誰がエンドポイントを発見することができます。 `VISIBILITY_PRIVATE` プロジェクトへの制限 `VISIBILITY_INTERNAL` 組織と共有します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "可視性 プライベート"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "可視性 内部"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.display_name": {
@@ -13124,7 +13124,7 @@
           "message": "エンドポイントの文字列を更新します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.ZXRhZw.short_desc": {
@@ -13136,7 +13136,7 @@
           "message": "現在のエンドポイントバージョン。 この値が一致しない場合は、更新は拒否されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dHJhZmZpY1NwbGl0.display_name": {
-          "source": "Traffic Split",
+          "source": "Traffic split",
           "message": "トラフィックスプリット"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dHJhZmZpY1NwbGl0.short_desc": {
@@ -13184,15 +13184,15 @@
           "message": "誰がエンドポイントを発見することができます。 `VISIBILITY_PRIVATE` プロジェクトへの制限 `VISIBILITY_INTERNAL` 組織と共有します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "可視性 プライベート"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "可視性 内部"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新マスク"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -13276,7 +13276,7 @@
           "message": "エンドポイント識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1lbmRwb2ludA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1lbmRwb2ludA.option.ZXRhZw.short_desc": {
@@ -13348,7 +13348,7 @@
           "message": "以前のデプロイメントリストの応答からカーソルを移動します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZGVwbG95bWVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZGVwbG95bWVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -13432,7 +13432,7 @@
           "message": "廃止予定。 利用条件 `model`. モデル識別子が機能する、受け入れられるとき `model` 設定されていない。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.bW9kZWxSZXZpc2lvbklk.display_name": {
-          "source": "Model Revision ID",
+          "source": "Model revision ID",
           "message": "モデル 修正 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.bW9kZWxSZXZpc2lvbklk.short_desc": {
@@ -13564,35 +13564,35 @@
           "message": "サーバーの許可リストからの自動スケーリングメトリック名。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmNhY2hlX2hpdF9yYXRl.display_name": {
-          "source": "Cache Hit Rate",
+          "source": "Cache hit rate",
           "message": "キャッシュヒット率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmRlY29kaW5nX3NwZWVk.display_name": {
-          "source": "Decoding Speed",
+          "source": "Decoding speed",
           "message": "デコード速度"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmUyZV9sYXRlbmN5.display_name": {
-          "source": "E2e Latency",
+          "source": "E2E latency",
           "message": "E2eレイテンシ"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmdwdV91dGlsaXphdGlvbg.display_name": {
-          "source": "GPU Utilization",
+          "source": "GPU utilization",
           "message": "GPU利用率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "機内リクエスト"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRocm91Z2hwdXRfcGVyX3JlcGxpY2E.display_name": {
-          "source": "Throughput Per Replica",
+          "source": "Throughput per replica",
           "message": "レプリカあたりのスループット"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRva2VuX3V0aWxpemF0aW9u.display_name": {
-          "source": "Token Utilization",
+          "source": "Token utilization",
           "message": "トークン利用状況"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnR0ZnQ.display_name": {
-          "source": "Ttft",
+          "source": "TTFT",
           "message": "Ttft"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.cGVyY2VudGlsZQ.display_name": {
@@ -13632,15 +13632,15 @@
           "message": "`target` が絶対値、利用率のパーセンテージ、または1レプリカあたりの平均値であるか"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9WQUxVRQ.display_name": {
-          "source": "Metric Target Type Value",
+          "source": "Metric target type value",
           "message": "メトリクスターゲットタイプ：値"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9VVElMSVpBVElPTg.display_name": {
-          "source": "Metric Target Type Utilization",
+          "source": "Metric target type utilization",
           "message": "メトリクスターゲットタイプ：利用率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9BVkVSQUdFX1ZBTFVF.display_name": {
-          "source": "Metric Target Type Average Value",
+          "source": "Metric target type average value",
           "message": "メトリクスターゲットタイプ：平均値"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.Y29uZmln.display_name": {
@@ -13704,7 +13704,7 @@
           "message": "保存済み配置プロファイルのUID。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.dmFsaWRhdGVPbmx5.display_name": {
-          "source": "Validate Only",
+          "source": "Validate only",
           "message": "検証のみ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.dmFsaWRhdGVPbmx5.short_desc": {
@@ -13872,35 +13872,35 @@
           "message": "サーバーの許可リストからの自動スケーリングメトリック名。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmNhY2hlX2hpdF9yYXRl.display_name": {
-          "source": "Cache Hit Rate",
+          "source": "Cache hit rate",
           "message": "キャッシュヒット率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmRlY29kaW5nX3NwZWVk.display_name": {
-          "source": "Decoding Speed",
+          "source": "Decoding speed",
           "message": "デコード速度"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmUyZV9sYXRlbmN5.display_name": {
-          "source": "E2e Latency",
+          "source": "E2E latency",
           "message": "E2eレイテンシ"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmdwdV91dGlsaXphdGlvbg.display_name": {
-          "source": "GPU Utilization",
+          "source": "GPU utilization",
           "message": "GPU利用率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "機内リクエスト"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRocm91Z2hwdXRfcGVyX3JlcGxpY2E.display_name": {
-          "source": "Throughput Per Replica",
+          "source": "Throughput per replica",
           "message": "レプリカあたりのスループット"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRva2VuX3V0aWxpemF0aW9u.display_name": {
-          "source": "Token Utilization",
+          "source": "Token utilization",
           "message": "トークン利用状況"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnR0ZnQ.display_name": {
-          "source": "Ttft",
+          "source": "TTFT",
           "message": "Ttft"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.cGVyY2VudGlsZQ.display_name": {
@@ -13940,19 +13940,19 @@
           "message": "`target` が絶対値、利用率のパーセンテージ、または1レプリカあたりの平均値であるか"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9WQUxVRQ.display_name": {
-          "source": "Metric Target Type Value",
+          "source": "Metric target type value",
           "message": "メトリクスターゲットタイプ：値"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9VVElMSVpBVElPTg.display_name": {
-          "source": "Metric Target Type Utilization",
+          "source": "Metric target type utilization",
           "message": "メトリクスターゲットタイプ：利用率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9BVkVSQUdFX1ZBTFVF.display_name": {
-          "source": "Metric Target Type Average Value",
+          "source": "Metric target type average value",
           "message": "メトリクスターゲットタイプ：平均値"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.ZXRhZw.short_desc": {
@@ -13964,7 +13964,7 @@
           "message": "現在の展開バージョン。 この値が一致しない場合は、更新は拒否されます。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新マスク"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.dXBkYXRlTWFzaw.short_desc": {
@@ -14072,7 +14072,7 @@
           "message": "デプロイメント識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1kZXBsb3ltZW50.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1kZXBsb3ltZW50.option.ZXRhZw.short_desc": {
@@ -14204,7 +14204,7 @@
           "message": "デプロイメント識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlck1vZGVsSWQ.display_name": {
-          "source": "Adapter Model ID",
+          "source": "Adapter model ID",
           "message": "アダプターモデルID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlck1vZGVsSWQ.short_desc": {
@@ -14216,7 +14216,7 @@
           "message": "アダプターモデル識別子を取り付けます。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.display_name": {
-          "source": "Adapter Revision ID",
+          "source": "Adapter revision ID",
           "message": "アダプターの修正ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.short_desc": {
@@ -14360,7 +14360,7 @@
           "message": "アダプターモデル識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlbW92ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlbW92ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.short_desc": {
@@ -14432,7 +14432,7 @@
           "message": "アダプターモデル識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.display_name": {
-          "source": "Adapter Revision ID",
+          "source": "Adapter revision ID",
           "message": "アダプターの修正ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.short_desc": {
@@ -14444,7 +14444,7 @@
           "message": "ピンへの新しいアダプターの修正。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.short_desc": {
@@ -14528,11 +14528,11 @@
           "message": "活動的またはターミナルのロールアウトへの狭い結果。 すべてのロールアウトをリストするために省略します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtcm9sbG91dHM.option.ZmlsdGVy.allowed-value.c3RyaW5nOlJPTExPVVRfRklMVEVSX0FDVElWRQ.display_name": {
-          "source": "Rollout Filter Active",
+          "source": "Rollout filter active",
           "message": "ロールアウト フィルター 活動的な"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtcm9sbG91dHM.option.ZmlsdGVy.allowed-value.c3RyaW5nOlJPTExPVVRfRklMVEVSX1RFUk1JTkFM.display_name": {
-          "source": "Rollout Filter Terminal",
+          "source": "Rollout filter terminal",
           "message": "ロールアウト フィルター ターミナル"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.display_name": {
@@ -14572,7 +14572,7 @@
           "message": "エンドポイント識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.c291cmNlRGVwbG95bWVudElk.display_name": {
-          "source": "Source Deployment ID",
+          "source": "Source deployment ID",
           "message": "ソースの展開ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.c291cmNlRGVwbG95bWVudElk.short_desc": {
@@ -14584,7 +14584,7 @@
           "message": "トラフィックが離れる展開。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "ターゲット配置ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -14656,7 +14656,7 @@
           "message": "このステップでターゲットデプロイメントに割り当てるトラフィックの必須割合。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.Ymx1ZUdyZWVu.display_name": {
-          "source": "Blue Green",
+          "source": "Blue green",
           "message": "ブルーグリーン"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.Ymx1ZUdyZWVu.short_desc": {
@@ -14704,15 +14704,15 @@
           "message": "メトリクスのゲートに使用する必須カタログキー。`serving_latency` は廃止されました。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "機内リクエスト"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9lcnJvcl9yYXRl.display_name": {
-          "source": "Router Error Rate",
+          "source": "Router error rate",
           "message": "ルーター誤差率"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9sYXRlbmN5.display_name": {
-          "source": "Router Latency",
+          "source": "Router latency",
           "message": "ルーター遅延"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.cGVyY2VudGlsZQ.display_name": {
@@ -14752,19 +14752,19 @@
           "message": "メトリクスに使用する必須集計。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfQVZH.display_name": {
-          "source": "Metric Stat Type Avg",
+          "source": "Metric stat type avg",
           "message": "メトリクス統計タイプ：平均"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUlO.display_name": {
-          "source": "Metric Stat Type Min",
+          "source": "Metric stat type min",
           "message": "メトリクス統計タイプ：最小"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUFY.display_name": {
-          "source": "Metric Stat Type Max",
+          "source": "Metric stat type max",
           "message": "メトリクス統計タイプ：最大"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfUEVSQ0VOVElMRQ.display_name": {
-          "source": "Metric Stat Type Percentile",
+          "source": "Metric stat type percentile",
           "message": "メトリクス統計タイプ：百分位数"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.dGhyZXNob2xkQ2hlY2s.display_name": {
@@ -14792,7 +14792,7 @@
           "message": "メトリクス用のオプションのクエリウィンドウ。省略された場合、ステップのソーク時間と同等です"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.display_name": {
-          "source": "Final Source Replicas",
+          "source": "Final source replicas",
           "message": "最終的な源のレプリカ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.short_desc": {
@@ -14804,7 +14804,7 @@
           "message": "ソースの展開のためのオプションの最終レプリカ数。 デフォルトは 0 で、ソースを排出し、停止します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.display_name": {
-          "source": "Final Target Replicas",
+          "source": "Final target replicas",
           "message": "最終ターゲットレプリカ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.short_desc": {
@@ -14852,7 +14852,7 @@
           "message": "エンドポイント識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.c291cmNlRGVwbG95bWVudElk.display_name": {
-          "source": "Source Deployment ID",
+          "source": "Source deployment ID",
           "message": "ソースの展開ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.c291cmNlRGVwbG95bWVudElk.short_desc": {
@@ -14864,7 +14864,7 @@
           "message": "トラフィックが離れる展開。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "ターゲット配置ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -14936,7 +14936,7 @@
           "message": "このステップでターゲットデプロイメントに割り当てるトラフィックの必須割合。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.Ymx1ZUdyZWVu.display_name": {
-          "source": "Blue Green",
+          "source": "Blue green",
           "message": "ブルーグリーン"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.Ymx1ZUdyZWVu.short_desc": {
@@ -14984,15 +14984,15 @@
           "message": "メトリクスのゲートに使用する必須カタログキー。`serving_latency` は廃止されました。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "機内リクエスト"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9lcnJvcl9yYXRl.display_name": {
-          "source": "Router Error Rate",
+          "source": "Router error rate",
           "message": "ルーター誤差率"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9sYXRlbmN5.display_name": {
-          "source": "Router Latency",
+          "source": "Router latency",
           "message": "ルーター遅延"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.cGVyY2VudGlsZQ.display_name": {
@@ -15032,19 +15032,19 @@
           "message": "メトリクスに使用する必須集計。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfQVZH.display_name": {
-          "source": "Metric Stat Type Avg",
+          "source": "Metric stat type avg",
           "message": "メトリクス統計タイプ：平均"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUlO.display_name": {
-          "source": "Metric Stat Type Min",
+          "source": "Metric stat type min",
           "message": "メトリクス統計タイプ：最小"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUFY.display_name": {
-          "source": "Metric Stat Type Max",
+          "source": "Metric stat type max",
           "message": "メトリクス統計タイプ：最大"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfUEVSQ0VOVElMRQ.display_name": {
-          "source": "Metric Stat Type Percentile",
+          "source": "Metric stat type percentile",
           "message": "メトリクス統計タイプ：百分位数"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.dGhyZXNob2xkQ2hlY2s.display_name": {
@@ -15072,7 +15072,7 @@
           "message": "メトリクス用のオプションのクエリウィンドウ。省略された場合、ステップのソーク時間と同等です"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.display_name": {
-          "source": "Final Source Replicas",
+          "source": "Final source replicas",
           "message": "最終的な源のレプリカ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.short_desc": {
@@ -15084,7 +15084,7 @@
           "message": "ソースの展開のためのオプションの最終レプリカ数。 デフォルトは 0 で、ソースを排出し、停止します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.display_name": {
-          "source": "Final Target Replicas",
+          "source": "Final target replicas",
           "message": "最終ターゲットレプリカ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.short_desc": {
@@ -15192,7 +15192,7 @@
           "message": "ロールアウト識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1yb2xsb3V0.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1yb2xsb3V0.option.ZXRhZw.short_desc": {
@@ -15300,7 +15300,7 @@
           "message": "ロールアウト識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXBhdXNlLXJvbGxvdXQ.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXBhdXNlLXJvbGxvdXQ.option.ZXRhZw.short_desc": {
@@ -15372,7 +15372,7 @@
           "message": "ロールアウト識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlc3VtZS1yb2xsb3V0.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlc3VtZS1yb2xsb3V0.option.ZXRhZw.short_desc": {
@@ -15444,7 +15444,7 @@
           "message": "ロールアウト監査証跡に記録される必須の人間可読性の理由。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZXRhZw.short_desc": {
@@ -15468,11 +15468,11 @@
           "message": "オプションのキャンセル動作。 現在のトラフィックが分割された状態を保持する既定のフリーズします。 逆転が削除され、拒否されます。 FAILED_PRECONDITION; 凍結で取り消し、それから源に逆転を戻して下さい。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZGlzcG9zaXRpb24.allowed-value.c3RyaW5nOkNBTkNFTF9ESVNQT1NJVElPTl9GUkVFWkU.display_name": {
-          "source": "Cancel Disposition Freeze",
+          "source": "Cancel disposition freeze",
           "message": "キャンセルの処分 凍結"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZGlzcG9zaXRpb24.allowed-value.c3RyaW5nOkNBTkNFTF9ESVNQT1NJVElPTl9SRVZFUlQ.display_name": {
-          "source": "Cancel Disposition Revert",
+          "source": "Cancel disposition revert",
           "message": "キャンセル 転倒の処分"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByb21vdGUtcm9sbG91dA.display_name": {
@@ -15524,7 +15524,7 @@
           "message": "ロールアウト識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByb21vdGUtcm9sbG91dA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByb21vdGUtcm9sbG91dA.option.ZXRhZw.short_desc": {
@@ -15704,11 +15704,11 @@
           "message": "A/B実験内でのこのデプロイメントの役割。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfQ09OVFJPTA.display_name": {
-          "source": "A/B Experiment Member Role Control",
+          "source": "A/B experiment member role control",
           "message": "A/B実験メンバー役割制御"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfVkFSSUFOVA.display_name": {
-          "source": "A/B Experiment Member Role Variant",
+          "source": "A/B experiment member role variant",
           "message": "A/B実験メンバー役割バリエーション"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.display_name": {
@@ -15820,15 +15820,15 @@
           "message": "A/B実験内でのこのデプロイメントの役割。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfQ09OVFJPTA.display_name": {
-          "source": "A/B Experiment Member Role Control",
+          "source": "A/B experiment member role control",
           "message": "A/B実験メンバー役割制御"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfVkFSSUFOVA.display_name": {
-          "source": "A/B Experiment Member Role Variant",
+          "source": "A/B experiment member role variant",
           "message": "A/B実験メンバー役割バリエーション"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -15840,7 +15840,7 @@
           "message": "Opaque 版のタグは、最適化された通貨を事前に読み込んでいます。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新マスク"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -15948,7 +15948,7 @@
           "message": "A/B 実験識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -16020,7 +16020,7 @@
           "message": "以前のシャドウ実験リストの応答からカーソル。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc2hhZG93LWV4cGVyaW1lbnRz.option.aW5jbHVkZVRhcmdldHM.display_name": {
-          "source": "Include Targets",
+          "source": "Include targets",
           "message": "ターゲットを含む"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc2hhZG93LWV4cGVyaW1lbnRz.option.aW5jbHVkZVRhcmdldHM.short_desc": {
@@ -16332,7 +16332,7 @@
           "message": "目標QPSに向けた適応型スタックキーサンプリング。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -16344,7 +16344,7 @@
           "message": "Opaque 版のタグは、最適化された通貨を事前に読み込んでいます。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新マスク"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -16452,7 +16452,7 @@
           "message": "Shadow実験識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -16596,7 +16596,7 @@
           "message": "人間の読みやすいターゲット名、影実験内で一意。 256文字以上。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "ターゲット配置ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -16692,7 +16692,7 @@
           "message": "ヒト読みやすいターゲット名を更新しました。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "ターゲット配置ID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -16716,7 +16716,7 @@
           "message": "無料のフォームターゲットの説明を更新しました。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.short_desc": {
@@ -16728,7 +16728,7 @@
           "message": "Opaque 版のタグは、最適化された通貨を事前に読み込んでいます。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新マスク"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dXBkYXRlTWFzaw.short_desc": {
@@ -16860,7 +16860,7 @@
           "message": "Shadow 実験対象識別子。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "エスタグラム"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.short_desc": {
@@ -16920,7 +16920,7 @@
           "message": "このエンドポイントの1つの展開を制限します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "開始時間"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.c3RhcnRUaW1l.short_desc": {
@@ -16932,7 +16932,7 @@
           "message": "時間範囲の包括的な開始。 デフォルトは24時間前に設定されていない場合です。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "終了時間"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.ZW5kVGltZQ.short_desc": {
@@ -16944,7 +16944,7 @@
           "message": "時間範囲の排他的な端。 unset が設定されている場合は、デフォルト値です。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.aW5jbHVkZVRpbWVTZXJpZXM.display_name": {
-          "source": "Include Time Series",
+          "source": "Include time series",
           "message": "時間シリーズを含んで下さい"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.aW5jbHVkZVRpbWVTZXJpZXM.short_desc": {
@@ -17040,7 +17040,7 @@
           "message": "などを含むイベントの種類 `deployment.scaled` または `condition.set`. AND を使用して他のフィルタと組み合わせます。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.display_name": {
-          "source": "Min Level",
+          "source": "Min level",
           "message": "最少レベル"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.short_desc": {
@@ -17052,19 +17052,19 @@
           "message": "最小限の重度。 重度のフィルタリングを無効にするには、省略します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX0RFQlVH.display_name": {
-          "source": "Level Debug",
+          "source": "Level debug",
           "message": "レベル デバッグ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX0lORk8.display_name": {
-          "source": "Level Info",
+          "source": "Level info",
           "message": "レベル情報"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX1dBUk4.display_name": {
-          "source": "Level Warn",
+          "source": "Level warn",
           "message": "レベル警告"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX0VSUk9S.display_name": {
-          "source": "Level Error",
+          "source": "Level error",
           "message": "レベルエラー"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.c2luY2U.display_name": {
@@ -17092,7 +17092,7 @@
           "message": "直前にイベントのみを厳守します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.ZGVwbG95bWVudElkcw.display_name": {
-          "source": "Deployment Ids",
+          "source": "Deployment IDs",
           "message": "デプロイメントID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.ZGVwbG95bWVudElkcw.short_desc": {
@@ -17104,7 +17104,7 @@
           "message": "イベントを含むべき展開ID。 すべてのIDは、エンドポイントに所属しなければなりません。 このフィルタは、エンドポイントスコープされたイベントを除外します。 `SOURCE_KIND_ENDPOINT` に含まれています `sourceKinds`."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.c291cmNlS2luZHM.display_name": {
-          "source": "Source Kinds",
+          "source": "Source kinds",
           "message": "ソースの種類"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.c291cmNlS2luZHM.short_desc": {
@@ -17164,11 +17164,11 @@
           "message": "モデルの可視性。 プライベートとは、プロジェクトにスコープ付けされることを意味します。 内部とは、組織にスコープ付けされることを意味します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHJvamVjdC1tb2RlbHM.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "可視性 プライベート"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHJvamVjdC1tb2RlbHM.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "可視性 内部"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHJvamVjdC1tb2RlbHM.option.b3JnYW5pemF0aW9uSWQ.display_name": {
@@ -17268,7 +17268,7 @@
           "message": "モデルとその意図した使用の人的読みやすい説明。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1tb2RlbA.option.YmFzZU1vZGVsSWQ.display_name": {
-          "source": "Base Model ID",
+          "source": "Base model ID",
           "message": "ベースモデルID"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1tb2RlbA.option.YmFzZU1vZGVsSWQ.short_desc": {
@@ -17424,15 +17424,15 @@
           "message": "誰がモデルを発見することができます。 `VISIBILITY_PRIVATE` プロジェクトへの制限 `VISIBILITY_INTERNAL` 組織と共有します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "可視性 プライベート"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "可視性 内部"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新マスク"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -17900,7 +17900,7 @@
           "message": "以前のリストの応答からカーソルを移動します。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHVibGljLWVuZHBvaW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "並べ替え"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHVibGljLWVuZHBvaW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -17984,19 +17984,19 @@
           "message": "入力モダリティによるフィルタモデル。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX1RFWFQ.display_name": {
-          "source": "Modality Text",
+          "source": "Modality text",
           "message": "モーダリティテキスト"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX0lNQUdF.display_name": {
-          "source": "Modality Image",
+          "source": "Modality image",
           "message": "モーダリティイメージ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX0FVRElP.display_name": {
-          "source": "Modality Audio",
+          "source": "Modality audio",
           "message": "モーダリティオーディオ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX1ZJREVP.display_name": {
-          "source": "Modality Video",
+          "source": "Modality video",
           "message": "モーダリティビデオ"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.display_name": {
@@ -18012,15 +18012,15 @@
           "message": "製品表面によるフィルター モデル。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfU0VSVkVSTEVTUw.display_name": {
-          "source": "Product Serverless",
+          "source": "Product serverless",
           "message": "プロダクト サーバーレス"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfREVESUNBVEVE.display_name": {
-          "source": "Product Dedicated",
+          "source": "Product dedicated",
           "message": "専用製品"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfRklORV9UVU5JTkc.display_name": {
-          "source": "Product Fine Tuning",
+          "source": "Product fine tuning",
           "message": "プロダクト罰金の調整"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.c2VhcmNo.display_name": {
@@ -18196,7 +18196,7 @@
           "message": "秒単位のクリップ持続時間。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnBz.display_name": {
-          "source": "Fps",
+          "source": "FPS",
           "message": "フィードバック"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnBz.short_desc": {
@@ -18232,7 +18232,7 @@
           "message": "ビデオ生成を初期化するために使用される種。 同じ種を使用して、決定的なビデオ生成を可能にします。 リクエストごとにランダムシードが生成されていない場合。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z3VpZGFuY2Vfc2NhbGU.display_name": {
-          "source": "Guidance Scale",
+          "source": "Guidance scale",
           "message": "ガイダンススケール"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z3VpZGFuY2Vfc2NhbGU.short_desc": {
@@ -18244,7 +18244,7 @@
           "message": "ビデオ生成があなたのプロンプトに従ってどれだけ密接にするかを制御します。 より高価な値は、よりクリエイティブな自由を可能にしながら、モデルがテキストの説明に厳密に付着させます。 guidence_scale ビジュアルコンテンツと一時的な一貫性の両方に影響します。推奨範囲は6.0-10.0で、ほとんどのビデオモデルに適しています。 上記12の値は、過度のアーティファクトや不自然な動きパターンを引き起こす可能性があります。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "出力フォーマット"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -18252,15 +18252,15 @@
           "message": "出力ビデオの形式を指定します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOk1QNA.display_name": {
-          "source": "Mp4",
+          "source": "MP4",
           "message": "エムピー・スリー"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOldFQk0.display_name": {
-          "source": "Webm",
+          "source": "WebM",
           "message": "ウェッブ"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X3F1YWxpdHk.display_name": {
-          "source": "Output Quality",
+          "source": "Output quality",
           "message": "出力品質"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X3F1YWxpdHk.short_desc": {
@@ -18272,7 +18272,7 @@
           "message": "圧縮の質。 デフォルトは20です。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.bmVnYXRpdmVfcHJvbXB0.display_name": {
-          "source": "Negative Prompt",
+          "source": "Negative prompt",
           "message": "ネガティブプロンプト"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.bmVnYXRpdmVfcHJvbXB0.short_desc": {
@@ -18284,7 +18284,7 @@
           "message": "プロンプトと同様ですが、含めるものの代わりに避けるものを指定します。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z2VuZXJhdGVfYXVkaW8.display_name": {
-          "source": "Generate Audio",
+          "source": "Generate audio",
           "message": "音声を生成"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z2VuZXJhdGVfYXVkaW8.short_desc": {
@@ -18440,7 +18440,7 @@
           "message": "動画のURL。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnJhbWVfaW1hZ2Vz.display_name": {
-          "source": "Frame Images",
+          "source": "Frame images",
           "message": "フレームイメージ"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnJhbWVfaW1hZ2Vz.short_desc": {
@@ -18476,7 +18476,7 @@
           "message": "フレームに使用されるホストされた画像のURLパス"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.cmVmZXJlbmNlX2ltYWdlcw.display_name": {
-          "source": "Reference Images",
+          "source": "Reference images",
           "message": "参考画像"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.cmVmZXJlbmNlX2ltYWdlcw.short_desc": {
@@ -18500,11 +18500,11 @@
           "message": "地域リストの強制実施の厳しさ。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5JbmxpbmVQbGFjZW1lbnQjZGZmZTE2YTVlODczM2ZlNzA0MmExNDlmMGU3OGIyNTg1ODRkZTIxOWQ1MjA5NTYwODdmNDFiNjU0MjZiNjJiZQ.field.Y29uc3RyYWludA.allowed-value.c3RyaW5nOkVORk9SQ0VNRU5UX1JFUVVJUkVE.display_name": {
-          "source": "Enforcement Required",
+          "source": "Enforcement required",
           "message": "必須強制"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5JbmxpbmVQbGFjZW1lbnQjZGZmZTE2YTVlODczM2ZlNzA0MmExNDlmMGU3OGIyNTg1ODRkZTIxOWQ1MjA5NTYwODdmNDFiNjU0MjZiNjJiZQ.field.Y29uc3RyYWludA.allowed-value.c3RyaW5nOkVORk9SQ0VNRU5UX1BSRUZFUlJFRA.display_name": {
-          "source": "Enforcement Preferred",
+          "source": "Enforcement preferred",
           "message": "優先強制"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5JbmxpbmVQbGFjZW1lbnQjZGZmZTE2YTVlODczM2ZlNzA0MmExNDlmMGU3OGIyNTg1ODRkZTIxOWQ1MjA5NTYwODdmNDFiNjU0MjZiNjJiZQ.field.cmVnaW9ucw.display_name": {
@@ -18532,11 +18532,11 @@
           "message": "高い値か低い値が悪い方向を示す必須方向"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5SZWdyZXNzaW9uQ2hlY2sjMzVmNDYxYmI0MDBjYzNhZjZjMjlhNTA0ODUwY2YwY2VhNDRkMmJhMmU3YzdkMjdiMWNlZDMzNzIyODRkODhkZQ.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0hJR0hFUl9JU19XT1JTRQ.display_name": {
-          "source": "Regression Direction Higher Is Worse",
+          "source": "Regression direction higher is worse",
           "message": "高い値が悪い方向の回帰"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5SZWdyZXNzaW9uQ2hlY2sjMzVmNDYxYmI0MDBjYzNhZjZjMjlhNTA0ODUwY2YwY2VhNDRkMmJhMmU3YzdkMjdiMWNlZDMzNzIyODRkODhkZQ.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0xPV0VSX0lTX1dPUlNF.display_name": {
-          "source": "Regression Direction Lower Is Worse",
+          "source": "Regression direction lower is worse",
           "message": "低い値が悪い方向の回帰"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5SZWdyZXNzaW9uQ2hlY2sjMzVmNDYxYmI0MDBjYzNhZjZjMjlhNTA0ODUwY2YwY2VhNDRkMmJhMmU3YzdkMjdiMWNlZDMzNzIyODRkODhkZQ.field.bWF4UmVncmVzc2lvblBlcmNlbnQ.display_name": {
@@ -18564,19 +18564,19 @@
           "message": "ターゲットメトリクス値に適用する必須比較演算子。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVA.display_name": {
-          "source": "Threshold Operator Gt",
+          "source": "Threshold operator gt",
           "message": "しきい値演算子 Gt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVEU.display_name": {
-          "source": "Threshold Operator Gte",
+          "source": "Threshold operator gte",
           "message": "しきい値演算子 Gte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVA.display_name": {
-          "source": "Threshold Operator Lt",
+          "source": "Threshold operator lt",
           "message": "しきい値演算子 Lt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVEU.display_name": {
-          "source": "Threshold Operator Lte",
+          "source": "Threshold operator lte",
           "message": "しきい値演算子 Lte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.dmFsdWU.display_name": {
@@ -18604,11 +18604,11 @@
           "message": "高い値か低い値が悪い方向を示す必須方向"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlJlZ3Jlc3Npb25DaGVjayMzNWY0NjFiYjQwMGNjM2FmNmMyOWE1MDQ4NTBjZjBjZWE0NGQyYmEyZTdjN2QyN2IxY2VkMzM3MjI4NGQ4OGRl.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0hJR0hFUl9JU19XT1JTRQ.display_name": {
-          "source": "Regression Direction Higher Is Worse",
+          "source": "Regression direction higher is worse",
           "message": "高い値が悪い方向の回帰"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlJlZ3Jlc3Npb25DaGVjayMzNWY0NjFiYjQwMGNjM2FmNmMyOWE1MDQ4NTBjZjBjZWE0NGQyYmEyZTdjN2QyN2IxY2VkMzM3MjI4NGQ4OGRl.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0xPV0VSX0lTX1dPUlNF.display_name": {
-          "source": "Regression Direction Lower Is Worse",
+          "source": "Regression direction lower is worse",
           "message": "低い値が悪い方向の回帰"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlJlZ3Jlc3Npb25DaGVjayMzNWY0NjFiYjQwMGNjM2FmNmMyOWE1MDQ4NTBjZjBjZWE0NGQyYmEyZTdjN2QyN2IxY2VkMzM3MjI4NGQ4OGRl.field.bWF4UmVncmVzc2lvblBlcmNlbnQ.display_name": {
@@ -18636,19 +18636,19 @@
           "message": "ターゲットメトリクス値に適用する必須比較演算子。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVA.display_name": {
-          "source": "Threshold Operator Gt",
+          "source": "Threshold operator gt",
           "message": "しきい値演算子 Gt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVEU.display_name": {
-          "source": "Threshold Operator Gte",
+          "source": "Threshold operator gte",
           "message": "しきい値演算子 Gte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVA.display_name": {
-          "source": "Threshold Operator Lt",
+          "source": "Threshold operator lt",
           "message": "しきい値演算子 Lt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVEU.display_name": {
-          "source": "Threshold Operator Lte",
+          "source": "Threshold operator lte",
           "message": "しきい値演算子 Lte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.dmFsdWU.display_name": {

@@ -524,7 +524,7 @@
           "message": "指令控制容器的ENTRYPOINT。 以陣列提供( 例如 , ) [\"/bin/sh\",\"-c\"])"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Y3B1.display_name": {
-          "source": "Cpu",
+          "source": "CPU",
           "message": "克普"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Y3B1.short_desc": {
@@ -548,7 +548,7 @@
           "message": "描述是關於您的部署的可選擇的人類可讀描述"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.display_name": {
-          "source": "Environment Variables",
+          "source": "Environment variables",
           "message": "環境變數"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.short_desc": {
@@ -596,7 +596,7 @@
           "message": "ValueFromSecret 透過名稱或 ID 參考機密以作為值。適用於 API 金鑰或密碼等敏感值。必須設定 Value 或 ValueFromSecret，但不可同時設定兩者"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X2NvdW50.display_name": {
-          "source": "GPU Count",
+          "source": "GPU count",
           "message": "GPU 數量"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X2NvdW50.short_desc": {
@@ -608,7 +608,7 @@
           "message": "GPUCount 是每個容器實體要分配的 GPU 數量 。 如果未指定, 預設為 0"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.display_name": {
-          "source": "GPU Type",
+          "source": "GPU type",
           "message": "GPU 型別"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.short_desc": {
@@ -620,23 +620,23 @@
           "message": "GPUType 指定 GPU 要使用的硬體( 如 \"h100- 80gb\" ) 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtODBnYg.display_name": {
-          "source": "H100 80gb",
+          "source": "H100 80GB",
           "message": "H100 80克b"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtNDBnYi1taWc.display_name": {
-          "source": "H100 40gb Mig",
+          "source": "H100 40GB MIG",
           "message": "H100 40gb 米格"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgyMDAtMTQwZ2I.display_name": {
-          "source": "H200 140gb",
+          "source": "H200 140GB",
           "message": "H200 140克b"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmIyMDAtMTkyZ2I.display_name": {
-          "source": "B200 192gb",
+          "source": "B200 192GB",
           "message": "B200 192gb"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.aGVhbHRoX2NoZWNrX3BhdGg.display_name": {
-          "source": "Health Check Path",
+          "source": "Health check path",
           "message": "健康檢查路徑"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.aGVhbHRoX2NoZWNrX3BhdGg.short_desc": {
@@ -660,7 +660,7 @@
           "message": "影像是從登記簿中部署的容器影像 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWF4X3JlcGxpY2Fz.display_name": {
-          "source": "Max Replicas",
+          "source": "Max replicas",
           "message": "最大複製量"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWF4X3JlcGxpY2Fz.short_desc": {
@@ -684,7 +684,7 @@
           "message": "記憶體是 GiB 中每個容器實體分配的RAM 的數量( 例如 0. 5 = 512MiB )"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWluX3JlcGxpY2Fz.display_name": {
-          "source": "Min Replicas",
+          "source": "Min replicas",
           "message": "最小複製"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.bWluX3JlcGxpY2Fz.short_desc": {
@@ -732,7 +732,7 @@
           "message": "儲存是每個容器實體分配的麻黃磁碟儲存量( 例如 10 = 10GiB )"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.display_name": {
-          "source": "Termination Grace Period Seconds",
+          "source": "Termination grace period seconds",
           "message": "終止期次"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW5ldy1kZXBsb3ltZW50.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.short_desc": {
@@ -1024,7 +1024,7 @@
           "message": "指令控制容器的ENTRYPOINT。 以陣列提供( 例如 , ) [\"/bin/sh\",\"-c\"])"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Y3B1.display_name": {
-          "source": "Cpu",
+          "source": "CPU",
           "message": "克普"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Y3B1.short_desc": {
@@ -1048,7 +1048,7 @@
           "message": "描述是關於您的部署的可選擇的人類可讀描述"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.display_name": {
-          "source": "Environment Variables",
+          "source": "Environment variables",
           "message": "環境變數"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.ZW52aXJvbm1lbnRfdmFyaWFibGVz.short_desc": {
@@ -1096,7 +1096,7 @@
           "message": "ValueFromSecret 透過名稱或 ID 參考機密以作為值。適用於 API 金鑰或密碼等敏感值。必須設定 Value 或 ValueFromSecret，但不可同時設定兩者"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X2NvdW50.display_name": {
-          "source": "GPU Count",
+          "source": "GPU count",
           "message": "GPU 數量"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X2NvdW50.short_desc": {
@@ -1108,7 +1108,7 @@
           "message": "GPUCount 是每個容器實體要分配的 GPU 數量"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.display_name": {
-          "source": "GPU Type",
+          "source": "GPU type",
           "message": "GPU 型別"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.short_desc": {
@@ -1120,23 +1120,23 @@
           "message": "GPUType 指定 GPU 要使用的硬體( 例如“ h100- 80gb ” )"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtODBnYg.display_name": {
-          "source": "H100 80gb",
+          "source": "H100 80GB",
           "message": "H100 80克b"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgxMDAtNDBnYi1taWc.display_name": {
-          "source": "H100 40gb Mig",
+          "source": "H100 40GB MIG",
           "message": "H100 40gb 米格"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmgyMDAtMTQwZ2I.display_name": {
-          "source": "H200 140gb",
+          "source": "H200 140GB",
           "message": "H200 140克b"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOmIyMDAtMTkyZ2I.display_name": {
-          "source": "B200 192gb",
+          "source": "B200 192GB",
           "message": "B200 192gb"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aGVhbHRoX2NoZWNrX3BhdGg.display_name": {
-          "source": "Health Check Path",
+          "source": "Health check path",
           "message": "健康檢查路徑"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.aGVhbHRoX2NoZWNrX3BhdGg.short_desc": {
@@ -1160,7 +1160,7 @@
           "message": "影像是從登記簿中部署的容器影像 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4X3JlcGxpY2Fz.display_name": {
-          "source": "Max Replicas",
+          "source": "Max replicas",
           "message": "最大複製量"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWF4X3JlcGxpY2Fz.short_desc": {
@@ -1184,7 +1184,7 @@
           "message": "記憶體是 GiB 中每個容器實體分配的RAM 的數量( 例如 0. 5 = 512MiB )"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWluX3JlcGxpY2Fz.display_name": {
-          "source": "Min Replicas",
+          "source": "Min replicas",
           "message": "最小複製"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.bWluX3JlcGxpY2Fz.short_desc": {
@@ -1232,7 +1232,7 @@
           "message": "儲存是每個容器實體分配的麻黃磁碟儲存量( 例如 10 = 10GiB )"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.display_name": {
-          "source": "Termination Grace Period Seconds",
+          "source": "Termination grace period seconds",
           "message": "終止期次"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWRlcGxveW1lbnQ.option.dGVybWluYXRpb25fZ3JhY2VfcGVyaW9kX3NlY29uZHM.short_desc": {
@@ -2152,7 +2152,7 @@
           "message": "要查詢的模型名稱 。<br> <br> [全部看 Together AI聊天模式](https://docs.together.ai/docs/serverless-models#chat-models)\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "最大權杖數"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -2188,7 +2188,7 @@
           "message": "0-1的十進位數字,決定了反應中的隨機程度. 溫度小於 1 個更正確, 適當於回答或概括 。 接近 1 的值引入了更隨機的輸出 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX3A.display_name": {
-          "source": "Top P",
+          "source": "Top p",
           "message": "Top P"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX3A.short_desc": {
@@ -2200,7 +2200,7 @@
           "message": "一個百分比(又稱核引數), 用於根據累積機率, 動態調整每個預測符號的選擇數量 。 它指定了一個機率閾值, 低於此閾值的所有更不可能的符號都被濾除 。 這項技術有助於維持多元性, 並產生更流利和自然的文字。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX2s.display_name": {
-          "source": "Top K",
+          "source": "Top k",
           "message": "Top K"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9wX2s.short_desc": {
@@ -2212,7 +2212,7 @@
           "message": "用於限制下一個預言的單詞或符號選擇數量的整數 。 它指定了每一步要考量的最大符號數量, 以它們發生的機率為依據 。 這項技術有助於加速生成流程, 並且能專注於最可能的選擇, 提高生成文字的質量 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29udGV4dF9sZW5ndGhfZXhjZWVkZWRfYmVoYXZpb3I.display_name": {
-          "source": "Context Length Exceeded Behavior",
+          "source": "Context length exceeded behavior",
           "message": "超過上下文長度的行為"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y29udGV4dF9sZW5ndGhfZXhjZWVkZWRfYmVoYXZpb3I.short_desc": {
@@ -2232,7 +2232,7 @@
           "message": "錯誤"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.display_name": {
-          "source": "Repetition Penalty",
+          "source": "Repetition penalty",
           "message": "重複懲罰"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.short_desc": {
@@ -2280,7 +2280,7 @@
           "message": "每個輸入時要產生的完成數 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWluX3A.display_name": {
-          "source": "Min P",
+          "source": "Min p",
           "message": "最小 P"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bWluX3A.short_desc": {
@@ -2292,7 +2292,7 @@
           "message": "0到1之間的數字可以用作替代 top_p 和上K。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "存在懲罰"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -2304,7 +2304,7 @@
           "message": "在 -2.0 至 2.0 之間的數字, 正面值增加了模型討論新議題的可能性 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "頻率懲罰"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -2316,7 +2316,7 @@
           "message": "在 -2.0 至 2.0 之間的數字, 正面值降低重複已提及符號的可能性 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Logit 偏置"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.short_desc": {
@@ -2340,7 +2340,7 @@
           "message": "複製的種子值 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25fY2FsbA.display_name": {
-          "source": "Function Call",
+          "source": "Function call",
           "message": "函式呼叫"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.ZnVuY3Rpb25fY2FsbA.short_desc": {
@@ -2352,7 +2352,7 @@
           "message": "名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "回應格式"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -2512,7 +2512,7 @@
           "message": "類型"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.display_name": {
-          "source": "Tool Choice",
+          "source": "Tool choice",
           "message": "工具選取"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.dG9vbF9jaG9pY2U.short_desc": {
@@ -2556,7 +2556,7 @@
           "message": "嘻哈"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2hhdF90ZW1wbGF0ZV9rd2FyZ3M.display_name": {
-          "source": "Chat Template Kwargs",
+          "source": "Chat template kwargs",
           "message": "聊天樣本 Kurgs"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.Y2hhdF90ZW1wbGF0ZV9rd2FyZ3M.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "要傳送到模型引擎的附加設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.display_name": {
-          "source": "Safety Model",
+          "source": "Safety model",
           "message": "安全模式"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.short_desc": {
@@ -2580,7 +2580,7 @@
           "message": "用於驗證符號的溫和模型的名稱 。 從找到的溫和模型中選擇 [在這裡](https://docs.together.ai/docs/inference-models#moderation-models)."
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.display_name": {
-          "source": "Reasoning Effort",
+          "source": "Reasoning effort",
           "message": "推理工作量"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2hhdC1jb21wbGV0aW9u.option.cmVhc29uaW5nX2VmZm9ydA.short_desc": {
@@ -2656,7 +2656,7 @@
           "message": "要查詢的模型名稱 。<br> <br> [全部看 Together AI聊天模式](https://docs.together.ai/docs/serverless-models#chat-models)\n"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.display_name": {
-          "source": "Max Tokens",
+          "source": "Max tokens",
           "message": "最大權杖數"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWF4X3Rva2Vucw.short_desc": {
@@ -2692,7 +2692,7 @@
           "message": "0-1的十進位數字,決定了反應中的隨機程度. 溫度小於 1 個更正確, 適當於回答或概括 。 接近 1 的值引入了更隨機的輸出 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX3A.display_name": {
-          "source": "Top P",
+          "source": "Top p",
           "message": "Top P"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX3A.short_desc": {
@@ -2704,7 +2704,7 @@
           "message": "一個百分比(又稱核引數), 用於根據累積機率, 動態調整每個預測符號的選擇數量 。 它指定了一個機率閾值, 低於此閾值的所有更不可能的符號都被濾除 。 這項技術有助於維持多元性, 並產生更流利和自然的文字。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX2s.display_name": {
-          "source": "Top K",
+          "source": "Top k",
           "message": "Top K"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.dG9wX2s.short_desc": {
@@ -2716,7 +2716,7 @@
           "message": "用於限制下一個預言的單詞或符號選擇數量的整數 。 它指定了每一步要考量的最大符號數量, 以它們發生的機率為依據 。 這項技術有助於加速生成流程, 並且能專注於最可能的選擇, 提高生成文字的質量 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.display_name": {
-          "source": "Repetition Penalty",
+          "source": "Repetition penalty",
           "message": "重複懲罰"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cmVwZXRpdGlvbl9wZW5hbHR5.short_desc": {
@@ -2764,7 +2764,7 @@
           "message": "每個輸入時要產生的完成數 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.display_name": {
-          "source": "Safety Model",
+          "source": "Safety model",
           "message": "安全模式"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.c2FmZXR5X21vZGVs.short_desc": {
@@ -2776,7 +2776,7 @@
           "message": "用於驗證符號的溫和模型的名稱 。 從找到的溫和模型中選擇 [在這裡](https://docs.together.ai/docs/inference-models#moderation-models)."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWluX3A.display_name": {
-          "source": "Min P",
+          "source": "Min p",
           "message": "最小 P"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bWluX3A.short_desc": {
@@ -2788,7 +2788,7 @@
           "message": "0到1的數字可以用作Top-p和Top-k的替代."
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.display_name": {
-          "source": "Presence Penalty",
+          "source": "Presence penalty",
           "message": "存在懲罰"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.cHJlc2VuY2VfcGVuYWx0eQ.short_desc": {
@@ -2800,7 +2800,7 @@
           "message": "在 -2.0 至 2.0 之間的數字, 正面值增加了模型討論新議題的可能性 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.display_name": {
-          "source": "Frequency Penalty",
+          "source": "Frequency penalty",
           "message": "頻率懲罰"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.ZnJlcXVlbmN5X3BlbmFsdHk.short_desc": {
@@ -2812,7 +2812,7 @@
           "message": "在 -2.0 至 2.0 之間的數字, 正面值降低重複已提及符號的可能性 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.display_name": {
-          "source": "Logit Bias",
+          "source": "Logit bias",
           "message": "Logit 偏置"
         },
         "app.VG9nZXRoZXJBaQ.action.dGV4dC1jb21wbGV0aW9u.option.bG9naXRfYmlhcw.short_desc": {
@@ -2904,7 +2904,7 @@
           "message": "上傳自訂型號或介面卡 Hugging Face 或 S3. **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfbmFtZQ.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "模型名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfbmFtZQ.short_desc": {
@@ -2916,7 +2916,7 @@
           "message": "要給您上傳的模型的名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfc291cmNl.display_name": {
-          "source": "Model Source",
+          "source": "Model source",
           "message": "模型來源"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfc291cmNl.short_desc": {
@@ -2928,7 +2928,7 @@
           "message": "型號的來源位置( O) :Hugging Face repo 或 S3 路徑)"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfdHlwZQ.display_name": {
-          "source": "Model Type",
+          "source": "Model type",
           "message": "模型型別"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bW9kZWxfdHlwZQ.short_desc": {
@@ -2948,7 +2948,7 @@
           "message": "介面卡"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.aGZfdG9rZW4.display_name": {
-          "source": "Hugging Face Token",
+          "source": "Hugging Face token",
           "message": "Hugging Face Token"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.aGZfdG9rZW4.short_desc": {
@@ -2972,7 +2972,7 @@
           "message": "描述你的模型"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "基礎模型"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.YmFzZV9tb2RlbA.short_desc": {
@@ -2984,7 +2984,7 @@
           "message": "如果設定它會跑到無伺服器池上, 適應器使用的基模 。 僅用於 model_type `adapter`."
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bG9yYV9tb2RlbA.display_name": {
-          "source": "LoRA Model",
+          "source": "LoRA model",
           "message": "LoRA 模型"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLW1vZGVs.option.bG9yYV9tb2RlbA.short_desc": {
@@ -3140,7 +3140,7 @@
           "message": "用畫素數產生影像的寬度 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.bmVnYXRpdmVfcHJvbXB0.display_name": {
-          "source": "Negative Prompt",
+          "source": "Negative prompt",
           "message": "負向提示"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.bmVnYXRpdmVfcHJvbXB0.short_desc": {
@@ -3152,7 +3152,7 @@
           "message": "即時或提示不引導影像產生 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "回應格式"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -3172,7 +3172,7 @@
           "message": "URL"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.Z3VpZGFuY2Vfc2NhbGU.display_name": {
-          "source": "Guidance Scale",
+          "source": "Guidance scale",
           "message": "引導尺度"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.Z3VpZGFuY2Vfc2NhbGU.short_desc": {
@@ -3184,7 +3184,7 @@
           "message": "調整產生的影像與輸入提示的對齊 。 更高的值( 例如 8- 10 ) 使輸出更忠實於 launter , 而較低的值( 如 1 - 5 ) 鼓勵更多的創意自由 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "輸出格式"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -3196,15 +3196,15 @@
           "message": "影像回應的格式 。 也可能是 `jpeg` 或 `png`. 預設值 `jpeg`."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOmpwZWc.display_name": {
-          "source": "Jpeg",
+          "source": "JPEG",
           "message": "jpeg 語言"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOnBuZw.display_name": {
-          "source": "Png",
+          "source": "PNG",
           "message": "阿兵"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.aW1hZ2VfbG9yYXM.display_name": {
-          "source": "Image Loras",
+          "source": "Image LoRAs",
           "message": "影像 Loras"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.aW1hZ2VfbG9yYXM.short_desc": {
@@ -3240,7 +3240,7 @@
           "message": "LoRA 影響力的強度。大多數 LoRA 建議使用值 1"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVmZXJlbmNlX2ltYWdlcw.display_name": {
-          "source": "Reference Images",
+          "source": "Reference images",
           "message": "參考影像"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.cmVmZXJlbmNlX2ltYWdlcw.short_desc": {
@@ -3252,7 +3252,7 @@
           "message": "一系列影像網址來導導導產生影像的整體外觀和風格 。 這些參考影像 影響著各代人的視覺特性"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.ZGlzYWJsZV9zYWZldHlfY2hlY2tlcg.display_name": {
-          "source": "Disable Safety Checker",
+          "source": "Disable safety checker",
           "message": "禁用安全檢查器"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtaW1hZ2U.option.ZGlzYWJsZV9zYWZldHlfY2hlY2tlcg.short_desc": {
@@ -3372,7 +3372,7 @@
           "message": "檔案的用途"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmZpbmUtdHVuZQ.display_name": {
-          "source": "Fine Tune",
+          "source": "Fine tune",
           "message": "微調"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.cHVycG9zZQ.allowed-value.c3RyaW5nOmV2YWw.display_name": {
@@ -3384,7 +3384,7 @@
           "message": "批次 API"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.display_name": {
-          "source": "File Name",
+          "source": "File name",
           "message": "檔案名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV9uYW1l.short_desc": {
@@ -3396,7 +3396,7 @@
           "message": "上傳的檔案名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.display_name": {
-          "source": "File Type",
+          "source": "File type",
           "message": "檔案型態"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.short_desc": {
@@ -3408,11 +3408,11 @@
           "message": "檔案的型別"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.allowed-value.c3RyaW5nOmNzdg.display_name": {
-          "source": "Csv",
+          "source": "CSV",
           "message": "Csv( C) :"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.allowed-value.c3RyaW5nOmpzb25s.display_name": {
-          "source": "Jsonl",
+          "source": "JSONL",
           "message": "傑森勒"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBsb2FkLWZpbGU.option.ZmlsZV90eXBl.allowed-value.c3RyaW5nOnBhcnF1ZXQ.display_name": {
@@ -3564,7 +3564,7 @@
           "message": "以提供的模式與訓練資料建立微調工作。 **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfZmlsZQ.display_name": {
-          "source": "Training File",
+          "source": "Training file",
           "message": "訓練檔案"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfZmlsZQ.short_desc": {
@@ -3576,7 +3576,7 @@
           "message": "訓練檔案的檔案程式碼已上傳至 Together API"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dmFsaWRhdGlvbl9maWxl.display_name": {
-          "source": "Validation File",
+          "source": "Validation file",
           "message": "驗證檔案"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dmFsaWRhdGlvbl9maWxl.short_desc": {
@@ -3600,7 +3600,7 @@
           "message": "是否使用序列包裝來訓練 。 如果訓練資料是 Parquet 格式的, 此旗沒有效果 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X3NlcV9sZW5ndGg.display_name": {
-          "source": "Max Seq Length",
+          "source": "Max seq length",
           "message": "最大 seq 長度"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X3NlcV9sZW5ndGg.short_desc": {
@@ -3624,7 +3624,7 @@
           "message": "執行精細調整工作的基底模型名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9lcG9jaHM.display_name": {
-          "source": "N Epochs",
+          "source": "N epochs",
           "message": "無 Epochs"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9lcG9jaHM.short_desc": {
@@ -3636,7 +3636,7 @@
           "message": "完成數量經過訓練資料集( 更高的值可能會改善結果, 但會增加成本和過量適合的風險)"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9jaGVja3BvaW50cw.display_name": {
-          "source": "N Checkpoints",
+          "source": "N checkpoints",
           "message": "N 檢查點"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9jaGVja3BvaW50cw.short_desc": {
@@ -3648,7 +3648,7 @@
           "message": "在訓練中儲存的模版數量"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9ldmFscw.display_name": {
-          "source": "N Evals",
+          "source": "N evals",
           "message": "N 愛爾蘭文"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bl9ldmFscw.short_desc": {
@@ -3660,7 +3660,7 @@
           "message": "訓練中要對特定驗證集進行的評估數量"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.YmF0Y2hfc2l6ZQ.display_name": {
-          "source": "Batch Size",
+          "source": "Batch size",
           "message": "批次大小"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.YmF0Y2hfc2l6ZQ.short_desc": {
@@ -3672,7 +3672,7 @@
           "message": "一起處理的訓練範例數目( 大批次使用更多的記憶體, 但可能更快速地訓練) 。 預設為「 最大 」 。 我們使用類似打包的訓練最佳化,所以有效的批次大小可能與你設定的值不同."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.Z3JhZGllbnRfYWNjdW11bGF0aW9uX3N0ZXBz.display_name": {
-          "source": "Gradient Accumulation Steps",
+          "source": "Gradient accumulation steps",
           "message": "梯度累積步驟"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.Z3JhZGllbnRfYWNjdW11bGF0aW9uX3N0ZXBz.short_desc": {
@@ -3684,7 +3684,7 @@
           "message": "在執行重點更新前要堆積梯度的步數 。 如果省略或設定為 0, 則使用模型預設值 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bGVhcm5pbmdfcmF0ZQ.display_name": {
-          "source": "Learning Rate",
+          "source": "Learning rate",
           "message": "學習率"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bGVhcm5pbmdfcmF0ZQ.short_desc": {
@@ -3696,7 +3696,7 @@
           "message": "控制模型如何快速適應新資訊( 太高可能會造成不穩定, 太低可能會減慢匯合 )"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bHJfc2NoZWR1bGVy.display_name": {
-          "source": "Lr Scheduler",
+          "source": "LR scheduler",
           "message": "學習率排程器"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bHJfc2NoZWR1bGVy.short_desc": {
@@ -3756,7 +3756,7 @@
           "message": "餘弦"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FybXVwX3JhdGlv.display_name": {
-          "source": "Warmup Ratio",
+          "source": "Warmup ratio",
           "message": "溫度比"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FybXVwX3JhdGlv.short_desc": {
@@ -3768,7 +3768,7 @@
           "message": "在訓練開始時的步數百分比 線性地提高學習率"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X2dyYWRfbm9ybQ.display_name": {
-          "source": "Max Grad Norm",
+          "source": "Max grad norm",
           "message": "最大梯度標準"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bWF4X2dyYWRfbm9ybQ.short_desc": {
@@ -3780,7 +3780,7 @@
           "message": "用於剪下梯度的最大梯度標準 。 設定為 0 以禁用 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2VpZ2h0X2RlY2F5.display_name": {
-          "source": "Weight Decay",
+          "source": "Weight decay",
           "message": "重量衰減"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2VpZ2h0X2RlY2F5.short_desc": {
@@ -3792,7 +3792,7 @@
           "message": "體重衰竭. 最佳化器的正則化引數 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.cmFuZG9tX3NlZWQ.display_name": {
-          "source": "Random Seed",
+          "source": "Random seed",
           "message": "隨機種子"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.cmFuZG9tX3NlZWQ.short_desc": {
@@ -3804,7 +3804,7 @@
           "message": "隨機種子供再生訓練使用. 設定時, 相同的種子會產生相同的跑( 例如資料洗牌, init) 。 如果省略或無效, 伺服器會套用它的預設種子( 例如 42 ) 。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfZW5hYmxlZA.display_name": {
-          "source": "Early Stopping Enabled",
+          "source": "Early stopping enabled",
           "message": "提前停止開啟"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfZW5hYmxlZA.short_desc": {
@@ -3816,7 +3816,7 @@
           "message": "是否在驗證損失停止改善時 早點停止訓練 。 需要a validation_file,以及 n_evals 至少是 early_stopping_patience + early_stopping_warmup_evals + 1 所以高原可以被檢測到。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfcGF0aWVuY2U.display_name": {
-          "source": "Early Stopping Patience",
+          "source": "Early stopping patience",
           "message": "早期停止耐心"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfcGF0aWVuY2U.short_desc": {
@@ -3828,7 +3828,7 @@
           "message": "停止前的驗證損失沒有改善的連續評估數 。 只在下列情況下適用: early_stopping_enabled 是真的\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfbWluX2RlbHRh.display_name": {
-          "source": "Early Stopping Min Delta",
+          "source": "Early stopping min delta",
           "message": "早期停止 Min Delta"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfbWluX2RlbHRh.short_desc": {
@@ -3840,7 +3840,7 @@
           "message": "估計估計的確認損失至少會減少, 數值越大, 只在下列情況下適用: early_stopping_enabled 是真的\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfd2FybXVwX2V2YWxz.display_name": {
-          "source": "Early Stopping Warmup Evals",
+          "source": "Early stopping warmup evals",
           "message": "早期停止溫暖 Evals"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZWFybHlfc3RvcHBpbmdfd2FybXVwX2V2YWxz.short_desc": {
@@ -3864,7 +3864,7 @@
           "message": "字尾可以加入你精細的模型名稱. 肯定最多64個字"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYXBpX2tleQ.display_name": {
-          "source": "Wandb API Key",
+          "source": "Wandb API key",
           "message": "魔杖 API 鍵"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYXBpX2tleQ.short_desc": {
@@ -3876,7 +3876,7 @@
           "message": "W&B 平臺上追蹤實驗和模型度量衡的整合金鑰"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYmFzZV91cmw.display_name": {
-          "source": "Wandb Base URL",
+          "source": "Wandb base URL",
           "message": "Wandb 基址"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfYmFzZV91cmw.short_desc": {
@@ -3888,7 +3888,7 @@
           "message": "專用重量與比ases 實驗的基址 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfcHJvamVjdF9uYW1l.display_name": {
-          "source": "Wandb Project Name",
+          "source": "Wandb project name",
           "message": "Wandb 專案名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfcHJvamVjdF9uYW1l.short_desc": {
@@ -3900,7 +3900,7 @@
           "message": "重力與比塞斯專案 。 如果未指定, 使用 `together` 作為專案名稱。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfbmFtZQ.display_name": {
-          "source": "Wandb Name",
+          "source": "Wandb name",
           "message": "手杖名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfbmFtZQ.short_desc": {
@@ -3912,7 +3912,7 @@
           "message": "你跑步的重量與比賽斯名稱 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfZW50aXR5.display_name": {
-          "source": "Wandb Entity",
+          "source": "Wandb entity",
           "message": "Wandb 實體"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.d2FuZGJfZW50aXR5.short_desc": {
@@ -3924,7 +3924,7 @@
           "message": "您執行的重量與比塞斯實體 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5fb25faW5wdXRz.display_name": {
-          "source": "Train On Inputs",
+          "source": "Train on inputs",
           "message": "輸入列"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5fb25faW5wdXRz.short_desc": {
@@ -3936,7 +3936,7 @@
           "message": "是在對話資料中遮掩使用者信件, 還是在指令資料中提示 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfbWV0aG9k.display_name": {
-          "source": "Training Method",
+          "source": "Training method",
           "message": "培訓方法"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfbWV0aG9k.short_desc": {
@@ -3996,7 +3996,7 @@
           "message": "Simpo Gamma"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfdHlwZQ.display_name": {
-          "source": "Training Type",
+          "source": "Training type",
           "message": "訓練型別"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.dHJhaW5pbmdfdHlwZQ.short_desc": {
@@ -4080,7 +4080,7 @@
           "message": "LoRA"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bXVsdGltb2RhbF9wYXJhbXM.display_name": {
-          "source": "Multimodal Params",
+          "source": "Multimodal params",
           "message": "多式聯運引數"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.bXVsdGltb2RhbF9wYXJhbXM.short_desc": {
@@ -4100,7 +4100,7 @@
           "message": "是否訓練模型的視覺編碼器。僅適用於多模態模型。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9jaGVja3BvaW50.display_name": {
-          "source": "From Checkpoint",
+          "source": "From checkpoint",
           "message": "從檢查點"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9jaGVja3BvaW50.short_desc": {
@@ -4112,7 +4112,7 @@
           "message": "檢查站的身份證, 以繼續從先前的微調工作中訓練。 格式是 `{$JOB_ID}` 或 `{$OUTPUT_MODEL_NAME}` 或 `{$JOB_ID}:{$STEP}` 或 `{$OUTPUT_MODEL_NAME}:{$STEP}`. 步數是可選的; 沒有步數, 請使用最後的檢查點 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9oZl9tb2RlbA.display_name": {
-          "source": "From Hugging Face Model",
+          "source": "From Hugging Face model",
           "message": "起 Hugging Face 模型"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.ZnJvbV9oZl9tb2RlbA.short_desc": {
@@ -4124,7 +4124,7 @@
           "message": "其 Hugging Face 赫伯重新開始訓練了 應儘可能接近基準模型(由 `model` 引數),在架構和大小方面。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfbW9kZWxfcmV2aXNpb24.display_name": {
-          "source": "Hugging Face Model Revision",
+          "source": "Hugging Face model revision",
           "message": "Hugging Face 模型修訂版"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfbW9kZWxfcmV2aXNpb24.short_desc": {
@@ -4136,7 +4136,7 @@
           "message": "修正 Hugging Face 中樞模特繼續訓練 例如, hf_model_revision=main(預設,未提供引數時使用)或 hf_model_revision='607a30d783dfa663caf39e06633721c8d4cfcfcd7e'(特定承諾)。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfYXBpX3Rva2Vu.display_name": {
-          "source": "Hugging Face API Token",
+          "source": "Hugging Face API token",
           "message": "Hugging Face API Token"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfYXBpX3Rva2Vu.short_desc": {
@@ -4148,7 +4148,7 @@
           "message": "其 API 符號 Hugging Face 赫伯特"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfb3V0cHV0X3JlcG9fbmFtZQ.display_name": {
-          "source": "Hugging Face Output Repo Name",
+          "source": "Hugging Face output repo name",
           "message": "Hugging Face 輸出 Repo 名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWZpbmUtdHVuZQ.option.aGZfb3V0cHV0X3JlcG9fbmFtZQ.short_desc": {
@@ -4184,7 +4184,7 @@
           "message": "估計微調工作的價格 **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfZmlsZQ.display_name": {
-          "source": "Training File",
+          "source": "Training file",
           "message": "訓練檔案"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfZmlsZQ.short_desc": {
@@ -4196,7 +4196,7 @@
           "message": "訓練檔案的檔案程式碼已上傳至 Together API"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dmFsaWRhdGlvbl9maWxl.display_name": {
-          "source": "Validation File",
+          "source": "Validation file",
           "message": "驗證檔案"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dmFsaWRhdGlvbl9maWxl.short_desc": {
@@ -4220,7 +4220,7 @@
           "message": "執行精細調整工作的基底模型名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9lcG9jaHM.display_name": {
-          "source": "N Epochs",
+          "source": "N epochs",
           "message": "無 Epochs"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9lcG9jaHM.short_desc": {
@@ -4232,7 +4232,7 @@
           "message": "完成數量經過訓練資料集( 更高的值可能會改善結果, 但會增加成本和過量適合的風險)"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9ldmFscw.display_name": {
-          "source": "N Evals",
+          "source": "N evals",
           "message": "N 愛爾蘭文"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.bl9ldmFscw.short_desc": {
@@ -4244,7 +4244,7 @@
           "message": "訓練中要對特定驗證集進行的評估數量"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfbWV0aG9k.display_name": {
-          "source": "Training Method",
+          "source": "Training method",
           "message": "培訓方法"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfbWV0aG9k.short_desc": {
@@ -4304,7 +4304,7 @@
           "message": "Simpo Gamma"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfdHlwZQ.display_name": {
-          "source": "Training Type",
+          "source": "Training type",
           "message": "訓練型別"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.dHJhaW5pbmdfdHlwZQ.short_desc": {
@@ -4388,7 +4388,7 @@
           "message": "LoRA"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.ZnJvbV9jaGVja3BvaW50.display_name": {
-          "source": "From Checkpoint",
+          "source": "From checkpoint",
           "message": "從檢查點"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtZmluZS10dW5lLXByaWNl.option.ZnJvbV9jaGVja3BvaW50.short_desc": {
@@ -4424,7 +4424,7 @@
           "message": "使用程式碼器和聊天樣本的基模名稱 。"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfZmlsZQ.display_name": {
-          "source": "Training File",
+          "source": "Training file",
           "message": "訓練檔案"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfZmlsZQ.short_desc": {
@@ -4436,7 +4436,7 @@
           "message": "上傳的檔案程式碼 JSONL 要預覽的訓練檔案 。"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfbWV0aG9k.display_name": {
-          "source": "Training Method",
+          "source": "Training method",
           "message": "培訓方法"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5pbmdfbWV0aG9k.short_desc": {
@@ -4452,7 +4452,7 @@
           "message": "SFT( SFT ) :"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5fb25faW5wdXRz.display_name": {
-          "source": "Train On Inputs",
+          "source": "Train on inputs",
           "message": "輸入列"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dHJhaW5fb25faW5wdXRz.short_desc": {
@@ -4464,7 +4464,7 @@
           "message": "即時訊息或使用者訊息符號是否會造成預覽中訓練的損失 。"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dG9wX2s.display_name": {
-          "source": "Top K",
+          "source": "Top k",
           "message": "Top K"
         },
         "app.VG9nZXRoZXJBaQ.action.cHJldmlldy1maW5lLXR1bmUtZGF0YQ.option.dG9wX2s.short_desc": {
@@ -4620,7 +4620,7 @@
           "message": "接收壓縮的微調模型或檢查點 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.ZnRfaWQ.display_name": {
-          "source": "Ft ID",
+          "source": "FT ID",
           "message": "Ft 程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.ZnRfaWQ.short_desc": {
@@ -4632,7 +4632,7 @@
           "message": "微調ID可以下載 。 起始的字串 `ft-`."
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.Y2hlY2twb2ludF9zdGVw.display_name": {
-          "source": "Checkpoint Step",
+          "source": "Checkpoint step",
           "message": "檢查點步"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.Y2hlY2twb2ludF9zdGVw.short_desc": {
@@ -4664,7 +4664,7 @@
           "message": "介面卡"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtbW9kZWw.option.Y2hlY2twb2ludA.allowed-value.c3RyaW5nOm1vZGVsX291dHB1dF9wYXRo.display_name": {
-          "source": "Model Output Path",
+          "source": "Model output path",
           "message": "模擬輸出路徑"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2FuY2VsLWZpbmUtdHVuZQ.display_name": {
@@ -4716,7 +4716,7 @@
           "message": "工作證很好 起始的字串 `ft-`."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfZnJvbQ.display_name": {
-          "source": "Global Step From",
+          "source": "Global step from",
           "message": "全域性步程從"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfZnJvbQ.short_desc": {
@@ -4728,7 +4728,7 @@
           "message": "只返回公尺 global_step 此值 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfdG8.display_name": {
-          "source": "Global Step To",
+          "source": "Global step to",
           "message": "全域性步進到"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.Z2xvYmFsX3N0ZXBfdG8.short_desc": {
@@ -4740,7 +4740,7 @@
           "message": "只返回公尺 global_step 此值 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X2Zyb20.display_name": {
-          "source": "Logged At From",
+          "source": "Logged at from",
           "message": "登入於"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X2Zyb20.short_desc": {
@@ -4752,7 +4752,7 @@
           "message": "只返回在此 ISO- 8601 印章上或之後登記的公制 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X3Rv.display_name": {
-          "source": "Logged At To",
+          "source": "Logged at to",
           "message": "登入到"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tZXRyaWNz.option.bG9nZ2VkX2F0X3Rv.short_desc": {
@@ -4800,7 +4800,7 @@
           "message": "取得特定微調模型的模型限制 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tb2RlbC1saW1pdHM.option.bW9kZWxfbmFtZQ.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "模型名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWZpbmUtdHVuZS1tb2RlbC1saW1pdHM.option.bW9kZWxfbmFtZQ.short_desc": {
@@ -4860,7 +4860,7 @@
           "message": "檔案列表, 可以是字串或物件 。"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.dG9wX24.display_name": {
-          "source": "Top N",
+          "source": "Top n",
           "message": "前 N 項"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.dG9wX24.short_desc": {
@@ -4872,7 +4872,7 @@
           "message": "要返回的最多結果數量 。"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.display_name": {
-          "source": "Return Documents",
+          "source": "Return documents",
           "message": "傳迴檔案"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmV0dXJuX2RvY3VtZW50cw.short_desc": {
@@ -4884,7 +4884,7 @@
           "message": "是否回復已提供的檔案 。"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmFua19maWVsZHM.display_name": {
-          "source": "Rank Fields",
+          "source": "Rank fields",
           "message": "排序欄位"
         },
         "app.VG9nZXRoZXJBaQ.action.cmVyYW5r.option.cmFua19maWVsZHM.short_desc": {
@@ -4944,7 +4944,7 @@
           "message": "產生音效的聲音 。 支援的聲音對每個模型來說是不同的。 eg - 對於copylabs/orpheus-3b-0.1-ft, 支援的聲音之一是tara, 對於hexgrad/Kokoro-82M, 支援的聲音之一是 af_alloy 支援的聲音之一是「友善的伴奏」。 <br> <br> 您可以使用 /v1/ voices endpoint 傳送模型名稱為查詢引數來檢視每個模型所支援的聲音 。 [在這裡檢視所有支援的聲音](https://docs.together.ai/docs/text-to-speech#supported-voices). <br> <br> `hexgrad/Kokoro-82M` 更多支援音效混音, 其中兩個或更多音效被組合成一個音效混音, `+` (例如: `af_bella+af_heart`). 可選擇的每張音效的權重可以在括弧中提供(例如. `af_bella(2)+af_heart(1)`). 其他型號需要單一的語音名稱.\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "回應格式"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -4956,11 +4956,11 @@
           "message": "音效輸出格式 。 支援的格式是 mp3, wav, 如果流動是錯誤的, 原始格式 。 如果流動是真實的, 唯一支援的格式是原始的 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOm1wMw.display_name": {
-          "source": "Mp3",
+          "source": "MP3",
           "message": "MP3"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOndhdg.display_name": {
-          "source": "Wav",
+          "source": "WAV",
           "message": "Wav"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZm9ybWF0.allowed-value.c3RyaW5nOnJhdw.display_name": {
@@ -4980,7 +4980,7 @@
           "message": "輸入文字的語言或地區 。 接受 ISO 639-1 語言程式碼( 例如 ) `en`, `fr`, `es`, `zh`)以及區域特有變體的地區程式碼。 地區程式碼必須是小寫( 例如 ) `zh-hk` 廣東話。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.display_name": {
-          "source": "Response Encoding",
+          "source": "Response encoding",
           "message": "應答編碼"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.short_desc": {
@@ -4992,23 +4992,23 @@
           "message": "應答的音效編碼 。 只在下列情況下適用: response_format 是生的或pcm。 Cartesia 模型尊重此引數, 並支援所有值 。 奧菲斯、科科羅和迷你馬克斯模特兒總會回來的 pcm_s16le 不管這個設定如何。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9mMzJsZQ.display_name": {
-          "source": "Pcm F32le",
+          "source": "PCM f32le",
           "message": "平方釐米 F32le"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9zMTZsZQ.display_name": {
-          "source": "Pcm S16le",
+          "source": "PCM s16le",
           "message": "平方釐米 S16le"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9tdWxhdw.display_name": {
-          "source": "Pcm Mulaw",
+          "source": "PCM mulaw",
           "message": "皮姆·穆拉夫(Pcm Mulaw)"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.cmVzcG9uc2VfZW5jb2Rpbmc.allowed-value.c3RyaW5nOnBjbV9hbGF3.display_name": {
-          "source": "Pcm Alaw",
+          "source": "PCM alaw",
           "message": "Pcm 阿拉夫"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.display_name": {
-          "source": "Sample Rate",
+          "source": "Sample rate",
           "message": "取樣率"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.c2FtcGxlX3JhdGU.short_desc": {
@@ -5020,7 +5020,7 @@
           "message": "輸出音效的取樣率以 Hz 表示 。 Cartesia和Minimax模型尊重此引數 。 Orpheus和Kokoro模型總以24000赫茲的輸出,"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.Yml0X3JhdGU.display_name": {
-          "source": "Bit Rate",
+          "source": "Bit rate",
           "message": "位元速率"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.Yml0X3JhdGU.short_desc": {
@@ -5052,7 +5052,7 @@
           "message": "192000"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.ZXh0cmFfcGFyYW1z.display_name": {
-          "source": "Extra Params",
+          "source": "Extra params",
           "message": "附加引數"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtc3BlZWNo.option.ZXh0cmFfcGFyYW1z.short_desc": {
@@ -5232,7 +5232,7 @@
           "message": "用於抄寫的模型"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bW9kZWw.allowed-value.c3RyaW5nOm9wZW5haS93aGlzcGVyLWxhcmdlLXYz.display_name": {
-          "source": "Openai Whisper Large V3",
+          "source": "OpenAI Whisper large v3",
           "message": "Openai Whisper 大型 V3"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bGFuZ3VhZ2U.display_name": {
@@ -5260,7 +5260,7 @@
           "message": "可選用文字來解碼偏差 。 只支援Whiper-family模式(例如: `openai/whisper-large-v3`). 其他STT模型(例如: `nvidia/parakeet-tdt-0.6b-v3`接受欄位 API 相容但忽略它。"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "回應格式"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -5292,7 +5292,7 @@
           "message": "取樣溫度在 0.0 至 1.0 之間"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "時間戳粒度"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
@@ -5316,7 +5316,7 @@
           "message": "是否啟動揚聲器對位化 。 啟動後, 您將會在翻譯中獲得每個單詞的發音程式碼 。 在回應中, 在單字陣列中, 您將會得到每個單字的發言人程式碼 。 此外,我們還原了 speaker_segments 陣列,其中包含每段發言人的程式碼,以及片段的起始和結束時間,以及片段中的所有單詞。 <br> <br> 對於 eg - ... \"speaker_segments\": [\n  \"speaker_id\": \"SPEAKER_00\",\n  \"開始\":0,\n  \"末\":30.02,\n  \"字曰: [\n    {\n      \"id\": 0,\n      \"word\": \"Tijana\",\n      \"start\": 0,\n      \"end\": 11.475,\n      \"speaker_id\": \"SPEAKER_00\"\n    },\n    ...\n"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWluX3NwZWFrZXJz.display_name": {
-          "source": "Min Speakers",
+          "source": "Min speakers",
           "message": "中聲器"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWluX3NwZWFrZXJz.short_desc": {
@@ -5328,7 +5328,7 @@
           "message": "音效中需要的最低發聲人數 。 用於在知道大概發言人數的情況下提高對比的精度。"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWF4X3NwZWFrZXJz.display_name": {
-          "source": "Max Speakers",
+          "source": "Max speakers",
           "message": "最大發言人"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNjcmliZS1hdWRpbw.option.bWF4X3NwZWFrZXJz.short_desc": {
@@ -5496,7 +5496,7 @@
           "message": "用於翻譯的模型"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.bW9kZWw.allowed-value.c3RyaW5nOm9wZW5haS93aGlzcGVyLWxhcmdlLXYz.display_name": {
-          "source": "Openai Whisper Large V3",
+          "source": "OpenAI Whisper large v3",
           "message": "Openai Whisper 大型 V3"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.bGFuZ3VhZ2U.display_name": {
@@ -5524,7 +5524,7 @@
           "message": "可選用文字來解碼偏差 。 只支援Whiper-family模式(例如: `openai/whisper-large-v3`). 其他STT模型(例如: `nvidia/parakeet-tdt-0.6b-v3`接受欄位 API 相容但忽略它。"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.display_name": {
-          "source": "Response Format",
+          "source": "Response format",
           "message": "回應格式"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.cmVzcG9uc2VfZm9ybWF0.short_desc": {
@@ -5556,7 +5556,7 @@
           "message": "取樣溫度在 0.0 至 1.0 之間"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.display_name": {
-          "source": "Timestamp Granularities",
+          "source": "Timestamp granularities",
           "message": "時間戳粒度"
         },
         "app.VG9nZXRoZXJBaQ.action.dHJhbnNsYXRlLWF1ZGlv.option.dGltZXN0YW1wX2dyYW51bGFyaXRpZXM.short_desc": {
@@ -5604,7 +5604,7 @@
           "message": "建立即時群組 Together高效能 GPU 群組。 **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.display_name": {
-          "source": "Cluster Type",
+          "source": "Cluster type",
           "message": "群組型別"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.short_desc": {
@@ -5636,7 +5636,7 @@
           "message": "要建立此區域 GPU 群組中。 可用區域可以從 `client.clusters.list_regions()`"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.display_name": {
-          "source": "GPU Type",
+          "source": "GPU type",
           "message": "GPU 型別"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.short_desc": {
@@ -5648,35 +5648,35 @@
           "message": "型態 GPU 用於群組"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDBfU1hN.display_name": {
-          "source": "H100 Sxm",
+          "source": "H100 SXM",
           "message": "H100 斯克姆"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgyMDBfU1hN.display_name": {
-          "source": "H200 Sxm",
+          "source": "H200 SXM",
           "message": "H200 斯克姆"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOlJUWF82MDAwX1BDSQ.display_name": {
-          "source": "Rtx 6000 Pci",
+          "source": "RTX 6000 PCI",
           "message": "Rtx 6000 Pci"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkw0MF9QQ0lF.display_name": {
-          "source": "L40 Pcie",
+          "source": "L40 PCIe",
           "message": "L40 Pcie( L40 Pcie )"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIyMDBfU1hN.display_name": {
-          "source": "B200 Sxm",
+          "source": "B200 SXM",
           "message": "B200 斯克姆"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDBfU1hNX0lORg.display_name": {
-          "source": "H100 Sxm Inf",
+          "source": "H100 SXM inf",
           "message": "H100 Sxm 印章"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIzMDBfU1hN.display_name": {
-          "source": "B300 Sxm",
+          "source": "B300 SXM",
           "message": "B300 斯克姆"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.display_name": {
-          "source": "Num Gpus",
+          "source": "Num GPUs",
           "message": "數字 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.short_desc": {
@@ -5688,7 +5688,7 @@
           "message": "群組中要分配的 GPU 數量 。 一定有8倍吧 例如,8、16或24"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9uYW1l.display_name": {
-          "source": "Cluster Name",
+          "source": "Cluster name",
           "message": "群組名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9uYW1l.short_desc": {
@@ -5700,7 +5700,7 @@
           "message": "姓名 GPU 群組。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.ZHVyYXRpb25fZGF5cw.display_name": {
-          "source": "Duration Days",
+          "source": "Duration days",
           "message": "期限"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.ZHVyYXRpb25fZGF5cw.short_desc": {
@@ -5712,7 +5712,7 @@
           "message": "以天為期限以保持群組的運作 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2hhcmVkX3ZvbHVtZQ.display_name": {
-          "source": "Shared Volume",
+          "source": "Shared volume",
           "message": "共享音量"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2hhcmVkX3ZvbHVtZQ.short_desc": {
@@ -5792,7 +5792,7 @@
           "message": "已存音量的ID, 用於群組建立 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.display_name": {
-          "source": "Billing Type",
+          "source": "Billing type",
           "message": "計費型別"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.short_desc": {
@@ -5808,15 +5808,15 @@
           "message": "已保留"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.allowed-value.c3RyaW5nOk9OX0RFTUFORA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "按要求"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YmlsbGluZ190eXBl.allowed-value.c3RyaW5nOlNDSEVEVUxFRF9DQVBBQ0lUWQ.display_name": {
-          "source": "Scheduled Capacity",
+          "source": "Scheduled capacity",
           "message": "排程容量"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZWQ.display_name": {
-          "source": "Auto Scaled",
+          "source": "Auto scaled",
           "message": "自動縮放"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZWQ.short_desc": {
@@ -5828,7 +5828,7 @@
           "message": "是否 GPU 群組應該根據工作量自動調整 。 假設它不是自動調整的 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZV9tYXhfZ3B1cw.display_name": {
-          "source": "Auto Scale Max Gpus",
+          "source": "Auto scale max GPUs",
           "message": "自動縮放最大 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZV9tYXhfZ3B1cw.short_desc": {
@@ -5840,7 +5840,7 @@
           "message": "可自動調整群組的最大 GPU 數量 。 如果需要此欄位 auto_scaled 是真的"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1fc2htX3NpemVfZ2li.display_name": {
-          "source": "Slurm Shm Size Gib",
+          "source": "Slurm shm size GiB",
           "message": "淤泥大小 Gib"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1fc2htX3NpemVfZ2li.short_desc": {
@@ -5852,7 +5852,7 @@
           "message": "共享 Slurm 群組的 GiB 記憶體大小 。 如果需要此欄位 cluster_type 是SLURM。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2FwYWNpdHlfcG9vbF9pZA.display_name": {
-          "source": "Capacity Pool ID",
+          "source": "Capacity pool ID",
           "message": "能力池ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2FwYWNpdHlfcG9vbF9pZA.short_desc": {
@@ -5864,7 +5864,7 @@
           "message": "群組使用的容量池的程式碼 。 此欄位是可選的, 只有在群組從容量池建立時才適用 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fc3RhcnRfdGltZQ.display_name": {
-          "source": "Reservation Start Time",
+          "source": "Reservation start time",
           "message": "保留開始時間"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fc3RhcnRfdGltZQ.short_desc": {
@@ -5876,7 +5876,7 @@
           "message": "保留群組的開始時間 。 此欄位需要指定群組的預訂起始時間 。 如果不提供,立即提供群組規定。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.display_name": {
-          "source": "Reservation End Time",
+          "source": "Reservation end time",
           "message": "保留結束時間"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.short_desc": {
@@ -5900,7 +5900,7 @@
           "message": "是否在群組中安裝 Traefik 入侵控制器 。 此欄位僅適用於 Kubernetes 群組且預設是假的 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y3VkYV92ZXJzaW9u.display_name": {
-          "source": "Cuda Version",
+          "source": "CUDA version",
           "message": "Cuda 版本"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y3VkYV92ZXJzaW9u.short_desc": {
@@ -5912,7 +5912,7 @@
           "message": "遺產 CUDA 此群組的選擇器 。 如 12.5 選取 ubuntu-22.04 等微量語義值; 現有的 OS 字尾值仍然被接受以相容性 。 必須配對 nvidia_driver_version. 偏好 nvidia_version_id 新的整合。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX2RyaXZlcl92ZXJzaW9u.display_name": {
-          "source": "Nvidia Driver Version",
+          "source": "NVIDIA driver version",
           "message": "Nvidia 驅動程式版本"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX2RyaXZlcl92ZXJzaW9u.short_desc": {
@@ -5924,7 +5924,7 @@
           "message": "遺產 NVIDIA 此群組的驅動選取器 。 例如,550。 必須配對 cuda_version. 偏好 nvidia_version_id 新的整合。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX3ZlcnNpb25faWQ.display_name": {
-          "source": "Nvidia Version ID",
+          "source": "NVIDIA version ID",
           "message": "Nvidia 版本程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnZpZGlhX3ZlcnNpb25faWQ.short_desc": {
@@ -5936,7 +5936,7 @@
           "message": "Canonical 區域特徵 NVIDIA 版本ID。 如果 cuda_version 和 nvidia_driver_version 它們必須分解到同一個目錄"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1faW1hZ2U.display_name": {
-          "source": "Slurm Image",
+          "source": "Slurm image",
           "message": "模糊的影像"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.c2x1cm1faW1hZ2U.short_desc": {
@@ -5948,7 +5948,7 @@
           "message": "自訂 Slurm 群組的 Slurm 影像 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.b2lkY19jb25maWc.display_name": {
-          "source": "Oidc Config",
+          "source": "OIDC config",
           "message": "Oidc 配置"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.b2lkY19jb25maWc.short_desc": {
@@ -6052,7 +6052,7 @@
           "message": "群組的專案程式碼 。 如果未設定, 則使用請求上下文中的專案 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.display_name": {
-          "source": "Acceptance Tests Params",
+          "source": "Acceptance tests params",
           "message": "接受測試引數"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.short_desc": {
@@ -6076,19 +6076,19 @@
           "message": "DCGM診斷深度。SHORT = 就緒性；MEDIUM = 預設；LONG = 系統驗證；EXTENDED = 記憶體測試。未指定時，啟用狀態下選擇 MEDIUM。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9TSE9SVA.display_name": {
-          "source": "Dcgm Diag Level Short",
+          "source": "DCGM diag level short",
           "message": "Dcgm 診斷等級（短）"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9NRURJVU0.display_name": {
-          "source": "Dcgm Diag Level Medium",
+          "source": "DCGM diag level medium",
           "message": "Dcgm 診斷等級（中）"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9MT05H.display_name": {
-          "source": "Dcgm Diag Level Long",
+          "source": "DCGM diag level long",
           "message": "Dcgm 診斷等級（長）"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX2xldmVs.allowed-value.c3RyaW5nOkRDR01fRElBR19MRVZFTF9FWFRFTkRFRA.display_name": {
-          "source": "Dcgm Diag Level Extended",
+          "source": "DCGM diag level extended",
           "message": "Dcgm 診斷等級（擴展）"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWNjZXB0YW5jZV90ZXN0c19wYXJhbXM.field.ZGNnbV9kaWFnX3NraXBwZWQ.display_name": {
@@ -6176,7 +6176,7 @@
           "message": "跳過儲存裝置效能接受測試。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.display_name": {
-          "source": "Cluster Config",
+          "source": "Cluster config",
           "message": "群組配置"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.short_desc": {
@@ -6224,7 +6224,7 @@
           "message": "Traefik"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOk5HSU5Y.display_name": {
-          "source": "Nginx",
+          "source": "NGINX",
           "message": "Nginx"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOklTVElP.display_name": {
@@ -6360,7 +6360,7 @@
           "message": "此叢集是否使用每叢集的 SSH 憑證授權單位來進行 OIDC 簽署的 SSH 存取。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.display_name": {
-          "source": "Num Capacity Pool Gpus",
+          "source": "Num capacity pool GPUs",
           "message": "數能池 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.short_desc": {
@@ -6372,7 +6372,7 @@
           "message": "從容量池中分配的 GPU 數量 。 一定有8倍且不超過8倍 num_gpus."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZQ.display_name": {
-          "source": "Auto Scale",
+          "source": "Auto scale",
           "message": "自動縮放"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YXV0b19zY2FsZQ.short_desc": {
@@ -6384,7 +6384,7 @@
           "message": "是否開啟群組的自動縮放 。 如果屬實, 群組會自動縮放數值 GPU 工人的節點之間 num_gpus 和 auto_scale_max_gpus 根據工作量。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.display_name": {
-          "source": "Num Preemptible Gpus",
+          "source": "Num preemptible GPUs",
           "message": "num 預防Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.short_desc": {
@@ -6396,7 +6396,7 @@
           "message": "隨需求容量一起要求的預防GPU數量 。 一定有8倍吧 預防節點更便宜, 但當其他地方需要點播能力時, 可能會被回收; 此係統同步完成, 並且浮出實際數量 。 allocated_preemptible_gpus."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.display_name": {
-          "source": "Num Reserved Gpus",
+          "source": "Num reserved GPUs",
           "message": "數值保留Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.short_desc": {
@@ -6408,7 +6408,7 @@
           "message": "此群組的預付( PLG) 保留 GPU 數量 。 在建立時省略了 ResERVED 的帳單, 伺服器預設此專案為 num_gpus."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.display_name": {
-          "source": "Add Ons",
+          "source": "Add ons",
           "message": "新增 Ons"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.short_desc": {
@@ -6592,7 +6592,7 @@
           "message": "要更新的群組的ID"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.display_name": {
-          "source": "Cluster Type",
+          "source": "Cluster type",
           "message": "群組型別"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl90eXBl.short_desc": {
@@ -6612,7 +6612,7 @@
           "message": "汙點"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.display_name": {
-          "source": "Num Gpus",
+          "source": "Num GPUs",
           "message": "數字 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2dwdXM.short_desc": {
@@ -6624,7 +6624,7 @@
           "message": "目標 GPU 數到聚數 。 省略時, 伺服器會保留目前 GPU 資料來自群組中繼資料( 只使用設定值或只使用時機更新) 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.display_name": {
-          "source": "Reservation End Time",
+          "source": "Reservation end time",
           "message": "保留結束時間"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.cmVzZXJ2YXRpb25fZW5kX3RpbWU.short_desc": {
@@ -6636,7 +6636,7 @@
           "message": "該群組退役的時間戳 。 只接受預付群組。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.display_name": {
-          "source": "Cluster Config",
+          "source": "Cluster config",
           "message": "群組配置"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.short_desc": {
@@ -6684,7 +6684,7 @@
           "message": "Traefik"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOk5HSU5Y.display_name": {
-          "source": "Nginx",
+          "source": "NGINX",
           "message": "Nginx"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.Y2x1c3Rlcl9jb25maWc.field.bG9hZF9iYWxhbmNlcg.allowed-value.c3RyaW5nOklTVElP.display_name": {
@@ -6820,7 +6820,7 @@
           "message": "此叢集是否使用每叢集的 SSH 憑證授權單位來進行 OIDC 簽署的 SSH 存取。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.display_name": {
-          "source": "Num Reserved Gpus",
+          "source": "Num reserved GPUs",
           "message": "數值保留Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3Jlc2VydmVkX2dwdXM.short_desc": {
@@ -6832,7 +6832,7 @@
           "message": "保留要更新的 GPU 數量 。 此欄位只適用於有保留收費型態的群組 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.display_name": {
-          "source": "Num Preemptible Gpus",
+          "source": "Num preemptible GPUs",
           "message": "num 預防Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX3ByZWVtcHRpYmxlX2dwdXM.short_desc": {
@@ -6844,7 +6844,7 @@
           "message": "更新了群組的預防GPU的數量 。 省略時, 保留目前的值 。 一定有8倍吧"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.display_name": {
-          "source": "Num Capacity Pool Gpus",
+          "source": "Num capacity pool GPUs",
           "message": "數能池 Gpus"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.bnVtX2NhcGFjaXR5X3Bvb2xfZ3B1cw.short_desc": {
@@ -6856,7 +6856,7 @@
           "message": "要從群組容量池中抽取的 GPU 數量 。 只對使用 a 建立群組的群組有效 capacity_pool_id. 一定有8倍且不超過8倍 num_gpus. 省略時, 保留目前的值 。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.display_name": {
-          "source": "Add Ons",
+          "source": "Add ons",
           "message": "新增 Ons"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWdwdS1jbHVzdGVy.option.YWRkX29ucw.short_desc": {
@@ -7064,7 +7064,7 @@
           "message": "音量的ID。"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.display_name": {
-          "source": "Size Tib",
+          "source": "Size TiB",
           "message": "大小 Tib"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.short_desc": {
@@ -7088,7 +7088,7 @@
           "message": "即時群組支援長生且可重複的 DC 共享儲存與使用者資料持續性 。 **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.dm9sdW1lX25hbWU.display_name": {
-          "source": "Volume Name",
+          "source": "Volume name",
           "message": "音量名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.dm9sdW1lX25hbWU.short_desc": {
@@ -7100,7 +7100,7 @@
           "message": "使用者提供了音量名稱 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.display_name": {
-          "source": "Size Tib",
+          "source": "Size TiB",
           "message": "大小 Tib"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.c2l6ZV90aWI.short_desc": {
@@ -7124,7 +7124,7 @@
           "message": "區域名稱 。 可用區域可以從 `clusters.list_regions()`"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.aXNfbGlmZWN5Y2xlX2luZGVwZW5kZW50.display_name": {
-          "source": "Is Lifecycle Independent",
+          "source": "Is lifecycle independent",
           "message": "生命週期是否獨立"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXNoYXJlZC12b2x1bWU.option.aXNfbGlmZWN5Y2xlX2luZGVwZW5kZW50.short_desc": {
@@ -7240,7 +7240,7 @@
           "message": "無伺服器"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.display_name": {
-          "source": "Usage Type",
+          "source": "Usage type",
           "message": "使用型別"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.short_desc": {
@@ -7252,7 +7252,7 @@
           "message": "按用法型態過濾端點"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.allowed-value.c3RyaW5nOm9uLWRlbWFuZA.display_name": {
-          "source": "On Demand",
+          "source": "On demand",
           "message": "按要求"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1lbmRwb2ludHM.option.dXNhZ2VfdHlwZQ.allowed-value.c3RyaW5nOnJlc2VydmVk.display_name": {
@@ -7284,7 +7284,7 @@
           "message": "建立供應模型的新的專用端點 。 **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。 這使用 v1 端點 API. 專業推論動作管理目前的專案範圍 v2 資源 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "顯示名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -7356,7 +7356,7 @@
           "message": "即使無負載時也需維持的最小副本數量"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9wcm9tcHRfY2FjaGU.display_name": {
-          "source": "Disable Prompt Cache",
+          "source": "Disable prompt cache",
           "message": "禁用快速快取"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9wcm9tcHRfY2FjaGU.short_desc": {
@@ -7368,7 +7368,7 @@
           "message": "此引數已貶值, 不再有任何效果 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9zcGVjdWxhdGl2ZV9kZWNvZGluZw.display_name": {
-          "source": "Disable Speculative Decoding",
+          "source": "Disable speculative decoding",
           "message": "停用推測解碼"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.ZGlzYWJsZV9zcGVjdWxhdGl2ZV9kZWNvZGluZw.short_desc": {
@@ -7400,7 +7400,7 @@
           "message": "已停止"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.aW5hY3RpdmVfdGltZW91dA.display_name": {
-          "source": "Inactive Timeout",
+          "source": "Inactive timeout",
           "message": "不作用中的逾時"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.aW5hY3RpdmVfdGltZW91dA.short_desc": {
@@ -7412,7 +7412,7 @@
           "message": "末端自動停止的分鐘數 。 設定為無效、 忽略或設定為 0 以禁用自動逾時 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.YXZhaWxhYmlsaXR5X3pvbmU.display_name": {
-          "source": "Availability Zone",
+          "source": "Availability zone",
           "message": "可用區域"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWRlZGljYXRlZC1lbmRwb2ludA.option.YXZhaWxhYmlsaXR5X3pvbmU.short_desc": {
@@ -7472,7 +7472,7 @@
           "message": "要更新的端點的ID"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "顯示名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -7540,7 +7540,7 @@
           "message": "即使無負載時也需維持的最小副本數量"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.aW5hY3RpdmVfdGltZW91dA.display_name": {
-          "source": "Inactive Timeout",
+          "source": "Inactive timeout",
           "message": "不作用中的逾時"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLWVuZHBvaW50.option.aW5hY3RpdmVfdGltZW91dA.short_desc": {
@@ -7836,19 +7836,19 @@
           "message": "批次處理用的端點 。 已上傳的輸入檔的每行都是對此端點傳送的 。\n- `/v1/chat/completions` 聊天完成批次\n- `/v1/audio/transcriptions` ——音效抄送批次(如: `openai/whisper-large-v3`)\n- `/v1/audio/translations` - 音效翻譯批次\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9jaGF0L2NvbXBsZXRpb25z.display_name": {
-          "source": "V1 Chat Completions",
+          "source": "v1 chat completions",
           "message": "V1 聊天完成"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2NyaXB0aW9ucw.display_name": {
-          "source": "V1 Audio Transcriptions",
+          "source": "v1 audio transcriptions",
           "message": "V1 音效翻譯"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.ZW5kcG9pbnQ.allowed-value.c3RyaW5nOi92MS9hdWRpby90cmFuc2xhdGlvbnM.display_name": {
-          "source": "V1 Audio Translations",
+          "source": "v1 audio translations",
           "message": "V1 音效翻譯"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.display_name": {
-          "source": "Input File ID",
+          "source": "Input file ID",
           "message": "輸入檔案程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.aW5wdXRfZmlsZV9pZA.short_desc": {
@@ -7860,7 +7860,7 @@
           "message": "包含批次要求的上傳輸入檔的ID"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.display_name": {
-          "source": "Completion Window",
+          "source": "Completion window",
           "message": "完成視窗"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWJhdGNo.option.Y29tcGxldGlvbl93aW5kb3c.short_desc": {
@@ -8996,7 +8996,7 @@
           "message": "拿到模特兒的名單"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1ldmFsdWF0aW9uLW1vZGVscw.option.bW9kZWxfc291cmNl.display_name": {
-          "source": "Model Source",
+          "source": "Model source",
           "message": "模型來源"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1ldmFsdWF0aW9uLW1vZGVscw.option.bW9kZWxfc291cmNl.short_desc": {
@@ -9284,7 +9284,7 @@
           "message": "分頁遊標"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1tb2RlbC1yZXNvdXJjZXM.option.Y3JlYXRlZF9ieQ.display_name": {
-          "source": "Created By",
+          "source": "Created by",
           "message": "建立者"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1tb2RlbC1yZXNvdXJjZXM.option.Y3JlYXRlZF9ieQ.short_desc": {
@@ -9308,7 +9308,7 @@
           "message": "提供獨立的模擬資源, **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "基礎模型"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.YmFzZV9tb2RlbA.short_desc": {
@@ -9320,7 +9320,7 @@
           "message": "提供資源的基本模式"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.display_name": {
-          "source": "Compute Config",
+          "source": "Compute config",
           "message": "計算配置"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.short_desc": {
@@ -9344,11 +9344,11 @@
           "message": "要配置的 GPU 類型。省略則使用模型的預設 GPU 類型。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDAtODBHQg.display_name": {
-          "source": "H100 80 Gb",
+          "source": "H100 80 GB",
           "message": "H100 80 Gb"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIyMDAtU1hN.display_name": {
-          "source": "B200 Sxm",
+          "source": "B200 SXM",
           "message": "B200 斯克姆"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.Y29tcHV0ZV9jb25maWc.field.bnVtX2dlbmVyYXRvcl9yZXBsaWNhcw.display_name": {
@@ -9364,7 +9364,7 @@
           "message": "產生器複本數。0 表示僅執行訓練器，不啟動產生器。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.bG9yYV9lbmFibGVk.display_name": {
-          "source": "LoRA Enabled",
+          "source": "LoRA enabled",
           "message": "LoRA 已啟用"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.bG9yYV9lbmFibGVk.short_desc": {
@@ -9376,7 +9376,7 @@
           "message": "資源主機是否 LoRA 工作階段或單一個全重工作階段"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.b3B0aW1pemVyX2NvbmZpZw.display_name": {
-          "source": "Optimizer Config",
+          "source": "Optimizer config",
           "message": "最佳配置"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLW1vZGVsLXJlc291cmNlcw.option.b3B0aW1pemVyX2NvbmZpZw.short_desc": {
@@ -9416,15 +9416,15 @@
           "message": "縮放策略"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnNMWEpsYzI5MWNtTmxjdzoqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Muon Scaling Strategy Unspecified",
+          "source": "Muon scaling strategy unspecified",
           "message": "Muon 標準化策略：未指定"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnNMWEpsYzI5MWNtTmxjdzoqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9NQVRDSF9BREFNVw.display_name": {
-          "source": "Muon Scaling Strategy Match Adamw",
+          "source": "Muon scaling strategy match AdamW",
           "message": "Muon 標準化策略：Match Adamw"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlkzSmxZWFJsTFcxdlpHVnNMWEpsYzI5MWNtTmxjdzoqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9PUklHSU5BTA.display_name": {
-          "source": "Muon Scaling Strategy Original",
+          "source": "Muon scaling strategy original",
           "message": "Muon 標準化策略：原始"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.display_name": {
@@ -9440,7 +9440,7 @@
           "message": "估計模型資源的按時價值而不建立它 。 **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.YmFzZV9tb2RlbA.display_name": {
-          "source": "Base Model",
+          "source": "Base model",
           "message": "基礎模型"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.YmFzZV9tb2RlbA.short_desc": {
@@ -9452,7 +9452,7 @@
           "message": "提供資源的基本模式"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.display_name": {
-          "source": "Compute Config",
+          "source": "Compute config",
           "message": "計算配置"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.short_desc": {
@@ -9476,11 +9476,11 @@
           "message": "要配置的 GPU 類型。省略則使用模型的預設 GPU 類型。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkgxMDAtODBHQg.display_name": {
-          "source": "H100 80 Gb",
+          "source": "H100 80 GB",
           "message": "H100 80 Gb"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.field.Z3B1X3R5cGU.allowed-value.c3RyaW5nOkIyMDAtU1hN.display_name": {
-          "source": "B200 Sxm",
+          "source": "B200 SXM",
           "message": "B200 斯克姆"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.Y29tcHV0ZV9jb25maWc.field.bnVtX2dlbmVyYXRvcl9yZXBsaWNhcw.display_name": {
@@ -9496,7 +9496,7 @@
           "message": "產生器複本數。0 表示僅執行訓練器，不啟動產生器。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.bG9yYV9lbmFibGVk.display_name": {
-          "source": "LoRA Enabled",
+          "source": "LoRA enabled",
           "message": "LoRA 已啟用"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.bG9yYV9lbmFibGVk.short_desc": {
@@ -9508,7 +9508,7 @@
           "message": "資源主機是否 LoRA 工作階段或單一個全重工作階段"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.b3B0aW1pemVyX2NvbmZpZw.display_name": {
-          "source": "Optimizer Config",
+          "source": "Optimizer config",
           "message": "最佳配置"
         },
         "app.VG9nZXRoZXJBaQ.action.ZXN0aW1hdGUtb24tZGVtYW5kLW1vZGVsLXJlc291cmNlLWNvc3Q.option.b3B0aW1pemVyX2NvbmZpZw.short_desc": {
@@ -9548,15 +9548,15 @@
           "message": "縮放策略"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpYTjBhVzFoZEdVdGIyNHRaR1Z0WVc1a0xXMXZaR1ZzTFhKbGMyOTFjbU5sTFdOdmMzUToqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Muon Scaling Strategy Unspecified",
+          "source": "Muon scaling strategy unspecified",
           "message": "Muon 標準化策略：未指定"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpYTjBhVzFoZEdVdGIyNHRaR1Z0WVc1a0xXMXZaR1ZzTFhKbGMyOTFjbU5sTFdOdmMzUToqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9NQVRDSF9BREFNVw.display_name": {
-          "source": "Muon Scaling Strategy Match Adamw",
+          "source": "Muon scaling strategy match AdamW",
           "message": "Muon 標準化策略：Match Adamw"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpYTjBhVzFoZEdVdGIyNHRaR1Z0WVc1a0xXMXZaR1ZzTFhKbGMyOTFjbU5sTFdOdmMzUToqUkwuTXVvbk9wdGltaXplckNvbmZpZyM4MTQ1NGJkNmY0OWY1NjM5YWI2ZjMyNmE3OTcyYjE3OWMwZDFkZmY3Mzc4Y2I5ZDM1OGEzMDljYzY0ZDY2Mjcz.field.c2NhbGluZ19zdHJhdGVneQ.allowed-value.c3RyaW5nOk1VT05fU0NBTElOR19TVFJBVEVHWV9PUklHSU5BTA.display_name": {
-          "source": "Muon Scaling Strategy Original",
+          "source": "Muon scaling strategy original",
           "message": "Muon 標準化策略：原始"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LW1vZGVsLXJlc291cmNlcw.display_name": {
@@ -9572,7 +9572,7 @@
           "message": "以 ID 取得模型資源並傳回其細節 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LW1vZGVsLXJlc291cmNlcw.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "模擬資原始碼"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LW1vZGVsLXJlc291cmNlcw.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9596,7 +9596,7 @@
           "message": "停止與資源相接的每段會議, GPU 吊艙 **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.c3RvcC1tb2RlbC1yZXNvdXJjZXM.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "模擬資原始碼"
         },
         "app.VG9nZXRoZXJBaQ.action.c3RvcC1tb2RlbC1yZXNvdXJjZXM.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9668,7 +9668,7 @@
           "message": "pagining 的遊標( 上一頁最後一階段的ID)"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "模擬資原始碼"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9680,7 +9680,7 @@
           "message": "按模型資源過濾會話, 它們附在其中"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.Y3JlYXRlZF9ieQ.display_name": {
-          "source": "Created By",
+          "source": "Created by",
           "message": "建立者"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC10cmFpbmluZy1zZXNzaW9ucw.option.Y3JlYXRlZF9ieQ.short_desc": {
@@ -9704,7 +9704,7 @@
           "message": "建立訓練階段並傳回其細節 。 **使用時可能產生費用。** 提交前先審查模型、訓練或資源設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21fY2hlY2twb2ludF9pZA.display_name": {
-          "source": "Resume From Checkpoint ID",
+          "source": "Resume from checkpoint ID",
           "message": "從檢查點程式碼中恢復"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21fY2hlY2twb2ludF9pZA.short_desc": {
@@ -9716,7 +9716,7 @@
           "message": "檢查點 ID 以恢復"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21faGZfY2hlY2twb2ludA.display_name": {
-          "source": "Resume From Hugging Face Checkpoint",
+          "source": "Resume from Hugging Face checkpoint",
           "message": "恢復從 Hugging Face 檢查站"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.cmVzdW1lX2Zyb21faGZfY2hlY2twb2ludA.short_desc": {
@@ -9728,7 +9728,7 @@
           "message": "HuggingFace repo( 或 hf://) 來恢復模型的重量 。 接受完整的模型或 PEFT 介面卡目錄 。 互不相干 resume_from_checkpoint_id."
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9yYV9jb25maWc.display_name": {
-          "source": "LoRA Config",
+          "source": "LoRA config",
           "message": "LoRA 設定"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9yYV9jb25maWc.short_desc": {
@@ -9800,7 +9800,7 @@
           "message": "是否同時在輸出頭部訓練 LoRA 适配器。預設為 true。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bW9kZWxfcmVzb3VyY2VzX2lk.display_name": {
-          "source": "Model Resources ID",
+          "source": "Model resources ID",
           "message": "模擬資原始碼"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bW9kZWxfcmVzb3VyY2VzX2lk.short_desc": {
@@ -9812,7 +9812,7 @@
           "message": "要附加會話的建模資源 。 會議以資源為主 GPU 吊艙"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "顯示名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -9920,7 +9920,7 @@
           "message": "Weights & Biases 作業的 HTTPS URL"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9hZF9vcHRpbWl6ZXI.display_name": {
-          "source": "Load Optimizer",
+          "source": "Load optimizer",
           "message": "載入最佳化器"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXRyYWluaW5nLXNlc3Npb24.option.bG9hZF9vcHRpbWl6ZXI.short_desc": {
@@ -9992,7 +9992,7 @@
           "message": "教程的程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.display_name": {
-          "source": "Display Name",
+          "source": "Display name",
           "message": "顯示名稱"
         },
         "app.VG9nZXRoZXJBaQ.action.dXBkYXRlLXRyYWluaW5nLXNlc3Npb24.option.ZGlzcGxheV9uYW1l.short_desc": {
@@ -10476,19 +10476,19 @@
           "message": "聚合類型"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX1VOU1BFQ0lGSUVE.display_name": {
-          "source": "Grpo Loss Aggregation Type Unspecified",
+          "source": "GRPO loss aggregation type unspecified",
           "message": "Grpo 損失聚合類型：未指定"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX0ZJWEVEX0hPUklaT04.display_name": {
-          "source": "Grpo Loss Aggregation Type Fixed Horizon",
+          "source": "GRPO loss aggregation type fixed horizon",
           "message": "Grpo 損失聚合類型：固定時間窗"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX1RPS0VOX01FQU4.display_name": {
-          "source": "Grpo Loss Aggregation Type Token Mean",
+          "source": "GRPO loss aggregation type token mean",
           "message": "Grpo 損失聚合類型：token 平均"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YWdnX3R5cGU.allowed-value.c3RyaW5nOkdSUE9fTE9TU19BR0dSRUdBVElPTl9UWVBFX1NFUVVFTkNFX01FQU4.display_name": {
-          "source": "Grpo Loss Aggregation Type Sequence Mean",
+          "source": "GRPO loss aggregation type sequence mean",
           "message": "Grpo 損失聚合類型：序列平均"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.YmV0YQ.display_name": {
@@ -10540,11 +10540,11 @@
           "message": "控制 GRPO 損失是否使用詞元層級或序列層級的重要性比率。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.cmF0aW9fdHlwZQ.allowed-value.c3RyaW5nOkdSUE9fTE9TU19SQVRJT19UWVBFX1RPS0VO.display_name": {
-          "source": "Grpo Loss Ratio Type Token",
+          "source": "GRPO loss ratio type token",
           "message": "Grpo 損失比率類型權杖"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlptOXlkMkZ5WkMxaVlXTnJkMkZ5WkMxd1lYTno6KlJMLkdSUE9Mb3NzUGFyYW1zIzQ0NjhiYWFlODVlYTdkMzQxZThlMDYzNmM0YTM4YzVlYWI0MGIwMGVkMjFmOWQ1MDVjNTdjNTQ3ZTM4ZTZlYjI.field.cmF0aW9fdHlwZQ.allowed-value.c3RyaW5nOkdSUE9fTE9TU19SQVRJT19UWVBFX1NFUVVFTkNF.display_name": {
-          "source": "Grpo Loss Ratio Type Sequence",
+          "source": "GRPO loss ratio type sequence",
           "message": "Grpo 損失比率類型：序列"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.cHBvX3BhcmFtcw.display_name": {
@@ -10588,31 +10588,31 @@
           "message": "用於強化學習訓練的損失函數類型。"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "Loss Type Unspecified",
+          "source": "Loss type unspecified",
           "message": "損失類型未指定"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9DUk9TU19FTlRST1BZ.display_name": {
-          "source": "Loss Type Cross Entropy",
+          "source": "Loss type cross entropy",
           "message": "損失類型交叉熵"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9HUlBP.display_name": {
-          "source": "Loss Type Grpo",
+          "source": "Loss type GRPO",
           "message": "損失類型 Grpo"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9JTVBPUlRBTkNFX1NBTVBMSU5H.display_name": {
-          "source": "Loss Type Importance Sampling",
+          "source": "Loss type importance sampling",
           "message": "損失類型重要性採樣"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9QUE8.display_name": {
-          "source": "Loss Type Ppo",
+          "source": "Loss type PPO",
           "message": "損失類型 Ppo"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9DSVNQTw.display_name": {
-          "source": "Loss Type Cispo",
+          "source": "Loss type CISPO",
           "message": "損失類型 Cispo"
         },
         "app.VG9nZXRoZXJBaQ.action.Zm9yd2FyZC1iYWNrd2FyZC1wYXNz.option.bG9zcw.field.dHlwZQ.allowed-value.c3RyaW5nOkxPU1NfVFlQRV9EUk8.display_name": {
-          "source": "Loss Type Dro",
+          "source": "Loss type DRO",
           "message": "損失類型 Dro"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.display_name": {
@@ -10780,19 +10780,19 @@
           "message": "資料類型"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9VTlNQRUNJRklFRA.display_name": {
-          "source": "D Type Unspecified",
+          "source": "D type unspecified",
           "message": "D 類型 未指定"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9JTlQ2NA.display_name": {
-          "source": "D Type Int64",
+          "source": "D type int64",
           "message": "D 類型 Int64"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9GTE9BVDMy.display_name": {
-          "source": "D Type Float32",
+          "source": "D type float32",
           "message": "D 類型 Float32"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3VzdG9tLWZvcndhcmQtYmFja3dhcmQtcGFzcw.option.Z3JhZGllbnRz.field.ZHR5cGU.allowed-value.c3RyaW5nOkRfVFlQRV9CRkxPQVQxNg.display_name": {
-          "source": "D Type Bfloat16",
+          "source": "D type bfloat16",
           "message": "D 類型 Bfloat16"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWN1c3RvbS1mb3J3YXJkLWJhY2t3YXJkLW9wZXJhdGlvbg.display_name": {
@@ -11028,7 +11028,7 @@
           "message": "訓練階段 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.YWRhbV9wYXJhbXM.display_name": {
-          "source": "Adam Params",
+          "source": "Adam params",
           "message": "亞當·帕拉姆斯"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.YWRhbV9wYXJhbXM.short_desc": {
@@ -11112,7 +11112,7 @@
           "message": "權重衰減係數"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.bXVvbl9wYXJhbXM.display_name": {
-          "source": "Muon Params",
+          "source": "Muon params",
           "message": "穆恩悖論"
         },
         "app.VG9nZXRoZXJBaQ.action.b3B0aW1pemVyLXN0ZXA.option.bXVvbl9wYXJhbXM.short_desc": {
@@ -11292,7 +11292,7 @@
           "message": "訓練階段 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.display_name": {
-          "source": "Weight Sync Type",
+          "source": "Weight sync type",
           "message": "重量同步型態"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.short_desc": {
@@ -11304,15 +11304,15 @@
           "message": "如何提供最新的政策引數供取樣。 SYNCHRONOUS在返回前等待政策更新; BACKGROUND_PUBLISH 在排程更新後返回; PIPELINE 可能時會將更新與飛行中取樣重合。"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.allowed-value.c3RyaW5nOldFSUdIVF9TWU5DX1RZUEVfU1lOQ0hST05PVVM.display_name": {
-          "source": "Weight Sync Type Synchronous",
+          "source": "Weight sync type synchronous",
           "message": "重量同步型態同步"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.allowed-value.c3RyaW5nOldFSUdIVF9TWU5DX1RZUEVfQkFDS0dST1VORF9QVUJMSVNI.display_name": {
-          "source": "Weight Sync Type Background Publish",
+          "source": "Weight sync type background publish",
           "message": "重同步型態背景出版"
         },
         "app.VG9nZXRoZXJBaQ.action.d2VpZ2h0cy1zeW5j.option.d2VpZ2h0X3N5bmNfdHlwZQ.allowed-value.c3RyaW5nOldFSUdIVF9TWU5DX1RZUEVfUElQRUxJTkU.display_name": {
-          "source": "Weight Sync Type Pipeline",
+          "source": "Weight sync type pipeline",
           "message": "重量同步型態管道"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.display_name": {
@@ -11340,7 +11340,7 @@
           "message": "訓練階段 ID"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bW9kZWxfaW5wdXRz.display_name": {
-          "source": "Model Inputs",
+          "source": "Model inputs",
           "message": "型號輸入"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bW9kZWxfaW5wdXRz.short_desc": {
@@ -11388,7 +11388,7 @@
           "message": "預分詞文字輸入"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.c2FtcGxpbmdfcGFyYW1z.display_name": {
-          "source": "Sampling Params",
+          "source": "Sampling params",
           "message": "取樣引數"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.c2FtcGxpbmdfcGFyYW1z.short_desc": {
@@ -11468,7 +11468,7 @@
           "message": "Nucleus 抽樣機率閾值"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bnVtX3NhbXBsZXM.display_name": {
-          "source": "Num Samples",
+          "source": "Num samples",
           "message": "num 樣本"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.bnVtX3NhbXBsZXM.short_desc": {
@@ -11480,7 +11480,7 @@
           "message": "每次產生的完成數量"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cHJvbXB0X2xvZ3Byb2Jz.display_name": {
-          "source": "Prompt Logprobs",
+          "source": "Prompt logprobs",
           "message": "提示日誌"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cHJvbXB0X2xvZ3Byb2Jz.short_desc": {
@@ -11492,7 +11492,7 @@
           "message": "校對:Soup `SampleResult.prompt_logprobs`."
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.dG9wa19wcm9tcHRfbG9ncHJvYnM.display_name": {
-          "source": "Topk Prompt Logprobs",
+          "source": "Topk prompt logprobs",
           "message": "Topk 提示日誌"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.dG9wa19wcm9tcHRfbG9ncHJvYnM.short_desc": {
@@ -11504,7 +11504,7 @@
           "message": "每個模擬輸入符號最有可能返回的替代符號數量 `SampleResult.topk_prompt_logprobs`0 禁用上- k 速率對數機率 。 最大20"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRz.display_name": {
-          "source": "Return Routed Experts",
+          "source": "Return routed experts",
           "message": "返回路由專家"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRz.short_desc": {
@@ -11516,7 +11516,7 @@
           "message": "如果是真的, 捕捉到專家混合的路由決定, `SampledSequence.routed_experts`,所以訓練可以重用相同的專家選擇。 只在專家混合型態上可以使用, 所抓取的有序列長度的緩衝梯度,所以,除非在訓練中重新播放路徑,否則就不要使用它."
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRzX29iamVjdF91cmk.display_name": {
-          "source": "Return Routed Experts Object Uri",
+          "source": "Return routed experts object URI",
           "message": "返回路由專家物件Uri"
         },
         "app.VG9nZXRoZXJBaQ.action.c2FtcGxl.option.cmV0dXJuX3JvdXRlZF9leHBlcnRzX29iamVjdF91cmk.short_desc": {
@@ -11708,15 +11708,15 @@
           "message": "檢查點變式: 合併( 完整型號) 或介面卡( C)LoRA 只有重量)"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtY2hlY2twb2ludA.option.dmFyaWFudA.allowed-value.c3RyaW5nOkNIRUNLUE9JTlRfVkFSSUFOVF9VTlNQRUNJRklFRA.display_name": {
-          "source": "Checkpoint Variant Unspecified",
+          "source": "Checkpoint variant unspecified",
           "message": "未指定檢查點變式"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtY2hlY2twb2ludA.option.dmFyaWFudA.allowed-value.c3RyaW5nOkNIRUNLUE9JTlRfVkFSSUFOVF9NRVJHRUQ.display_name": {
-          "source": "Checkpoint Variant Merged",
+          "source": "Checkpoint variant merged",
           "message": "檢查點變數已合併"
         },
         "app.VG9nZXRoZXJBaQ.action.ZG93bmxvYWQtY2hlY2twb2ludA.option.dmFyaWFudA.allowed-value.c3RyaW5nOkNIRUNLUE9JTlRfVkFSSUFOVF9BREFQVEVS.display_name": {
-          "source": "Checkpoint Variant Adapter",
+          "source": "Checkpoint variant adapter",
           "message": "檢查點變更介面卡"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1hZGRvbnM.display_name": {
@@ -11780,7 +11780,7 @@
           "message": "這個新增例子的人類可讀名稱 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWFkZG9u.option.YWRkX29uX3R5cGU.display_name": {
-          "source": "Add On Type",
+          "source": "Add on type",
           "message": "在型別上新增"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLWFkZG9u.option.YWRkX29uX3R5cGU.short_desc": {
@@ -12132,7 +12132,7 @@
           "message": "要列出特定節點的修補措施, 請傳遞節點的實驗證 。\n要列出群組中所有節點的補救, 透過 `-` 作為例證的萬用字元 。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV9zaXpl.short_desc": {
@@ -12144,7 +12144,7 @@
           "message": "要返回的最大結果 。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "頁面標記"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.cGFnZV90b2tlbg.short_desc": {
@@ -12168,7 +12168,7 @@
           "message": "按狀態過濾 。 傳回符合指定狀態的補救 。\n\n- `PENDING_APPROVAL`:等待批准才能開始處理。\n- `PENDING`: 已核准並排隊處理。\n- `RUNNING`: 正在積極處理。\n- `SUCCEEDED`: 成功完成。\n- `FAILED`: 有錯誤失敗 。\n- `CANCELLED`: 被使用者或系統取消。\n- `AUTO_RESOLVED`: 根本的問題在處理前自動解決.\n- `QUARANTINING`: 在補救前加冕或作好宿主。\n- `QUARANTINED`: 主機已被封鎖或隔離以進行補救。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1yZW1lZGlhdGlvbnM.option.b3JkZXJfYnk.short_desc": {
@@ -12244,23 +12244,23 @@
           "message": "補救模式規定了如何進行補救。\n\n- `REMEDIATION_MODE_VM_ONLY`: 刪除 VM , 併為任何可用的主機提供新主機 。\n- `REMEDIATION_MODE_HOST_AWARE`: Cordons the host, 刪除 VM, 並在不同的主機上提供新版本 。\n- `REMEDIATION_MODE_EVICT_WITHOUT_REPLACEMENT`: 在不提供替代的情況下退出 VM 。\n- `REMEDIATION_MODE_REBOOT_VM`: 重新啟動 VM 。\n- `REMEDIATION_MODE_HOST_POWER_CYCLE`: Cordons 和 power-cycle 赤金屬主機, 同時保留主機和節點身份 。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfVk1fT05MWQ.display_name": {
-          "source": "Remediation Mode Vm Only",
+          "source": "Remediation mode VM only",
           "message": "只有補救模式Vm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9BV0FSRQ.display_name": {
-          "source": "Remediation Mode Host Aware",
+          "source": "Remediation mode host aware",
           "message": "修復模式主機已瞭解"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfRVZJQ1RfV0lUSE9VVF9SRVBMQUNFTUVOVA.display_name": {
-          "source": "Remediation Mode Evict Without Replacement",
+          "source": "Remediation mode evict without replacement",
           "message": "不取代的補救模式"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfUkVCT09UX1ZN.display_name": {
-          "source": "Remediation Mode Reboot Vm",
+          "source": "Remediation mode reboot VM",
           "message": "修復模式重啟 Vm"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9QT1dFUl9DWUNMRQ.display_name": {
-          "source": "Remediation Mode Host Power Cycle",
+          "source": "Remediation mode host power cycle",
           "message": "補救模式主機電力迴圈"
         },
         "app.VG9nZXRoZXJBaQ.action.Y3JlYXRlLXJlbWVkaWF0aW9u.option.cmVhc29u.display_name": {
@@ -12384,23 +12384,23 @@
           "message": "批准後使用的補救模式。 省略後, 修補會保持其已有模式 。\n\n- `REMEDIATION_MODE_VM_ONLY`: 刪除 VM , 併為任何可用的主機提供新主機 。\n- `REMEDIATION_MODE_HOST_AWARE`: Cordons the host, 刪除 VM, 並在不同的主機上提供新版本 。\n- `REMEDIATION_MODE_EVICT_WITHOUT_REPLACEMENT`: 在不提供替代的情況下退出 VM 。\n- `REMEDIATION_MODE_REBOOT_VM`: 重新啟動 VM 。\n- `REMEDIATION_MODE_HOST_POWER_CYCLE`: 電力迴圈 光金屬主機在鎖定它之後。 此模式不能被設定為批准覆蓋; 直接建立主機電位週期補救 。\n"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfVk1fT05MWQ.display_name": {
-          "source": "Remediation Mode Vm Only",
+          "source": "Remediation mode VM only",
           "message": "只有補救模式Vm"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9BV0FSRQ.display_name": {
-          "source": "Remediation Mode Host Aware",
+          "source": "Remediation mode host aware",
           "message": "修復模式主機已瞭解"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfRVZJQ1RfV0lUSE9VVF9SRVBMQUNFTUVOVA.display_name": {
-          "source": "Remediation Mode Evict Without Replacement",
+          "source": "Remediation mode evict without replacement",
           "message": "不取代的補救模式"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfUkVCT09UX1ZN.display_name": {
-          "source": "Remediation Mode Reboot Vm",
+          "source": "Remediation mode reboot VM",
           "message": "修復模式重啟 Vm"
         },
         "app.VG9nZXRoZXJBaQ.action.YXBwcm92ZS1yZW1lZGlhdGlvbg.option.bW9kZQ.allowed-value.c3RyaW5nOlJFTUVESUFUSU9OX01PREVfSE9TVF9QT1dFUl9DWUNMRQ.display_name": {
-          "source": "Remediation Mode Host Power Cycle",
+          "source": "Remediation mode host power cycle",
           "message": "補救模式主機電力迴圈"
         },
         "app.VG9nZXRoZXJBaQ.action.Y2FuY2VsLXJlbWVkaWF0aW9u.display_name": {
@@ -12548,7 +12548,7 @@
           "message": "可選取的實體群組 ID 要過濾 。 非當事人要求。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV9zaXpl.display_name": {
-          "source": "Page Size",
+          "source": "Page size",
           "message": "每頁筆數"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV9zaXpl.short_desc": {
@@ -12560,7 +12560,7 @@
           "message": "要返回的結果數目 。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV90b2tlbg.display_name": {
-          "source": "Page Token",
+          "source": "Page token",
           "message": "頁面標記"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.cGFnZV90b2tlbg.short_desc": {
@@ -12584,19 +12584,19 @@
           "message": "生命週期過濾器。 停止發射警告"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9TVEFUVVNfRklSSU5H.display_name": {
-          "source": "Phc Alert Status Firing",
+          "source": "PHC alert status firing",
           "message": "Phc 警告狀態發射"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9TVEFUVVNfUkVTT0xWRUQ.display_name": {
-          "source": "Phc Alert Status Resolved",
+          "source": "PHC alert status resolved",
           "message": "Phc 通知狀態已解析"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c3RhdHVz.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9TVEFUVVNfQUxM.display_name": {
-          "source": "Phc Alert Status All",
+          "source": "PHC alert status all",
           "message": "全部 Phc 通知狀態"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c2V2ZXJpdHlfZmlsdGVy.display_name": {
-          "source": "Severity Filter",
+          "source": "Severity filter",
           "message": "重度濾波器"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.c2V2ZXJpdHlfZmlsdGVy.short_desc": {
@@ -12608,7 +12608,7 @@
           "message": "分級包含。 輸出或傳輸一個空陣列以包含所有的切斷 。"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.short_desc": {
@@ -12620,11 +12620,11 @@
           "message": "排序回應警報的順序 。 先發出最新警報"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9PUkRFUl9TVEFSVEVEX0FUX0FTQw.display_name": {
-          "source": "Phc Alert Order Started At Asc",
+          "source": "PHC alert order started at asc",
           "message": "在 Asc 啟動的 Phc 警示令"
         },
         "app.VG9nZXRoZXJBaQ.action.bGlzdC1wYXNzaXZlLWhlYWx0aC1jaGVjay1hbGVydHM.option.b3JkZXJfYnk.allowed-value.c3RyaW5nOlBIQ19BTEVSVF9PUkRFUl9TVEFSVEVEX0FUX0RFU0M.display_name": {
-          "source": "Phc Alert Order Started At Desc",
+          "source": "PHC alert order started at desc",
           "message": "於 Desc 啟動的 Phc 警示令"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2V0LWFwaS1rZXktaWRlbnRpdHk.display_name": {
@@ -12768,7 +12768,7 @@
           "message": "前一個清單回覆的遊標 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtb3JnYW5pemF0aW9uLWVuZHBvaW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtb3JnYW5pemF0aW9uLWVuZHBvaW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -12864,7 +12864,7 @@
           "message": "專案辨識器 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWxJZA.display_name": {
-          "source": "Reference Model ID",
+          "source": "Reference model ID",
           "message": "參考型號程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWxJZA.short_desc": {
@@ -12876,7 +12876,7 @@
           "message": "荒 ⁇ . 使用 `referenceModel`. 參考型號辨識器濾波器; 如果兩者都設定了, 必須同意 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWw.display_name": {
-          "source": "Reference Model",
+          "source": "Reference model",
           "message": "參考模型"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtbW9kZWwtY29uZmlndXJhdGlvbnM.option.cmVmZXJlbmNlTW9kZWw.short_desc": {
@@ -12996,7 +12996,7 @@
           "message": "先前回應中的遊標 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnRz.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnRz.option.b3JkZXJCeQ.short_desc": {
@@ -13068,11 +13068,11 @@
           "message": "誰能發現終點? `VISIBILITY_PRIVATE` 限制在專案內; `VISIBILITY_INTERNAL` 和組織分享"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "可見度"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "可見度內部"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.display_name": {
@@ -13124,7 +13124,7 @@
           "message": "更新端點字串 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.ZXRhZw.short_desc": {
@@ -13136,7 +13136,7 @@
           "message": "目前端點版本 。 如果此值不再匹配, 更新會被拒絕 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dHJhZmZpY1NwbGl0.display_name": {
-          "source": "Traffic Split",
+          "source": "Traffic split",
           "message": "交通分割"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dHJhZmZpY1NwbGl0.short_desc": {
@@ -13184,15 +13184,15 @@
           "message": "誰能發現終點? `VISIBILITY_PRIVATE` 限制在專案內; `VISIBILITY_INTERNAL` 和組織分享"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "可見度"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "可見度內部"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新遮罩"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1lbmRwb2ludA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -13276,7 +13276,7 @@
           "message": "端點辨識符 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1lbmRwb2ludA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1lbmRwb2ludA.option.ZXRhZw.short_desc": {
@@ -13348,7 +13348,7 @@
           "message": "前一個部署清單回應中的遊標 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZGVwbG95bWVudHM.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZGVwbG95bWVudHM.option.b3JkZXJCeQ.short_desc": {
@@ -13432,7 +13432,7 @@
           "message": "荒 ⁇ . 使用 `model`. 要使用的模版識別符號, 接受時 `model` 未設定 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.bW9kZWxSZXZpc2lvbklk.display_name": {
-          "source": "Model Revision ID",
+          "source": "Model revision ID",
           "message": "模版程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.bW9kZWxSZXZpc2lvbklk.short_desc": {
@@ -13564,35 +13564,35 @@
           "message": "從伺服器允許清單中自動調整度量名稱。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmNhY2hlX2hpdF9yYXRl.display_name": {
-          "source": "Cache Hit Rate",
+          "source": "Cache hit rate",
           "message": "快取命中率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmRlY29kaW5nX3NwZWVk.display_name": {
-          "source": "Decoding Speed",
+          "source": "Decoding speed",
           "message": "解碼速度"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmUyZV9sYXRlbmN5.display_name": {
-          "source": "E2e Latency",
+          "source": "E2E latency",
           "message": "端到端延遲"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmdwdV91dGlsaXphdGlvbg.display_name": {
-          "source": "GPU Utilization",
+          "source": "GPU utilization",
           "message": "GPU 使用率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "空中請求"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRocm91Z2hwdXRfcGVyX3JlcGxpY2E.display_name": {
-          "source": "Throughput Per Replica",
+          "source": "Throughput per replica",
           "message": "每副本吞吐量"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRva2VuX3V0aWxpemF0aW9u.display_name": {
-          "source": "Token Utilization",
+          "source": "Token utilization",
           "message": "權杖使用量"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnR0ZnQ.display_name": {
-          "source": "Ttft",
+          "source": "TTFT",
           "message": "Ttft"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.cGVyY2VudGlsZQ.display_name": {
@@ -13632,15 +13632,15 @@
           "message": "`target` 是絕對值、使用率百分比，還是每複本平均值。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9WQUxVRQ.display_name": {
-          "source": "Metric Target Type Value",
+          "source": "Metric target type value",
           "message": "指標目標類型：值"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9VVElMSVpBVElPTg.display_name": {
-          "source": "Metric Target Type Utilization",
+          "source": "Metric target type utilization",
           "message": "指標目標類型：使用率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9BVkVSQUdFX1ZBTFVF.display_name": {
-          "source": "Metric Target Type Average Value",
+          "source": "Metric target type average value",
           "message": "指標目標類型：平均值"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.Y29uZmln.display_name": {
@@ -13704,7 +13704,7 @@
           "message": "已儲存佈局設定檔的 UID。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.dmFsaWRhdGVPbmx5.display_name": {
-          "source": "Validate Only",
+          "source": "Validate only",
           "message": "僅驗證"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1kZXBsb3ltZW50.option.dmFsaWRhdGVPbmx5.short_desc": {
@@ -13872,35 +13872,35 @@
           "message": "從伺服器允許清單中自動調整度量名稱。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmNhY2hlX2hpdF9yYXRl.display_name": {
-          "source": "Cache Hit Rate",
+          "source": "Cache hit rate",
           "message": "快取命中率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmRlY29kaW5nX3NwZWVk.display_name": {
-          "source": "Decoding Speed",
+          "source": "Decoding speed",
           "message": "解碼速度"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmUyZV9sYXRlbmN5.display_name": {
-          "source": "E2e Latency",
+          "source": "E2E latency",
           "message": "端到端延遲"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmdwdV91dGlsaXphdGlvbg.display_name": {
-          "source": "GPU Utilization",
+          "source": "GPU utilization",
           "message": "GPU 使用率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "空中請求"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRocm91Z2hwdXRfcGVyX3JlcGxpY2E.display_name": {
-          "source": "Throughput Per Replica",
+          "source": "Throughput per replica",
           "message": "每副本吞吐量"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnRva2VuX3V0aWxpemF0aW9u.display_name": {
-          "source": "Token Utilization",
+          "source": "Token utilization",
           "message": "權杖使用量"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.bmFtZQ.allowed-value.c3RyaW5nOnR0ZnQ.display_name": {
-          "source": "Ttft",
+          "source": "TTFT",
           "message": "Ttft"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.cGVyY2VudGlsZQ.display_name": {
@@ -13940,19 +13940,19 @@
           "message": "`target` 是絕對值、使用率百分比，還是每複本平均值。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9WQUxVRQ.display_name": {
-          "source": "Metric Target Type Value",
+          "source": "Metric target type value",
           "message": "指標目標類型：值"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9VVElMSVpBVElPTg.display_name": {
-          "source": "Metric Target Type Utilization",
+          "source": "Metric target type utilization",
           "message": "指標目標類型：使用率"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYVndaR0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5TY2FsaW5nTWV0cmljI2JlMzc0OTcwYTQ4N2QzNGVjZjNmMmU4ODEyMWJkOTNmMTg0YWVlOTllMTYwNmNjOTFlNGY5MGFmNGFmOWRkYWU.field.dHlwZQ.allowed-value.c3RyaW5nOk1FVFJJQ19UQVJHRVRfVFlQRV9BVkVSQUdFX1ZBTFVF.display_name": {
-          "source": "Metric Target Type Average Value",
+          "source": "Metric target type average value",
           "message": "指標目標類型：平均值"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.ZXRhZw.short_desc": {
@@ -13964,7 +13964,7 @@
           "message": "目前部署版本 。 如果此值不再匹配, 更新會被拒絕 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新遮罩"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50.option.dXBkYXRlTWFzaw.short_desc": {
@@ -14072,7 +14072,7 @@
           "message": "部署身份證。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1kZXBsb3ltZW50.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1kZXBsb3ltZW50.option.ZXRhZw.short_desc": {
@@ -14204,7 +14204,7 @@
           "message": "部署身份證。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlck1vZGVsSWQ.display_name": {
-          "source": "Adapter Model ID",
+          "source": "Adapter model ID",
           "message": "介面卡型號程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlck1vZGVsSWQ.short_desc": {
@@ -14216,7 +14216,7 @@
           "message": "要附加的介面卡型號識別符號 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.display_name": {
-          "source": "Adapter Revision ID",
+          "source": "Adapter revision ID",
           "message": "介面卡版本程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWFkZC1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.short_desc": {
@@ -14360,7 +14360,7 @@
           "message": "介面卡模型辨識器 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlbW92ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlbW92ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.short_desc": {
@@ -14432,7 +14432,7 @@
           "message": "介面卡模型辨識器 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.display_name": {
-          "source": "Adapter Revision ID",
+          "source": "Adapter revision ID",
           "message": "介面卡版本程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.YWRhcHRlclJldmlzaW9uSWQ.short_desc": {
@@ -14444,7 +14444,7 @@
           "message": "新的介面卡變更為 pin 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1kZXBsb3ltZW50LWFkYXB0ZXI.option.ZXRhZw.short_desc": {
@@ -14528,11 +14528,11 @@
           "message": "結果到啟動中或終點啟動中 。 通通列出所有推出。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtcm9sbG91dHM.option.ZmlsdGVy.allowed-value.c3RyaW5nOlJPTExPVVRfRklMVEVSX0FDVElWRQ.display_name": {
-          "source": "Rollout Filter Active",
+          "source": "Rollout filter active",
           "message": "啟動推出濾波器"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtcm9sbG91dHM.option.ZmlsdGVy.allowed-value.c3RyaW5nOlJPTExPVVRfRklMVEVSX1RFUk1JTkFM.display_name": {
-          "source": "Rollout Filter Terminal",
+          "source": "Rollout filter terminal",
           "message": "推出濾波器終端"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.display_name": {
@@ -14572,7 +14572,7 @@
           "message": "端點辨識符 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.c291cmNlRGVwbG95bWVudElk.display_name": {
-          "source": "Source Deployment ID",
+          "source": "Source deployment ID",
           "message": "來源部署程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.c291cmNlRGVwbG95bWVudElk.short_desc": {
@@ -14584,7 +14584,7 @@
           "message": "部署交通轉移離。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "目標部署程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -14656,7 +14656,7 @@
           "message": "此步驟中目標部署的流量百分比。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.Ymx1ZUdyZWVu.display_name": {
-          "source": "Blue Green",
+          "source": "Blue green",
           "message": "藍綠"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.Ymx1ZUdyZWVu.short_desc": {
@@ -14704,15 +14704,15 @@
           "message": "用於門檻條件的必要目錄金鑰。`serving_latency` 已停用。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "空中請求"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9lcnJvcl9yYXRl.display_name": {
-          "source": "Router Error Rate",
+          "source": "Router error rate",
           "message": "路由器錯誤率"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9sYXRlbmN5.display_name": {
-          "source": "Router Latency",
+          "source": "Router latency",
           "message": "路由器延遲"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.cGVyY2VudGlsZQ.display_name": {
@@ -14752,19 +14752,19 @@
           "message": "用於指標的必要聚合方式。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfQVZH.display_name": {
-          "source": "Metric Stat Type Avg",
+          "source": "Metric stat type avg",
           "message": "指標統計類型：平均值"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUlO.display_name": {
-          "source": "Metric Stat Type Min",
+          "source": "Metric stat type min",
           "message": "指標統計類型：最小值"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUFY.display_name": {
-          "source": "Metric Stat Type Max",
+          "source": "Metric stat type max",
           "message": "指標統計類型：最大值"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfUEVSQ0VOVElMRQ.display_name": {
-          "source": "Metric Stat Type Percentile",
+          "source": "Metric stat type percentile",
           "message": "指標統計類型：百分位數"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.bWV0cmljcw.field.dGhyZXNob2xkQ2hlY2s.display_name": {
@@ -14792,7 +14792,7 @@
           "message": "指標的選擇性查詢時間窗。預設為步驟浸泡持續時間。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.display_name": {
-          "source": "Final Source Replicas",
+          "source": "Final source replicas",
           "message": "最後來源複製"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.short_desc": {
@@ -14804,7 +14804,7 @@
           "message": "原始碼部署可選擇的最後複製資料 。 預設為 0, 排水和阻斷源頭 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.display_name": {
-          "source": "Final Target Replicas",
+          "source": "Final target replicas",
           "message": "最後目標複製"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1yb2xsb3V0.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.short_desc": {
@@ -14852,7 +14852,7 @@
           "message": "端點辨識符 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.c291cmNlRGVwbG95bWVudElk.display_name": {
-          "source": "Source Deployment ID",
+          "source": "Source deployment ID",
           "message": "來源部署程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.c291cmNlRGVwbG95bWVudElk.short_desc": {
@@ -14864,7 +14864,7 @@
           "message": "部署交通轉移離。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "目標部署程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -14936,7 +14936,7 @@
           "message": "此步驟中目標部署的流量百分比。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.Ymx1ZUdyZWVu.display_name": {
-          "source": "Blue Green",
+          "source": "Blue green",
           "message": "藍綠"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.Ymx1ZUdyZWVu.short_desc": {
@@ -14984,15 +14984,15 @@
           "message": "用於門檻條件的必要目錄金鑰。`serving_latency` 已停用。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOmluZmxpZ2h0X3JlcXVlc3Rz.display_name": {
-          "source": "Inflight Requests",
+          "source": "Inflight requests",
           "message": "空中請求"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9lcnJvcl9yYXRl.display_name": {
-          "source": "Router Error Rate",
+          "source": "Router error rate",
           "message": "路由器錯誤率"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.bmFtZQ.allowed-value.c3RyaW5nOnJvdXRlcl9sYXRlbmN5.display_name": {
-          "source": "Router Latency",
+          "source": "Router latency",
           "message": "路由器延遲"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.cGVyY2VudGlsZQ.display_name": {
@@ -15032,19 +15032,19 @@
           "message": "用於指標的必要聚合方式。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfQVZH.display_name": {
-          "source": "Metric Stat Type Avg",
+          "source": "Metric stat type avg",
           "message": "指標統計類型：平均值"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUlO.display_name": {
-          "source": "Metric Stat Type Min",
+          "source": "Metric stat type min",
           "message": "指標統計類型：最小值"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfTUFY.display_name": {
-          "source": "Metric Stat Type Max",
+          "source": "Metric stat type max",
           "message": "指標統計類型：最大值"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.c3RhdA.allowed-value.c3RyaW5nOk1FVFJJQ19TVEFUX1RZUEVfUEVSQ0VOVElMRQ.display_name": {
-          "source": "Metric Stat Type Percentile",
+          "source": "Metric stat type percentile",
           "message": "指標統計類型：百分位數"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.bWV0cmljcw.field.dGhyZXNob2xkQ2hlY2s.display_name": {
@@ -15072,7 +15072,7 @@
           "message": "指標的選擇性查詢時間窗。預設為步驟浸泡持續時間。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.display_name": {
-          "source": "Final Source Replicas",
+          "source": "Final source replicas",
           "message": "最後來源複製"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxTb3VyY2VSZXBsaWNhcw.short_desc": {
@@ -15084,7 +15084,7 @@
           "message": "原始碼部署可選擇的最後複製資料 。 預設為 0, 排水和阻斷源頭 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.display_name": {
-          "source": "Final Target Replicas",
+          "source": "Final target replicas",
           "message": "最後目標複製"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByZXZpZXctcm9sbG91dC1kZWZhdWx0cw.option.ZmluYWxUYXJnZXRSZXBsaWNhcw.short_desc": {
@@ -15192,7 +15192,7 @@
           "message": "推出身份證 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1yb2xsb3V0.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1yb2xsb3V0.option.ZXRhZw.short_desc": {
@@ -15300,7 +15300,7 @@
           "message": "推出身份證 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXBhdXNlLXJvbGxvdXQ.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXBhdXNlLXJvbGxvdXQ.option.ZXRhZw.short_desc": {
@@ -15372,7 +15372,7 @@
           "message": "推出身份證 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlc3VtZS1yb2xsb3V0.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXJlc3VtZS1yb2xsb3V0.option.ZXRhZw.short_desc": {
@@ -15444,7 +15444,7 @@
           "message": "需要人能讀取的理由 記錄在推出的審查線索中"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZXRhZw.short_desc": {
@@ -15468,11 +15468,11 @@
           "message": "可選擇的取消行為 。 不存在預定的凍結, 這保持了目前的流量分割 。 回復被移除並拒絕 FAILED_PRECONDITION; 以凍結方式取消, 然後回覆來源 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZGlzcG9zaXRpb24.allowed-value.c3RyaW5nOkNBTkNFTF9ESVNQT1NJVElPTl9GUkVFWkU.display_name": {
-          "source": "Cancel Disposition Freeze",
+          "source": "Cancel disposition freeze",
           "message": "取消處置凍結"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNhbmNlbC1yb2xsb3V0.option.ZGlzcG9zaXRpb24.allowed-value.c3RyaW5nOkNBTkNFTF9ESVNQT1NJVElPTl9SRVZFUlQ.display_name": {
-          "source": "Cancel Disposition Revert",
+          "source": "Cancel disposition revert",
           "message": "取消處理恢復"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByb21vdGUtcm9sbG91dA.display_name": {
@@ -15524,7 +15524,7 @@
           "message": "推出身份證 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByb21vdGUtcm9sbG91dA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXByb21vdGUtcm9sbG91dA.option.ZXRhZw.short_desc": {
@@ -15704,11 +15704,11 @@
           "message": "此部署在 A/B 實驗中的角色。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfQ09OVFJPTA.display_name": {
-          "source": "A/B Experiment Member Role Control",
+          "source": "A/B experiment member role control",
           "message": "A/B 實驗成員角色控制"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfVkFSSUFOVA.display_name": {
-          "source": "A/B Experiment Member Role Variant",
+          "source": "A/B experiment member role variant",
           "message": "A/B 實驗成員角色變體"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.display_name": {
@@ -15820,15 +15820,15 @@
           "message": "此部署在 A/B 實驗中的角色。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfQ09OVFJPTA.display_name": {
-          "source": "A/B Experiment Member Role Control",
+          "source": "A/B experiment member role control",
           "message": "A/B 實驗成員角色控制"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.bWVtYmVycw.field.cm9sZQ.allowed-value.c3RyaW5nOkFCX0VYUEVSSU1FTlRfTUVNQkVSX1JPTEVfVkFSSUFOVA.display_name": {
-          "source": "A/B Experiment Member Role Variant",
+          "source": "A/B experiment member role variant",
           "message": "A/B 實驗成員角色變體"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -15840,7 +15840,7 @@
           "message": "不透明版本標籤, 從前一個讀取為 opposite conmency 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新遮罩"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1hLWItZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -15948,7 +15948,7 @@
           "message": "A/B 實驗身份證"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1hLWItZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -16020,7 +16020,7 @@
           "message": "從先前的陰影實驗清單回應的遊標 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc2hhZG93LWV4cGVyaW1lbnRz.option.aW5jbHVkZVRhcmdldHM.display_name": {
-          "source": "Include Targets",
+          "source": "Include targets",
           "message": "包含目標"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc2hhZG93LWV4cGVyaW1lbnRz.option.aW5jbHVkZVRhcmdldHM.short_desc": {
@@ -16332,7 +16332,7 @@
           "message": "針對目標 QPS 進行適應性黏性金鑰取樣。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -16344,7 +16344,7 @@
           "message": "不透明版本標籤, 從前一個讀取為 opposite conmency 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新遮罩"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -16452,7 +16452,7 @@
           "message": "影子實驗辨識器"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudA.option.ZXRhZw.short_desc": {
@@ -16596,7 +16596,7 @@
           "message": "人類可讀取的目標名 影子實驗中獨有的 最多256個字"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "目標部署程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -16692,7 +16692,7 @@
           "message": "更新了人類可讀取的目標名稱 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.display_name": {
-          "source": "Target Deployment ID",
+          "source": "Target deployment ID",
           "message": "目標部署程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dGFyZ2V0RGVwbG95bWVudElk.short_desc": {
@@ -16716,7 +16716,7 @@
           "message": "更新的自由式目標描述 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.short_desc": {
@@ -16728,7 +16728,7 @@
           "message": "不透明版本標籤, 從前一個讀取為 opposite conmency 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新遮罩"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.dXBkYXRlTWFzaw.short_desc": {
@@ -16860,7 +16860,7 @@
           "message": "影子實驗目標辨識器"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.display_name": {
-          "source": "Etag",
+          "source": "ETag",
           "message": "伊塔格"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWRlbGV0ZS1zaGFkb3ctZXhwZXJpbWVudC10YXJnZXQ.option.ZXRhZw.short_desc": {
@@ -16920,7 +16920,7 @@
           "message": "限制在此端點下單一部署 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.c3RhcnRUaW1l.display_name": {
-          "source": "Start Time",
+          "source": "Start time",
           "message": "開始時間"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.c3RhcnRUaW1l.short_desc": {
@@ -16932,7 +16932,7 @@
           "message": "包含時間範圍的開始 如果未設定, 預設在24小時前"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.ZW5kVGltZQ.display_name": {
-          "source": "End Time",
+          "source": "End time",
           "message": "結束時間"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.ZW5kVGltZQ.short_desc": {
@@ -16944,7 +16944,7 @@
           "message": "時間範圍的獨一無二 如果未設定, 預設為現在 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.aW5jbHVkZVRpbWVTZXJpZXM.display_name": {
-          "source": "Include Time Series",
+          "source": "Include time series",
           "message": "包含時間序列"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWdldC1lbmRwb2ludC1hbmFseXRpY3M.option.aW5jbHVkZVRpbWVTZXJpZXM.short_desc": {
@@ -17040,7 +17040,7 @@
           "message": "要包含的事件型別, 例如 `deployment.scaled` 或 `condition.set`. 與其他使用 AND 的濾波器結合 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.display_name": {
-          "source": "Min Level",
+          "source": "Min level",
           "message": "最小等級"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.short_desc": {
@@ -17052,19 +17052,19 @@
           "message": "最小的嚴重性。 關閉重度濾波器"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX0RFQlVH.display_name": {
-          "source": "Level Debug",
+          "source": "Level debug",
           "message": "關卡除錯"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX0lORk8.display_name": {
-          "source": "Level Info",
+          "source": "Level info",
           "message": "關卡資訊"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX1dBUk4.display_name": {
-          "source": "Level Warn",
+          "source": "Level warn",
           "message": "等級警告"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.bWluTGV2ZWw.allowed-value.c3RyaW5nOkxFVkVMX0VSUk9S.display_name": {
-          "source": "Level Error",
+          "source": "Level error",
           "message": "關卡錯誤"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.c2luY2U.display_name": {
@@ -17092,7 +17092,7 @@
           "message": "這次之前只回復一些事"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.ZGVwbG95bWVudElkcw.display_name": {
-          "source": "Deployment Ids",
+          "source": "Deployment IDs",
           "message": "部署索引"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.ZGVwbG95bWVudElkcw.short_desc": {
@@ -17104,7 +17104,7 @@
           "message": "部署身份證 其事件應包含在內 每一個ID都必須屬於終點。 提供此過程排除端點範圍的事件, 除非 `SOURCE_KIND_ENDPOINT` 也包含在 `sourceKinds`."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.c291cmNlS2luZHM.display_name": {
-          "source": "Source Kinds",
+          "source": "Source kinds",
           "message": "原始碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtZW5kcG9pbnQtZXZlbnRz.option.c291cmNlS2luZHM.short_desc": {
@@ -17164,11 +17164,11 @@
           "message": "模範知名度. 私人表示它被限制在專案的範圍內。 內部意味著它被限制在組織內"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHJvamVjdC1tb2RlbHM.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "可見度"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHJvamVjdC1tb2RlbHM.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "可見度內部"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHJvamVjdC1tb2RlbHM.option.b3JnYW5pemF0aW9uSWQ.display_name": {
@@ -17268,7 +17268,7 @@
           "message": "人可讀取的模型描述及其預定用途."
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1tb2RlbA.option.YmFzZU1vZGVsSWQ.display_name": {
-          "source": "Base Model ID",
+          "source": "Base model ID",
           "message": "基底型號程式碼"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWNyZWF0ZS1tb2RlbA.option.YmFzZU1vZGVsSWQ.short_desc": {
@@ -17424,15 +17424,15 @@
           "message": "誰能發現模型。 `VISIBILITY_PRIVATE` 限制在專案內; `VISIBILITY_INTERNAL` 和組織分享"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfUFJJVkFURQ.display_name": {
-          "source": "Visibility Private",
+          "source": "Visibility private",
           "message": "可見度"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dmlzaWJpbGl0eQ.allowed-value.c3RyaW5nOlZJU0lCSUxJVFlfSU5URVJOQUw.display_name": {
-          "source": "Visibility Internal",
+          "source": "Visibility internal",
           "message": "可見度內部"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dXBkYXRlTWFzaw.display_name": {
-          "source": "Update Mask",
+          "source": "Update mask",
           "message": "更新遮罩"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLXVwZGF0ZS1tb2RlbA.option.dXBkYXRlTWFzaw.short_desc": {
@@ -17900,7 +17900,7 @@
           "message": "前一個清單回覆的遊標 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHVibGljLWVuZHBvaW50cw.option.b3JkZXJCeQ.display_name": {
-          "source": "Order By",
+          "source": "Order by",
           "message": "排序依據"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3QtcHVibGljLWVuZHBvaW50cw.option.b3JkZXJCeQ.short_desc": {
@@ -17984,19 +17984,19 @@
           "message": "按輸入模式過濾模型 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX1RFWFQ.display_name": {
-          "source": "Modality Text",
+          "source": "Modality text",
           "message": "模式文字"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX0lNQUdF.display_name": {
-          "source": "Modality Image",
+          "source": "Modality image",
           "message": "模擬影像"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX0FVRElP.display_name": {
-          "source": "Modality Audio",
+          "source": "Modality audio",
           "message": "模擬音效"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.bW9kYWxpdHk.allowed-value.c3RyaW5nOk1PREFMSVRZX1ZJREVP.display_name": {
-          "source": "Modality Video",
+          "source": "Modality video",
           "message": "模式影片"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.display_name": {
@@ -18012,15 +18012,15 @@
           "message": "按產品表面篩選模型 。"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfU0VSVkVSTEVTUw.display_name": {
-          "source": "Product Serverless",
+          "source": "Product serverless",
           "message": "沒有產品伺服器"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfREVESUNBVEVE.display_name": {
-          "source": "Product Dedicated",
+          "source": "Product dedicated",
           "message": "產品專用"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.cHJvZHVjdA.allowed-value.c3RyaW5nOlBST0RVQ1RfRklORV9UVU5JTkc.display_name": {
-          "source": "Product Fine Tuning",
+          "source": "Product fine tuning",
           "message": "產品精細調整"
         },
         "app.VG9nZXRoZXJBaQ.action.ZGVkaWNhdGVkLWxpc3Qtc3VwcG9ydGVkLW1vZGVscw.option.c2VhcmNo.display_name": {
@@ -18196,7 +18196,7 @@
           "message": "剪下期數秒。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnBz.display_name": {
-          "source": "Fps",
+          "source": "FPS",
           "message": "Fps 檔案"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnBz.short_desc": {
@@ -18232,7 +18232,7 @@
           "message": "種子用於初始化影像產生 。 使用同樣的種子可以產生決定性的影片。 如果不提供, 就會為每個要求產生一個隨機的種子 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z3VpZGFuY2Vfc2NhbGU.display_name": {
-          "source": "Guidance Scale",
+          "source": "Guidance scale",
           "message": "引導尺度"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z3VpZGFuY2Vfc2NhbGU.short_desc": {
@@ -18244,7 +18244,7 @@
           "message": "控制影片產生者跟隨您的啟示有多近 更高的數值讓模型更嚴格地遵守您的文字描述, 而較低的數值則允許更多的創意自由 。 guidence_scale 影響視覺內容與時間一致性。 建議範圍為6. 0–0.0 。 數值超過12可能會造成過度引導的藝術品或非自然運動模式。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.display_name": {
-          "source": "Output Format",
+          "source": "Output format",
           "message": "輸出格式"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.short_desc": {
@@ -18252,15 +18252,15 @@
           "message": "指定輸出影片的格式"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOk1QNA.display_name": {
-          "source": "Mp4",
+          "source": "MP4",
           "message": "Mp4"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X2Zvcm1hdA.allowed-value.c3RyaW5nOldFQk0.display_name": {
-          "source": "Webm",
+          "source": "WebM",
           "message": "網頁"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X3F1YWxpdHk.display_name": {
-          "source": "Output Quality",
+          "source": "Output quality",
           "message": "輸出質量"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.b3V0cHV0X3F1YWxpdHk.short_desc": {
@@ -18272,7 +18272,7 @@
           "message": "壓縮質量 。 預設至二十."
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.bmVnYXRpdmVfcHJvbXB0.display_name": {
-          "source": "Negative Prompt",
+          "source": "Negative prompt",
           "message": "負向提示"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.bmVnYXRpdmVfcHJvbXB0.short_desc": {
@@ -18284,7 +18284,7 @@
           "message": "類似於即時, 但指定要避免什麼, 而不是包含什麼 。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z2VuZXJhdGVfYXVkaW8.display_name": {
-          "source": "Generate Audio",
+          "source": "Generate audio",
           "message": "產生音效"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.Z2VuZXJhdGVfYXVkaW8.short_desc": {
@@ -18440,7 +18440,7 @@
           "message": "影片的 URL。"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnJhbWVfaW1hZ2Vz.display_name": {
-          "source": "Frame Images",
+          "source": "Frame images",
           "message": "框架影像"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.ZnJhbWVfaW1hZ2Vz.short_desc": {
@@ -18476,7 +18476,7 @@
           "message": "用於框架的主機影像 URL 路徑"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.cmVmZXJlbmNlX2ltYWdlcw.display_name": {
-          "source": "Reference Images",
+          "source": "Reference images",
           "message": "參考影像"
         },
         "app.VG9nZXRoZXJBaQ.action.Z2VuZXJhdGUtdmlkZW8.option.cmVmZXJlbmNlX2ltYWdlcw.short_desc": {
@@ -18500,11 +18500,11 @@
           "message": "區域清單的強制執行嚴格程度。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5JbmxpbmVQbGFjZW1lbnQjZGZmZTE2YTVlODczM2ZlNzA0MmExNDlmMGU3OGIyNTg1ODRkZTIxOWQ1MjA5NTYwODdmNDFiNjU0MjZiNjJiZQ.field.Y29uc3RyYWludA.allowed-value.c3RyaW5nOkVORk9SQ0VNRU5UX1JFUVVJUkVE.display_name": {
-          "source": "Enforcement Required",
+          "source": "Enforcement required",
           "message": "執法必要"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5JbmxpbmVQbGFjZW1lbnQjZGZmZTE2YTVlODczM2ZlNzA0MmExNDlmMGU3OGIyNTg1ODRkZTIxOWQ1MjA5NTYwODdmNDFiNjU0MjZiNjJiZQ.field.Y29uc3RyYWludA.allowed-value.c3RyaW5nOkVORk9SQ0VNRU5UX1BSRUZFUlJFRA.display_name": {
-          "source": "Enforcement Preferred",
+          "source": "Enforcement preferred",
           "message": "執法優先"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxa1pYQnNiM2x0Wlc1MDpERS5JbmxpbmVQbGFjZW1lbnQjZGZmZTE2YTVlODczM2ZlNzA0MmExNDlmMGU3OGIyNTg1ODRkZTIxOWQ1MjA5NTYwODdmNDFiNjU0MjZiNjJiZQ.field.cmVnaW9ucw.display_name": {
@@ -18532,11 +18532,11 @@
           "message": "指示較高或較低指標值為較差的必要方向。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5SZWdyZXNzaW9uQ2hlY2sjMzVmNDYxYmI0MDBjYzNhZjZjMjlhNTA0ODUwY2YwY2VhNDRkMmJhMmU3YzdkMjdiMWNlZDMzNzIyODRkODhkZQ.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0hJR0hFUl9JU19XT1JTRQ.display_name": {
-          "source": "Regression Direction Higher Is Worse",
+          "source": "Regression direction higher is worse",
           "message": "較高為較差的迴歸方向"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5SZWdyZXNzaW9uQ2hlY2sjMzVmNDYxYmI0MDBjYzNhZjZjMjlhNTA0ODUwY2YwY2VhNDRkMmJhMmU3YzdkMjdiMWNlZDMzNzIyODRkODhkZQ.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0xPV0VSX0lTX1dPUlNF.display_name": {
-          "source": "Regression Direction Lower Is Worse",
+          "source": "Regression direction lower is worse",
           "message": "較低為較差的迴歸方向"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5SZWdyZXNzaW9uQ2hlY2sjMzVmNDYxYmI0MDBjYzNhZjZjMjlhNTA0ODUwY2YwY2VhNDRkMmJhMmU3YzdkMjdiMWNlZDMzNzIyODRkODhkZQ.field.bWF4UmVncmVzc2lvblBlcmNlbnQ.display_name": {
@@ -18564,19 +18564,19 @@
           "message": "套用至目標指標值的必要比較運算子。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVA.display_name": {
-          "source": "Threshold Operator Gt",
+          "source": "Threshold operator gt",
           "message": "閾值運算子 Gt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVEU.display_name": {
-          "source": "Threshold Operator Gte",
+          "source": "Threshold operator gte",
           "message": "閾值運算子 Gte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVA.display_name": {
-          "source": "Threshold Operator Lt",
+          "source": "Threshold operator lt",
           "message": "閾值運算子 Lt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVEU.display_name": {
-          "source": "Threshold Operator Lte",
+          "source": "Threshold operator lte",
           "message": "閾值運算子 Lte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xXTnlaV0YwWlMxeWIyeHNiM1YwOipERS5UaHJlc2hvbGRDaGVjayMzMTUzMjEzOThmMTExNmIzZTUwMzczMTM1YjVlZjExZjczYzk1NWZkMDNiMjE1MjQwNGJhOGZiOWQwZDNjZTZh.field.dmFsdWU.display_name": {
@@ -18604,11 +18604,11 @@
           "message": "指示較高或較低指標值為較差的必要方向。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlJlZ3Jlc3Npb25DaGVjayMzNWY0NjFiYjQwMGNjM2FmNmMyOWE1MDQ4NTBjZjBjZWE0NGQyYmEyZTdjN2QyN2IxY2VkMzM3MjI4NGQ4OGRl.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0hJR0hFUl9JU19XT1JTRQ.display_name": {
-          "source": "Regression Direction Higher Is Worse",
+          "source": "Regression direction higher is worse",
           "message": "較高為較差的迴歸方向"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlJlZ3Jlc3Npb25DaGVjayMzNWY0NjFiYjQwMGNjM2FmNmMyOWE1MDQ4NTBjZjBjZWE0NGQyYmEyZTdjN2QyN2IxY2VkMzM3MjI4NGQ4OGRl.field.ZGlyZWN0aW9u.allowed-value.c3RyaW5nOlJFR1JFU1NJT05fRElSRUNUSU9OX0xPV0VSX0lTX1dPUlNF.display_name": {
-          "source": "Regression Direction Lower Is Worse",
+          "source": "Regression direction lower is worse",
           "message": "較低為較差的迴歸方向"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlJlZ3Jlc3Npb25DaGVjayMzNWY0NjFiYjQwMGNjM2FmNmMyOWE1MDQ4NTBjZjBjZWE0NGQyYmEyZTdjN2QyN2IxY2VkMzM3MjI4NGQ4OGRl.field.bWF4UmVncmVzc2lvblBlcmNlbnQ.display_name": {
@@ -18636,19 +18636,19 @@
           "message": "套用至目標指標值的必要比較運算子。"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVA.display_name": {
-          "source": "Threshold Operator Gt",
+          "source": "Threshold operator gt",
           "message": "閾值運算子 Gt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9HVEU.display_name": {
-          "source": "Threshold Operator Gte",
+          "source": "Threshold operator gte",
           "message": "閾值運算子 Gte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVA.display_name": {
-          "source": "Threshold Operator Lt",
+          "source": "Threshold operator lt",
           "message": "閾值運算子 Lt"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.b3BlcmF0b3I.allowed-value.c3RyaW5nOlRIUkVTSE9MRF9PUEVSQVRPUl9MVEU.display_name": {
-          "source": "Threshold Operator Lte",
+          "source": "Threshold operator lte",
           "message": "閾值運算子 Lte"
         },
         "app.VG9nZXRoZXJBaQ.type.YWN0aW9uOlpHVmthV05oZEdWa0xYQnlaWFpwWlhjdGNtOXNiRzkxZEMxa1pXWmhkV3gwY3c6KkRFLlRocmVzaG9sZENoZWNrIzMxNTMyMTM5OGYxMTE2YjNlNTAzNzMxMzViNWVmMTFmNzNjOTU1ZmQwM2IyMTUyNDA0YmE4ZmI5ZDBkM2NlNmE.field.dmFsdWU.display_name": {

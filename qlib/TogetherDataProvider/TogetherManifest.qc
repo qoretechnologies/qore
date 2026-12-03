@@ -383,7 +383,7 @@ public class TogetherManifest {
                         "short_desc": "Command overrides the container's ENTRYPOINT",
                     },
                     "cpu": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Cpu",
+                        "display_name": "CPU",
                         "short_desc": "Cpu",
                     },
                     "description": <RestSchemaFieldOverlayInfo>{
@@ -391,7 +391,7 @@ public class TogetherManifest {
                         "short_desc": "Description is an optional human-readable description of your deployment",
                     },
                     "environment_variables": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Environment Variables",
+                        "display_name": "Environment variables",
                         "short_desc": "Environment Variables",
                         "fields": {
                             "value_from_secret": <RestSchemaFieldOverlayInfo>{
@@ -401,30 +401,30 @@ public class TogetherManifest {
                         },
                     },
                     "gpu_count": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "GPU Count",
+                        "display_name": "GPU count",
                         "short_desc": "GPUCount is the number of GPUs to allocate per container instance",
                     },
                     "gpu_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "GPU Type",
+                        "display_name": "GPU type",
                         "short_desc": "GPUType specifies the GPU hardware to use (e.g., \"h100-80gb\")",
                         "preselected": True,
                         "required": True,
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "h100-80gb",
-                            "display_name": "H100 80gb",
+                            "display_name": "H100 80GB",
                         }, <AllowedValueInfo>{
                             "value": "h100-40gb-mig",
-                            "display_name": "H100 40gb Mig",
+                            "display_name": "H100 40GB MIG",
                         }, <AllowedValueInfo>{
                             "value": "h200-140gb",
-                            "display_name": "H200 140gb",
+                            "display_name": "H200 140GB",
                         }, <AllowedValueInfo>{
                             "value": "b200-192gb",
-                            "display_name": "B200 192gb",
+                            "display_name": "B200 192GB",
                         },),
                     },
                     "health_check_path": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Health Check Path",
+                        "display_name": "Health check path",
                         "short_desc": "HealthCheckPath is the HTTP path for health checks (e.g., \"/health\")",
                     },
                     "image": <RestSchemaFieldOverlayInfo>{
@@ -434,7 +434,7 @@ public class TogetherManifest {
                         "required": True,
                     },
                     "max_replicas": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Replicas",
+                        "display_name": "Max replicas",
                         "short_desc": "MaxReplicas is the maximum number of container instances",
                     },
                     "memory": <RestSchemaFieldOverlayInfo>{
@@ -442,7 +442,7 @@ public class TogetherManifest {
                         "short_desc": "Memory",
                     },
                     "min_replicas": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Min Replicas",
+                        "display_name": "Min replicas",
                         "short_desc": "MinReplicas is the minimum number of container instances to run",
                     },
                     "name": <RestSchemaFieldOverlayInfo>{
@@ -460,7 +460,7 @@ public class TogetherManifest {
                         "short_desc": "Storage",
                     },
                     "termination_grace_period_seconds": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Termination Grace Period Seconds",
+                        "display_name": "Termination grace period seconds",
                         "short_desc": "Termination Grace Period Seconds",
                     },
                     "volumes": <RestSchemaFieldOverlayInfo>{
@@ -535,7 +535,7 @@ public class TogetherManifest {
                         "short_desc": "Command overrides the container's ENTRYPOINT",
                     },
                     "cpu": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Cpu",
+                        "display_name": "CPU",
                         "short_desc": "Cpu",
                     },
                     "description": <RestSchemaFieldOverlayInfo>{
@@ -543,7 +543,7 @@ public class TogetherManifest {
                         "short_desc": "Description is an optional human-readable description of your deployment",
                     },
                     "environment_variables": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Environment Variables",
+                        "display_name": "Environment variables",
                         "short_desc": "Environment Variables",
                         "fields": {
                             "value_from_secret": <RestSchemaFieldOverlayInfo>{
@@ -553,28 +553,28 @@ public class TogetherManifest {
                         },
                     },
                     "gpu_count": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "GPU Count",
+                        "display_name": "GPU count",
                         "short_desc": "GPUCount is the number of GPUs to allocate per container instance",
                     },
                     "gpu_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "GPU Type",
+                        "display_name": "GPU type",
                         "short_desc": "GPUType specifies the GPU hardware to use (e.g., \"h100-80gb\")",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "h100-80gb",
-                            "display_name": "H100 80gb",
+                            "display_name": "H100 80GB",
                         }, <AllowedValueInfo>{
                             "value": "h100-40gb-mig",
-                            "display_name": "H100 40gb Mig",
+                            "display_name": "H100 40GB MIG",
                         }, <AllowedValueInfo>{
                             "value": "h200-140gb",
-                            "display_name": "H200 140gb",
+                            "display_name": "H200 140GB",
                         }, <AllowedValueInfo>{
                             "value": "b200-192gb",
-                            "display_name": "B200 192gb",
+                            "display_name": "B200 192GB",
                         },),
                     },
                     "health_check_path": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Health Check Path",
+                        "display_name": "Health check path",
                         "short_desc": "HealthCheckPath is the HTTP path for health checks (e.g., \"/health\")",
                     },
                     "image": <RestSchemaFieldOverlayInfo>{
@@ -582,7 +582,7 @@ public class TogetherManifest {
                         "short_desc": "Image is the container image to deploy from registry.together.ai",
                     },
                     "max_replicas": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Replicas",
+                        "display_name": "Max replicas",
                         "short_desc": "MaxReplicas is the maximum number of replicas that can be scaled up to",
                     },
                     "memory": <RestSchemaFieldOverlayInfo>{
@@ -590,7 +590,7 @@ public class TogetherManifest {
                         "short_desc": "Memory",
                     },
                     "min_replicas": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Min Replicas",
+                        "display_name": "Min replicas",
                         "short_desc": "MinReplicas is the minimum number of replicas to run",
                     },
                     "name": <RestSchemaFieldOverlayInfo>{
@@ -606,7 +606,7 @@ public class TogetherManifest {
                         "short_desc": "Storage",
                     },
                     "termination_grace_period_seconds": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Termination Grace Period Seconds",
+                        "display_name": "Termination grace period seconds",
                         "short_desc": "Termination Grace Period Seconds",
                     },
                     "volumes": <RestSchemaFieldOverlayInfo>{
@@ -988,7 +988,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "max_tokens": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Tokens",
+                        "display_name": "Max tokens",
                         "short_desc": "The maximum number of tokens to generate",
                         "preselected": True,
                     },
@@ -1002,15 +1002,15 @@ public class TogetherManifest {
                         "preselected": True,
                     },
                     "top_p": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Top P",
+                        "display_name": "Top p",
                         "short_desc": "Top P",
                     },
                     "top_k": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Top K",
+                        "display_name": "Top k",
                         "short_desc": "Top K",
                     },
                     "context_length_exceeded_behavior": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Context Length Exceeded Behavior",
+                        "display_name": "Context length exceeded behavior",
                         "short_desc": "Context Length Exceeded Behavior",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "truncate",
@@ -1021,7 +1021,7 @@ public class TogetherManifest {
                         },),
                     },
                     "repetition_penalty": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Repetition Penalty",
+                        "display_name": "Repetition penalty",
                         "short_desc": "Repetition Penalty",
                     },
                     "stream": <RestSchemaFieldOverlayInfo>{
@@ -1041,19 +1041,19 @@ public class TogetherManifest {
                         "preselected": True,
                     },
                     "min_p": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Min P",
+                        "display_name": "Min p",
                         "short_desc": "Min P",
                     },
                     "presence_penalty": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Presence Penalty",
+                        "display_name": "Presence penalty",
                         "short_desc": "Presence Penalty",
                     },
                     "frequency_penalty": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Frequency Penalty",
+                        "display_name": "Frequency penalty",
                         "short_desc": "Frequency Penalty",
                     },
                     "logit_bias": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Logit Bias",
+                        "display_name": "Logit bias",
                         "short_desc": "Adjusts the likelihood of specific tokens appearing in the generated output",
                         "example_value": {
                             "1024": -10.5,
@@ -1066,11 +1066,11 @@ public class TogetherManifest {
                         "example_value": 42,
                     },
                     "function_call": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Function Call",
+                        "display_name": "Function call",
                         "short_desc": "Value for Function Call",
                     },
                     "response_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Response Format",
+                        "display_name": "Response format",
                         "short_desc": "An object specifying the format that the model must output",
                         "preselected": True,
                     },
@@ -1079,7 +1079,7 @@ public class TogetherManifest {
                         "short_desc": "A list of tools the model may call",
                     },
                     "tool_choice": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Tool Choice",
+                        "display_name": "Tool choice",
                         "short_desc": "Controls which (if any) function is called by the model",
                         "fields": {
                             "type": <RestSchemaFieldOverlayInfo>{
@@ -1095,16 +1095,16 @@ public class TogetherManifest {
                         "short_desc": "Value for Compliance",
                     },
                     "chat_template_kwargs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Chat Template Kwargs",
+                        "display_name": "Chat template kwargs",
                         "short_desc": "Additional configuration to pass to model engine",
                     },
                     "safety_model": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Safety Model",
+                        "display_name": "Safety model",
                         "short_desc": "The name of the moderation model used to validate tokens",
                         "example_value": "safety_model_name",
                     },
                     "reasoning_effort": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reasoning Effort",
+                        "display_name": "Reasoning effort",
                         "short_desc": "Reasoning Effort",
                         "example_value": "medium",
                         "allowed_values": (<AllowedValueInfo>{
@@ -1153,7 +1153,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "max_tokens": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Tokens",
+                        "display_name": "Max tokens",
                         "short_desc": "The maximum number of tokens to generate",
                         "preselected": True,
                     },
@@ -1167,15 +1167,15 @@ public class TogetherManifest {
                         "preselected": True,
                     },
                     "top_p": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Top P",
+                        "display_name": "Top p",
                         "short_desc": "Top P",
                     },
                     "top_k": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Top K",
+                        "display_name": "Top k",
                         "short_desc": "Top K",
                     },
                     "repetition_penalty": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Repetition Penalty",
+                        "display_name": "Repetition penalty",
                         "short_desc": "Repetition Penalty",
                     },
                     "stream": <RestSchemaFieldOverlayInfo>{
@@ -1195,24 +1195,24 @@ public class TogetherManifest {
                         "preselected": True,
                     },
                     "safety_model": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Safety Model",
+                        "display_name": "Safety model",
                         "short_desc": "The name of the moderation model used to validate tokens",
                         "example_value": "safety_model_name",
                     },
                     "min_p": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Min P",
+                        "display_name": "Min p",
                         "short_desc": "Min P",
                     },
                     "presence_penalty": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Presence Penalty",
+                        "display_name": "Presence penalty",
                         "short_desc": "Presence Penalty",
                     },
                     "frequency_penalty": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Frequency Penalty",
+                        "display_name": "Frequency penalty",
                         "short_desc": "Frequency Penalty",
                     },
                     "logit_bias": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Logit Bias",
+                        "display_name": "Logit bias",
                         "short_desc": "Adjusts the likelihood of specific tokens appearing in the generated output",
                         "example_value": {
                             "1024": -10.5,
@@ -1282,21 +1282,21 @@ public class TogetherManifest {
                 "operation_id": "uploadModel",
                 "fields": {
                     "model_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Name",
+                        "display_name": "Model name",
                         "short_desc": "The name to give to your uploaded model",
                         "preselected": True,
                         "required": True,
                         "example_value": "Qwen2.5-72B-Instruct",
                     },
                     "model_source": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Source",
+                        "display_name": "Model source",
                         "short_desc": "The source location of the model (Hugging Face repo or S3 path)",
                         "preselected": True,
                         "required": True,
                         "example_value": "unsloth/Qwen2.5-72B-Instruct",
                     },
                     "model_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Type",
+                        "display_name": "Model type",
                         "short_desc": "Whether the model is a full model or an adapter",
                         "example_value": "model",
                         "allowed_values": (<AllowedValueInfo>{
@@ -1308,7 +1308,7 @@ public class TogetherManifest {
                         },),
                     },
                     "hf_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Hugging Face Token",
+                        "display_name": "Hugging Face token",
                         "short_desc": "Hugging Face token (if uploading from Hugging Face)",
                         "example_value": "hf_examplehuggingfacetoken",
                         "sensitive": True,
@@ -1319,12 +1319,12 @@ public class TogetherManifest {
                         "example_value": "Finetuned Qwen2.5-72B-Instruct by Unsloth",
                     },
                     "base_model": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Base Model",
+                        "display_name": "Base model",
                         "short_desc": "Base Model",
                         "example_value": "Qwen/Qwen2.5-72B-Instruct",
                     },
                     "lora_model": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "LoRA Model",
+                        "display_name": "LoRA model",
                         "short_desc": "LoRA Model",
                         "example_value": "my_username/Qwen2.5-72B-Instruct-lora",
                     },
@@ -1416,11 +1416,11 @@ public class TogetherManifest {
                         "preselected": True,
                     },
                     "negative_prompt": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Negative Prompt",
+                        "display_name": "Negative prompt",
                         "short_desc": "The prompt or prompts not to guide the image generation",
                     },
                     "response_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Response Format",
+                        "display_name": "Response format",
                         "short_desc": "Format of the image response",
                         "preselected": True,
                         "allowed_values": (<AllowedValueInfo>{
@@ -1432,30 +1432,30 @@ public class TogetherManifest {
                         },),
                     },
                     "guidance_scale": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Guidance Scale",
+                        "display_name": "Guidance scale",
                         "short_desc": "Adjusts the alignment of the generated image with the input prompt",
                     },
                     "output_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Output Format",
+                        "display_name": "Output format",
                         "short_desc": "The format of the image response",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "jpeg",
-                            "display_name": "Jpeg",
+                            "display_name": "JPEG",
                         }, <AllowedValueInfo>{
                             "value": "png",
-                            "display_name": "Png",
+                            "display_name": "PNG",
                         },),
                     },
                     "image_loras": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Image Loras",
+                        "display_name": "Image LoRAs",
                         "short_desc": "Image Loras",
                     },
                     "reference_images": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reference Images",
+                        "display_name": "Reference images",
                         "short_desc": "Reference Images",
                     },
                     "disable_safety_checker": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Disable Safety Checker",
+                        "display_name": "Disable safety checker",
                         "short_desc": "If true, disables the safety checker for image generation",
                     },
                 },
@@ -1543,7 +1543,7 @@ public class TogetherManifest {
                         "example_value": "fine-tune",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "fine-tune",
-                            "display_name": "Fine Tune",
+                            "display_name": "Fine tune",
                         }, <AllowedValueInfo>{
                             "value": "eval",
                             "display_name": "Eval",
@@ -1553,22 +1553,22 @@ public class TogetherManifest {
                         },),
                     },
                     "file_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "File Name",
+                        "display_name": "File name",
                         "short_desc": "The name of the file being uploaded",
                         "preselected": True,
                         "required": True,
                         "example_value": "dataset.csv",
                     },
                     "file_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "File Type",
+                        "display_name": "File type",
                         "short_desc": "The type of the file",
                         "example_value": "jsonl",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "csv",
-                            "display_name": "Csv",
+                            "display_name": "CSV",
                         }, <AllowedValueInfo>{
                             "value": "jsonl",
-                            "display_name": "Jsonl",
+                            "display_name": "JSONL",
                         }, <AllowedValueInfo>{
                             "value": "parquet",
                             "display_name": "Parquet",
@@ -1592,7 +1592,7 @@ public class TogetherManifest {
                 "groups": ("Fine-Tuning",),
                 "fields": {
                     "training_file": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training File",
+                        "display_name": "Training file",
                         "short_desc": "File-ID of a training file uploaded to the Together API",
                         "preselected": True,
                         "required": True,
@@ -1600,7 +1600,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "validation_file": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Validation File",
+                        "display_name": "Validation file",
                         "short_desc": "File-ID of a validation file uploaded to the Together API",
                         "ref_data": "files",
                         "supports_custom_values": True,
@@ -1610,7 +1610,7 @@ public class TogetherManifest {
                         "short_desc": "Whether to use sequence packing for training",
                     },
                     "max_seq_length": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Seq Length",
+                        "display_name": "Max seq length",
                         "short_desc": "Maximum sequence length to use for training",
                     },
                     "model": <RestSchemaFieldOverlayInfo>{
@@ -1622,31 +1622,31 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "n_epochs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "N Epochs",
+                        "display_name": "N epochs",
                         "short_desc": "N Epochs",
                     },
                     "n_checkpoints": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "N Checkpoints",
+                        "display_name": "N checkpoints",
                         "short_desc": "Number of intermediate model versions saved during training for evaluation",
                     },
                     "n_evals": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "N Evals",
+                        "display_name": "N evals",
                         "short_desc": "Number of evaluations to be run on a given validation set during training",
                     },
                     "batch_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Batch Size",
+                        "display_name": "Batch size",
                         "short_desc": "Batch Size",
                     },
                     "gradient_accumulation_steps": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Gradient Accumulation Steps",
+                        "display_name": "Gradient accumulation steps",
                         "short_desc": "Number of steps to accumulate gradients before performing a weight update",
                     },
                     "learning_rate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Learning Rate",
+                        "display_name": "Learning rate",
                         "short_desc": "Learning Rate",
                     },
                     "lr_scheduler": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Lr Scheduler",
+                        "display_name": "LR scheduler",
                         "short_desc": "The learning rate scheduler to use",
                         "fields": {
                             "lr_scheduler_type": <RestSchemaFieldOverlayInfo>{
@@ -1661,35 +1661,35 @@ public class TogetherManifest {
                         },
                     },
                     "warmup_ratio": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Warmup Ratio",
+                        "display_name": "Warmup ratio",
                         "short_desc": "Warmup Ratio",
                     },
                     "max_grad_norm": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Grad Norm",
+                        "display_name": "Max grad norm",
                         "short_desc": "Max gradient norm to be used for gradient clipping",
                     },
                     "weight_decay": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Weight Decay",
+                        "display_name": "Weight decay",
                         "short_desc": "Weight decay",
                     },
                     "random_seed": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Random Seed",
+                        "display_name": "Random seed",
                         "short_desc": "Random seed for reproducible training",
                     },
                     "early_stopping_enabled": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Early Stopping Enabled",
+                        "display_name": "Early stopping enabled",
                         "short_desc": "Whether to stop training early when validation loss stops improving",
                     },
                     "early_stopping_patience": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Early Stopping Patience",
+                        "display_name": "Early stopping patience",
                         "short_desc": "Early Stopping Patience",
                     },
                     "early_stopping_min_delta": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Early Stopping Min Delta",
+                        "display_name": "Early stopping min delta",
                         "short_desc": "Early Stopping Min Delta",
                     },
                     "early_stopping_warmup_evals": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Early Stopping Warmup Evals",
+                        "display_name": "Early stopping warmup evals",
                         "short_desc": "Number of initial evaluations excluded from the early-stopping decision",
                     },
                     "suffix": <RestSchemaFieldOverlayInfo>{
@@ -1697,61 +1697,61 @@ public class TogetherManifest {
                         "short_desc": "Suffix to add to your fine-tuned model name",
                     },
                     "wandb_api_key": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Wandb API Key",
+                        "display_name": "Wandb API key",
                         "short_desc": "Integration key for tracking experiments and model metrics on W&B platform",
                         "sensitive": True,
                     },
                     "wandb_base_url": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Wandb Base URL",
+                        "display_name": "Wandb base URL",
                         "short_desc": "The base URL of a dedicated Weights & Biases instance",
                     },
                     "wandb_project_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Wandb Project Name",
+                        "display_name": "Wandb project name",
                         "short_desc": "The Weights & Biases project for your run",
                     },
                     "wandb_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Wandb Name",
+                        "display_name": "Wandb name",
                         "short_desc": "The Weights & Biases name for your run",
                     },
                     "wandb_entity": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Wandb Entity",
+                        "display_name": "Wandb entity",
                         "short_desc": "The Weights & Biases entity for your run",
                     },
                     "train_on_inputs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Train On Inputs",
+                        "display_name": "Train on inputs",
                         "short_desc": "Train On Inputs",
                     },
                     "training_method": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training Method",
+                        "display_name": "Training method",
                         "short_desc": "The training method to use",
                     },
                     "training_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training Type",
+                        "display_name": "Training type",
                         "short_desc": "The training type to use",
                     },
                     "multimodal_params": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Multimodal Params",
+                        "display_name": "Multimodal params",
                         "short_desc": "Value for Multimodal Params",
                     },
                     "from_checkpoint": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "From Checkpoint",
+                        "display_name": "From checkpoint",
                         "short_desc": "The checkpoint identifier to continue training from a previous fine-tuning job",
                     },
                     "from_hf_model": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "From Hugging Face Model",
+                        "display_name": "From Hugging Face model",
                         "short_desc": "The Hugging Face Hub repo to start training from",
                     },
                     "hf_model_revision": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Hugging Face Model Revision",
+                        "display_name": "Hugging Face model revision",
                         "short_desc": "The revision of the Hugging Face Hub model to continue training from",
                     },
                     "hf_api_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Hugging Face API Token",
+                        "display_name": "Hugging Face API token",
                         "short_desc": "The API token for the Hugging Face Hub",
                         "sensitive": True,
                     },
                     "hf_output_repo_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Hugging Face Output Repo Name",
+                        "display_name": "Hugging Face output repo name",
                         "short_desc": "The name of the Hugging Face repository to upload the fine-tuned model to",
                     },
                 },
@@ -1776,7 +1776,7 @@ public class TogetherManifest {
                 "groups": ("Fine-Tuning",),
                 "fields": {
                     "training_file": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training File",
+                        "display_name": "Training file",
                         "short_desc": "File-ID of a training file uploaded to the Together API",
                         "preselected": True,
                         "required": True,
@@ -1784,7 +1784,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "validation_file": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Validation File",
+                        "display_name": "Validation file",
                         "short_desc": "File-ID of a validation file uploaded to the Together API",
                         "ref_data": "files",
                         "supports_custom_values": True,
@@ -1796,23 +1796,23 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "n_epochs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "N Epochs",
+                        "display_name": "N epochs",
                         "short_desc": "N Epochs",
                     },
                     "n_evals": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "N Evals",
+                        "display_name": "N evals",
                         "short_desc": "Number of evaluations to be run on a given validation set during training",
                     },
                     "training_method": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training Method",
+                        "display_name": "Training method",
                         "short_desc": "The training method to use",
                     },
                     "training_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training Type",
+                        "display_name": "Training type",
                         "short_desc": "The training type to use",
                     },
                     "from_checkpoint": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "From Checkpoint",
+                        "display_name": "From checkpoint",
                         "short_desc": "The checkpoint identifier to continue training from a previous fine-tuning job",
                     },
                 },
@@ -1836,7 +1836,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "training_file": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training File",
+                        "display_name": "Training file",
                         "short_desc": "File-ID of the uploaded JSONL training file to sample for preview",
                         "preselected": True,
                         "required": True,
@@ -1844,7 +1844,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "training_method": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Training Method",
+                        "display_name": "Training method",
                         "short_desc": "Fine-tuning method to preview",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "sft",
@@ -1852,11 +1852,11 @@ public class TogetherManifest {
                         },),
                     },
                     "train_on_inputs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Train On Inputs",
+                        "display_name": "Train on inputs",
                         "short_desc": "Train On Inputs",
                     },
                     "top_k": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Top K",
+                        "display_name": "Top k",
                         "short_desc": "Maximum number of rows from the start of the training file to tokenize",
                     },
                 },
@@ -1970,7 +1970,7 @@ public class TogetherManifest {
                 "groups": ("Fine-Tuning",),
                 "fields": {
                     "ft_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Ft ID",
+                        "display_name": "FT ID",
                         "short_desc": "Value for Ft ID",
                         "preselected": True,
                         "required": True,
@@ -1978,7 +1978,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "checkpoint_step": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Checkpoint Step",
+                        "display_name": "Checkpoint step",
                         "short_desc": "Value for Checkpoint Step",
                     },
                     "checkpoint": <RestSchemaFieldOverlayInfo>{
@@ -1992,7 +1992,7 @@ public class TogetherManifest {
                             "display_name": "Adapter",
                         }, <AllowedValueInfo>{
                             "value": "model_output_path",
-                            "display_name": "Model Output Path",
+                            "display_name": "Model output path",
                         },),
                     },
                 },
@@ -2034,19 +2034,19 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "global_step_from": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Global Step From",
+                        "display_name": "Global step from",
                         "short_desc": "Return only metrics with global_step >= this value",
                     },
                     "global_step_to": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Global Step To",
+                        "display_name": "Global step to",
                         "short_desc": "Return only metrics with global_step <= this value",
                     },
                     "logged_at_from": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Logged At From",
+                        "display_name": "Logged at from",
                         "short_desc": "Return only metrics logged at or after this ISO-8601 timestamp",
                     },
                     "logged_at_to": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Logged At To",
+                        "display_name": "Logged at to",
                         "short_desc": "Return only metrics logged at or before this ISO-8601 timestamp",
                     },
                     "resolution": <RestSchemaFieldOverlayInfo>{
@@ -2074,7 +2074,7 @@ public class TogetherManifest {
                 "groups": ("Fine-Tuning",),
                 "fields": {
                     "model_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Name",
+                        "display_name": "Model name",
                         "short_desc": "Value for Model Name",
                         "preselected": True,
                         "required": True,
@@ -2128,17 +2128,17 @@ public class TogetherManifest {
                         },),
                     },
                     "top_n": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Top N",
+                        "display_name": "Top n",
                         "short_desc": "The number of top results to return",
                         "example_value": 2,
                     },
                     "return_documents": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Return Documents",
+                        "display_name": "Return documents",
                         "short_desc": "Whether to return supplied documents with the response",
                         "example_value": True,
                     },
                     "rank_fields": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Rank Fields",
+                        "display_name": "Rank fields",
                         "short_desc": "List of keys in the JSON Object document to rank by",
                         "example_value": ("title", "text",),
                     },
@@ -2181,15 +2181,15 @@ public class TogetherManifest {
                         "depends_on": ("model",),
                     },
                     "response_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Response Format",
+                        "display_name": "Response format",
                         "short_desc": "The format of audio output",
                         "preselected": True,
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "mp3",
-                            "display_name": "Mp3",
+                            "display_name": "MP3",
                         }, <AllowedValueInfo>{
                             "value": "wav",
-                            "display_name": "Wav",
+                            "display_name": "WAV",
                         }, <AllowedValueInfo>{
                             "value": "raw",
                             "display_name": "Raw",
@@ -2201,28 +2201,28 @@ public class TogetherManifest {
                         "example_value": "en",
                     },
                     "response_encoding": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Response Encoding",
+                        "display_name": "Response encoding",
                         "short_desc": "Audio encoding of response",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "pcm_f32le",
-                            "display_name": "Pcm F32le",
+                            "display_name": "PCM f32le",
                         }, <AllowedValueInfo>{
                             "value": "pcm_s16le",
-                            "display_name": "Pcm S16le",
+                            "display_name": "PCM s16le",
                         }, <AllowedValueInfo>{
                             "value": "pcm_mulaw",
-                            "display_name": "Pcm Mulaw",
+                            "display_name": "PCM mulaw",
                         }, <AllowedValueInfo>{
                             "value": "pcm_alaw",
-                            "display_name": "Pcm Alaw",
+                            "display_name": "PCM alaw",
                         },),
                     },
                     "sample_rate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sample Rate",
+                        "display_name": "Sample rate",
                         "short_desc": "Sampling rate in Hz for the output audio",
                     },
                     "bit_rate": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Bit Rate",
+                        "display_name": "Bit rate",
                         "short_desc": "Bitrate of the MP3 audio output in bits per second",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": 32000,
@@ -2245,7 +2245,7 @@ public class TogetherManifest {
                         "ignore": True,
                     },
                     "extra_params": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Extra Params",
+                        "display_name": "Extra params",
                         "short_desc": "Extra Params",
                     },
                 },
@@ -2272,7 +2272,7 @@ public class TogetherManifest {
                         "short_desc": "Model to use for transcription",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "openai/whisper-large-v3",
-                            "display_name": "Openai Whisper Large V3",
+                            "display_name": "OpenAI Whisper large v3",
                         },),
                         "ref_data": "models",
                         "supports_custom_values": True,
@@ -2287,7 +2287,7 @@ public class TogetherManifest {
                         "short_desc": "Optional text to bias decoding",
                     },
                     "response_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Response Format",
+                        "display_name": "Response format",
                         "short_desc": "The format of the response",
                         "preselected": True,
                         "allowed_values": (<AllowedValueInfo>{
@@ -2304,7 +2304,7 @@ public class TogetherManifest {
                         "preselected": True,
                     },
                     "timestamp_granularities": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Timestamp Granularities",
+                        "display_name": "Timestamp granularities",
                         "short_desc": "Controls level of timestamp detail in verbose_json",
                         "example_value": ("word", "segment",),
                     },
@@ -2313,11 +2313,11 @@ public class TogetherManifest {
                         "short_desc": "Whether to enable speaker diarization",
                     },
                     "min_speakers": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Min Speakers",
+                        "display_name": "Min speakers",
                         "short_desc": "Minimum number of speakers expected in the audio",
                     },
                     "max_speakers": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Max Speakers",
+                        "display_name": "Max speakers",
                         "short_desc": "Maximum number of speakers expected in the audio",
                     },
                 },
@@ -2344,7 +2344,7 @@ public class TogetherManifest {
                         "short_desc": "Model to use for translation",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "openai/whisper-large-v3",
-                            "display_name": "Openai Whisper Large V3",
+                            "display_name": "OpenAI Whisper large v3",
                         },),
                         "ref_data": "models",
                         "supports_custom_values": True,
@@ -2359,7 +2359,7 @@ public class TogetherManifest {
                         "short_desc": "Optional text to bias decoding",
                     },
                     "response_format": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Response Format",
+                        "display_name": "Response format",
                         "short_desc": "The format of the response",
                         "preselected": True,
                         "allowed_values": (<AllowedValueInfo>{
@@ -2376,7 +2376,7 @@ public class TogetherManifest {
                         "preselected": True,
                     },
                     "timestamp_granularities": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Timestamp Granularities",
+                        "display_name": "Timestamp granularities",
                         "short_desc": "Controls level of timestamp detail in verbose_json",
                         "example_value": ("word", "segment",),
                     },
@@ -2411,7 +2411,7 @@ public class TogetherManifest {
                 "operation_id": "GPUClusterService_Create",
                 "fields": {
                     "cluster_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Cluster Type",
+                        "display_name": "Cluster type",
                         "short_desc": "Type of cluster to create",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "KUBERNETES",
@@ -2431,51 +2431,51 @@ public class TogetherManifest {
                         "has_dependents": True,
                     },
                     "gpu_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "GPU Type",
+                        "display_name": "GPU type",
                         "short_desc": "Type of GPU to use in the cluster",
                         "preselected": True,
                         "required": True,
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "H100_SXM",
-                            "display_name": "H100 Sxm",
+                            "display_name": "H100 SXM",
                         }, <AllowedValueInfo>{
                             "value": "H200_SXM",
-                            "display_name": "H200 Sxm",
+                            "display_name": "H200 SXM",
                         }, <AllowedValueInfo>{
                             "value": "RTX_6000_PCI",
-                            "display_name": "Rtx 6000 Pci",
+                            "display_name": "RTX 6000 PCI",
                         }, <AllowedValueInfo>{
                             "value": "L40_PCIE",
-                            "display_name": "L40 Pcie",
+                            "display_name": "L40 PCIe",
                         }, <AllowedValueInfo>{
                             "value": "B200_SXM",
-                            "display_name": "B200 Sxm",
+                            "display_name": "B200 SXM",
                         }, <AllowedValueInfo>{
                             "value": "H100_SXM_INF",
-                            "display_name": "H100 Sxm Inf",
+                            "display_name": "H100 SXM inf",
                         }, <AllowedValueInfo>{
                             "value": "B300_SXM",
-                            "display_name": "B300 Sxm",
+                            "display_name": "B300 SXM",
                         },),
                     },
                     "num_gpus": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Num Gpus",
+                        "display_name": "Num GPUs",
                         "short_desc": "Number of GPUs to allocate in the cluster",
                         "preselected": True,
                         "required": True,
                     },
                     "cluster_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Cluster Name",
+                        "display_name": "Cluster name",
                         "short_desc": "Name of the GPU cluster",
                         "preselected": True,
                         "required": True,
                     },
                     "duration_days": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Duration Days",
+                        "display_name": "Duration days",
                         "short_desc": "Duration in days to keep the cluster running",
                     },
                     "shared_volume": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Shared Volume",
+                        "display_name": "Shared volume",
                         "short_desc": "Inline configuration to create a shared volume with the cluster creation",
                         "fields": {
                             "volume_name": <RestSchemaFieldOverlayInfo>{
@@ -2499,7 +2499,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "billing_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Billing Type",
+                        "display_name": "Billing type",
                         "short_desc": "Billing Type",
                         "preselected": True,
                         "required": True,
@@ -2508,34 +2508,34 @@ public class TogetherManifest {
                             "display_name": "Reserved",
                         }, <AllowedValueInfo>{
                             "value": "ON_DEMAND",
-                            "display_name": "On Demand",
+                            "display_name": "On demand",
                         }, <AllowedValueInfo>{
                             "value": "SCHEDULED_CAPACITY",
-                            "display_name": "Scheduled Capacity",
+                            "display_name": "Scheduled capacity",
                         },),
                     },
                     "auto_scaled": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Auto Scaled",
+                        "display_name": "Auto scaled",
                         "short_desc": "Whether GPU cluster should be auto-scaled based on the workload",
                     },
                     "auto_scale_max_gpus": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Auto Scale Max Gpus",
+                        "display_name": "Auto scale max GPUs",
                         "short_desc": "Maximum number of GPUs to which the cluster can be auto-scaled up",
                     },
                     "slurm_shm_size_gib": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Slurm Shm Size Gib",
+                        "display_name": "Slurm shm size GiB",
                         "short_desc": "Shared memory size in GiB for Slurm cluster",
                     },
                     "capacity_pool_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Capacity Pool ID",
+                        "display_name": "Capacity pool ID",
                         "short_desc": "ID of the capacity pool to use for the cluster",
                     },
                     "reservation_start_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reservation Start Time",
+                        "display_name": "Reservation start time",
                         "short_desc": "Reservation start time of the cluster",
                     },
                     "reservation_end_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reservation End Time",
+                        "display_name": "Reservation end time",
                         "short_desc": "Reservation end time of the cluster",
                     },
                     "install_traefik": <RestSchemaFieldOverlayInfo>{
@@ -2543,32 +2543,32 @@ public class TogetherManifest {
                         "short_desc": "Whether to install Traefik ingress controller in the cluster",
                     },
                     "cuda_version": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Cuda Version",
+                        "display_name": "CUDA version",
                         "short_desc": "Legacy CUDA selector for this cluster",
                         "ref_data": "cuda-version",
                         "supports_custom_values": True,
                         "depends_on": ("region",),
                     },
                     "nvidia_driver_version": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Nvidia Driver Version",
+                        "display_name": "NVIDIA driver version",
                         "short_desc": "Legacy NVIDIA driver selector for this cluster",
                         "ref_data": "nvidia-driver-version",
                         "supports_custom_values": True,
                         "depends_on": ("region",),
                     },
                     "nvidia_version_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Nvidia Version ID",
+                        "display_name": "NVIDIA version ID",
                         "short_desc": "Canonical region-specific NVIDIA version ID",
                         "ref_data": "nvidia-version-id",
                         "supports_custom_values": True,
                         "depends_on": ("region",),
                     },
                     "slurm_image": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Slurm Image",
+                        "display_name": "Slurm image",
                         "short_desc": "Custom Slurm image for Slurm clusters",
                     },
                     "oidc_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Oidc Config",
+                        "display_name": "OIDC config",
                         "short_desc": "Value for Oidc Config",
                     },
                     "project_id": <RestSchemaFieldOverlayInfo>{
@@ -2578,28 +2578,28 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "acceptance_tests_params": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Acceptance Tests Params",
+                        "display_name": "Acceptance tests params",
                         "short_desc": "Acceptance Tests Params",
                         "fields": {
                             "dcgm_diag_level": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "DCGM_DIAG_LEVEL_SHORT",
-                                    "display_name": "Dcgm Diag Level Short",
+                                    "display_name": "DCGM diag level short",
                                 }, <AllowedValueInfo>{
                                     "value": "DCGM_DIAG_LEVEL_MEDIUM",
-                                    "display_name": "Dcgm Diag Level Medium",
+                                    "display_name": "DCGM diag level medium",
                                 }, <AllowedValueInfo>{
                                     "value": "DCGM_DIAG_LEVEL_LONG",
-                                    "display_name": "Dcgm Diag Level Long",
+                                    "display_name": "DCGM diag level long",
                                 }, <AllowedValueInfo>{
                                     "value": "DCGM_DIAG_LEVEL_EXTENDED",
-                                    "display_name": "Dcgm Diag Level Extended",
+                                    "display_name": "DCGM diag level extended",
                                 },),
                             },
                         },
                     },
                     "cluster_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Cluster Config",
+                        "display_name": "Cluster config",
                         "short_desc": "Value for Cluster Config",
                         "fields": {
                             "load_balancer": <RestSchemaFieldOverlayInfo>{
@@ -2611,7 +2611,7 @@ public class TogetherManifest {
                                     "display_name": "Traefik",
                                 }, <AllowedValueInfo>{
                                     "value": "NGINX",
-                                    "display_name": "Nginx",
+                                    "display_name": "NGINX",
                                 }, <AllowedValueInfo>{
                                     "value": "ISTIO",
                                     "display_name": "Istio",
@@ -2620,23 +2620,23 @@ public class TogetherManifest {
                         },
                     },
                     "num_capacity_pool_gpus": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Num Capacity Pool Gpus",
+                        "display_name": "Num capacity pool GPUs",
                         "short_desc": "Number of GPUs to allocate from the capacity pool",
                     },
                     "auto_scale": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Auto Scale",
+                        "display_name": "Auto scale",
                         "short_desc": "Whether to enable auto-scaling for the cluster",
                     },
                     "num_preemptible_gpus": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Num Preemptible Gpus",
+                        "display_name": "Num preemptible GPUs",
                         "short_desc": "Number of preemptible GPUs to request alongside on-demand capacity",
                     },
                     "num_reserved_gpus": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Num Reserved Gpus",
+                        "display_name": "Num reserved GPUs",
                         "short_desc": "Number of prepaid (PLG) reserved GPUs for this cluster",
                     },
                     "add_ons": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Add Ons",
+                        "display_name": "Add ons",
                         "short_desc": "Add-ons to enable on the cluster at creation time",
                     },
                 },
@@ -2672,7 +2672,7 @@ public class TogetherManifest {
                 "operation_id": "GPUClusterService_Update",
                 "fields": {
                     "cluster_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Cluster Type",
+                        "display_name": "Cluster type",
                         "short_desc": "Type of cluster to update",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "KUBERNETES",
@@ -2683,15 +2683,15 @@ public class TogetherManifest {
                         },),
                     },
                     "num_gpus": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Num Gpus",
+                        "display_name": "Num GPUs",
                         "short_desc": "Target GPU count for the cluster",
                     },
                     "reservation_end_time": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reservation End Time",
+                        "display_name": "Reservation end time",
                         "short_desc": "Timestamp at which the cluster should be decommissioned",
                     },
                     "cluster_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Cluster Config",
+                        "display_name": "Cluster config",
                         "short_desc": "Value for Cluster Config",
                         "fields": {
                             "load_balancer": <RestSchemaFieldOverlayInfo>{
@@ -2703,7 +2703,7 @@ public class TogetherManifest {
                                     "display_name": "Traefik",
                                 }, <AllowedValueInfo>{
                                     "value": "NGINX",
-                                    "display_name": "Nginx",
+                                    "display_name": "NGINX",
                                 }, <AllowedValueInfo>{
                                     "value": "ISTIO",
                                     "display_name": "Istio",
@@ -2712,19 +2712,19 @@ public class TogetherManifest {
                         },
                     },
                     "num_reserved_gpus": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Num Reserved Gpus",
+                        "display_name": "Num reserved GPUs",
                         "short_desc": "Number of reserved GPUs to update to",
                     },
                     "num_preemptible_gpus": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Num Preemptible Gpus",
+                        "display_name": "Num preemptible GPUs",
                         "short_desc": "Updated desired number of preemptible GPUs for the cluster",
                     },
                     "num_capacity_pool_gpus": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Num Capacity Pool Gpus",
+                        "display_name": "Num capacity pool GPUs",
                         "short_desc": "Number of GPUs to draw from the cluster's capacity pool",
                     },
                     "add_ons": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Add Ons",
+                        "display_name": "Add ons",
                         "short_desc": "Add-ons to update on the cluster",
                     },
                     "cluster_id": <RestSchemaFieldOverlayInfo>{
@@ -2804,7 +2804,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "size_tib": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Size Tib",
+                        "display_name": "Size TiB",
                         "short_desc": "Size of the volume in TiB",
                     },
                 },
@@ -2820,7 +2820,7 @@ public class TogetherManifest {
                 "operation_id": "SharedVolumeService_Create",
                 "fields": {
                     "volume_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Volume Name",
+                        "display_name": "Volume name",
                         "short_desc": "User provided name of the volume",
                         "preselected": True,
                         "required": True,
@@ -2828,7 +2828,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "size_tib": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Size Tib",
+                        "display_name": "Size TiB",
                         "short_desc": "Volume size in whole tebibytes (TiB)",
                         "preselected": True,
                         "required": True,
@@ -2842,7 +2842,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "is_lifecycle_independent": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Is Lifecycle Independent",
+                        "display_name": "Is lifecycle independent",
                         "short_desc": "Is Lifecycle Independent",
                     },
                     "project_id": <RestSchemaFieldOverlayInfo>{
@@ -2925,11 +2925,11 @@ public class TogetherManifest {
                         },),
                     },
                     "usage_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Usage Type",
+                        "display_name": "Usage type",
                         "short_desc": "Value for Usage Type",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "on-demand",
-                            "display_name": "On Demand",
+                            "display_name": "On demand",
                         }, <AllowedValueInfo>{
                             "value": "reserved",
                             "display_name": "Reserved",
@@ -2952,7 +2952,7 @@ public class TogetherManifest {
                 "operation_id": "createEndpoint",
                 "fields": {
                     "display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Display Name",
+                        "display_name": "Display name",
                         "short_desc": "A human-readable name for the endpoint",
                         "example_value": "My Llama3 70b endpoint",
                     },
@@ -2981,11 +2981,11 @@ public class TogetherManifest {
                         "required": True,
                     },
                     "disable_prompt_cache": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Disable Prompt Cache",
+                        "display_name": "Disable prompt cache",
                         "short_desc": "This parameter is deprecated and no longer has any effect",
                     },
                     "disable_speculative_decoding": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Disable Speculative Decoding",
+                        "display_name": "Disable speculative decoding",
                         "short_desc": "Whether to disable speculative decoding for this endpoint",
                     },
                     "state": <RestSchemaFieldOverlayInfo>{
@@ -3001,12 +3001,12 @@ public class TogetherManifest {
                         },),
                     },
                     "inactive_timeout": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Inactive Timeout",
+                        "display_name": "Inactive timeout",
                         "short_desc": "Inactive Timeout",
                         "example_value": 60,
                     },
                     "availability_zone": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Availability Zone",
+                        "display_name": "Availability zone",
                         "short_desc": "Create the endpoint in a specified availability zone (e.g., us-central-4b)",
                     },
                 },
@@ -3043,7 +3043,7 @@ public class TogetherManifest {
                 "operation_id": "updateEndpoint",
                 "fields": {
                     "display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Display Name",
+                        "display_name": "Display name",
                         "short_desc": "A human-readable name for the endpoint",
                         "example_value": "My Llama3 70b endpoint",
                     },
@@ -3064,7 +3064,7 @@ public class TogetherManifest {
                         "short_desc": "New autoscaling configuration for the endpoint",
                     },
                     "inactive_timeout": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Inactive Timeout",
+                        "display_name": "Inactive timeout",
                         "short_desc": "Inactive Timeout",
                         "example_value": 60,
                     },
@@ -3283,17 +3283,17 @@ public class TogetherManifest {
                         "example_value": "/v1/chat/completions",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "/v1/chat/completions",
-                            "display_name": "V1 Chat Completions",
+                            "display_name": "v1 chat completions",
                         }, <AllowedValueInfo>{
                             "value": "/v1/audio/transcriptions",
-                            "display_name": "V1 Audio Transcriptions",
+                            "display_name": "v1 audio transcriptions",
                         }, <AllowedValueInfo>{
                             "value": "/v1/audio/translations",
-                            "display_name": "V1 Audio Translations",
+                            "display_name": "v1 audio translations",
                         },),
                     },
                     "input_file_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Input File ID",
+                        "display_name": "Input file ID",
                         "short_desc": "ID of the uploaded input file containing batch requests",
                         "preselected": True,
                         "required": True,
@@ -3302,7 +3302,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "completion_window": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Completion Window",
+                        "display_name": "Completion window",
                         "short_desc": "Time window for batch completion (optional)",
                         "example_value": "24h",
                     },
@@ -3525,7 +3525,7 @@ public class TogetherManifest {
                 "operation_id": "getModelList",
                 "fields": {
                     "model_source": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Source",
+                        "display_name": "Model source",
                         "short_desc": "Value for Model Source",
                     },
                 },
@@ -3721,7 +3721,7 @@ public class TogetherManifest {
                         "short_desc": "Value for After",
                     },
                     "created_by": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created By",
+                        "display_name": "Created by",
                         "short_desc": "Value for Created By",
                     },
                 },
@@ -3737,34 +3737,34 @@ public class TogetherManifest {
                 "operation_id": "createModelResources",
                 "fields": {
                     "base_model": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Base Model",
+                        "display_name": "Base model",
                         "short_desc": "Base model to provision the resource for",
                         "preselected": True,
                         "required": True,
                         "example_value": "Qwen/Qwen3-0.6B",
                     },
                     "compute_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Compute Config",
+                        "display_name": "Compute config",
                         "short_desc": "Compute layout to provision",
                         "fields": {
                             "gpu_type": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "H100-80GB",
-                                    "display_name": "H100 80 Gb",
+                                    "display_name": "H100 80 GB",
                                 }, <AllowedValueInfo>{
                                     "value": "B200-SXM",
-                                    "display_name": "B200 Sxm",
+                                    "display_name": "B200 SXM",
                                 },),
                             },
                         },
                     },
                     "lora_enabled": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "LoRA Enabled",
+                        "display_name": "LoRA enabled",
                         "short_desc": "Whether the resource hosts LoRA sessions or a single full-weight session",
                         "example_value": True,
                     },
                     "optimizer_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Optimizer Config",
+                        "display_name": "Optimizer config",
                         "short_desc": "Optimizer configuration for this resource",
                         "fields": {
                             "muon": <RestSchemaFieldOverlayInfo>{
@@ -3772,13 +3772,13 @@ public class TogetherManifest {
                                     "scaling_strategy": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "MUON_SCALING_STRATEGY_UNSPECIFIED",
-                                            "display_name": "Muon Scaling Strategy Unspecified",
+                                            "display_name": "Muon scaling strategy unspecified",
                                         }, <AllowedValueInfo>{
                                             "value": "MUON_SCALING_STRATEGY_MATCH_ADAMW",
-                                            "display_name": "Muon Scaling Strategy Match Adamw",
+                                            "display_name": "Muon scaling strategy match AdamW",
                                         }, <AllowedValueInfo>{
                                             "value": "MUON_SCALING_STRATEGY_ORIGINAL",
-                                            "display_name": "Muon Scaling Strategy Original",
+                                            "display_name": "Muon scaling strategy original",
                                         },),
                                     },
                                 },
@@ -3799,34 +3799,34 @@ public class TogetherManifest {
                 "operation_id": "estimateModelResourcesCost",
                 "fields": {
                     "base_model": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Base Model",
+                        "display_name": "Base model",
                         "short_desc": "Base model to provision the resource for",
                         "preselected": True,
                         "required": True,
                         "example_value": "Qwen/Qwen3-0.6B",
                     },
                     "compute_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Compute Config",
+                        "display_name": "Compute config",
                         "short_desc": "Compute layout to provision",
                         "fields": {
                             "gpu_type": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "H100-80GB",
-                                    "display_name": "H100 80 Gb",
+                                    "display_name": "H100 80 GB",
                                 }, <AllowedValueInfo>{
                                     "value": "B200-SXM",
-                                    "display_name": "B200 Sxm",
+                                    "display_name": "B200 SXM",
                                 },),
                             },
                         },
                     },
                     "lora_enabled": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "LoRA Enabled",
+                        "display_name": "LoRA enabled",
                         "short_desc": "Whether the resource hosts LoRA sessions or a single full-weight session",
                         "example_value": True,
                     },
                     "optimizer_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Optimizer Config",
+                        "display_name": "Optimizer config",
                         "short_desc": "Optimizer configuration for this resource",
                         "fields": {
                             "muon": <RestSchemaFieldOverlayInfo>{
@@ -3834,13 +3834,13 @@ public class TogetherManifest {
                                     "scaling_strategy": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "MUON_SCALING_STRATEGY_UNSPECIFIED",
-                                            "display_name": "Muon Scaling Strategy Unspecified",
+                                            "display_name": "Muon scaling strategy unspecified",
                                         }, <AllowedValueInfo>{
                                             "value": "MUON_SCALING_STRATEGY_MATCH_ADAMW",
-                                            "display_name": "Muon Scaling Strategy Match Adamw",
+                                            "display_name": "Muon scaling strategy match AdamW",
                                         }, <AllowedValueInfo>{
                                             "value": "MUON_SCALING_STRATEGY_ORIGINAL",
-                                            "display_name": "Muon Scaling Strategy Original",
+                                            "display_name": "Muon scaling strategy original",
                                         },),
                                     },
                                 },
@@ -3860,7 +3860,7 @@ public class TogetherManifest {
                 "operation_id": "getModelResources",
                 "fields": {
                     "model_resources_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Resources ID",
+                        "display_name": "Model resources ID",
                         "short_desc": "Value for Model Resources ID",
                         "preselected": True,
                         "required": True,
@@ -3880,7 +3880,7 @@ public class TogetherManifest {
                 "operation_id": "stopModelResources",
                 "fields": {
                     "model_resources_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Resources ID",
+                        "display_name": "Model resources ID",
                         "short_desc": "Value for Model Resources ID",
                         "preselected": True,
                         "required": True,
@@ -3917,13 +3917,13 @@ public class TogetherManifest {
                         "short_desc": "Value for After",
                     },
                     "model_resources_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Resources ID",
+                        "display_name": "Model resources ID",
                         "short_desc": "Value for Model Resources ID",
                         "ref_data": "model-resources",
                         "supports_custom_values": True,
                     },
                     "created_by": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Created By",
+                        "display_name": "Created by",
                         "short_desc": "Value for Created By",
                     },
                 },
@@ -3939,21 +3939,21 @@ public class TogetherManifest {
                 "operation_id": "startTrainingSession",
                 "fields": {
                     "resume_from_checkpoint_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Resume From Checkpoint ID",
+                        "display_name": "Resume from checkpoint ID",
                         "short_desc": "Checkpoint ID to resume from",
                         "example_value": "123e4567-e89b-12d3-a456-426614174000",
                     },
                     "resume_from_hf_checkpoint": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Resume From Hugging Face Checkpoint",
+                        "display_name": "Resume from Hugging Face checkpoint",
                         "short_desc": "HuggingFace repo (or hf://) to resume model weights from",
                         "example_value": "your-org/llama-3-8b-finetuned",
                     },
                     "lora_config": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "LoRA Config",
+                        "display_name": "LoRA config",
                         "short_desc": "LoRA adapter configuration for the session",
                     },
                     "model_resources_id": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Resources ID",
+                        "display_name": "Model resources ID",
                         "short_desc": "Model resource to attach the session to",
                         "preselected": True,
                         "required": True,
@@ -3962,7 +3962,7 @@ public class TogetherManifest {
                         "supports_custom_values": True,
                     },
                     "display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Display Name",
+                        "display_name": "Display name",
                         "short_desc": "Optional display name used to identify the training session",
                         "example_value": "gsm8k-experiment-2",
                     },
@@ -3971,7 +3971,7 @@ public class TogetherManifest {
                         "short_desc": "Optional auxiliary metadata to associate with the training session",
                     },
                     "load_optimizer": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Load Optimizer",
+                        "display_name": "Load optimizer",
                         "short_desc": "Whether to restore optimizer state and step from a training checkpoint",
                         "example_value": True,
                     },
@@ -4018,7 +4018,7 @@ public class TogetherManifest {
                 "operation_id": "updateTrainingSession",
                 "fields": {
                     "display_name": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Display Name",
+                        "display_name": "Display name",
                         "short_desc": "Display name to update",
                     },
                     "metadata": <RestSchemaFieldOverlayInfo>{
@@ -4184,25 +4184,25 @@ public class TogetherManifest {
                             "type": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "LOSS_TYPE_UNSPECIFIED",
-                                    "display_name": "Loss Type Unspecified",
+                                    "display_name": "Loss type unspecified",
                                 }, <AllowedValueInfo>{
                                     "value": "LOSS_TYPE_CROSS_ENTROPY",
-                                    "display_name": "Loss Type Cross Entropy",
+                                    "display_name": "Loss type cross entropy",
                                 }, <AllowedValueInfo>{
                                     "value": "LOSS_TYPE_GRPO",
-                                    "display_name": "Loss Type Grpo",
+                                    "display_name": "Loss type GRPO",
                                 }, <AllowedValueInfo>{
                                     "value": "LOSS_TYPE_IMPORTANCE_SAMPLING",
-                                    "display_name": "Loss Type Importance Sampling",
+                                    "display_name": "Loss type importance sampling",
                                 }, <AllowedValueInfo>{
                                     "value": "LOSS_TYPE_PPO",
-                                    "display_name": "Loss Type Ppo",
+                                    "display_name": "Loss type PPO",
                                 }, <AllowedValueInfo>{
                                     "value": "LOSS_TYPE_CISPO",
-                                    "display_name": "Loss Type Cispo",
+                                    "display_name": "Loss type CISPO",
                                 }, <AllowedValueInfo>{
                                     "value": "LOSS_TYPE_DRO",
-                                    "display_name": "Loss Type Dro",
+                                    "display_name": "Loss type DRO",
                                 },),
                             },
                             "grpo_params": <RestSchemaFieldOverlayInfo>{
@@ -4210,25 +4210,25 @@ public class TogetherManifest {
                                     "agg_type": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "GRPO_LOSS_AGGREGATION_TYPE_UNSPECIFIED",
-                                            "display_name": "Grpo Loss Aggregation Type Unspecified",
+                                            "display_name": "GRPO loss aggregation type unspecified",
                                         }, <AllowedValueInfo>{
                                             "value": "GRPO_LOSS_AGGREGATION_TYPE_FIXED_HORIZON",
-                                            "display_name": "Grpo Loss Aggregation Type Fixed Horizon",
+                                            "display_name": "GRPO loss aggregation type fixed horizon",
                                         }, <AllowedValueInfo>{
                                             "value": "GRPO_LOSS_AGGREGATION_TYPE_TOKEN_MEAN",
-                                            "display_name": "Grpo Loss Aggregation Type Token Mean",
+                                            "display_name": "GRPO loss aggregation type token mean",
                                         }, <AllowedValueInfo>{
                                             "value": "GRPO_LOSS_AGGREGATION_TYPE_SEQUENCE_MEAN",
-                                            "display_name": "Grpo Loss Aggregation Type Sequence Mean",
+                                            "display_name": "GRPO loss aggregation type sequence mean",
                                         },),
                                     },
                                     "ratio_type": <RestSchemaFieldOverlayInfo>{
                                         "allowed_values": (<AllowedValueInfo>{
                                             "value": "GRPO_LOSS_RATIO_TYPE_TOKEN",
-                                            "display_name": "Grpo Loss Ratio Type Token",
+                                            "display_name": "GRPO loss ratio type token",
                                         }, <AllowedValueInfo>{
                                             "value": "GRPO_LOSS_RATIO_TYPE_SEQUENCE",
-                                            "display_name": "Grpo Loss Ratio Type Sequence",
+                                            "display_name": "GRPO loss ratio type sequence",
                                         },),
                                     },
                                 },
@@ -4270,16 +4270,16 @@ public class TogetherManifest {
                             "dtype": <RestSchemaFieldOverlayInfo>{
                                 "allowed_values": (<AllowedValueInfo>{
                                     "value": "D_TYPE_UNSPECIFIED",
-                                    "display_name": "D Type Unspecified",
+                                    "display_name": "D type unspecified",
                                 }, <AllowedValueInfo>{
                                     "value": "D_TYPE_INT64",
-                                    "display_name": "D Type Int64",
+                                    "display_name": "D type int64",
                                 }, <AllowedValueInfo>{
                                     "value": "D_TYPE_FLOAT32",
-                                    "display_name": "D Type Float32",
+                                    "display_name": "D type float32",
                                 }, <AllowedValueInfo>{
                                     "value": "D_TYPE_BFLOAT16",
-                                    "display_name": "D Type Bfloat16",
+                                    "display_name": "D type bfloat16",
                                 },),
                             },
                         },
@@ -4383,11 +4383,11 @@ public class TogetherManifest {
                 "operation_id": "OptimStep",
                 "fields": {
                     "adam_params": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Adam Params",
+                        "display_name": "Adam params",
                         "short_desc": "Adam optimizer overrides for this step",
                     },
                     "muon_params": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Muon Params",
+                        "display_name": "Muon params",
                         "short_desc": "Muon optimizer overrides for this step",
                     },
                     "session_id": <RestSchemaFieldOverlayInfo>{
@@ -4411,19 +4411,19 @@ public class TogetherManifest {
                 "operation_id": "WeightsSync",
                 "fields": {
                     "weight_sync_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Weight Sync Type",
+                        "display_name": "Weight sync type",
                         "short_desc": "How updated parameters are made available for sampling",
                         "preselected": True,
                         "required": True,
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "WEIGHT_SYNC_TYPE_SYNCHRONOUS",
-                            "display_name": "Weight Sync Type Synchronous",
+                            "display_name": "Weight sync type synchronous",
                         }, <AllowedValueInfo>{
                             "value": "WEIGHT_SYNC_TYPE_BACKGROUND_PUBLISH",
-                            "display_name": "Weight Sync Type Background Publish",
+                            "display_name": "Weight sync type background publish",
                         }, <AllowedValueInfo>{
                             "value": "WEIGHT_SYNC_TYPE_PIPELINE",
-                            "display_name": "Weight Sync Type Pipeline",
+                            "display_name": "Weight sync type pipeline",
                         },),
                     },
                     "session_id": <RestSchemaFieldOverlayInfo>{
@@ -4447,37 +4447,37 @@ public class TogetherManifest {
                 "operation_id": "Sample",
                 "fields": {
                     "model_inputs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Model Inputs",
+                        "display_name": "Model inputs",
                         "short_desc": "Model inputs to sample from",
                         "preselected": True,
                         "required": True,
                     },
                     "sampling_params": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Sampling Params",
+                        "display_name": "Sampling params",
                         "short_desc": "Optional sampling parameters",
                     },
                     "num_samples": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Num Samples",
+                        "display_name": "Num samples",
                         "short_desc": "Number of completions to generate per prompt",
                         "example_value": 1,
                     },
                     "prompt_logprobs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Prompt Logprobs",
+                        "display_name": "Prompt logprobs",
                         "short_desc": "Prompt Logprobs",
                         "example_value": False,
                     },
                     "topk_prompt_logprobs": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Topk Prompt Logprobs",
+                        "display_name": "Topk prompt logprobs",
                         "short_desc": "Topk Prompt Logprobs",
                         "example_value": 0,
                     },
                     "return_routed_experts": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Return Routed Experts",
+                        "display_name": "Return routed experts",
                         "short_desc": "Return Routed Experts",
                         "example_value": False,
                     },
                     "return_routed_experts_object_uri": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Return Routed Experts Object Uri",
+                        "display_name": "Return routed experts object URI",
                         "short_desc": "Return Routed Experts Object Uri",
                         "example_value": False,
                     },
@@ -4624,13 +4624,13 @@ public class TogetherManifest {
                         "required": True,
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "CHECKPOINT_VARIANT_UNSPECIFIED",
-                            "display_name": "Checkpoint Variant Unspecified",
+                            "display_name": "Checkpoint variant unspecified",
                         }, <AllowedValueInfo>{
                             "value": "CHECKPOINT_VARIANT_MERGED",
-                            "display_name": "Checkpoint Variant Merged",
+                            "display_name": "Checkpoint variant merged",
                         }, <AllowedValueInfo>{
                             "value": "CHECKPOINT_VARIANT_ADAPTER",
-                            "display_name": "Checkpoint Variant Adapter",
+                            "display_name": "Checkpoint variant adapter",
                         },),
                     },
                 },
@@ -4672,7 +4672,7 @@ public class TogetherManifest {
                         "required": True,
                     },
                     "add_on_type": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Add On Type",
+                        "display_name": "Add on type",
                         "short_desc": "Type of add-on",
                         "preselected": True,
                         "required": True,
@@ -4810,11 +4810,11 @@ public class TogetherManifest {
                         "required": True,
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Value for Page Size",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "Value for Page Token",
                     },
                     "state": <RestSchemaFieldOverlayInfo>{
@@ -4822,7 +4822,7 @@ public class TogetherManifest {
                         "short_desc": "Value for State",
                     },
                     "order_by": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Value for Order By",
                     },
                     "trigger": <RestSchemaFieldOverlayInfo>{
@@ -4852,19 +4852,19 @@ public class TogetherManifest {
                         "required": True,
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_VM_ONLY",
-                            "display_name": "Remediation Mode Vm Only",
+                            "display_name": "Remediation mode VM only",
                         }, <AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_HOST_AWARE",
-                            "display_name": "Remediation Mode Host Aware",
+                            "display_name": "Remediation mode host aware",
                         }, <AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_EVICT_WITHOUT_REPLACEMENT",
-                            "display_name": "Remediation Mode Evict Without Replacement",
+                            "display_name": "Remediation mode evict without replacement",
                         }, <AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_REBOOT_VM",
-                            "display_name": "Remediation Mode Reboot Vm",
+                            "display_name": "Remediation mode reboot VM",
                         }, <AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_HOST_POWER_CYCLE",
-                            "display_name": "Remediation Mode Host Power Cycle",
+                            "display_name": "Remediation mode host power cycle",
                         },),
                     },
                     "reason": <RestSchemaFieldOverlayInfo>{
@@ -4947,19 +4947,19 @@ public class TogetherManifest {
                         "short_desc": "Remediation mode to use after approval",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_VM_ONLY",
-                            "display_name": "Remediation Mode Vm Only",
+                            "display_name": "Remediation mode VM only",
                         }, <AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_HOST_AWARE",
-                            "display_name": "Remediation Mode Host Aware",
+                            "display_name": "Remediation mode host aware",
                         }, <AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_EVICT_WITHOUT_REPLACEMENT",
-                            "display_name": "Remediation Mode Evict Without Replacement",
+                            "display_name": "Remediation mode evict without replacement",
                         }, <AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_REBOOT_VM",
-                            "display_name": "Remediation Mode Reboot Vm",
+                            "display_name": "Remediation mode reboot VM",
                         }, <AllowedValueInfo>{
                             "value": "REMEDIATION_MODE_HOST_POWER_CYCLE",
-                            "display_name": "Remediation Mode Host Power Cycle",
+                            "display_name": "Remediation mode host power cycle",
                         },),
                     },
                     "cluster_id": <RestSchemaFieldOverlayInfo>{
@@ -5090,11 +5090,11 @@ public class TogetherManifest {
                         "short_desc": "Value for Cluster ID",
                     },
                     "page_size": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Size",
+                        "display_name": "Page size",
                         "short_desc": "Value for Page Size",
                     },
                     "page_token": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Page Token",
+                        "display_name": "Page token",
                         "short_desc": "Value for Page Token",
                     },
                     "status": <RestSchemaFieldOverlayInfo>{
@@ -5102,28 +5102,28 @@ public class TogetherManifest {
                         "short_desc": "Value for Status",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "PHC_ALERT_STATUS_FIRING",
-                            "display_name": "Phc Alert Status Firing",
+                            "display_name": "PHC alert status firing",
                         }, <AllowedValueInfo>{
                             "value": "PHC_ALERT_STATUS_RESOLVED",
-                            "display_name": "Phc Alert Status Resolved",
+                            "display_name": "PHC alert status resolved",
                         }, <AllowedValueInfo>{
                             "value": "PHC_ALERT_STATUS_ALL",
-                            "display_name": "Phc Alert Status All",
+                            "display_name": "PHC alert status all",
                         },),
                     },
                     "severity_filter": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Severity Filter",
+                        "display_name": "Severity filter",
                         "short_desc": "Value for Severity Filter",
                     },
                     "order_by": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Order By",
+                        "display_name": "Order by",
                         "short_desc": "Value for Order By",
                         "allowed_values": (<AllowedValueInfo>{
                             "value": "PHC_ALERT_ORDER_STARTED_AT_ASC",
-                            "display_name": "Phc Alert Order Started At Asc",
+                            "display_name": "PHC alert order started at asc",
                         }, <AllowedValueInfo>{
                             "value": "PHC_ALERT_ORDER_STARTED_AT_DESC",
-                            "display_name": "Phc Alert Order Started At Desc",
+                            "display_name": "PHC alert order started at desc",
                         },),
                     },
                 },
