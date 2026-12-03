@@ -1396,6 +1396,19 @@ static_assert(alignof(QoreSelfMemberSiteCache) == alignof(uint64_t), "the site c
 uint64_t qore_rt_load_self_member_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
         ExceptionSink* xsink);
 
+//! A hard comparison (\c === or, with \a negate, \c !==) of the value of \a other_bits with a member of self that
+//! the code reads only for it: qore_rt_load_self_member_cached() and the comparison in one call (qore#8233)
+/** The member is read and raises as qore_rt_load_self_member_cached() reads it, at the place of the comparison, which
+    follows the read with nothing between them (QoreIRToLLVM::findComparedMemberReads()); the value is compared under
+    the object's read lock without a reference when it is identical to \a other_bits
+    (qore_object_private::compareMemberBitsResolvedPrehashed()), else with \a other_bits as the left operand of
+    QoreValue::isEqualHard(), as the native code of a hard comparison compares them.
+
+    @return the boxed boolean result, or no value if an exception was raised
+*/
+uint64_t qore_rt_self_member_cached_hard_eq(const char* member_name, QoreSelfMemberSiteCache* cache,
+        uint64_t other_bits, int32_t negate, ExceptionSink* xsink);
+
 //! As qore_rt_load_self_member_for_call(), with the site cache of qore_rt_load_self_member_cached()
 uint64_t qore_rt_load_self_member_for_call_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
         ExceptionSink* xsink);
@@ -1727,6 +1740,19 @@ uint64_t qore_rt_hashdecl_member_access_slot(uint64_t hash_val, const char* key,
         int32_t slot, ExceptionSink* xsink);
 uint64_t qore_rt_hashdecl_member_access_slot_guarded(uint64_t hash_val,
         const char* key, int32_t slot, ExceptionSink* xsink);
+
+//! As qore_rt_hashdecl_member_access_slot(), for a value that the code only compares: no reference (qore#8233)
+/** The value is borrowed from the hash, which the code holds until the comparison (a local that nothing between the
+    read and the comparison can write: see QoreIRToLLVM::findComparedMemberReads()); the member's declared type admits
+    no list or hash, so the value is never a weak reference to one, and a weak reference to an object reads as its
+    object, which the weak reference keeps allocated.  The member found by its slot is identified by its key's length
+    and bytes (\a key_len); a hash whose layout changed (a key removed and added again) is read by key.  The guarded
+    form accepts any value, and gives no value for one that is not a hash.
+*/
+uint64_t qore_rt_hashdecl_member_peek_slot(uint64_t hash_val, const char* key, uint32_t key_len, int32_t slot,
+        ExceptionSink* xsink);
+uint64_t qore_rt_hashdecl_member_peek_slot_guarded(uint64_t hash_val, const char* key, uint32_t key_len,
+        int32_t slot, ExceptionSink* xsink);
 
 //! Test the truth value of a constant hash key without materializing an owned
 //! lookup result. Guarded variants accept NOTHING and other non-hash values.

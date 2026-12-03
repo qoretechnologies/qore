@@ -472,8 +472,14 @@
 
     @par Sandboxed Code Cannot Disturb Other Callers Through Shared Runtime State
     Sandboxed code cannot move the process-wide fast clock, set the clock or waiter of a shared embedder rate limiter,
-    get or place an EDIFACT release in the process-wide registry, or see the locks of standard module classes
-    (see @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
+    get or place an EDIFACT release in the process-wide registry, see the locks of standard module classes, or see or
+    act on the threads and asynchronous I/O work of other tenants (see @ref sandbox_module_state,
+    @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
+
+    @par Library Code Gives Code Restricted from Thread Information Only Its Own Threads
+    Library code that reports on the threads of the process for a %Program restricted with
+    @ref Qore::PO_NO_THREAD_INFO "PO_NO_THREAD_INFO" gives it only its own thread and the threads that run its code
+    (see @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
     @par Subclasses of Restricted Code Do Not Reach the Private State of Lent Objects
     The code of a class that code restricted from the file system, the network or external information declared, also
@@ -1728,6 +1734,18 @@
     @ref Qore::rename_no_replace() "rename_no_replace()" renames a path only if the target does not exist, checking
     and renaming atomically, so that of concurrent renames to one absent target exactly one succeeds
     (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+
+    @par Unnamed Files
+    @ref Qore::File::openUnnamed() "File::openUnnamed()" creates an unnamed file in a directory (Linux), which
+    @ref Qore::File::linkUnnamed() "File::linkUnnamed()" links to an absent path atomically, so that a complete file can
+    be published where a sandbox policy allows creating but not deleting files (see @ref sandbox_unnamed_files;
+    <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
+    @par Filesystem Policy Query and the Mode of an Open File
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
+    whether the filesystem policy in force for it allows an access to a path, and
+    @ref Qore::File::chmod() "File::chmod()" sets the mode of an open file
+    (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
 
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
@@ -3389,10 +3407,15 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" created with a maximum below 3 and no minimum, or a minimum
-      above 10 and no maximum, has a @ref datasourcepool_min_max "default minimum or maximum" that fits the other one,
-      instead of opening more connections than the pool had room for and corrupting memory
-      (<a href="https://github.com/qoretechnologies/qore/issues/8316">issue 8316</a>)
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" allocates memory for its connections as it opens them, not for
+      its @ref datasourcepool_min_max "maximum" when it is created, and @ref Qore::SQL::DatasourcePool::copy() "copy()"
+      raises the error of a copy whose connections cannot be opened without attaching the copy
+      (<a href="https://github.com/qoretechnologies/qore/issues/8328">issue 8328</a>)
+
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" given a maximum below 3 and no minimum, or a minimum above 10
+      and no maximum, gets a @ref datasourcepool_min_max "default minimum or maximum" that fits the other one in every
+      constructor: the hash and string forms opened more connections than the pool had room for, corrupting memory,
+      and the positional one refused it (<a href="https://github.com/qoretechnologies/qore/issues/8316">issue 8316</a>)
 
     - a @ref Qore::SQL::DatasourcePool::setWarningCallback() "DatasourcePool warning callback" that releases the
       thread's connection now raises \c DATASOURCEPOOL-ERROR instead of double-freeing or using an unowned connection

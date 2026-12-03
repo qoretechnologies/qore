@@ -150,6 +150,46 @@ constexpr unsigned QCR_SCOPE_CANCEL = (1u << 2);
 //! all cancellation request bits
 constexpr unsigned QCR_ALL = QCR_THREAD_CANCEL | QCR_SANDBOX_LIMIT | QCR_SCOPE_CANCEL;
 
+//! The code that started a thread, as the thread visibility rule sees it (qore#6750)
+/** Recorded when the TID is taken for a thread that runs on behalf of the starting code (the \c background operator,
+    q_start_thread() without \ref QTF_NO_SANDBOX_INHERIT); a thread that serves every caller (a worker of a pool or of
+    the async I/O controller), a thread registered or reserved by a module and the threads that the library starts
+    itself have none, and so belong to no tenant
+*/
+struct QoreThreadCreator {
+    //! the tenant of the starting code (qore_caller_tenant_id()), or empty
+    std::string tenant;
+};
+
+//! What the calling code may see of the threads of the process, and act on (qore#6750)
+/** See qore_get_thread_visibility().  A restricted view shows the calling thread, the threads that code of the
+    caller's tenant started (QoreThreadCreator), and the threads that run code of the caller's scope Program, whose
+    call stacks are then given with the frames of that Program's code only
+*/
+struct QoreThreadVisibility {
+    //! false: the calling code sees every thread
+    bool restricted = false;
+    //! the tenant whose threads the calling code sees (qore_caller_tenant_id()), or empty for none
+    std::string tenant;
+    //! the Program whose code a thread must run to be visible, or 0
+    qore_program_id_t scope_pgm_id = 0;
+    //! the TIDs of the threads that are in the scope Program (its own record), sorted: the only candidates for the
+    //! rule of the code that a thread runs
+    std::vector<int> scope_tids;
+    //! the calling thread's TID
+    int own_tid = 0;
+};
+
+//! Sets the creator record of a thread that the calling code starts on its own behalf (qore#6750)
+/** @return 0 for success, -1 if an exception was raised (out of memory)
+*/
+DLLLOCAL int qore_thread_creator(QoreThreadCreator& creator, ExceptionSink* xsink);
+
+//! Sets what the calling code may see of the threads of the process (qore#6750)
+/** @return 0 for success, -1 if an exception was raised (out of memory)
+*/
+DLLLOCAL int qore_get_thread_visibility(QoreThreadVisibility& vis, ExceptionSink* xsink);
+
 // this structure holds all thread data that can be addressed with the qore tid
 class ThreadEntry {
 public:
@@ -158,6 +198,10 @@ public:
     ThreadData* thread_data;
     unsigned char status;
     bool joined; // if set to true then pthread_detach should not be called on exit
+
+    //! the code that started the thread, for the visibility of the thread (qore#6750); only changed under
+    //! thread_list.lck
+    QoreThreadCreator creator;
 
     //! incremented each time the entry is released, so a waiter can tell a TID's reuse from the thread it waits for
     /** only changed under thread_list.lck */
@@ -375,10 +419,23 @@ public:
             : nullptr;
     }
 
-    DLLLOCAL int get(int status = QTS_NA, bool reuse_last = false) {
+    //! Takes a TID for a new thread
+    /** @param status the status of the entry
+        @param reuse_last true to take the TID taken last again, if it is free
+        @param creator the code that starts the thread on its own behalf (see qore_thread_creator()), taken before the
+        lock, as it takes the sandbox's own locks; empty for a thread that belongs to no tenant (qore#6750)
+    */
+    DLLLOCAL int get(int status = QTS_NA, bool reuse_last = false, QoreThreadCreator creator = QoreThreadCreator()) {
         int tid = -1;
         AutoLocker al(lck);
 
+#ifdef DEBUG
+        // test hook: the TID that the next thread takes, if it is free (see dbgSetNextTid())
+        if (dbg_next_tid > 0 && dbg_next_tid < MAX_QORE_THREADS && entry[dbg_next_tid].available()) {
+            tid = dbg_next_tid;
+            dbg_next_tid = 0;
+        } else
+#endif
         if (current_tid == MAX_QORE_THREADS) {
             int i = last_tid + 1;
             while (true) {
@@ -412,6 +469,7 @@ public:
         assert(entry[tid].available());
 
         entry[tid].allocate(new tid_node(tid), status);
+        entry[tid].creator = std::move(creator);
         ++num_threads;
         //printf("t%d cs=0\n", tid);
 
@@ -510,7 +568,11 @@ public:
         The wait ends when the TID is released, i.e. when the thread is no longer in the list returned by
         thread_list() and no longer counted by num_threads(); a thread that later gets the same TID is not waited for.
     */
-    DLLLOCAL int joinThread(int tid, int64 timeout_ms, ExceptionSink* xsink);
+    //! @param vis if not nullptr, the visibility of the calling code: a thread that it may not see is not joined,
+    //! decided under the same lock as the join (qore#6750)
+    //! @return 0 if the thread has terminated, ETIMEDOUT, -1 for an exception, or -2 if \a vis does not show it
+    DLLLOCAL int joinThread(int tid, int64 timeout_ms, ExceptionSink* xsink,
+        const QoreThreadVisibility* vis = nullptr);
 
     //! returns true if the thread that had the given release count has been released; acquires lck
     DLLLOCAL bool released(int tid, uint64_t count) {
@@ -530,6 +592,15 @@ public:
         entry[tid].activate(tid, pthread_self(), nullptr, true);
         return 0;
     }
+
+#ifdef DEBUG
+    //! Test hook: the next thread takes the given TID if it is free then, so that a test can make a TID be reused
+    //! (qore#6750)
+    DLLLOCAL void dbgSetNextTid(int tid) {
+        AutoLocker al(lck);
+        dbg_next_tid = tid;
+    }
+#endif
 
     DLLLOCAL unsigned getNumThreads() const {
         return num_threads.load(std::memory_order_relaxed);
@@ -553,7 +624,31 @@ public:
     */
     DLLLOCAL void forkChild(int tid);
 
-    DLLLOCAL QoreHashNode* getAllCallStacks();
+    //! Returns the call stacks of the threads visible with \a vis (qore#6750)
+    DLLLOCAL QoreHashNode* getAllCallStacks(const QoreThreadVisibility& vis);
+
+    //! Returns true if the thread with the TID is visible with \a vis; call with lck held (qore#6750)
+    /** @param tid a TID in use
+        @param vis the visibility of the calling code
+        @param by_frame if not nullptr, set to true if the thread is visible only because it runs code of the scope
+        Program, whose call stack is then cut below that code
+    */
+    DLLLOCAL bool visibleLocked(int tid, const QoreThreadVisibility& vis, bool* by_frame = nullptr) const;
+
+    //! Returns true if code with \a vis sees a thread that the given code started (the creator rule; qore#6750)
+    DLLLOCAL static bool creatorVisible(const QoreThreadCreator& creator, const QoreThreadVisibility& vis);
+
+    //! Returns the visibility of every thread of the list with \a vis, indexed by TID; call with lck held (qore#6750)
+    /** The call stacks of the threads that are visible only if they run code of the scope Program are walked
+        together, with one memory barrier for all of them (see stackRunsProgram()), so that a call costs the caller
+        no more than one walk of the stacks, and the threads that it walks no more than a pop that waits for it
+
+        @param vis the visibility of the calling code
+        @param by_frame set, for each TID, to true if the thread is visible only because it runs code of the scope
+        Program
+        @return the visible TIDs, in the order of the list
+    */
+    DLLLOCAL std::vector<int> visibleTids(const QoreThreadVisibility& vis, std::vector<bool>& by_frame) const;
 
     //! Build the callstack-element hash for a frame
     DLLLOCAL static QoreHashNode* getCallStackHash(const QoreStackLocation& loc);
@@ -561,7 +656,13 @@ public:
     DLLLOCAL static QoreHashNode* getCallStackHash(qore_call_t type, const std::string& code,
         const QoreProgramLocation& loc);
 
-    DLLLOCAL QoreListNode* getCallStack(const QoreStackLocation* stack_location) const;
+    //! Returns the call stack from the given location outward
+    /** @param stack_location the innermost location
+        @param cut_pgm_id if not 0, only the frames of code of the Program with this ID are given, none if no frame is
+        (qore#6750)
+    */
+    DLLLOCAL QoreListNode* getCallStack(const QoreStackLocation* stack_location,
+        qore_program_id_t cut_pgm_id = 0) const;
 
     //! Returns the call stack of another thread, or nullptr if it is empty
     /** @param td the thread's data, which the caller keeps in place by holding lck
@@ -571,7 +672,13 @@ public:
         waits, and only if it pops during the walk.  If both are needed, lck is acquired before the thread's
         stack_walk_lck, as here.
     */
-    DLLLOCAL QoreListNode* walkCallStack(ThreadData* td) const;
+    DLLLOCAL QoreListNode* walkCallStack(ThreadData* td, qore_program_id_t cut_pgm_id = 0) const;
+
+    //! Returns true if a frame of the call stack of another thread is code of the Program with the ID (qore#6750)
+    /** @param td the thread's data, which the caller keeps in place by holding lck; walked as in walkCallStack()
+        @param pgm_id the ID of the Program
+    */
+    DLLLOCAL bool stackRunsProgram(ThreadData* td, qore_program_id_t pgm_id) const;
 
     DLLLOCAL QoreHashNode* getParentCallerLocation(const QoreStackLocation* stack_location, size_t offset) const;
 
@@ -796,7 +903,10 @@ public:
 
         @return 0 if the request was delivered, -1 if the thread is not active
     */
-    DLLLOCAL int cancelThread(int tid, const char* reason, qore_program_id_t scope_pgm_id);
+    //! @param vis if not nullptr, the visibility of the calling code: a thread that it may not see is not found,
+    //! decided under the same lock as the request (qore#6750)
+    DLLLOCAL int cancelThread(int tid, const char* reason, qore_program_id_t scope_pgm_id,
+        const QoreThreadVisibility* vis = nullptr);
 
     //! Sets the lifecycle event hub of the calling background thread, so that cancellation requests are published
     /** @param tid the calling thread's TID
@@ -842,7 +952,9 @@ public:
     //! Gets the name of the active thread with the given ID; returns -1 if there is no such thread; acquires lck
     /** Only defined on platforms with thread names (QORE_HAVE_THREAD_NAME)
     */
-    DLLLOCAL int getThreadName(int tid, QoreString& str);
+    //! @param vis if not nullptr, the visibility of the calling code: a thread that it may not see is not found,
+    //! decided under the same lock as the read (qore#6750)
+    DLLLOCAL int getThreadName(int tid, QoreString& str, const QoreThreadVisibility* vis = nullptr);
 
 protected:
     //! Clears all cancellation state for the given thread; lck must be held
@@ -852,6 +964,11 @@ protected:
 
     // lock for reading the thread list
     mutable QoreThreadLock lck;
+#ifdef DEBUG
+    //! the TID that the next thread takes (see dbgSetNextTid()); guarded by lck
+    int dbg_next_tid = 0;
+#endif
+
     //! guards join_cond; see joinThread()
     /** cannot be lck: a cancellable wait takes lck (qore_check_cancel()) while it holds the mutex it waits with.
         Lock order: join_lck, then lck.  lck must never be held when join_lck is taken.

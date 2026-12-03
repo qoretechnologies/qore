@@ -3473,7 +3473,7 @@ public:
     DLLLOCAL int preregisterNewThread(ExceptionSink* xsink) {
         // declared before the lock, so that a transition is published after it is released
         ProgramThreadActivityPublisher activity;
-        bool module_closed = false;
+        [[maybe_unused]] bool module_closed = false;
         {
             // grab program-level lock
             AutoLocker al(plock);
@@ -4457,6 +4457,15 @@ public:
         updateFastClosedIntern();
         clear = deferred_derefs.empty();
         return derefs;
+    }
+
+    //! Appends the TIDs of the threads in this Program to \a tids (qore#6750); takes plock
+    DLLLOCAL void getThreadTids(std::vector<int>& tids) {
+        AutoLocker al(plock);
+        tids.reserve(tids.size() + tidmap.size());
+        for (auto& i : tidmap) {
+            tids.push_back(i.first);
+        }
     }
 
     // gets a list of all thread IDs using this Program

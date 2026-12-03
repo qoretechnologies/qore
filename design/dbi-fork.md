@@ -33,8 +33,8 @@ registry's child handler. The DBI objects record the generation they belong to:
 `qore_ds_private::abandon()` drops an inherited connection without calling the driver: the private data, the
 statement set and the placeholders of statements destroyed in other threads are handed to
 `qore_dbi_keep_abandoned()`, which keeps them reachable (as memory that the process still refers to, not as
-leaks) until the process ends, and the datasource is left closed with no transaction. The containers are swapped
-out without being traversed, since a thread of the parent can have been changing them when the process was copied.
+leaks) until the process ends, and the datasource is left closed with no transaction. The containers are given up
+without any operation on them (see "Inherited containers" below).
 A statement drops its inherited driver data itself (`QoreSQLStatement::dropInheritedData()`), at the start of every
 action, of its destruction and of the transaction callbacks. The check reads only the statement's atomic generation,
 which the thread that holds the statement's connection sets when it prepares the statement: the other threads that
@@ -45,21 +45,32 @@ the statement.
 The memory given up is a fixed amount for each inherited connection and statement; connections that the child opens
 itself are freed normally.
 
-The typed result hashdecl cache (`qore_ds_private::typed_result_hashdecl_cache`, filled by
-`qore_dbi_make_typed_select_result()` and `qore_dbi_make_typed_select_rows_result()` for `selectTyped()` and
-`selectRowsTyped()`) is given up the same way, without traversing it. A parent thread can have been changing it under
-`qore_ds_private::m` when the process was copied: between the node insertion of `operator[]` and the assignment of the
-hashdecl in `getTypedResultHashDecl()` (a null hashdecl, or a tree in the middle of a rebalance), or while
-`clearTypedResultHashDeclCache()` releases the hashdecls, which can happen after `isopen` became false. The child
-handler (`qore_ds_private::forkChild()`) therefore marks the cache of every datasource as inherited
-(`typed_result_hashdecl_cache_inherited`), open or closed, without touching the map. The first lookup or cleanup in the
-child (`getTypedResultHashDecl()`, `clearTypedResultHashDeclCache()` from `close()`, `abandon()` or the destructor)
-hands the pointer to the inherited map to process-lifetime storage (`qore_dbi_keep_abandoned()`) under `m`. The cache
-is held by pointer (allocated with its first hashdecl, destroyed when it is cleared) so that no operation runs on the
-inherited map, not even a swap, which writes to its root node: a parent thread in the middle of `clear()` has freed
-nodes that the copied header still points to. The hashdecls of the inherited map are neither read nor released in the
-child; the child's cache is its own and is cleared normally. A grandchild inherits
-the child's cache and gives it up the same way.
+## Inherited containers
+
+A thread of the parent can have been changing a container of a DBI object under the object's lock when the process
+was copied: an insertion half done (a tree in the middle of a rebalance, or a node inserted by `operator[]` whose value
+is not assigned yet) or a `clear()` that had freed its nodes before resetting the container. The child's copy can
+then be half-written or point to freed memory, and any operation on it, also a swap, which writes to the root node of
+a tree, can read or write freed memory (qore#8331). These containers are therefore held in a `QoreDbiForkContainer`
+(`include/qore/intern/DbiForkRegistry.h`), which holds the container by pointer, created when it is first needed:
+
+- the typed result hashdecl cache (`qore_ds_private::typed_result_hashdecl_cache`, filled by
+  `qore_dbi_make_typed_select_result()` and `qore_dbi_make_typed_select_rows_result()` for `selectTyped()` and
+  `selectRowsTyped()`), changed under `qore_ds_private::m`, also after `isopen` became false;
+- the set of active statements and the placeholders of statements destroyed in other threads
+  (`qore_ds_private::stmt_set`, `orphan_stmts`), changed under `qore_ds_private::m`;
+- the map of the connections that threads hold and the free list of a pool (`DatasourcePool::tmap`, `free_list`),
+  changed under the pool's lock.
+
+The child handler of the object (`qore_ds_private::forkChild()`, `DatasourcePool::forkChild()`) marks its containers as
+inherited, for every object, open or closed, without touching them. The first access in the child, under the object's
+lock, gives an inherited container up: the pointer is handed to process-lifetime storage (`qore_dbi_keep_abandoned()`)
+and the container is neither read, changed nor freed (the hashdecls of an inherited typed result cache are not
+released). A child that gives up everything that an inherited connection holds (`abandon()`, `forkCheckUnlocked()`)
+gives up the containers in the same way. The containers that the child uses afterwards are its own and are freed
+normally; a grandchild inherits the child's containers and gives them up the same way. The destructor of an object
+whose container is still marked as inherited keeps the container reachable instead of freeing it, and the assertions of
+the destructors do not read it (`emptyOrInherited()`).
 
 ## When the child gives up a connection
 
@@ -110,7 +121,10 @@ initializes the object's locks and conditions again (as for a `QFLM_RESET` lock)
 The data that a parent thread could have been changing under these locks is not used in the child: the inherited
 connection is given up without traversing its containers, the pool rebuilds its free list from scratch and finds
 the forking thread's connection in `tid_list` (an array of integers, written with the containers), and the
-statement drops its data.
+statement drops its data.  The pool's `pool` and `tid_list` arrays grow with its connections (qore#8328): a new array
+is filled before it replaces the old one, the capacity is stored after both arrays, and the connection count after
+the new entries, with compiler fences between these stores; `fork()` copies memory at a point in each thread's
+program order, so the child reads the first `cmax` entries of either the old or the new arrays.
 
 ## What is not covered
 

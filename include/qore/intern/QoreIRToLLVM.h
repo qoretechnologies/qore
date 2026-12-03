@@ -187,8 +187,11 @@ public:
         of slots had thousands of such registers, which made machine sinking and register allocation superlinear
         (qore#6299), where the allocas that the slots replaced were frame indexes in every block.  A copy of the GEP
         in the block of each of its users folds into a frame index and offset there.  Applies to the static allocas
-        with at least QORE_FRAME_SINK_MIN_SLOTS such GEPs (64), which leaves ordinary functions as they are; run after
-        the optimization passes, which would merge the copies back.
+        with at least QORE_FRAME_SINK_MIN_SLOTS such GEPs (16), which leaves ordinary functions as they are; run after
+        the optimization passes, which would merge the copies back.  The cost of the registers is in the number of
+        GEPs times the size of the function, so a large function with a few dozen slots has it as well: with 64, a
+        function of 4,500 instructions and 337 blocks whose frame went from 65 slots to 62 cost 29% more to compile
+        (qore#8233).
         @return the number of GEPs copied
     */
     static size_t sinkFrameSlotAddresses(llvm::Module& module);
@@ -1741,6 +1744,17 @@ private:
     // This avoids creating temporary strong references from weak member
     // dereferences that would keep objects alive for the function lifetime.
     std::unordered_set<uint32_t> dot_eval_only_bases;
+    //! The hard comparisons (EqHard, NeHard) whose right operand is a member of self that they alone read, by the
+    //! result of the comparison: the read and the comparison are made in one call (see findComparedMemberReads())
+    std::unordered_map<uint32_t, const QoreIRSelfMemberInstruction*> fused_self_member_compares;
+    //! The LoadSelfMember results of fused_self_member_compares, which are not read where they are defined
+    std::unordered_set<uint32_t> fused_self_member_loads;
+    //! The LoadSelfMember results that are the value of an earlier read of the same member of self in the same
+    //! block, with a reference of their own, by result: the earlier read's result (see findComparedMemberReads())
+    std::unordered_map<uint32_t, uint32_t> shared_self_member_loads;
+    //! The constant-key reads of members of hashes in locals that only a comparison uses, which can read a hashdecl
+    //! member without a reference (see findComparedMemberReads())
+    std::unordered_set<uint32_t> compared_hash_member_reads;
     //! The values read from a local's storage (LoadLocal and StoreLocal results) that a later write to the local can
     //! release while they still have a use (see qore_ir_find_local_reads_overwritten_before_use()): a value read
     //! from the local cache is borrowed from it, so each of these takes a reference of its own, released as a
@@ -3793,6 +3807,37 @@ private:
         @return false if the analysis was cancelled
     */
     bool findNativeLocalReads(const QoreIRFunction& func);
+
+    //! Finds the reads of members that are made only for a comparison (qore#8233)
+    /** Fills two sets, for the values that only one comparison of the same block uses:
+
+        - fused_self_member_compares and fused_self_member_loads: a hard comparison (EqHard, NeHard) whose right
+          operand is a LoadSelfMember (not the invoke of a try block) that immediately precedes it: the read is made by
+          the comparison, at the same place, with qore_rt_self_member_cached_hard_eq(), which compares an identical
+          value under the object's read lock without taking a reference to it.  Nothing runs between the read and the
+          comparison, so the order of evaluation, the exceptions, the debugger's statements and what a concurrent
+          writer can observe are unchanged.
+        - compared_hash_member_reads: a HashKeyAccess (not an invoke) of a LoadLocal of a local that only this
+          frame can write (no reference, closure, weak or reference-flag local), used only by a comparison that
+          does not consume its operands (EqHard, NeHard, EqAny, NeAny, EqInt, NeInt), with only instructions between
+          them that run no Qore code and write no local: LoadLocal, constants, the fused member read of the
+          comparison itself and the read of the restriction epoch.  The local therefore holds the hash, and the hash
+          its member, until the comparison, so the HashKeyAccess lowering can read a hashdecl member by its slot
+          without a reference (qore_rt_hashdecl_member_peek_slot()) when the member's type admits no list or hash.
+
+        It also fills shared_self_member_loads: a LoadSelfMember (not an invoke) of a member that an earlier one of
+        the same block reads, read the same way (both for a call or neither), with only instructions between them
+        that run no Qore code, raise nothing and write nothing (LoadLocal, constants, the read of the restriction
+        epoch, ToBool, Not, comparisons of values that are no objects' members and the reads of
+        compared_hash_member_reads), takes the earlier value with a reference of its own: no other code of the thread
+        can change the member between the two reads, and a concurrent writer can be seen to write before both or
+        after both, as for two reads with nothing between them.  A shared read is not fused.
+
+        QORE_DISABLE_COMPARED_MEMBER_READS=1 disables all three.
+
+        @return false if the analysis was cancelled
+    */
+    bool findComparedMemberReads(const QoreIRFunction& func);
 
 #ifndef NDEBUG
     //! Asserts that every read in native_local_reads that was lowered has its native value

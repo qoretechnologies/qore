@@ -485,8 +485,10 @@ TenantBox sub tenant_box() {
 }
 ";
 
-        #! what the governed code gets for trusted callers
-        const Trusted = "change:ok,copy:ok,creates:1,cache:ok,cap:ok,ser:ok,info:full,spc:ok,systhread:init,govcall:1,"
+        #! what the governed code gets for trusted callers; the operations of the process-wide async I/O controller are
+        #! not disclosed to governed code either, which sees only its own (qore#6750)
+        const Trusted = "change:ok,copy:ok,creates:1,cache:PERMISSION-DENIED,cap:ok,ser:ok,info:settings,spc:ok,"
+            "systhread:init,govcall:1,"
             "scope:ok,childpo:free,modcmd:" + TrustedModCmd + ",inject:ok,refl:ok";
         #! what it gets for restricted callers
         const Restricted = "change:SHARED-OBJECT-ERROR,copy:SHARED-OBJECT-ERROR,creates:0,cache:PERMISSION-DENIED,"

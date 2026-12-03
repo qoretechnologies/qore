@@ -311,6 +311,11 @@ static void append_qcc_link_flags(std::string& cmd, const std::vector<std::strin
         cmd += " -L" + shell_quote(dir);
     }
     cmd += " -lqore";
+#ifdef __linux__
+    // the linker does not check the undefined symbols of libqore's dependencies (see
+    // appendAOTExecutableLinkOptions() in QoreAOT.cpp); those of the executable's own objects are still errors
+    cmd += " -Wl,--allow-shlib-undefined";
+#endif
     if (QoreAOT::shouldEmitLinkRPath()) {
         for (const auto& dir : lib_dirs) {
             cmd += " -Xlinker -rpath -Xlinker " + shell_quote(dir);
