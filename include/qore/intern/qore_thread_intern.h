@@ -460,6 +460,14 @@ DLLLOCAL unsigned qore_get_cancel_raise_count();
 //! Checks for an explicit thread cancellation during parsing, respecting scope and cancellation deferral.
 DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation);
 
+//! Returns true if the current thread is cancelled or interrupted, as qore_check_cancel() decides, leaving out the
+//! sandbox call budgets and memory limits of its callers; raises nothing (qore#7882)
+/** For library work that the limits of governed code that called host code must not stop, such as the walk that
+    marks a registered graph for host code before it is stored (QoreRegisteredGraphMarker): its work is bounded by the
+    graph that it marks, and a cancellation or an interrupt of the thread still stops it.
+*/
+DLLLOCAL bool qore_check_cancel_no_limits(const char* operation);
+
 //! Requests the cancellation of the current thread, scoped to a Program, as a cancellation of another thread
 /** Program::cancelThread() refuses the current thread; a debugger callback that ends the thread while it raises
     another exception (the one that the callback was made for) makes the end of the thread stick with it: the next
@@ -3848,7 +3856,10 @@ DLLLOCAL size_t qore_thread_scope_class_frame_count();
     applied since \a marker was taken (qore#7737); a provenance frame does not (the code of the scope's Program that
     runs with it is the scope's code).  Fails closed: true if \a marker is not on the thread's Program context stack
 */
-DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker);
+/** @param governed true to count the code that any sandbox governs, also trusted (governed) code, for the rule of the
+    objects that a process-wide registration accepted (qore#7882), instead of restricted code only
+*/
+DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed = false);
 
 //! Returns true if restricted code is on the calling thread's call stack (qore#7635)
 /** Code of a Program that qore_program_is_restricted() reports restricted (a sandbox that does not trust its code

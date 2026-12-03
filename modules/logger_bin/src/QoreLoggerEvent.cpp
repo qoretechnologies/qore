@@ -255,6 +255,8 @@ QoreListNode* QoreLoggerEvent::getValuesForCheck() {
     try {
         ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
         if (m0.trylock()) {
+            // another thread holds the lock: the walk says that the change can be made again (qore#7882)
+            qore_private_data_values_busy();
             return nullptr;
         }
         ON_BLOCK_EXIT_OBJ(m0, &QoreThreadLock::unlock);

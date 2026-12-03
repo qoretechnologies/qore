@@ -22677,6 +22677,14 @@ load_local_done:
                     if (path_inst->unary_op != LVUnaryOp::Delete) {
                         return true;
                     }
+                    // nothing is deleted after the lvalue raised an exception, such as a removal that the commit
+                    // of a registered write refused when the lvalue ended (qore#7882): the value is only released,
+                    // as the AST interpreter does (LValueRemoveHelper)
+                    if (*xsink) {
+                        value.discard(xsink);
+                        value = QoreValue();
+                        return false;
+                    }
                     if (direct_list && value.getType() == NT_LIST) {
                         ListIterator li(value.get<QoreListNode>());
                         while (li.next()) {
@@ -22920,9 +22928,11 @@ load_local_done:
                                 if (o->isSystemObject()) {
                                     xsink->raiseException("SYSTEM-OBJECT-ERROR",
                                         "cannot delete a system constant object (class '%s')", o->getClassName());
-                                } else {
+                                } else if (!*xsink) {
                                     // refused for a shared object (qore#6843), then for one that the code's sandbox
-                                    // does not own (qore#6842), in qore_operator_delete_object()
+                                    // does not own (qore#6842), in qore_operator_delete_object(); not after the
+                                    // lvalue raised an exception, such as a removal that the commit of a registered
+                                    // write refused (qore#7882), as the AST interpreter deletes nothing then
                                     qore_operator_delete_object(o, xsink);
                                 }
                             }
@@ -27438,9 +27448,12 @@ static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelp
         // released its lock when it holds that of the object merged into or merged from (qore#7107), and before the
         // setters of members held in external storage run
         const QoreVarRWLock* vl_lock = qore_auto_vlock_ops(&v.getAutoVLock()).getRWL();
+        // a merge into an object that a process-wide registration accepted marks what host code merges with no lock
+        // of an object held (qore#7882)
         if (qore_class_private::get(*o->getClass())->has_member_accessors
                 || (vl_lock && (vl_lock == &qore_object_private::get(*o)->rml
-                    || (rtype == NT_OBJECT && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)))) {
+                    || (rtype == NT_OBJECT && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)
+                    || qore_object_private::get(*o)->isRegistered()))) {
             // the lvalue releases its locks and temporaries here; the object is kept by the reference taken above,
             // which becomes the value of the operator, and is released with no lock held
             v.finishForCallback();
@@ -27719,7 +27732,10 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                     && (accessors || vl_lock == &qore_object_private::get(*o)->rml
                         || (rtype == NT_OBJECT
                             && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)
-                        || qore_object_private::get(*o)->mergeMayBindReference(right))) {
+                        || qore_object_private::get(*o)->mergeMayBindReference(right)
+                        // what host code merges into a registered object is marked with no lock of an object held
+                        // (qore#7882)
+                        || (vl_lock && qore_object_private::get(*o)->isRegistered()))) {
                 return mergeObjectMembersUnlocked<Lexical>(v, o, right, xsink, policy);
             }
         }
