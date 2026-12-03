@@ -4020,7 +4020,7 @@
           "message": "Base64でエンコードされたファイルデータまたは、Base64エンコードでエンコードされるべき生データ"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME タイプ"
         },
         "app.RmlyZWNyYXds.action.cGFyc2U.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

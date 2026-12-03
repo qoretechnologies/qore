@@ -2072,7 +2072,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Base64 編碼的檔案資料或原始資料"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME 類型"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

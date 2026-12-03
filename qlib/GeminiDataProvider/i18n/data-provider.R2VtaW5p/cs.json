@@ -2072,7 +2072,7 @@
           "message": "Base64 kódovaná data souboru nebo surová data k zakódování pomocí base64"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME typ"
         },
         "app.R2VtaW5p.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -2568,7 +2568,7 @@
           "message": "Base64 kódovaná data souboru nebo surová data k zakódování pomocí base64"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME typ"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

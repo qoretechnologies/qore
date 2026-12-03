@@ -904,7 +904,7 @@
           "message": "Données de fichier encodées en Base64 ou données brutes à encoder en Base64"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.R3JvcQ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1152,7 +1152,7 @@
           "message": "Données de fichier encodées en Base64 ou données brutes à encoder en Base64"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.R3JvcQ.action.dHJhbnNsYXRlLWF1ZGlv.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -1500,7 +1500,7 @@
           "message": "Données de fichier encodées en Base64 ou données brutes à encoder en Base64"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Type MIME"
         },
         "app.R3JvcQ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

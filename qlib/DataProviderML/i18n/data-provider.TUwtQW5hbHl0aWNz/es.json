@@ -404,7 +404,7 @@
           "message": "Una lista de nombres de campos para los que calcular analíticas; cada campo debe contener valores numéricos en los registros de entrada; admite notación de puntos para campos anidados (por ejemplo, `sensor.temperature`)"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Tamaño de la ventana"
         },
         "app.TUwtQW5hbHl0aWNz.action.aG9sdC13aW50ZXJz.option.d2luZG93X3NpemU.short_desc": {
@@ -1212,7 +1212,7 @@
           "message": "Una lista de nombres de campos para los que calcular analíticas; cada campo debe contener valores numéricos en los registros de entrada; admite notación de puntos para campos anidados (por ejemplo, `sensor.temperature`)"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.display_name": {
-          "source": "Window Size",
+          "source": "Window size",
           "message": "Tamaño de la ventana"
         },
         "app.TUwtQW5hbHl0aWNz.action.c2Vhc29uYWwtZGVjb21wb3NpdGlvbg.option.d2luZG93X3NpemU.short_desc": {

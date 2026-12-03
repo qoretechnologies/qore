@@ -1416,7 +1416,7 @@
           "message": "Dati file codificati in Base64 o dati grezzi da codificare con l'encoding Base64"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.T3BlbkFJ.action.dXBsb2FkLWZpbGU.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
@@ -3064,7 +3064,7 @@
           "message": "Dati file codificati in Base64 o dati grezzi da codificare con l'encoding Base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.short_desc": {
@@ -4892,7 +4892,7 @@
           "message": "Dati file codificati in Base64 o dati grezzi da codificare con l'encoding Base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOmMzUnlaV0Z0TFhKbGMzQnZibk5sOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.short_desc": {
@@ -6588,7 +6588,7 @@
           "message": "Dati file codificati in Base64 o dati grezzi da codificare con l'encoding Base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJnOkZpbGVPck5vdGhpbmdEYXRhVHlwZToqZmlsZSMyMzY1YmRjYjgzOThlYmExMmZjMTU0NmFhZDQ3NmFkZDQ3MGIyZTY1MDlkMTQ0NDg3MmIxNjNiOGMzODhlMGQ1.field.bWltZV90eXBl.short_desc": {
@@ -7148,7 +7148,7 @@
           "message": "Dati file codificati in Base64 o dati grezzi da codificare con l'encoding Base64"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.T3BlbkFJ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJuWmxjbk5oZEdsdmJpMXBkR1Z0Y3c6RmlsZU9yTm90aGluZ0RhdGFUeXBlOipmaWxlIzIzNjViZGNiODM5OGViYTEyZmMxNTQ2YWFkNDc2YWRkNDcwYjJlNjUwOWQxNDQ0ODcyYjE2M2I4YzM4OGUwZDU.field.bWltZV90eXBl.short_desc": {
@@ -8008,7 +8008,7 @@
           "message": "Dati file codificati in Base64 o dati grezzi da codificare con l'encoding Base64"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "Tipo MIME"
         },
         "app.T3BlbkFJ.action.dHJhbnNjcmliZS1hdWRpbw.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

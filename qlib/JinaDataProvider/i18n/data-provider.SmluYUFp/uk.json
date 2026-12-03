@@ -1948,7 +1948,7 @@
           "message": "Дані файлу у форматі base64 або сирові дані, що кодуються за допомогою base64"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME-тип"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {

@@ -1948,7 +1948,7 @@
           "message": "Base64 kódovaná data souboru nebo surová data k zakódování pomocí base64"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.display_name": {
-          "source": "MIME Type",
+          "source": "MIME type",
           "message": "MIME typ"
         },
         "app.SmluYUFp.action.cmVhZC11cmw.option.ZmlsZQ.field.bWltZV90eXBl.short_desc": {
