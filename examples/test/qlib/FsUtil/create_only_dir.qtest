@@ -420,7 +420,8 @@ string sub fdp_create_locked(string root, string name, string data) {
         assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("copy_file_nr", src, path));
         assertEq("UNNAMED-FILE-UNSUPPORTED", sandbox.callFunction("fdp_create", path, "x"));
         # a target that the policy refuses is refused as where unnamed files are supported: the refusal of the policy
-        # does not depend on their support
+        # does not depend on their support (the copy reads the target's status first, which the policy refuses
+        # before the file is created too)
         assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("create", denied, "x"));
         assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("create_failing", denied));
         assertEq("FILESYSTEM-ACCESS-DENIED", sandbox.callFunction("copy_file_nr", src, denied));

@@ -1300,9 +1300,9 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
           the file, and the access to remove the temporary file and to rename it: under a
           @ref Qore::SandboxManager "sandbox" filesystem policy, it needs create and delete access in the directory
           of \a path (for the temporary file), but no delete access to \a path itself, which is never deleted or
-          replaced; the unnamed file needs only the access to create and write files in the
-          directory and to create \a path; an existing \a path is reported before \a write is called only where
-          the policy also allows reading it
+          replaced; the unnamed file needs only the access to create and write files in the directory and to create
+          and write \a path (checked before the file is created); an existing \a path is reported before \a write is
+          called only where the policy also allows reading it
         - the function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
           cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS)
 
