@@ -511,6 +511,7 @@ our auto g_weak_object;
 our int g_counter;
 our int g_assigned;
 our int g_ctor_count = 0;
+our auto g_plain_obj;
 our auto g_self;
 our auto g_switch;
 our hash<auto> g_switch_target = {"s": 1};
@@ -631,6 +632,15 @@ sub global_cases() {
     # with qcc reads it as NOTHING afterwards, before qore#8263 too)
     out("global-decl-new-object", read_twice_type(\our RefReadCounted g_decl_obj()));
     out("global-decl-new-object-count", g_ctor_count);
+    # a plain global that holds an object is read without running code, beside a declaration whose reference is
+    # read in the same function: only the reads of the declaration run its constructor (in a qcc executable, the
+    # declaration's node is a global reference whose evaluation runs the constructor: qore#8263 with qore#8291)
+    g_plain_obj = new RefReadCounted();
+    out("global-plain-object", read_twice_type(\g_plain_obj));
+    out("global-plain-object-count", g_ctor_count);
+    out("global-decl-new-object-again", read_twice_type(\our RefReadCounted g_decl_obj2()));
+    out("global-plain-object-after-decl", read_twice_type(\g_plain_obj));
+    out("global-decl-new-object-again-count", g_ctor_count);
     # a global that holds a reference to itself (the description of the exception gives the stack size, which depends
     # on the execution mode)
     g_self = \g_self;

@@ -410,9 +410,11 @@ public const Targets = (
         "kind": "method", "cls": "QoreRepl::QoreRepl", "member": "eval", "args": ("\"/cd \" + h.missing",),
         "ctor_args": "h.replopts", "domains": ("PROCESS_CONTROL",), "refused": "changeDirectory", "own": True,
         "routes": OwnRoutes, "eval_result": True, "positives": False, "twin": "QoreRepl::eval /cd"},
+    # it cancels only the object's own downloads, so it declares no functional domain: code restricted from thread
+    # control calls it
     <MemberTarget>{"id": "UrlDownloader::cancel", "part": 4, "module": "UrlDownloader", "kind": "method",
         "cls": "UrlDownloader::UrlDownloader", "member": "cancel", "make": "new UrlDownloader::UrlDownloader()",
-        "domains": ("THREAD_CONTROL",)},
+        "domains": (), "allowed": ("THREAD_CONTROL",)},
 );
 
 #! the cases of a program that a restricted debugger debugs itself, run to its first statement (part 3): the source

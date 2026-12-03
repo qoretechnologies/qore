@@ -51,6 +51,13 @@ class StdioRedirectSandboxTest inherits QUnit::Test {
 
         #! the contexts that the guard allows: no manager and a trusted (allow-all) manager
         const Allowed = ("none", "trusted");
+
+        #! the Files of the child made by redirects that share stdin's description when it is used (see joined_file()
+        #! in the child): a redirect chain, a redirect back, and both Files of a pair when stdin joins one of them
+        const JoinedShared = ("chain1", "chainh", "back", "pairA", "pairB", "splitA");
+
+        #! the Files of the child made by redirects that no longer share, or never shared, stdin's description
+        const JoinedNotShared = ("left", "splitB");
     }
 
     private {
@@ -62,6 +69,8 @@ class StdioRedirectSandboxTest inherits QUnit::Test {
         addTestCase("restricted code: redirect onto a standard stream", \restrictedRedirectTest());
         addTestCase("restricted code: Files that share a standard stream", \restrictedSharedTest());
         addTestCase("restricted code: reopening the standard I/O objects", \restrictedReopenTest());
+        addTestCase("restricted code: Files that joined a description before or after a standard stream",
+            \restrictedJoinedTest());
         addTestCase("code that the guard allows", \allowedTest());
         addTestCase("code restricted from terminal I/O: reopening the standard I/O objects", \noTerminalIoTest());
         set_return_value(main());
@@ -146,6 +155,22 @@ class StdioRedirectSandboxTest inherits QUnit::Test {
         }
     }
 
+    restrictedJoinedTest() {
+        foreach string ctx in (Restricted) {
+            foreach string mode in (Modes) {
+                hash<string, string> r = runChild(mode, ctx);
+                foreach string m in (DescriptionMethods) {
+                    foreach string label in (JoinedShared) {
+                        refused(r, ctx, mode, "given " + label + " " + m);
+                    }
+                    foreach string label in (JoinedNotShared) {
+                        notRefused(r, ctx, mode, "given " + label + " " + m);
+                    }
+                }
+            }
+        }
+    }
+
     restrictedReopenTest() {
         foreach string ctx in (Restricted) {
             foreach string mode in (Modes) {
@@ -193,8 +218,16 @@ class StdioRedirectSandboxTest inherits QUnit::Test {
                 foreach string m in (LocalMethods) {
                     notRefused(r, ctx, mode, "given stdin " + m);
                 }
-                assertEq("done", r."target stdin -", sprintf("%s/%s: redirect onto a File that shares stdin",
-                    ctx, mode));
+                # the guard allows it; the File that shares stdin is the host's, which code that a trusted manager
+                # governs (at the enforcement level of tenant isolation) does not own, so that its sandbox cannot
+                # redirect a File of its own onto it (qore#8356)
+                assertEq(ctx == "trusted" ? "SANDBOX-OBJECT-ACCESS-ERROR" : "done", r."target stdin -",
+                    sprintf("%s/%s: redirect onto a File that shares stdin", ctx, mode));
+                foreach string m in (DescriptionMethods) {
+                    foreach string label in (JoinedShared + JoinedNotShared) {
+                        notRefused(r, ctx, mode, "given " + label + " " + m);
+                    }
+                }
             }
         }
     }

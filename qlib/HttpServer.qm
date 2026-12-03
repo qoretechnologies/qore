@@ -1559,8 +1559,6 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
         #! Signaled with stop_m when a stop in progress has ended
         Condition stop_cond();
-        #! the TID of the thread that runs the stop of the server, while it runs (see runStop()); protected by stop_m
-        *int stop_tid;
 
         #! The maximum time that stop() waits for the requests in progress (the \c drain_timeout option)
         timeout drain_timeout = DefaultDrainTimeout;
@@ -1650,6 +1648,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! the TID of the thread that runs the stop of the server, while it runs (see runStop()); protected by stop_m
+        *int stop_tid;
+
         #! the test hook that a stop of a listener calls when it waits for the stop that another call runs (see
         #! dbgSetListenerStopWaitHook())
         static *code<*bool(HttpServer, int)> dbg_stop_wait_hook;
@@ -3138,7 +3139,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         longer counts for the stops of its listener, nor its dispatch and its task of the handler pool for the stop of
         the async I/O controller, as when the request stops the server itself (qore#8109)
     */
-    private waitForStopInProgress() {
+    private:internal waitForStopInProgress() {
         # the listeners are read without their lock, which the stop in progress holds while it waits for the stops of
         # the listeners; a listener whose stop has ended no longer waits for its requests
         if (Priv::current_request) {

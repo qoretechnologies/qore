@@ -458,8 +458,11 @@ thread that take it (`dbg_program_locked_entries()`, also those refused) and can
   unspecified order: those with a fast entry come first, as the order of their entries relative to the counted ones is
   not recorded),
   `Program::getThreadCount()` (the depth of each record, an adopted record counted once), `Program::waitForThreads()`,
-  `Program::cancelThread()`, the threads that the debugger sees (`getThreadsInProgram()`), and the check of a reparse
-  with `PO_ALLOW_REPARSE` (`checkParseIntern()`, under a `FastEntryWatch` that lasts until the parse is marked).
+  `Program::cancelThread()`, the threads that the debugger sees (`getThreadsInProgram()`), the candidates of the
+  restricted view of the threads of the process (`getThreadTids()` for `qore_get_thread_visibility()`, qore#6750: a
+  snapshot under `plock`, whose threads are then confirmed by a walk of their stacks, so a thread that calls into the
+  Program is visible to its sandboxed code and can be canceled by it), and the check of a reparse with
+  `PO_ALLOW_REPARSE` (`checkParseIntern()`, under a `FastEntryWatch` that lasts until the parse is marked).
 
 The checks of the records (`qore_fast_entry_scan()`) take the registry's lock, one process-wide mutex that thread start
 and end take as well, and walk the 8 records of every registered thread: the teardown on each wakeup of its waits, the

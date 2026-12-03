@@ -5,6 +5,7 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires QUnit
 %requires FsUtil
 %exec-class ReferencedLocalIndexTest
@@ -25,7 +26,8 @@ class ReferencedLocalIndexTest inherits QUnit::Test {
         addTestCase("[] slices and member reads on referenced locals", \check());
         if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
             string var = PlatformOS == "Linux" ? "LD_LIBRARY_PATH" : "DYLD_LIBRARY_PATH";
-            setenv(var, libdir + (ENV{var} ? ":" + ENV{var} : ""));
+            *string old_paths = PlatformOS == "Linux" ? ENV.LD_LIBRARY_PATH : ENV.DYLD_LIBRARY_PATH;
+            setenv(var, libdir + (old_paths ? ":" + old_paths : ""));
         }
         set_return_value(main());
     }
@@ -34,11 +36,16 @@ class ReferencedLocalIndexTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
-    private string run(list<string> args, string prefix = "") {
-        int status;
-        string output = backquote(prefix + (map quote($1), args).join(" ") + " 2>&1", \status);
-        assertEq(0, status, output);
-        return output;
+    #! runs a command and returns its output on stdout; the command must succeed, and a run of the program with
+    #! nothing else on stderr than warnings of the module loader (see ExecModeHarness::run_command())
+    private string run(list<string> args, string prefix = "", bool program = True) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + (map quote($1), args).join(" "),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        if (program) {
+            assertEq("", r.stderr, r.out);
+        }
+        return r.stdout;
     }
 
     private check() {
@@ -57,7 +64,7 @@ class ReferencedLocalIndexTest inherits QUnit::Test {
         foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
-                run((qcc, level, "--strip-source", "-o", executable, source), prefix);
+                run((qcc, level, "--strip-source", "-o", executable, source), prefix, False);
                 assertEq(expected, run((executable,)), prefix + level);
             }
         }

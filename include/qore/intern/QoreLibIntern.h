@@ -1812,8 +1812,9 @@ DLLLOCAL int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsin
     resolved.
 
     @param what the method that changes the object, such as \c "File::open"
-    @param shared_descriptor true if the call is made with a File that shares the open file description of a standard
-    stream rather than with the object of the stream (qore#8338); only changes the message of the exception
+    @param shared_descriptor true if the call is made with a File whose descriptor is, or shares the open file
+    description of, a standard stream rather than with the object of the stream (qore#8338, qore#8347); only changes
+    the message of the exception
 */
 DLLLOCAL int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor = false);
 
@@ -3128,16 +3129,19 @@ DLLLOCAL int q_get_mode(const QoreString& path);
 
 class QoreSandboxManager;
 
-//! gets the canonical path of an open file and verifies that the path names that file now
+//! gets an absolute path of an open file and verifies that the path reaches that file now
 /** The path is taken from the descriptor (F_GETPATH on macOS, /proc/self/fd on Linux), not from the name it was
     opened with: a name can reach a file other than the one it appears to name (ex: a descriptor alias such as
-    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() only where the
-    descriptor cannot be asked (no F_GETPATH and no procfs).
+    /dev/fd/N on macOS, which realpath() does not resolve).  The name is resolved with realpath() where the
+    descriptor cannot be asked (no F_GETPATH and no procfs), and for a linked unnamed file, whose /proc/self/fd
+    target is the name of its creation, marked as deleted.  The path reaches the file (device and inode) when it is
+    followed; its last component can be a symbolic link to it, so callers that apply a policy to the path resolve it
+    again.
 
     @param fd the descriptor of the open file
     @param sbuf the status of the open file (fstat())
     @param opened_path the path the file was opened with, or nullptr
-    @param canon the canonical path of the file
+    @param canon the path of the file
 
     @return 0 for OK, -1 if the file has no path (a pipe, a socket, a removed file), the path cannot be determined
     or it does not name the open file (it was replaced or moved)

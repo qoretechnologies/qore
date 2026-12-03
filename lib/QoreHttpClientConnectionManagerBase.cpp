@@ -61,7 +61,8 @@
 std::atomic<void (*)(HttpClientConnectionBase*)> qore_http_manager_new_connection_hook{nullptr};
 std::atomic<void (*)(HttpClientConnectionManagerBase*)> qore_http_manager_pool_miss_hook{nullptr};
 std::atomic<void (*)(HttpClientConnectionBase*, bool)> qore_http_manager_pool_hit_wait_hook{nullptr};
-std::atomic<void (*)(HttpClientConnectionManagerBase*)> qore_http_manager_create_wait_hook{nullptr};
+std::atomic<void (*)(HttpClientConnectionManagerBase*, int64_t)> qore_http_manager_create_wait_hook{nullptr};
+std::atomic<int> qore_http_manager_create_wait_grace_ms{-1};
 #endif
 
 //! Raises the error of a new connection that closed before its first request, as its connect failed
@@ -561,8 +562,10 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
 
         // 2. No live connection — serialize creation per key.  First
         // thread sets `creating_[key]`, others wait on `create_cond_`
-        // up to connect_timeout (without a limit if it is negative, as for
-        // the connection itself).  On timeout, the waiter takes over.
+        // up to getConnectWaitTimeoutMs() (connect_timeout_ms +
+        // ConnectWaitGraceMs when positive; covers the creator's connect wait,
+        // not DNS; without a limit if negative; immediate takeover if
+        // 0; qore#8335).  On timeout, the waiter takes over.
         {
             std::unique_lock<std::mutex> cl(b->create_lock_);
             if (b->creating_.count(key)) {
@@ -572,18 +575,26 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
                     return nullptr;
                 }
 
+                int64_t wait_ms = b->getConnectWaitTimeoutMs();
 #ifdef DEBUG
+                if (wait_ms > 0) {
+                    const int dbg_grace = qore_http_manager_create_wait_grace_ms.load(std::memory_order_relaxed);
+                    if (dbg_grace >= 0) {
+                        wait_ms = (int64_t)b->opts_.connect_timeout_ms + dbg_grace;
+                    }
+                }
                 // tests are told here that the acquisition found the key taken and waits for its creation to end,
                 // with create_lock_ held: the hook takes no lock of the manager, and the hold point is armed only to
-                // report it (qore#8307)
-                if (void (*hook)(HttpClientConnectionManagerBase*) = qore_http_manager_create_wait_hook.load()) {
-                    hook(b);
+                // report it (qore#8307, qore#8335)
+                if (void (*hook)(HttpClientConnectionManagerBase*, int64_t)
+                        = qore_http_manager_create_wait_hook.load()) {
+                    hook(b, wait_ms);
                 }
                 qore_dbg_http_hold(QoreDbgHttpHoldPoint::CreateWait);
 #endif
-                const bool no_limit = b->opts_.connect_timeout_ms < 0;
+                const bool no_limit = wait_ms < 0;
                 const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now()
-                    + std::chrono::milliseconds(no_limit ? 0 : b->opts_.connect_timeout_ms);
+                    + std::chrono::milliseconds(no_limit ? 0 : wait_ms);
                 bool became_free = true;
                 while (b->creating_.count(key)) {
                     if (!no_limit && std::chrono::steady_clock::now() >= deadline) {
@@ -1812,6 +1823,42 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
     }
 }
 
+namespace {
+//! Gives back the stream reservation of a manager's acquire exactly once, with the manager's releaseConnection()
+/** A connection returned by HttpClientConnectionManagerBase::acquireConnectionRef() is given back with
+    HttpClientConnectionManagerBase::releaseConnection() after the submit of its request returns (on success or
+    failure): both are virtual, and a manager that overrides the acquire releases what it reserved in its own
+    releaseConnection(), so the manager's request functions release through it, not on the connection (qore#7309).
+    The destructor gives back a reservation that is still held, on every path out of the scope.
+*/
+class ManagerStreamReservation {
+public:
+    ManagerStreamReservation(HttpClientConnectionManagerBase* mgr, HttpClientConnectionBase* conn) : mgr(mgr),
+            conn(conn) {
+    }
+
+    ~ManagerStreamReservation() {
+        release();
+    }
+
+    ManagerStreamReservation(const ManagerStreamReservation&) = delete;
+    ManagerStreamReservation& operator=(const ManagerStreamReservation&) = delete;
+
+    //! Gives back the reservation now, if it is held; later calls and the destructor do nothing
+    void release() {
+        if (conn) {
+            HttpClientConnectionBase* c = conn;
+            conn = nullptr;
+            mgr->releaseConnection(c);
+        }
+    }
+
+private:
+    HttpClientConnectionManagerBase* mgr;
+    HttpClientConnectionBase* conn;
+};
+}
+
 QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry) {
     HttpClientConnectionBase* conn = b->acquireConnectionRef(scheme, host, port, xsink);
     if (!conn || *xsink) {
@@ -1827,9 +1874,9 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
     // ref the connection can be freed under us.
     // RAII deref — fires on every return path below.
     ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
-    // the stream reservation that the acquire took for this request is released once, after the submit, whatever its
-    // result (qore#7309)
-    HttpStreamReservation reservation(conn);
+    // the stream reservation that the acquire took for this request is given back once, after the submit, whatever
+    // its result, with the manager's releaseConnection(), the counterpart of its acquire (qore#7309)
+    ManagerStreamReservation reservation(b, conn);
 #ifdef DEBUG
     // a test holds the request here, with a stream of the connection reserved and nothing submitted (#6165)
     QoreHttpClientDrainDebug::get().holdAfterReserve();
@@ -2031,9 +2078,9 @@ int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionMana
     // a strong reference for the duration of the call, returned by the acquire: evicting the connection below
     // releases the pool's reference, and the I/O thread can release the connection's own at any time
     ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
-    // the stream reservation that the acquire took for this request is released once, after the submit, whatever its
-    // result (qore#7309)
-    HttpStreamReservation reservation(conn);
+    // the stream reservation that the acquire took for this request is given back once, after the submit, whatever
+    // its result, with the manager's releaseConnection(), the counterpart of its acquire (qore#7309)
+    ManagerStreamReservation reservation(b, conn);
 
     int64_t stream_id = conn->submitRequestStreaming(method, path, headers,
         body, body_len, channel_out, xsink, event_sink);

@@ -5501,24 +5501,32 @@ static QORE_INTERN_NOINLINE void qore_rt_fill_self_member_site_entry(QoreSelfMem
     object's data is then read as getReferencedMemberNoMethodIntern() reads it: the accessor member test, the read
     lock, the deleted object check and the lookup of the key with its hash.
 */
-static QORE_INTERN_ALWAYS_INLINE QoreValue qore_rt_get_self_member_cached(QoreObject* obj, const char* member_name,
-        QoreSelfMemberSiteCache* cache, ExceptionSink* xsink) {
-    qore_object_private* object_priv = qore_object_private::get(*obj);
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_resolve_self_member_site(QoreObject* obj, const char* member_name,
+        QoreSelfMemberSiteCache* cache, const qore_class_private*& member_class_ctx, size_t& key_hash) {
     const qore_class_private* cls = qore_class_private::get(*obj->getClass());
     const qore_class_private* class_ctx = runtime_get_class();
     uint64_t class_serial = cls->getInstanceSerial();
     uint64_t ctx_serial = class_ctx ? class_ctx->getInstanceSerial() : 0;
-    const qore_class_private* member_class_ctx;
-    size_t key_hash;
     if (!qore_rt_find_self_member_site_entry(cache, class_serial, ctx_serial, member_class_ctx, key_hash)) {
         if (!cls->members.isFrozen() || (class_ctx && !class_ctx->members.isFrozen())
                 || !cls->members.find(member_name)) {
-            return object_priv->getReferencedMemberForSelf(member_name, xsink);
+            return false;
         }
         member_class_ctx = cls->runtimeGetMemberContext(member_name, class_ctx);
         // the key map of a hash is always a hash table that uses the hash given with a key (qore#7194)
         key_hash = qore_hash_str()(member_name);
         qore_rt_fill_self_member_site_entry(cache, class_serial, ctx_serial, member_class_ctx, key_hash);
+    }
+    return true;
+}
+
+static QORE_INTERN_ALWAYS_INLINE QoreValue qore_rt_get_self_member_cached(QoreObject* obj, const char* member_name,
+        QoreSelfMemberSiteCache* cache, ExceptionSink* xsink) {
+    qore_object_private* object_priv = qore_object_private::get(*obj);
+    const qore_class_private* member_class_ctx;
+    size_t key_hash;
+    if (!qore_rt_resolve_self_member_site(obj, member_name, cache, member_class_ctx, key_hash)) {
+        return object_priv->getReferencedMemberForSelf(member_name, xsink);
     }
     // a member of self: the sandboxed read rule allows it (qore#7033), as in getReferencedMemberForSelf()
     return object_priv->getReferencedMemberNoMethodResolvedPrehashed(member_name, key_hash, member_class_ctx, xsink);
@@ -5538,6 +5546,50 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_cached(const char* member
         return toBits(QoreValue());
     }
     return toBits(val->needsEval() ? val->eval(xsink) : val.release());
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_self_member_cached_hard_eq(const char* member_name,
+        QoreSelfMemberSiteCache* cache, uint64_t other_bits, int32_t negate, ExceptionSink* xsink) {
+    assert(cache);
+    QoreObject* obj = runtime_get_stack_object();
+    assert(obj);
+    if (qore_rt_check_closure_self_valid(obj, xsink)) {
+        return toBits(QoreValue());
+    }
+    qore_object_private* object_priv = qore_object_private::get(*obj);
+    const qore_class_private* member_class_ctx;
+    size_t key_hash;
+    QoreValue member;
+    if (qore_rt_resolve_self_member_site(obj, member_name, cache, member_class_ctx, key_hash)) {
+        // a member of self: the sandboxed read rule allows it (qore#7033), as in getReferencedMemberForSelf()
+        int rc = object_priv->compareMemberBitsResolvedPrehashed(member_name, key_hash, member_class_ctx,
+            other_bits, member, xsink);
+        if (rc < 0) {
+            member.discard(xsink);
+            return toBits(QoreValue());
+        }
+        if (rc) {
+            return toBits(QoreValue(!negate));
+        }
+    } else {
+        member = object_priv->getReferencedMemberForSelf(member_name, xsink);
+    }
+    // the value as qore_rt_load_self_member_cached() reads it, compared as the native code of a hard comparison
+    // compares it (QoreIRInterpreter::evalComparison())
+    ValueHolder read(member, xsink);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    // issue 3523: evaluate in case the value is a reference
+    ValueHolder val(read->needsEval() ? read->eval(xsink) : read.release(), xsink);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    bool eq = fromBits(other_bits).isEqualHard(*val, xsink);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    return toBits(QoreValue(eq != static_cast<bool>(negate)));
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_for_call_cached(const char* member_name,
@@ -9614,6 +9666,78 @@ static uint64_t qore_rt_hashdecl_member_access_slot_impl(uint64_t hash_val,
         hash_val, key, 0, false, xsink);
 }
 
+//! As qore_rt_hashdecl_member_access_slot_impl(), with the value borrowed from the hash (qore#8233)
+/** See qore_rt_hashdecl_member_peek_slot(): the member found by its slot is compared by the length of its key first,
+    without a call; a weak reference reads as its target, which the weak reference keeps allocated
+*/
+static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_hashdecl_member_peek_slot_impl(uint64_t hash_val,
+        const char* key, uint32_t key_len, int32_t slot, bool guarded, ExceptionSink* xsink) {
+    QoreValue hash_value = fromBits(hash_val);
+    // the type is tested inline (QoreValue::getType() is not inline): a hash is an ordinary pointer value
+    if (guarded && (!hash_value.isPlainPointer() || !hash_value.getPtr()
+            || hash_value.getPtr()->getType() != NT_HASH)) {
+        return toBits(QoreValue());
+    }
+    const QoreHashNode* hash = hash_value.get<const QoreHashNode>();
+    const qore_hash_private* hp = qore_hash_private::get(*hash);
+    // the members are walked directly (qore#7569)
+    hp->assertNotReleasing();
+    QoreValue result;
+    const HashMember* member = nullptr;
+    if (hp->hashdecl && slot >= 0 && static_cast<size_t>(slot) < hp->size()) {
+        member = hp->member_list.front();
+        for (int32_t i = 0; i < slot; ++i) {
+            member = member->next;
+        }
+        // the key is compared inline: it is short, and memcmp() is a call
+        if (member->key.size() == key_len) {
+            const char* mk = member->key.data();
+            for (uint32_t i = 0; i < key_len; ++i) {
+                if (mk[i] != key[i]) {
+                    member = nullptr;
+                    break;
+                }
+            }
+        } else {
+            member = nullptr;
+        }
+    }
+    if (member) {
+        result = member->val;
+    } else {
+        result = qore_rt_get_hash_key_value(hash, key, 0, false, xsink);
+        if (*xsink) {
+            return toBits(QoreValue());
+        }
+    }
+    // an inline value or an ordinary node that is no weak reference is the value read
+    if (!result.isPointer()) {
+        return toBits(result);
+    }
+    // no release build test is needed for a weak reference to a hash or a list: the lowering calls this function
+    // only for a member whose declared type admits no hash and no list (and is not auto), of a hash in a local
+    // whose declared type is a hashdecl and to which no weak reference was assigned (QoreIRToLLVM::
+    // findComparedMemberReads()).  The local holds no value but NOTHING and a hash of that hashdecl or of one that
+    // inherits it, which cannot redeclare the member, and every write of a member of a hashdecl's hash (an
+    // assignment, also :=, through any alias, +=, cast<>, an implicit construction) is checked against the member's
+    // type, which rejects such a reference (only := of a hash or a list creates one) as it rejects a hash or a list;
+    // the key read of a changed layout reads the same member
+    const AbstractQoreNode* node = result.getPtr();
+    qore_type_t type = node ? node->getType() : NT_NOTHING;
+    assert(type != NT_WEAKREF_HASH && type != NT_WEAKREF_LIST);
+    return type == NT_WEAKREF ? toBits(qore_rt_get_weak_reference_target(result)) : toBits(result);
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_hashdecl_member_peek_slot(uint64_t hash_val, const char* key,
+        uint32_t key_len, int32_t slot, ExceptionSink* xsink) {
+    return qore_rt_hashdecl_member_peek_slot_impl(hash_val, key, key_len, slot, false, xsink);
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_hashdecl_member_peek_slot_guarded(uint64_t hash_val, const char* key,
+        uint32_t key_len, int32_t slot, ExceptionSink* xsink) {
+    return qore_rt_hashdecl_member_peek_slot_impl(hash_val, key, key_len, slot, true, xsink);
+}
+
 extern "C" DLLEXPORT uint64_t qore_rt_hashdecl_member_access_slot(
         uint64_t hash_val, const char* key, int32_t slot,
         ExceptionSink* xsink) {
@@ -10691,6 +10815,20 @@ qore_rt_hashdecl_member_access_slot_guarded_throwing(uint64_t hash_val,
         const char* key, int32_t slot, ExceptionSink* xsink) {
     uint64_t result = qore_rt_hashdecl_member_access_slot_guarded(
         hash_val, key, slot, xsink);
+    QORE_RT_CHECK_THROW(xsink);
+    return result;
+}
+
+extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_hashdecl_member_peek_slot_throwing(uint64_t hash_val,
+        const char* key, uint32_t key_len, int32_t slot, ExceptionSink* xsink) {
+    uint64_t result = qore_rt_hashdecl_member_peek_slot(hash_val, key, key_len, slot, xsink);
+    QORE_RT_CHECK_THROW(xsink);
+    return result;
+}
+
+extern "C" DLLEXPORT __attribute__((noinline)) uint64_t qore_rt_hashdecl_member_peek_slot_guarded_throwing(
+        uint64_t hash_val, const char* key, uint32_t key_len, int32_t slot, ExceptionSink* xsink) {
+    uint64_t result = qore_rt_hashdecl_member_peek_slot_guarded(hash_val, key, key_len, slot, xsink);
     QORE_RT_CHECK_THROW(xsink);
     return result;
 }

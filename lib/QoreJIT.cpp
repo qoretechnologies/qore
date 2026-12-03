@@ -2011,8 +2011,8 @@ struct QoreJITReferenceModule {
 using qore_jit_lower_t = std::function<bool(llvm::LLVMContext& ctx, llvm::Module& module, bool reference,
     QoreIRToLLVM::SizeReductions& reductions, std::string& error)>;
 
-//! Returns the size that the LLVM budget of a module is checked on: that of the module, or of its largest function
-//! for a split function (for the bounds of the step events and the reports of QORE_JIT_TIMING)
+#ifdef DEBUG
+//! Counts the instructions in the module or its largest split function to check the step-event savings.
 static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_helpers) {
     if (!split_helpers) {
         return static_cast<size_t>(module.getInstructionCount());
@@ -2026,6 +2026,7 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
     }
     return size;
 }
+#endif
 
 //! Returns the module that the LLVM budget of a compile is checked on (qore#8186)
 /** The budget (QoreJIT::getMaxJITLLVMInstructions()) bounds the size of the code that the lowering makes before any

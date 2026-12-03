@@ -70,6 +70,7 @@ public class ShipStationShipmentsDataProvider inherits ShipStationDataProviderBa
                 "desc": "Filter shipments by order ID",
             },
             "carrierCode": <DataProviderOptionInfo>{
+                "preselected": True,
                 "display_name": "Carrier Code",
                 "short_desc": "Filter by carrier",
                 "type": AbstractDataProviderType::get(StringOrNothingType),

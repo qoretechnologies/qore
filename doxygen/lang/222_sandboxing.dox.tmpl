@@ -1269,6 +1269,19 @@ authenticate();
     reflection API, in every execution mode.  A binary module applies the same owner check to its own state with
     \c qore_caller_owns_object() and \c qore_check_caller_owns_object() (\c QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK).
 
+    @anchor sandbox_file_redirect
+    @ref Qore::File::redirect() "File::redirect()" makes a file refer to the descriptor of another, and the file
+    keeps its own provenance, not that of the other file: code that redirects a file that it created to a file that
+    another owner lends it would get a file of its own on the lent file's descriptor, and redirecting a lent file
+    changes the descriptor of an object of another owner.  Code that is sandboxed at the enforcement level of tenant
+    isolation, or that acts for such code, therefore redirects only between files that its sandbox created, in either
+    direction; a file that the host or another tenant created is refused with \c SANDBOX-OBJECT-ACCESS-ERROR and left
+    unchanged (<a href="https://github.com/qoretechnologies/qore/issues/8356">issue 8356</a>).  Code that no
+    sandbox governs, and code that only sandboxes at the enforcement level of code safety govern, redirect any file.
+    The standard I/O objects (@ref Qore::stdin "stdin", @ref Qore::stdout "stdout" and @ref Qore::stderr "stderr"),
+    which no sandbox creates, are not subject to this rule: the standard-stream guard decides which code may redirect
+    to or from them (see @ref sandbox_manager_classes).
+
     @anchor sandbox_lent_object_private_access
     The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
     host grant lends (the file system, the network or external information) declared, also when only its parse options
@@ -2884,6 +2897,48 @@ sm.addFilesystemDeniedPath("/data/uploads/secrets");
     |@ref Qore::QSEC_DELETE "QSEC_DELETE"|8|Delete files
     |@ref Qore::QSEC_CREATE "QSEC_CREATE"|16|Create new files
     |@ref Qore::QSEC_ALL "QSEC_ALL"|31|All access modes combined
+
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
+    whether the policy in force for it allows an access to a path, without making it; module code uses it to choose
+    how to do an operation for its caller (see @ref sandbox_unnamed_files).
+
+    @subsection sandbox_unnamed_files Creating Files in a Directory Without Delete Access
+
+    A file that must appear at its path only complete, and that must never replace a file there, is usually written to
+    a temporary file in the same directory and renamed to its path.  Renaming removes the temporary name, which needs
+    delete access in the directory (\c QSEC_DELETE), and a temporary file that cannot be renamed cannot be removed
+    either.  In a directory where the policy allows creating and writing files but not deleting them (a drop
+    directory: \c QSEC_WRITE \c | \c QSEC_CREATE, with or without \c QSEC_READ), a file is therefore created
+    unnamed with @ref Qore::File::openUnnamed() "File::openUnnamed()", written, and given its name with
+    @ref Qore::File::linkUnnamed() "File::linkUnnamed()": no name has to be removed, a target that exists, also one
+    created concurrently, is never replaced (\c PATH-EXISTS-ERROR), and the unnamed file disappears when it is closed
+    if it cannot be linked, so nothing is left behind.
+
+    The policy governs both steps: creating the unnamed file needs create and write access to the directory, and the
+    link is a creation of its path, which needs create and write access to the path (and read access for a file opened
+    for reading and writing, which stays readable through the object at the path).  Code that a policy governs can link
+    only an unnamed file that was created under a policy, in a directory where its own policy allows creating and
+    writing files (\c FILESYSTEM-ACCESS-DENIED otherwise), and the same applies to changing the mode or the owner of an
+    unnamed file with @ref Qore::File::chmod() "File::chmod()" or @ref Qore::File::chown() "File::chown()", which it
+    keeps when it gets its name.  The rule compares directories,
+    not creators: code that may create files in the directory where an unnamed file was created, and that is lent the
+    file, can link it and then read it at its path where its policy allows reading, also when it was opened for writing
+    only and another sandbox wrote it; code that lends an unnamed file whose data must stay unreadable to the borrower
+    must therefore not lend it to code that may create files in that directory.  The policy of the code that created a
+    lent @ref Qore::File "File" object does not narrow this: a copy that the borrower makes with
+    @ref Qore::File::redirect() "File::redirect()" is its own object, checked only with the policy of the code that
+    uses it.  Under a policy,
+    @ref Qore::File::chmod() "File::chmod()" and @ref Qore::File::chown() "File::chown()" check both the name of a file
+    and the file that it is open on, which the name may no longer reach, and refuse a file without a name that the
+    policy can check, such as a standard stream that another file was redirected to.
+
+    @ref FsUtil::create_file_no_replace() "FsUtil::create_file_no_replace()" and the exclusive \c create action of
+    the @ref filedataproviderintro "FileDataProvider" module work this way in a directory where the policy in force for
+    their caller allows creating but not deleting or not reading files, and so do the copies of
+    @ref FsUtil::copy_file() "FsUtil::copy_file()" and @ref FsUtil::copy_path() "FsUtil::copy_path()" without
+    overwrite where the policy allows reading the target (a copy examines its target first).  Unnamed files are
+    supported only on Linux, on file systems that support \c O_TMPFILE (such as ext4, XFS, Btrfs and tmpfs); elsewhere
+    these functions raise \c UNNAMED-FILE-UNSUPPORTED in such a directory before anything is written.
 
     @subsection sandbox_fs_policy Default Policy
 

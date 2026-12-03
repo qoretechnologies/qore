@@ -79,6 +79,13 @@ class FakeShipStationHandler inherits AbstractHttpRequestHandler {
                 "body": make_json({"Message": "Order not found"}),
             };
         }
+        if (hdr.path =~ /^orders\?.*\borderNumber=TEST-001\b/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"orders": ({"orderNumber": "TEST-001"},)}),
+            };
+        }
         if (hdr.method == "POST") {
             return <HttpResponseInfo>{
                 "code": 200,
@@ -530,6 +537,26 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
             ShipStationDataProvider::AppName, "order-notify");
         assertTrue(exists orderNotifyAction, "order-notify action should exist");
         assertEq(DPAT_EVENT, orderNotifyAction.action_code);
+
+        # Every native search option must be available to callers of the registered find action (#8362).
+        foreach hash<DataProviderActionInfo> action in (select actions, $1.action_code == DPAT_FIND) {
+            foreach string name in (keys action.data_provider_info.search_options) {
+                hash<DataProviderOptionInfo> opt = action.data_provider_info.search_options{name};
+                string label = action.action + "." + name;
+                assertTrue(action.options.hasKey(name), label);
+                hash<ActionOptionInfo> declared = action.options{name};
+                assertEq("options", declared.loc, label);
+                assertEq(opt.type[0].getName(), declared.type.getName(), label);
+                assertEq(opt.allowed_values, declared.allowed_values, label);
+                assertEq(opt.ref_data, declared.ref_data, label);
+            }
+        }
+        hash<DataProviderActionInfo> orders = DataProviderActionCatalog::getAppActionEx(
+            ShipStationDataProvider::AppName, "list-orders");
+        assertTrue(orders.options.orderStatus.preselected);
+        assertTrue(orders.options.storeId.preselected);
+        assertTrue(DataProviderActionCatalog::getAppActionEx(ShipStationDataProvider::AppName,
+            "list-shipments").options.carrierCode.preselected);
 
         # these actions only make GET requests: they declare that they are read-only, which the catalogue reports
         # as such (qore#7454)
@@ -2187,6 +2214,21 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         assertEq("GET", handler.requests[0].method);
         assertEq("carriers", handler.requests[0].path);
         assertEq(auth, handler.requests[0].authorization);
+
+        # Use the registered action path and its option type, then inspect the request seen by the server.
+        handler.requests = ();
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            ShipStationDataProvider::AppName, "list-orders");
+        assertEq("options", action.options.orderNumber.loc);
+        hash<auto> opts = DataProviderActionCatalog::getTypeForActionOptions(action).acceptsValue({
+            "orderNumber": "TEST-001",
+        });
+        recs = map $1, provider.getChildProviderPath(action.path).searchRecords(NOTHING, opts);
+        assertEq(("TEST-001",), map $1.orderNumber, recs);
+        assertEq(1, handler.requests.size());
+        assertEq("GET", handler.requests[0].method);
+        assertRegex("^orders\\?", handler.requests[0].path);
+        assertRegex("[?&]orderNumber=TEST-001(&|$)", handler.requests[0].path);
 
         # a POST request sends the body
         handler.requests = ();

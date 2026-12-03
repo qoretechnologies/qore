@@ -344,7 +344,7 @@ nothing ReadOnlyFile::open(string path, *string encoding) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "ReadOnlyFile::open", xsink))
+    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
     if (q_check_path(*path, "READONLYFILE-OPEN-ERROR", xsink)) {
@@ -377,7 +377,7 @@ int ReadOnlyFile::close() {
         return QoreValue();
     }
 
-    if (check_system_object_change(self, "ReadOnlyFile::close", xsink)) {
+    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::close", xsink)) {
         return QoreValue();
     }
 
@@ -1311,7 +1311,7 @@ bool ReadOnlyFile::isForegroundTty() [flags=CONSTANT] {
 AbstractPollOperation<auto> ReadOnlyFile::startPollRead(string path, bool as_string = True, int max_bytes = -1) [flags=NAMED_ARGS;dom=FILESYSTEM] {
     // the file is reopened as by open() (qore#8338)
     if (check_terminal_io(self, "ReadOnlyFile::startPollRead", xsink)
-        || check_system_object_change(self, "ReadOnlyFile::startPollRead", xsink)) {
+        || check_standard_descriptor_change(self, *f, "ReadOnlyFile::startPollRead", xsink)) {
         return QoreValue();
     }
     TempEncodingHelper npath(path, QCS_DEFAULT, xsink);

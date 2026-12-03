@@ -31903,6 +31903,10 @@ public:
     DLLLOCAL UtPoolHitManager(const Options& opts, ExceptionSink* xsink) : UtCloseQueueManager(opts, xsink) {
     }
 
+    DLLLOCAL static constexpr int connectWaitGraceMs() {
+        return ConnectWaitGraceMs;
+    }
+
     DLLLOCAL bool isCreating() {
         std::lock_guard<std::mutex> cl(create_lock_);
         return !creating_.empty();
@@ -31940,18 +31944,21 @@ struct UtPoolHitState {
     int misses = 0;
     //! the number of acquisitions that were about to wait for another thread's creation of their key (qore#8307)
     int create_waits = 0;
+    //! the wait bound reported to the create-wait hook in milliseconds (qore#8335)
+    int64_t last_create_wait_ms = -2;
 };
 
 static std::atomic<UtPoolHitState*> ut_pool_hit_state{nullptr};
 
 //! called with the manager's create_lock_ held: takes only the state's lock
-static void ut_create_wait_hook(HttpClientConnectionManagerBase* mgr) {
+static void ut_create_wait_hook(HttpClientConnectionManagerBase* mgr, int64_t wait_ms) {
     UtPoolHitState* st = ut_pool_hit_state.load();
     if (!st || st->mgr != mgr) {
         return;
     }
     std::lock_guard<std::mutex> l(st->m);
     ++st->create_waits;
+    st->last_create_wait_ms = wait_ms;
     st->cond.notify_all();
 }
 
@@ -32545,6 +32552,14 @@ static void ut_manager_create_wait_woken(UnitTestCounters& c, int connect_timeou
     ut_pool_hit_join(st, a);
     UT_ASSERT(c, a.conn == *conn, ("the woken acquisition gets the pooled connection" + when).c_str());
     UT_ASSERT(c, a.err.empty(), ("the woken acquisition raises no error: " + a.err + when).c_str());
+    {
+        const int64_t expected_wait_ms = connect_timeout_ms > 0
+            ? (int64_t)connect_timeout_ms + UtPoolHitManager::connectWaitGraceMs()
+            : (int64_t)connect_timeout_ms;
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, expected_wait_ms, st.last_create_wait_ms,
+            ("the waiter bound matches getConnectWaitTimeoutMs()" + when).c_str());
+    }
     UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), ("the woken acquisition holds its reservation" + when).c_str());
     ut_pool_hit_release(a.conn, false);
     UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
@@ -32553,10 +32568,19 @@ static void ut_manager_create_wait_woken(UnitTestCounters& c, int connect_timeou
     xsink.clear();
 }
 
-// An acquisition that finds the creation of its key taken takes it over when its connect timeout has passed (at once
-// with a timeout of 0), and then finds the connection pooled in the meantime in its recheck of the pool
-static void ut_manager_create_wait_timeout(UnitTestCounters& c, int connect_timeout_ms) {
+// An acquisition that finds the creation of its key taken takes it over when its connect-wait bound has passed (at
+// once with a timeout of 0, or after connect_timeout_ms + grace when positive), and then finds the connection pooled
+// in the meantime in its recheck of the pool (qore#8307, qore#8335)
+static void ut_manager_create_wait_timeout(UnitTestCounters& c, int connect_timeout_ms, int grace_override_ms = -1) {
     std::string when = " (create wait timeout, connect timeout " + std::to_string(connect_timeout_ms) + " ms)";
+    struct GraceOverrideGuard {
+        GraceOverrideGuard(int ms) {
+            qore_http_manager_create_wait_grace_ms.store(ms, std::memory_order_relaxed);
+        }
+        ~GraceOverrideGuard() {
+            qore_http_manager_create_wait_grace_ms.store(-1, std::memory_order_relaxed);
+        }
+    } grace_guard(grace_override_ms);
     ExceptionSink xsink;
     ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, connect_timeout_ms, when), &xsink);
     ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
@@ -32574,12 +32598,62 @@ static void ut_manager_create_wait_timeout(UnitTestCounters& c, int connect_time
         + when).c_str());
     xsink.clear();
     {
+        const int64_t expected_wait_ms = connect_timeout_ms > 0
+            ? (int64_t)connect_timeout_ms
+                + (grace_override_ms >= 0 ? grace_override_ms : UtPoolHitManager::connectWaitGraceMs())
+            : (int64_t)connect_timeout_ms;
         std::lock_guard<std::mutex> l(st.m);
         UT_ASSERT_EQ(c, 1, st.misses, ("the first scan missed" + when).c_str());
         UT_ASSERT_EQ(c, 1, st.create_waits, ("the acquisition found the creation of its key taken" + when).c_str());
+        UT_ASSERT_EQ(c, expected_wait_ms, st.last_create_wait_ms,
+            ("the waiter bound includes the grace when positive" + when).c_str());
     }
     ut_pool_hit_release(got, false);
     UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    mgr->closeAll(&xsink);
+    xsink.clear();
+}
+
+// A waiter for another thread's creation of the connection to its origin waits through the creator's connect-wait
+// grace period (getConnectWaitTimeoutMs() = connect_timeout_ms + ConnectWaitGraceMs) instead of timing out at
+// connect_timeout_ms and taking over creation while the creator is still legitimately waiting (qore#8335)
+static void ut_manager_create_wait_covers_creator_grace(UnitTestCounters& c, int connect_timeout_ms) {
+    std::string when = " (create wait covers creator grace, connect timeout " + std::to_string(connect_timeout_ms)
+        + " ms)";
+    ExceptionSink xsink;
+    ReferenceHolder<UtPoolHitManager> mgr(ut_pool_hit_manager(c, connect_timeout_ms, when), &xsink);
+    ReferenceHolder<UtPoolHitConnection> conn(new UtPoolHitConnection, &xsink);
+    conn->markReady();
+    mgr->beginCreating();
+    UtPoolHitState st;
+    st.mgr = *mgr;
+    // pooled after the first scan so that if the waiter prematurely times out and takes over creation, it returns
+    // immediately from the recheck and clears creating_ before the creator ends creation
+    st.add_on_miss = *conn;
+    UtPoolHitHooks hooks(st);
+
+    UtPoolHitAcquire a;
+    a.mgr = *mgr;
+    if (ut_create_wait_start(c, st, a, when)) {
+        UT_ASSERT(c, q_wait_for_cancellable_wait(a.tid, UT_POOL_HIT_HANG_GUARD_MS),
+            ("the waiter blocks in its cancellable wait" + when).c_str());
+        UT_ASSERT(c, !ut_create_wait_done(st, a),
+            ("the waiter does not take over creation while the creator holds the key" + when).c_str());
+        UT_ASSERT(c, mgr->isCreating(),
+            ("the creation of the key stays with its creator during the wait" + when).c_str());
+    }
+    mgr->endCreating();
+    ut_pool_hit_join(st, a);
+    UT_ASSERT(c, a.conn == *conn && a.err.empty(),
+        ("the waiter wakes when the creator finishes and gets the pooled connection" + when).c_str());
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        UT_ASSERT_EQ(c, (int64_t)connect_timeout_ms + UtPoolHitManager::connectWaitGraceMs(), st.last_create_wait_ms,
+            ("the waiter bound equals connect_timeout_ms + ConnectWaitGraceMs" + when).c_str());
+    }
+    ut_pool_hit_release(a.conn, false);
+    UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), ("no reservation is left" + when).c_str());
+    UT_ASSERT(c, !mgr->isCreating(), ("no creation of a key is left" + when).c_str());
     mgr->closeAll(&xsink);
     xsink.clear();
 }
@@ -32600,14 +32674,16 @@ static QoreValue f_dbg_run_http_pool_hit_readiness_tests(const QoreListNode* par
     }
     ut_manager_pool_hit_shutdown(c, false);
     ut_manager_pool_hit_shutdown(c, true);
-    // the wait for another thread's creation of the connection to the origin (qore#8307)
+    // the wait for another thread's creation of the connection to the origin (qore#8307, qore#8335)
     for (int connect_timeout_ms : {-1, 600000}) {
         ut_manager_create_wait_cancelled(c, connect_timeout_ms, false);
         ut_manager_create_wait_cancelled(c, connect_timeout_ms, true);
         ut_manager_create_wait_woken(c, connect_timeout_ms);
     }
+    ut_manager_create_wait_covers_creator_grace(c, 1);
     ut_manager_create_wait_timeout(c, 0);
-    ut_manager_create_wait_timeout(c, 1);
+    // shorten ConnectWaitGraceMs to 5 ms so positive-timeout takeover is exercised without a 30 s wait
+    ut_manager_create_wait_timeout(c, 1, 5);
     return make_unit_test_result(c, xsink);
 }
 
@@ -39162,7 +39238,8 @@ static QoreValue f_dbg_hold_scan_walked(const QoreListNode* params, RuntimeConfi
     changes a recursive set does
 
     @return a hash: \c skipped: another thread's scan made this one unnecessary; \c deferred: the object has real
-    references; \c restarts: the passes the scan abandoned on a lock conflict
+    references; \c failed: the scan collided with a lock held by a thread that does not exist in this child of fork()
+    (RSetHelper::failed()); \c restarts: the passes the scan abandoned on a lock conflict
 */
 static QoreValue f_dbg_rset_scan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreListNode* l = get_param_value(params, 0).get<const QoreListNode>();
@@ -39177,15 +39254,17 @@ static QoreValue f_dbg_rset_scan(const QoreListNode* params, RuntimeConfig& rc, 
         o->scan_wrote.store(true, std::memory_order_relaxed);
     }
     int64 restarts = q_get_rset_restart_count();
-    bool skipped, deferred;
+    bool skipped, deferred, failed;
     {
         RSetHelper rsh(*o, xsink);
         skipped = rsh.skipped();
         deferred = rsh.deferred();
+        failed = rsh.failed();
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("skipped", skipped, xsink);
     rv->setKeyValue("deferred", deferred, xsink);
+    rv->setKeyValue("failed", failed, xsink);
     rv->setKeyValue("restarts", q_get_rset_restart_count() - restarts, xsink);
     return rv.release();
 }
@@ -39299,6 +39378,8 @@ struct DerefPointHold {
 DerefPointHold deref_decide_hold;
 //! the hold of dbg_hold_deref_marked()
 DerefPointHold deref_marked_hold;
+//! the hold of dbg_hold_deref_rsection()
+DerefPointHold deref_rsection_hold;
 //! the hold of dbg_hold_deref_delete()
 DerefPointHold deref_delete_hold;
 //! the hold of dbg_hold_deref_last()
@@ -39344,6 +39425,11 @@ void dbg_run_deref_point_hold(DerefPointHold& h, std::atomic<T>& hook, const cha
 
 void dbg_hold_deref_decide_hook(const char* class_name) {
     dbg_run_deref_point_hold(deref_decide_hold, qore_dbg_deref_decide_hook, class_name, "dbg_hold_deref_decide");
+}
+
+void dbg_hold_deref_rsection_hook(const char* class_name) {
+    dbg_run_deref_point_hold(deref_rsection_hold, qore_dbg_deref_rsection_hook, class_name,
+        "dbg_hold_deref_rsection");
 }
 
 void dbg_hold_deref_marked_hook(const char* class_name) {
@@ -39422,6 +39508,23 @@ QoreValue dbg_arm_deref_point_hold(DerefPointHold& h, std::atomic<T>& hook, T fu
 static QoreValue f_dbg_hold_deref_decide(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return dbg_arm_deref_point_hold(deref_decide_hold, qore_dbg_deref_decide_hook, dbg_hold_deref_decide_hook,
         params, xsink);
+}
+
+//! holds the next dereference of an object of the given class that has a collection decision to make, with the
+//! object's rsection held
+/** The hold is taken once, in qore_object_private::customDeref(), once the dereference holds the object's rsection
+    and before it reads the object's recursive set; tests use it to create a child process with fork() in which a
+    thread that does not exist holds the rsection of a copied object (see design/fork-handlers.md).
+
+    @param class_name the name of the object's class
+    @param held decremented once the dereferencing thread is held
+    @param release the dereferencing thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed
+*/
+static QoreValue f_dbg_hold_deref_rsection(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_arm_deref_point_hold(deref_rsection_hold, qore_dbg_deref_rsection_hook,
+        dbg_hold_deref_rsection_hook, params, xsink);
 }
 
 //! holds the next dereference that marks an object of the given class as being destroyed
@@ -41378,6 +41481,21 @@ static QoreValue f_dbg_stream_pipe_wait_readers(const QoreListNode* params, Runt
 }
 
 std::atomic<bool> qore_dbg_h2_fail_next_submit{false};
+
+std::atomic<int> qore_dbg_file_unnamed_mode{0};
+
+//! Debug-only: sets how File::openUnnamed() and File::linkUnnamed() behave, for tests (qore#8259): 0 normally, 1
+//! linkUnnamed() uses the /proc/self/fd fallback, 2 openUnnamed() fails as on a file system without unnamed files, 3
+//! linkUnnamed() fails as when linkat(AT_EMPTY_PATH) needs a privilege and /proc is not available; returns the
+//! previous mode
+static QoreValue f_dbg_file_unnamed_mode(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 mode = get_param_value(params, 0).getAsBigInt();
+    if (mode < 0 || mode > 3) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_file_unnamed_mode(): invalid mode " QLLD, mode);
+        return QoreValue();
+    }
+    return (int64)qore_dbg_file_unnamed_mode.exchange((int)mode, std::memory_order_acq_rel);
+}
 
 //! the link that dbg_fs_swap_on_open() replaces, and its new target; protected by dbg_fs_swap_lock
 static std::mutex dbg_fs_swap_lock;
@@ -45964,6 +46082,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "class_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
+    qns.addBuiltinVariant("dbg_hold_deref_rsection", f_dbg_hold_deref_rsection,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "class_name",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
     qns.addBuiltinVariant("dbg_hold_deref_marked", f_dbg_hold_deref_marked,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "class_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
@@ -46081,6 +46203,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_client_stream_blocked_watch", f_dbg_quic_client_stream_blocked_watch,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_QUEUE->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG,
         "queue");
+    qns.addBuiltinVariant("dbg_file_unnamed_mode", f_dbg_file_unnamed_mode, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode");
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");
