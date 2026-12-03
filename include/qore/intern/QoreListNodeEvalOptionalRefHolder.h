@@ -69,7 +69,13 @@ public:
     }
 
     //! assigns a new value by executing the given list and dereference flag to this object, dereferences the old object if necessary
-    DLLLOCAL void assignEval(QoreListNode* exp) {
+    /** Always inline: it is called on the per-call path of a call with temporary arguments, through the
+        CodeEvaluationHelper constructor, which a single-compilation-unit release build inlines into
+        QoreFunction::evalFunctionTmpArgs(), QoreFunction::evalDynamicTmpArgs() and
+        UserClosureFunction::evalForeignClosure() (since 68dae75a05, which keeps their stack frames within their
+        budgets); GCC then calls it out of line there
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void assignEval(QoreListNode* exp) {
         discardIntern();
         evalIntern(exp);
     }
