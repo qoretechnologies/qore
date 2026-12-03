@@ -5,9 +5,10 @@
 #
 # The worker of datasource-raw-provider.qtest (qore#8320, qore#8361): run in an environment whose
 # QORE_DATASOURCE_PROVIDERS names RawPolicyDsProvider, a datasource provider module that resolves a name for the
-# calling code to a "dbitargetprobe" datasource, and PathDsProvider by its path; the DatasourceProvider module is
-# initialized by the trusted code of the worker first, as a host loads it; prints one "<caller>.<probe>=<result>" line
-# for each probe
+# calling code to a "dbitargetprobe" datasource, and PathDsProvider by its path, and QORE_DATA_PROVIDERS names
+# RawPolicyDsProvider, so that the data provider of the name is looked up by DataProvider::checkSymbol(); the
+# DatasourceProvider module is initialized by the trusted code of the worker first, as a host loads it; prints one
+# "<caller>.<probe>=<result>" line for each probe
 
 %no-child-restrictions
 %new-style

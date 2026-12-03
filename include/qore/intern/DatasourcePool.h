@@ -114,9 +114,10 @@ public:
 
     //! copies the configuration of a pool for a copy of the pool, which \a copier makes (qore#6142)
     /** The creators of the copy are \a copier and the creators of \a old; the setter of the values and options stays
-        the code that configured \a old
+        the code that configured \a old; the event queue of \a old is kept only with \a events
     */
-    DLLLOCAL DatasourceConfig(const DatasourceConfig& old, const std::shared_ptr<const qore_ds_option_setter>& copier);
+    DLLLOCAL DatasourceConfig(const DatasourceConfig& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
+            bool events = true);
 
     //! creates the configuration of a pool from the copy snapshot of a datasource (qore#8320)
     /** The values, the options and the code that set each of them, and the creators (the copier and the creators of
@@ -352,7 +353,8 @@ protected:
     };
 
     //! copies the pool with the lock of the pool that is copied held, which the caller acquires with \a lock
-    /** With \a mn and \a mx not 0, the copy has those limits instead of those of \a old (newPool(), qore#8320)
+    /** With \a mn and \a mx not 0, the copy has those limits instead of those of \a old, and neither the event
+        queue nor the warning callback of \a old: a pool of its own for the code that makes it (newPool(), qore#8320)
     */
     DLLLOCAL DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
             CopyLock&& lock, ExceptionSink* xsink, unsigned mn = 0, unsigned mx = 0);

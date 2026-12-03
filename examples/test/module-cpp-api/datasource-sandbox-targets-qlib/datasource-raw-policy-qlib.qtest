@@ -1,0 +1,533 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dbitargetprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed; DbitargetprobeSqlUtil.qm in this directory is the SqlUtil module of its driver
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires dbitargetprobe
+%requires SqlUtil
+%requires MysqlSqlUtil
+%requires DbDataProvider
+%requires DbitargetprobeSqlUtil
+%requires QUnit
+
+%exec-class DatasourceRawPolicyQlibTest
+
+#! Tests the raw datasource policy of a sandbox in the qlib modules (qore#8320)
+/** Code whose sandbox denies raw datasources cannot choose the connection target of a datasource; SqlUtil and
+    DbDataProvider refuse it early with DATASOURCE-ACCESS-DENIED where the caller gives a configuration, and create the
+    datasources of targets that the host chose (the credential resolver's result, a lent datasource's helpers, a lent
+    connection's datasources) so that they open.
+
+    The "dbitargetprobe" driver connects to nothing; DbiTargetProbe::opens() counts the connections that it opened.
+    DbitargetprobeSqlUtil.qm gives MysqlSqlUtil's objects for its datasources, whose SQL the driver accepts.
+
+    Sandboxed code cannot deserialize SqlUtil objects or DatasourceConnection objects at all (DESERIALIZATION-ERROR:
+    trusted classes with non-public members), so the deserialization cases run in trusted code that the sandbox
+    governs (SandboxManager::callGovernedComposed() with Serializable::deserializeTrusted()), and the credential
+    resolver also in a system-policy capability that the host gives the sandboxed code.
+*/
+public class DatasourceRawPolicyQlibTest inherits QUnit::Test {
+    public {
+        #! the configuration of the datasources of the test
+        const Config = {"type": "dbitargetprobe", "user": "u", "pass": "p", "db": "db", "host": "127.0.0.1"};
+
+        #! the connection string of the datasources of the test
+        const ConfigString = "dbitargetprobe:u/p@db%127.0.0.1";
+
+        #! the configuration of the pools of the test
+        const PoolConfig = Config + {"options": {"min": 1, "max": 1}};
+
+        #! the URL of the connections of the test
+        const Url = "db://dbitargetprobe:u/p@db%127.0.0.1";
+
+        #! the code of the sandboxed Programs
+        const Source = "
+# opens the datasource again and uses it
+bool sub reopen(AbstractDatasource ds) {
+    if (ds instanceof Datasource) {
+        Datasource d = cast<Datasource>(ds);
+        d.close();
+        d.open();
+        on_exit d.close();
+        d.select(\"checked\");
+    } else {
+        ds.select(\"checked\");
+    }
+    return True;
+}
+
+auto sub deser(hash<SerializationInfo> data) {
+    return Serializable::deserialize(data);
+}
+
+# deserializes a SqlUtil object with a capability of the host and uses its datasource
+bool sub cap_open(code cap, hash<SerializationInfo> data) {
+    SqlUtil::AbstractSqlUtilBase obj = cap(data);
+    return reopen(obj.getDatasource());
+}
+
+bool sub db_str(string s) {
+    return reopen(AbstractDatabase::getDatabase(s).getDatasource());
+}
+
+bool sub db_hash(hash<auto> h) {
+    return reopen(AbstractDatabase::getDatabase(h).getDatasource());
+}
+
+bool sub db_ds(AbstractDatasource ds) {
+    return reopen(AbstractDatabase::getDatabase(ds).getDatasource());
+}
+
+bool sub table_str(string s) {
+    return reopen(AbstractTable::getTable(s, \"t\").getDatasource());
+}
+
+bool sub table_hash(hash<auto> h) {
+    return reopen(AbstractTable::getTable(h, \"t\").getDatasource());
+}
+
+bool sub table_ds(AbstractDatasource ds) {
+    return reopen(AbstractTable::getTable(ds, \"t\").getDatasource());
+}
+
+# MysqlDatabase with access to its sequence datasource and its view probe
+class SeqDb inherits MysqlSqlUtil::MysqlDatabase {
+    constructor(AbstractDatasource ds) : MysqlSqlUtil::MysqlDatabase(ds) {
+    }
+
+    Datasource seq() {
+        return seqds;
+    }
+
+    bool probe() {
+        MysqlSqlUtil::MysqlView live(\"v\", \"select 2\", NOTHING, \"db\", NOTHING, NOTHING, NOTHING, False);
+        MysqlSqlUtil::MysqlView tmpl(\"v\", \"select 1\", NOTHING, \"db\", NOTHING, NOTHING, NOTHING, False);
+        return viewSourceEqualImpl(live, tmpl);
+    }
+}
+
+# MysqlTable with access to its partition maintenance on a connection of its own
+class ExecTable inherits MysqlSqlUtil::MysqlTable {
+    constructor(AbstractDatasource ds) : MysqlSqlUtil::MysqlTable(ds, \"t\") {
+    }
+
+    run(string sql) {
+        execNontransactionalPartitionSql(sql);
+    }
+}
+
+bool sub seqds_open(AbstractDatasource ds) {
+    SeqDb db(ds);
+    return reopen(db.seq());
+}
+
+bool sub view_probe(AbstractDatasource ds) {
+    SeqDb db(ds);
+    return db.probe();
+}
+
+bool sub exec_ds(AbstractDatasource ds) {
+    ExecTable t(ds);
+    t.run(\"alter table t detach partition p concurrently\");
+    return True;
+}
+
+bool sub new_ds_open(AbstractDatasource ds) {
+    return reopen(ds.newDatasource());
+}
+
+bool sub new_pool_open(AbstractDatasource ds) {
+    DatasourcePool pool = cast<DatasourcePool>(ds.newPool());
+    on_exit delete pool;
+    return reopen(pool);
+}
+
+# the pattern that the converted sites replaced: a datasource from the lent object's configuration
+bool sub config_ds_open(AbstractDatasource ds) {
+    return reopen(new Datasource(ds.getConfigHash()));
+}
+
+bool sub config_pool_open(AbstractDatasource ds) {
+    DatasourcePool pool(ds.getConfigHash());
+    on_exit delete pool;
+    return reopen(pool);
+}
+
+bool sub conn_url(string url) {
+    DatasourceConnection conn(\"n\", \"d\", url);
+    return reopen(conn.get());
+}
+
+bool sub conn_hash(hash<auto> config) {
+    DatasourceConnection conn(config);
+    return reopen(conn.get());
+}
+
+bool sub conn_open(DatasourceConnection conn) {
+    return reopen(conn.get());
+}
+
+bool sub conn_deser(hash<SerializationInfo> data) {
+    DatasourceConnection conn = Serializable::deserialize(data);
+    return reopen(conn.get());
+}
+
+bool sub provider_ds(string dsn) {
+    return reopen(DbDataProviderBase::getDatasource(dsn));
+}
+";
+    }
+
+    constructor() : QUnit::Test("DatasourceRawPolicyQlibTest", "1.0", \ARGV) {
+        addTestCase("the SqlUtil credential resolver chooses for the host", \testResolver());
+        addTestCase("a configuration in deserialized SqlUtil data", \testDeserializedConfig());
+        addTestCase("getDatabase() and getTable() with a configuration", \testGetDatabaseTable());
+        addTestCase("the helper datasources of a lent datasource", \testLentHelpers());
+        addTestCase("DbDataProvider connections and datasources", \testDbDataProvider());
+        set_return_value(main());
+    }
+
+    #! returns a Program governed by the sandbox
+    static Program sandboxed(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("dbitargetprobe");
+        p.loadModule("SqlUtil");
+        p.loadModule("MysqlSqlUtil");
+        p.loadModule("DbDataProvider");
+        p.loadModule("DbitargetprobeSqlUtil");
+        p.parse("%modern\n" + Source, "datasource-raw-policy-qlib");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a sandbox that allows every network and filesystem access, so that only the raw policy decides
+    static SandboxManager open(*bool raw) {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        if (exists raw) {
+            sm.setRawDatasourcePolicy(raw);
+        }
+        return sm;
+    }
+
+    #! returns the error of a call in the Program, or what it returns
+    static auto call(Program p, string func, ...) {
+        try {
+            return p.callFunctionArgs(func, argv);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns the serialized data of a SqlUtil object of the datasource, as the default serializer gives it
+    static hash<SerializationInfo> objData(AbstractDatasource ds) {
+        return Serializable::serializeToData(new ProbeSqlObj(ds));
+    }
+
+    #! adds a hash to the index of serialized data and returns its key
+    static string addIndex(reference<hash<auto>> idx, hash<auto> h) {
+        string key = idx.size().toString();
+        # reserved before the hashes that it holds are added
+        idx{key} = {};
+        hash<auto!> m = map {
+            $1.key: $1.value.typeCode() == NT_HASH
+                ? {"_index": DatasourceRawPolicyQlibTest::addIndex(\idx, $1.value)}
+                : $1.value,
+        }, h.pairIterator();
+        idx{key} = <HashSerializationInfo>{"_hash": "^auto", "_members": m};
+        return key;
+    }
+
+    #! returns the data with the datasource data of a SqlUtil version before 3.11 (the configuration in the data)
+    /** the serialized datasource (the masked configuration that the default serializer keeps) is replaced with the
+        given datasource data
+    */
+    static hash<SerializationInfo> configData(AbstractDatasource ds, hash<auto> dsh) {
+        hash<SerializationInfo> info = DatasourceRawPolicyQlibTest::objData(ds);
+        hash<auto> idx = info._index;
+        *string key;
+        foreach hash<auto> i in (idx.pairIterator()) {
+            if (i.value.hasKey("_members") && i.value{"_members"}.ds_masked) {
+                key = i.key;
+                break;
+            }
+        }
+        if (!key) {
+            throw "TEST-ERROR", "no serialized datasource in the data";
+        }
+        string type = idx{key}._members.ds_type;
+        hash<auto!> m = {"ds_type": type};
+        foreach hash<auto> i in (dsh.pairIterator()) {
+            m{i.key} = i.value.typeCode() == NT_HASH
+                ? {"_index": DatasourceRawPolicyQlibTest::addIndex(\idx, i.value)}
+                : i.value;
+        }
+        idx{key} = <HashSerializationInfo>{"_hash": "^auto", "_members": m};
+        info._index = idx;
+        return info;
+    }
+
+    #! returns the configuration of the serialized datasource of data made by configData()
+    static auto getDsConfig(hash<SerializationInfo> info) {
+        foreach hash<auto> i in (info._index.pairIterator()) {
+            if (i.value.hasKey("_members") && exists i.value{"_members"}.ds_config) {
+                auto c = i.value._members.ds_config;
+                return c.typeCode() == NT_HASH ? info._index{c._index}._members : c;
+            }
+        }
+    }
+
+    #! opens the datasource again and uses it
+    static bool reopen(AbstractDatasource ds) {
+        if (ds instanceof Datasource) {
+            Datasource d = cast<Datasource>(ds);
+            d.close();
+            d.open();
+            on_exit d.close();
+            d.select("checked");
+        } else {
+            ds.select("checked");
+        }
+        return True;
+    }
+
+    #! deserializes the data in trusted code that the sandbox of the Program governs, and uses the datasource of the
+    #! SqlUtil object of the data; returns the error, or True
+    static auto governedOpen(Program p, hash<SerializationInfo> data) {
+        try {
+            return SandboxManager::callGovernedComposed(bool sub () {
+                AbstractSqlUtilBase obj = Serializable::deserializeTrusted(data);
+                return DatasourceRawPolicyQlibTest::reopen(obj.getDatasource());
+            }, p);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! deserializes a connection in trusted code that the sandbox of the Program governs, and uses its datasource;
+    #! returns the error, or True
+    static auto governedConn(Program p, hash<SerializationInfo> data) {
+        try {
+            return SandboxManager::callGovernedComposed(bool sub () {
+                DatasourceConnection conn = Serializable::deserializeTrusted(data);
+                return DatasourceRawPolicyQlibTest::reopen(conn.get());
+            }, p);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! 1: a datasource of serialized data with no credentials is given by the host's credential resolver
+    /** Sandboxed code cannot deserialize SqlUtil objects at all (DESERIALIZATION-ERROR: their classes are trusted
+        classes with non-public members), and trusted code that a sandbox governs may not receive the host's
+        credentials (PERMISSION-DENIED); the resolver is reached by trusted code, also with a system-policy capability
+        that the host gives the sandboxed code, and its datasource is the host's choice: sandboxed code under a
+        denying sandbox opens it
+    */
+    testResolver() {
+        int calls = 0;
+        sqlutil_register_ds_credential_resolver(hash<auto> sub (string type, hash<auto> masked) {
+            ++calls;
+            # authoritative for the target: nothing is taken from the masked configuration
+            return type == "DatasourcePool" ? PoolConfig : Config;
+        });
+        # process-wide: removed also when the test fails
+        on_exit sqlutil_register_ds_credential_resolver();
+
+        Datasource ds(Config);
+        hash<SerializationInfo> data = objData(ds);
+        DatasourcePool pool(PoolConfig);
+        on_exit delete pool;
+        hash<SerializationInfo> pool_data = objData(pool);
+        # the data keeps no credentials: the resolver gives them
+        assertTrue(exists (map $1{"_members"}.ds_masked, data._index.iterator(),
+            $1.hasKey("_members") && $1{"_members"}.ds_masked)[0], "masked data");
+
+        Program p = sandboxed(open());
+        DbiTargetProbe::reset();
+        # sandboxed code cannot deserialize the object
+        assertEq("DESERIALIZATION-ERROR", call(p, "deser", data), "sandboxed code");
+        assertEq("DESERIALIZATION-ERROR", call(p, "deser", pool_data), "sandboxed code, pool");
+        # trusted code that a denying sandbox governs may not receive the host's credentials
+        assertEq("PERMISSION-DENIED", governedOpen(p, data), "trusted code governed by the sandbox");
+        assertEq("PERMISSION-DENIED", governedOpen(p, pool_data), "trusted code governed by the sandbox, pool");
+        # nor under a sandbox that allows raw datasources
+        assertEq("PERMISSION-DENIED", governedOpen(sandboxed(open(True)), data),
+            "trusted code governed by an allowing sandbox");
+        assertEq(0, calls, "the resolver was not called");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+
+        # the host deserializes for sandboxed code with a capability: the datasource is the resolver's (the host's)
+        # choice, and the sandboxed code that gets it opens it under its denying sandbox
+        code cap = SandboxManager::createSystemPolicyCall(auto sub (hash<SerializationInfo> d) {
+            return Serializable::deserializeTrusted(d);
+        });
+        assertEq(True, call(p, "cap_open", cap, data), "a resolved datasource");
+        assertEq(1, calls, "the resolver was called");
+        assertEq(True, call(p, "cap_open", cap, pool_data), "a resolved pool");
+        assertEq(2, calls, "the resolver was called");
+        assertTrue(DbiTargetProbe::opens() >= 3, "the driver connected");
+
+        # trusted code with no sandbox: the resolver gives the datasource, which sandboxed code opens
+        AbstractSqlUtilBase obj = Serializable::deserialize(data);
+        assertEq(3, calls, "the resolver was called");
+        assertEq(True, call(p, "reopen", obj.getDatasource()), "a resolved datasource lent to sandboxed code");
+    }
+
+    #! 2: deserialized data that holds the configuration of its datasource (the form of SqlUtil before 3.11)
+    /** Sandboxed code cannot deserialize SqlUtil objects at all (DESERIALIZATION-ERROR); trusted code that a sandbox
+        governs deserializes for it: refused early under a denying sandbox, opened under an allowing one
+    */
+    testDeserializedConfig() {
+        Datasource ds(Config);
+        DatasourcePool pool(PoolConfig);
+        on_exit delete pool;
+        hash<SerializationInfo> cfg = configData(ds, {"ds_config": Config, "ds": ConfigString});
+        hash<SerializationInfo> str = configData(ds, {"ds": ConfigString});
+        hash<SerializationInfo> pool_cfg = configData(pool, {"ds_config": PoolConfig});
+        assertEq(Config, getDsConfig(cfg), "the data holds the configuration");
+        assertEq(PoolConfig - "options", getDsConfig(pool_cfg) - "options", "the data holds the configuration");
+
+        Program p = sandboxed(open());
+        DbiTargetProbe::reset();
+        assertEq("DESERIALIZATION-ERROR", call(p, "deser", cfg), "sandboxed code");
+        assertEq("DATASOURCE-ACCESS-DENIED", governedOpen(p, cfg), "a configuration hash");
+        assertEq("DATASOURCE-ACCESS-DENIED", governedOpen(p, str), "a connection string");
+        assertEq("DATASOURCE-ACCESS-DENIED", governedOpen(p, pool_cfg), "a pool");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+
+        # a host deserializer that creates the datasource while code that a denying sandbox governs deserializes
+        # creates it for that code (see "Host APIs that create datasources lazily" in
+        # design/sandbox-raw-datasource-policy.md): refused at open, which SqlUtil reports as a driver error when it
+        # reads the driver's real name
+        sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string config) {
+            return new Datasource(Config);
+        });
+        {
+            on_exit sqlutil_register_ds_deserializer();
+            hash<ExceptionInfo> ex;
+            try {
+                SandboxManager::callGovernedComposed(auto sub () { return Serializable::deserializeTrusted(str); }, p);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("DATABASE-DRIVER-ERROR", ex.err, "a datasource of a host deserializer");
+            assertRegex("DATASOURCE-ACCESS-DENIED", ex.desc, "refused at open");
+            assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+        }
+
+        # a sandbox that allows raw datasources
+        Program allowed = sandboxed(open(True));
+        assertEq(True, governedOpen(allowed, cfg), "a configuration hash");
+        assertEq(True, governedOpen(allowed, str), "a connection string");
+        assertEq(True, governedOpen(allowed, pool_cfg), "a pool");
+        assertTrue(DbiTargetProbe::opens() > 0, "the driver connected");
+    }
+
+    #! 3: AbstractDatabase::getDatabase() and AbstractTable::getTable()
+    testGetDatabaseTable() {
+        Program p = sandboxed(open());
+        DbiTargetProbe::reset();
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "db_str", ConfigString), "getDatabase(string)");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "db_hash", Config), "getDatabase(hash)");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "table_str", ConfigString), "getTable(string)");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "table_hash", Config), "getTable(hash)");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+
+        # a lent datasource and pool
+        Datasource ds(Config);
+        DatasourcePool pool(PoolConfig);
+        on_exit delete pool;
+        DbiTargetProbe::reset();
+        assertEq(True, call(p, "db_ds", ds), "getDatabase() of a lent datasource");
+        assertEq(True, call(p, "table_ds", ds), "getTable() of a lent datasource");
+        assertEq(True, call(p, "db_ds", pool), "getDatabase() of a lent pool");
+        assertEq(True, call(p, "table_ds", pool), "getTable() of a lent pool");
+        assertTrue(DbiTargetProbe::opens() > 0, "the driver connected");
+
+        # a sandbox that allows raw datasources
+        Program allowed = sandboxed(open(True));
+        assertEq(True, call(allowed, "db_str", ConfigString), "getDatabase(string)");
+        assertEq(True, call(allowed, "db_hash", Config), "getDatabase(hash)");
+        assertEq(True, call(allowed, "table_str", ConfigString), "getTable(string)");
+        assertEq(True, call(allowed, "table_hash", Config), "getTable(hash)");
+    }
+
+    #! 4: the datasources that SqlUtil and MysqlSqlUtil create from a lent datasource for a connection of their own
+    testLentHelpers() {
+        Program p = sandboxed(open());
+        Datasource ds(Config);
+        DatasourcePool pool(PoolConfig);
+        on_exit delete pool;
+
+        # MysqlDatabase's sequence datasource
+        DbiTargetProbe::reset();
+        assertEq(True, call(p, "seqds_open", ds), "the sequence datasource of a lent datasource");
+        assertEq(True, call(p, "seqds_open", pool), "the sequence datasource of a lent pool");
+        # MysqlDatabase's view probe on a connection of its own
+        int opens = DbiTargetProbe::opens();
+        assertEq(False, call(p, "view_probe", ds), "the view probe of a lent datasource");
+        assertTrue(DbiTargetProbe::opens() > opens, "the view probe connected");
+        opens = DbiTargetProbe::opens();
+        assertEq(False, call(p, "view_probe", pool), "the view probe of a lent pool");
+        assertTrue(DbiTargetProbe::opens() > opens, "the view probe connected");
+        # AbstractTable's partition maintenance on a connection of its own
+        opens = DbiTargetProbe::opens();
+        assertEq(True, call(p, "exec_ds", ds), "the partition connection of a lent datasource");
+        assertTrue(DbiTargetProbe::opens() > opens, "the partition connection connected");
+        opens = DbiTargetProbe::opens();
+        assertEq(True, call(p, "exec_ds", pool), "the partition connection of a lent pool");
+        assertTrue(DbiTargetProbe::opens() > opens, "the partition connection connected");
+
+        # the calls that the sites use (sqlutil_get_connection_ds() makes a pool of a connection's datasource)
+        assertEq(True, call(p, "new_ds_open", ds), "newDatasource() of a lent datasource");
+        assertEq(True, call(p, "new_ds_open", pool), "newDatasource() of a lent pool");
+        assertEq(True, call(p, "new_pool_open", ds), "newPool() of a lent datasource");
+        assertEq(True, call(p, "new_pool_open", pool), "newPool() of a lent pool");
+
+        # the pattern that the sites replaced: the lent object's configuration is the sandboxed code's choice
+        DbiTargetProbe::reset();
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "config_ds_open", ds), "a datasource of a configuration");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "config_ds_open", pool), "a datasource of a pool's config");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "config_pool_open", ds), "a pool of a configuration");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+    }
+
+    #! 5: DbDataProvider's connections and datasources
+    testDbDataProvider() {
+        Program p = sandboxed(open());
+        DbiTargetProbe::reset();
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "conn_url", Url), "a connection of a URL");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "conn_hash", {"name": "n", "desc": "d", "url": Url}),
+            "a connection of a configuration");
+        DatasourceConnection conn("n", "d", Url);
+        hash<SerializationInfo> data = Serializable::serializeToData(conn);
+        # sandboxed code cannot deserialize the connection (a trusted class with non-public members); trusted code
+        # that the sandbox governs deserializes it for the sandbox: refused early
+        assertEq("DESERIALIZATION-ERROR", call(p, "conn_deser", data), "a connection deserialized by sandboxed code");
+        assertEq("DATASOURCE-ACCESS-DENIED", governedConn(p, data), "a deserialized connection");
+        assertEq("DATASOURCE-ACCESS-DENIED", call(p, "provider_ds", ConfigString), "getDatasource(string)");
+        assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
+
+        # a lent connection
+        assertEq(True, call(p, "conn_open", conn), "a lent connection");
+        assertTrue(DbiTargetProbe::opens() > 0, "the driver connected");
+
+        # a sandbox that allows raw datasources
+        Program allowed = sandboxed(open(True));
+        assertEq(True, call(allowed, "conn_url", Url), "a connection of a URL");
+        assertEq(True, call(allowed, "conn_hash", {"name": "n", "desc": "d", "url": Url}),
+            "a connection of a configuration");
+        assertEq(True, governedConn(allowed, data), "a deserialized connection");
+        assertEq(True, call(allowed, "provider_ds", ConfigString), "getDatasource(string)");
+    }
+}

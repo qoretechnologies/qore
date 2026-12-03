@@ -140,7 +140,7 @@ QoreString DatasourceConfig::getMaskedDesc() const {
 }
 
 DatasourceConfig::DatasourceConfig(const DatasourceConfig& old,
-        const std::shared_ptr<const qore_ds_option_setter>& copier) :
+        const std::shared_ptr<const qore_ds_option_setter>& copier, bool events) :
         driver(old.driver), user(old.user), pass(old.pass), db(old.db), encoding(old.encoding), host(old.host),
         port(old.port), opt_setter(old.opt_setter),
         // the code that copies the pool and the creators of the original (qore#6142); created before the references
@@ -148,7 +148,7 @@ DatasourceConfig::DatasourceConfig(const DatasourceConfig& old,
         creators(qore_ds_merge_creators(copier, old.creators)),
         opt_setters(old.opt_setters),
         opts(old.opts ? old.opts->hashRefSelf() : nullptr),
-        q(old.q ? old.q->queueRefSelf() : nullptr), arg(old.arg.refSelf()),
+        q(events && old.q ? old.q->queueRefSelf() : nullptr), arg(events ? old.arg.refSelf() : QoreValue()),
         mctx(old.mctx ? old.mctx->refSelf() : nullptr) {
     for (unsigned i = 0; i < QDCP_COUNT; ++i) {
         param_setters[i] = old.param_setters[i];
@@ -280,12 +280,18 @@ DatasourcePool::DatasourcePool(const DatasourcePool& old, const std::shared_ptr<
     stats_reqs(0),
     stats_hits(0),
     warning_callback(nullptr),
-    config(old.config, copier),
+    // a pool of its own (newPool()) keeps no event queue (qore#8320)
+    config(old.config, copier, !mx),
     connection_name(old.connection_name),
     valid(false) {
-    // the references are taken once the members that can fail are created, so that they cannot leak
-    warning_callback = old.warning_callback ? old.warning_callback->refRefSelf() : nullptr;
-    callback_arg = old.callback_arg.refSelf();
+    // the references are taken once the members that can fail are created, so that they cannot leak; a pool of its
+    // own (newPool()) keeps no warning callback (qore#8320)
+    if (!mx) {
+        warning_callback = old.warning_callback ? old.warning_callback->refRefSelf() : nullptr;
+        callback_arg = old.callback_arg.refSelf();
+    } else {
+        tl_warning_ms = 0;
+    }
     // the connections of the copy are opened without the lock of the pool that was copied
     lock.unlock();
     init(xsink);

@@ -5,7 +5,7 @@
 # the probes of the workers of datasource-raw-provider.qtest (qore#8320, qore#8361), included by both workers
 
 #! the probes that each caller runs
-const Probes = ("resolve", "own-open", "bound-open", "library-open", "driver-snapshot");
+const Probes = ("resolve", "own-open", "bound-open", "library-open", "dataprovider-open", "driver-snapshot");
 
 #! the probes that only the trusted caller runs
 const TrustedProbes = ("path-snapshot",);
@@ -39,6 +39,23 @@ string sub probe(string what) {
             }
             # library code creates it for the code, as DataProvider::checkSymbol() does
             case \"library-open\": return RawPolicyDsProvider::open_resolved(\"raw-provider-ds\");
+            # the real path: the data provider of the name, which DataProvider::checkSymbol() creates with the snapshot
+            # of get_ds_string_ex(); the SqlUtil module of the driver (DbitargetprobeSqlUtil) opens the datasource and
+            # raises RAW-PROVIDER-OPENED
+            case \"dataprovider-open\": {
+                try {
+                    DataProvider::tryLoadProviderForConnectionFromEnv(\"raw-provider-ds\");
+                    return \"no-open\";
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.desc =~ /RAW-PROVIDER-OPENED/) {
+                        return \"opened\";
+                    }
+                    if (ex.desc =~ /DATASOURCE-ACCESS-DENIED/) {
+                        return \"DATASOURCE-ACCESS-DENIED\";
+                    }
+                    rethrow;
+                }
+            }
             # a string with a driver is never bound, whatever a provider module returns for it
             case \"driver-snapshot\": return get_ds_string_ex(RawPolicyDsProvider::DsString).snapshot
                 ? \"snapshot\" : \"none\";
@@ -64,6 +81,7 @@ Program sub get_caller(*bool sandboxed, *bool raw) {
     p.loadModule("dbitargetprobe");
     p.loadModule("DatasourceProvider");
     p.loadModule("RawPolicyDsProvider");
+    p.loadModule("DataProvider");
     p.parse(ProbeSource, "raw-provider-probe");
     if (sandboxed) {
         p.setSandboxManager(get_sandbox(raw));

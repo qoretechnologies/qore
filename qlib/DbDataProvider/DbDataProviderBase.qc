@@ -278,6 +278,17 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     }
 
     #! Sets the datasource lookup
+    /** The lookup is called with the name of a datasource and returns the datasource; it runs for the code that asks
+        for the datasource, governed by that code's sandbox, if any.  A datasource that the lookup creates when it is
+        called is therefore the choice of that code: if a sandbox that does not allow raw datasources governs it, the
+        datasource is refused when it opens (see @ref sandbox_raw_datasources), also later for other code if the
+        lookup keeps it.  A lookup for such code returns datasources or pools that the host created beforehand, or
+        creates them from a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" or a
+        @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" that the host created beforehand (see
+        @ref sandbox_raw_datasource_host_duties)
+
+        @param datasource_lookup the lookup, with the signature <tt>AbstractDatasource sub (string name)</tt>
+    */
     static setDatasourceLookup(code datasource_lookup) [dom=PROCESS_CONTROL] {
         # the lookup is process-wide and gives every caller's datasources (qore#6747); code that a trusted (governed)
         # sandbox governs sets only one with no code or provenance of a sandbox (qore#7838)
@@ -304,6 +315,9 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         @throw PERMISSION-DENIED the calling code gives a connection string and is restricted from the \c DATABASE
         domain (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"); a name that the datasource lookup gives is allowed (since
         DbDataProvider 2.5)
+        @throw DATASOURCE-ACCESS-DENIED the calling code gives a connection string and a sandbox that does not allow
+        raw datasources governs it (see @ref sandbox_raw_datasources); a name that the datasource lookup gives is
+        allowed, and the datasource that the lookup returns is checked when it opens (see setDatasourceLookup())
     */
     static AbstractDatasource getDatasource(string ds_string) {
         if (datasource_lookup && (ds_string !~ /:/)) {
