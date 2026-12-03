@@ -2910,8 +2910,8 @@ class DataProviderEnvironmentProgramLoader {
         }
     }
 
-    #! the callback of the capability: only a module that the process configured when the module was
-    #! initialized
+    #! the callback of the capability: only a module named in the environment that the process started
+    #! with (the module Program's copy, which later setenv() calls do not change), and only library code
     private:internal static Program buildIntern(string mod) {
         if (!inlist(mod, modules)) {
             throw "DATA-PROVIDER-ERROR", sprintf("%y is not a data provider registration module that the process "
