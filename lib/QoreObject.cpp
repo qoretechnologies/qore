@@ -1132,6 +1132,15 @@ void qore_object_private::merge(qore_object_private& o, AutoVLock& vl, SafeDeref
     return mergeImpl<true>(o, vl, sdh, xsink, policy);
 }
 
+//! the sandboxed write rule for a merge of a hash into an object: decided before the object's lock is taken (qore#6842)
+/** Out of line: inlined into qore_object_private::mergeImpl(), GCC 15 keeps the result in a caller-saved register and
+    saves and restores it around each call of the member loop that it inlines there, about 20 instructions per member
+*/
+static QORE_INTERN_NOINLINE qore_object_private::SandboxWrite qore_object_merge_sandbox_write(
+        const qore_object_private& o, const qore_class_private* class_ctx) {
+    return o.sandboxedWriterDenied(class_ctx) ? qore_object_private::SW_DENIED : qore_object_private::SW_ALLOWED;
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
@@ -1162,7 +1171,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
             class_ctx = nullptr;
         }
         // the sandboxed write rule looks up the sandboxes of the thread: decided before the lock is taken (qore#6842)
-        SandboxWrite sandbox_write = sandboxedWriterDenied(class_ctx) ? SW_DENIED : SW_ALLOWED;
+        SandboxWrite sandbox_write = qore_object_merge_sandbox_write(*this, class_ctx);
 
         if (mergeBindReferences<Lexical>(h, class_ctx, vl, bound, xsink, policy)) {
             bound.release(xsink);
