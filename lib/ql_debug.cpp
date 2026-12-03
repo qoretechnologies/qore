@@ -44196,6 +44196,18 @@ static QoreValue f_dbg_registered_change_check_stop(const QoreListNode* params, 
     return QoreValue();
 }
 
+//! Returns the CPU time that the calling thread has used, in nanoseconds, or -1 if the platform has no thread CPU
+//! clock; for tests that compare the cost of operations independently of the load of the machine (qore#7882)
+static QoreValue f_dbg_thread_cpu_time_ns(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreThreadCpuClock clock;
+    if (clock.init()) {
+        return -1;
+    }
+    int64 rv = clock.read();
+    clock.release();
+    return rv;
+}
+
 //! Returns the checks of the changes of registered objects that the calling thread made (qore#7882)
 static QoreValue f_dbg_registered_change_check_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -45323,6 +45335,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_registered_change_check_count", f_dbg_registered_change_check_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_thread_cpu_time_ns", f_dbg_thread_cpu_time_ns, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_registration_check_hook", f_dbg_registration_check_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registration_second_walk_hook", f_dbg_registration_second_walk_hook, QCF_NO_FLAGS,

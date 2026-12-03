@@ -4018,8 +4018,11 @@ private:
     //! the detached build of a lazy value); false for the publication of a lazy value that no trusted (governed)
     //! sandbox built, which checks the value, its lists and hashes and their objects and call references only
     bool deep;
-    //! the containers, objects and call references visited
+    //! the containers, objects and call references visited (collected, if the walk collects objects)
     std::unordered_set<const void*> visited;
+    //! the containers, objects and call references that a collecting walk visited only as the contents of a Queue,
+    //! which are walked again, and their objects collected, if the walk reaches them outside a Queue's contents
+    std::unordered_set<const void*> visited_channel;
     size_t count = 0;
     //! the count of values shared with a walk, or nullptr (see shareBudget())
     size_t* shared_count = nullptr;
@@ -4046,7 +4049,18 @@ private:
         return fail(what);
     }
 
+    //! returns true if the node was visited already in the way that the walk visits it now
+    /** The contents of a Queue are checked but not collected: a node that a collecting walk reaches first there is
+        visited again when the walk reaches it through the graph itself (a member, a hash, a list, a closure), where its
+        objects are collected; a node that it collected is checked already.  Each node is so visited at most twice.
+    */
     bool seen(const void* p) {
+        if (collect && no_collect) {
+            if (visited.find(p) != visited.end()) {
+                return true;
+            }
+            return !visited_channel.insert(p).second;
+        }
         return !visited.insert(p).second;
     }
 

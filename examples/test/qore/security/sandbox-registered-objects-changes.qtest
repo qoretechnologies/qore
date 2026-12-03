@@ -1038,15 +1038,21 @@ public namespace %s {
             p.callFunction("lazy_replaced_value"));
     }
 
-    #! the shortest of three governed registrations of \a n one-member objects
-    private date registrationTime(Program p, int n) {
-        list<HostHolder> l = map new HostHolder(), xrange(n);
-        *date rv;
+    #! the shortest CPU time of the calling thread, in microseconds, of three governed registrations of \a n new
+    #! one-member objects
+    /** CPU time, not wall time: the check runs in the calling thread, whose CPU time does not grow when other
+        processes compete for the CPUs (tests run in parallel); the wall time does, by a different factor for each run
+    */
+    private float registrationTime(Program p, int n) {
+        *float rv;
         for (int i = 0; i < 3; ++i) {
-            date start = now_us();
+            # new objects for each registration: each run marks them all, not only checks objects that an earlier run
+            # marked
+            list<HostHolder> l = map new HostHolder(), xrange(n);
+            int start = call_function("dbg_thread_cpu_time_ns");
             assertEq("\"registered\"", p.callFunction("register_value", key("linear-check-" + n + "-" + i), l));
-            date d = now_us() - start;
-            if (!rv || d < rv) {
+            float d = (call_function("dbg_thread_cpu_time_ns") - start) / 1000.0;
+            if (!exists rv || d < rv) {
                 rv = d;
             }
         }
@@ -1054,12 +1060,18 @@ public namespace %s {
     }
 
     linearCheckTest() {
+%ifndef QoreDebug
+        testSkip("the thread CPU clock is read with a debug hook, only available in debug builds");
+%endif
+        if (call_function("dbg_thread_cpu_time_ns") < 0) {
+            testSkip("this platform has no thread CPU clock");
+        }
         Program p = tenant();
         # the check of a registration visits each object once, at a constant cost: eight times the objects take about
         # eight times as long (the ratio, not the time, is checked, so that a slow run, such as under valgrind, does not
         # matter); a check whose cost grows with the square of the objects takes about sixty-four times as long
-        float small = registrationTime(p, 10000).durationMicroseconds();
-        float large = registrationTime(p, 80000).durationMicroseconds();
+        float small = registrationTime(p, 10000);
+        float large = registrationTime(p, 80000);
         # linear: about 8; quadratic: about 64
         assertLt(24.0, large / (small ?: 1.0), sprintf("the check is linear (%d us, %d us)", small, large));
     }
