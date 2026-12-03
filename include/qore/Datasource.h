@@ -41,7 +41,6 @@
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreQueue.h>
 
-#include <memory>
 #include <string>
 
 class DBIDriver;
@@ -51,7 +50,6 @@ class ResolvedCallReferenceNode;
 class SqlMutationContext;
 class QoreModuleCommandRestrictions;
 class QoreSandboxManager;
-class qore_ds_option_setter;
 
 //! defined if Datasource::getOptionRestrictions() and Datasource::getOptionPolicyManagerRef() are available
 /** A driver judges an option by the code that set it, not by the code that opens the connection (qore#5741)

@@ -46,7 +46,10 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
 #include <atomic>
+#include <memory>
 #include <set>
+
+class qore_ds_option_setter;
 
 // default timeout set to 120 seconds
 #define DEFAULT_TL_TIMEOUT 120000
