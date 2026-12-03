@@ -1128,7 +1128,11 @@ bool QoreReflectionCaller::canUseObjectElementClass(const QoreObject& obj, const
     {
         ClassAccess access = Public;
         if (oc->getAccessClass(*decl, access)) {
-            return true;
+            // a class that the object's class inherits privately (private, not private:internal), directly or through
+            // a class that it inherits: for a caller that the language's rules govern, only from a class context in
+            // the object's hierarchy, as the language refuses its methods and members outside it
+            // (BASE-CLASS-IS-PRIVATE; qore#6613); other callers may use every class of the hierarchy
+            return access == Public || !member_access || oc->runtimeCheckPrivateClassAccess(caller_class);
         }
     }
     if (!member_access) {
