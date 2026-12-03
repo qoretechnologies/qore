@@ -1,0 +1,249 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation, sandbox wall-time and memory limits and Program interrupts stop the IR lowering of a parse
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A request pending while a parse lowers its code to IR (a Program interrupt, an expired sandbox wall-time budget, a
+# sandbox memory limit) stops the lowering, and the parse fails with the request's own exception, as an interrupted
+# constant initializer does, not with IR-COMPILATION-ERROR (qore#8321).  The lowering is not deferred: the parse stays
+# interruptible.  In the AST mode the parse does not lower its code and succeeds; the request is raised by the code that
+# runs later.  A thread cancellation is raised by the parse itself, before its code is lowered, in every mode (the
+# lowering of code at run time with a cancellation pending is tested by ir-lowering-pending-request-retry.qtest).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class IrLoweringPendingRequestTest
+
+class IrLoweringPendingRequestTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the child Programs; all but the AST mode lower the code that they parse
+        const Modes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        #! the code of the sandboxed Program: creates a child Program and parses code into it after the trigger
+        const Sandboxed = "%modern
+string sub run(code trigger, string src, ExecMode mode) {
+    Program c(PO_NEW_STYLE);
+    c.setExecMode(mode);
+    trigger();
+    try {
+        c.parse(src, \"child\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"parsed\";
+}
+int sub run_and_call(string src, ExecMode mode) {
+    Program c(PO_NEW_STYLE);
+    c.setExecMode(mode);
+    c.parse(src, \"child\");
+    return c.callFunction(\"g\");
+}
+";
+
+        #! the number of the named arguments of the call of the child's code: the lowering of named arguments checks
+        #! for a pending request every 100 arguments, and fails if it finds one
+        const NamedArgs = 120;
+
+        #! the sandbox memory limit of the memory case
+        const MemoryLimit = 4 * 1024 * 1024;
+
+        #! the sandbox wall time limit in ms of the timeout case: the trigger waits until it expires
+        const WallTimeLimit = 100;
+    }
+
+    private {
+        #! the data that the host allocates in the memory case, charged to the sandbox while it lives
+        list<string> held = ();
+    }
+
+    constructor() : QUnit::Test("IR lowering with a pending request", "1.0") {
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            string name = i.key;
+            ExecMode mode = i.value;
+            addTestCase(name + ": Program interrupt", sub () { interruptTest(name, mode); });
+            addTestCase(name + ": sandbox wall time limit", sub () { timeoutTest(name, mode); });
+            addTestCase(name + ": sandbox memory limit", sub () { memoryTest(name, mode); });
+            addTestCase(name + ": thread cancellation", sub () { cancelTest(name, mode); });
+            if (mode != EM_AST) {
+                addTestCase(name + ": top-level code lowered with a cancellation pending",
+                    sub () { topLevelTest(name, mode); });
+            }
+        }
+        set_return_value(main());
+    }
+
+    #! the child's code: a function with a call of NamedArgs named arguments
+    static string childSource() {
+        list<string> params = map sprintf("int a%d", $1), xrange(0, NamedArgs);
+        list<string> args = map sprintf("a%d: %d", $1, $1 + 1), xrange(0, NamedArgs);
+        return "%modern\nint sub f(" + params.join(", ") + ") { return a0 + a" + (NamedArgs - 1) + "; }\n"
+            + "int sub g() { return f(" + args.join(", ") + "); }\n";
+    }
+
+    #! top-level code with a call of NamedArgs named arguments
+    static string topLevelSource() {
+        list<string> args = map sprintf("a%d: %d", $1, $1 + 1), xrange(0, NamedArgs);
+        return childSource() + "our int r = f(" + args.join(", ") + ");\n";
+    }
+
+    #! the sandboxed Program of the manager
+    static Program sandboxed(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(Sandboxed, "sandboxed");
+        return p;
+    }
+
+    #! what the parse of the child's code gives in the mode, with the request pending
+    static string expected(ExecMode mode, string err) {
+        return mode == EM_AST ? "parsed" : err;
+    }
+
+    #! checks that the child's code parses and runs in the mode once no request is pending
+    checkParses(Program p, ExecMode mode, string name) {
+        assertEq(1 + NamedArgs, p.callFunction("run_and_call", childSource(), mode), name + ": no request pending");
+    }
+
+    interruptTest(string name, ExecMode mode) {
+        SandboxManager sm();
+        on_exit sm.clearInterrupt();
+        Program p = sandboxed(sm);
+        string rv = p.callFunction("run", sub () { sm.requestInterrupt(); }, childSource(), mode);
+        assertEq(expected(mode, "PROGRAM-INTERRUPTED"), rv, name);
+        sm.clearInterrupt();
+        checkParses(p, mode, name);
+    }
+
+    timeoutTest(string name, ExecMode mode) {
+        SandboxManager sm();
+        sm.setWallTimeLimit(WallTimeLimit);
+        Program p = sandboxed(sm);
+        # the trigger waits until the budget expires, which ends the wait; the expired budget is raised again by every
+        # cancellation check of the call, also by those of the lowering of the parse
+        code trigger = sub () {
+            try {
+                Counter c(1);
+                c.waitForZero();
+                fail("the wait was not ended by the wall time limit");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SANDBOX-TIMEOUT") {
+                    rethrow;
+                }
+            }
+        };
+        string rv = p.callFunction("run", trigger, childSource(), mode);
+        assertEq(expected(mode, "SANDBOX-TIMEOUT"), rv, name);
+        sm.setWallTimeLimit(0);
+        checkParses(p, mode, name);
+    }
+
+    memoryTest(string name, ExecMode mode) {
+        SandboxManager sm();
+        sm.setMemoryLimit(MemoryLimit);
+        Program p = sandboxed(sm);
+        # data that host code allocates during the call is charged to the sandbox: the list grows (an allocation that
+        # is charged when it is made, with no check before it) until it exceeds the limit, and the next cancellation
+        # point, the loop, raises the limit; every cancellation check of the call raises it again while the data lives
+        code trigger = sub () {
+            try {
+                while (True) {
+                    held += "x";
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SANDBOX-MEMORY-LIMIT") {
+                    rethrow;
+                }
+                assertRegex("was exceeded", ex.desc, "the limit was exceeded, not refused before an allocation");
+            }
+            assertGt(MemoryLimit, sm.getMemoryUsage(), "the memory in use is over the limit");
+        };
+        string rv;
+        {
+            on_exit held = ();
+            rv = p.callFunction("run", trigger, childSource(), mode);
+        }
+        assertEq(expected(mode, "SANDBOX-MEMORY-LIMIT"), rv, name);
+        checkParses(p, mode, name);
+    }
+
+    cancelTest(string name, ExecMode mode) {
+        SandboxManager sm();
+        Program p = sandboxed(sm);
+        # the thread waits with cancellation deferred, so that the request is pending when the deferral ends, whenever
+        # it arrives; an RWLock wait is a cancellation point, at its start and while it waits
+        RWLock rwl();
+        rwl.writeLock();
+        Counter started(1);
+        Counter done(1);
+        *string rv;
+        *hash<ExceptionInfo> err;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                defer_thread_cancel(sub () {
+                    started.dec();
+                    rwl.readLock();
+                    rwl.readUnlock();
+                });
+                rv = p.callFunction("run", sub () {}, childSource(), mode);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        started.waitForZero();
+        assertTrue(cancel_thread(tid, "IR lowering test"));
+        rwl.writeUnlock();
+        done.waitForZero();
+        assertEq(NOTHING, err, name + ": the call returned");
+        # the parse raises the cancellation before it lowers its code, in every mode
+        assertEq("THREAD-CANCELLED", rv, name);
+        checkParses(p, mode, name);
+    }
+
+    #! the top-level code of a Program is lowered by its first run: a cancellation pending then stops the lowering
+    #! and is raised, and the next run lowers the code again and runs it
+    topLevelTest(string name, ExecMode mode) {
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(mode);
+        p.parse(topLevelSource(), "top-level");
+        RWLock rwl();
+        rwl.writeLock();
+        Counter started(1);
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        int tid = background sub () {
+            on_exit done.dec();
+            defer_thread_cancel(sub () {
+                started.dec();
+                rwl.readLock();
+                rwl.readUnlock();
+            });
+            try {
+                p.run();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        started.waitForZero();
+        assertTrue(cancel_thread(tid, "IR lowering test"));
+        rwl.writeUnlock();
+        done.waitForZero();
+        assertEq("THREAD-CANCELLED", err.err, name + ": " + (err ? err.desc : "no exception"));
+        assertEq(NOTHING, p.getGlobalVariable("r"), name + ": the code did not run");
+        # the next run lowers the code
+        p.run();
+        assertEq(1 + NamedArgs, p.getGlobalVariable("r"), name + ": the second run");
+    }
+}

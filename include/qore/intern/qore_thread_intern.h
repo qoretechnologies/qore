@@ -457,6 +457,24 @@ DLLLOCAL const QoreProgram* runtime_get_module_call_program(const ThreadData* td
 */
 DLLLOCAL unsigned qore_get_cancel_raise_count();
 
+//! Returns the number of the checks of qore_check_cancel() in the current thread that found a request pending
+/** Counted with or without an exception sink: code whose cancellation checks only stop it (an IR lowering, which
+    checks without an exception sink) compares the number before and after it to know whether a check stopped it; see
+    qore_cancel_stopped()
+*/
+DLLLOCAL unsigned qore_get_cancel_found_count();
+
+//! Returns true if code that failed was stopped by a request pending for the current thread (qore#8321)
+/** The code was stopped if one of its cancellation checks found a request (qore_get_cancel_found_count() is no longer
+    @p found_count) or if a request is pending now: a Program interrupt, an expired sandbox call budget, a sandbox
+    memory limit, a thread or scope cancellation.  A request that is still pending is raised in @p xsink, if given.
+
+    @param found_count qore_get_cancel_found_count() when the code started
+    @param xsink where a request that is still pending is raised; may be null
+    @param operation the operation named in the exception
+*/
+DLLLOCAL bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, const char* operation);
+
 //! Checks for an explicit thread cancellation during parsing, respecting scope and cancellation deferral.
 DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation);
 

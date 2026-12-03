@@ -2290,6 +2290,10 @@ public:
     //! thread only (see qore_get_cancel_raise_count())
     unsigned cancel_raise_count = 0;
 
+    //! the number of the checks of qore_check_cancel() in the thread that found a request pending, with or without an
+    //! exception sink; written and read by the thread only (see qore_cancel_stopped())
+    unsigned cancel_found_count = 0;
+
     //! true if the thread is a foreign thread
     /** Read by other threads (over the list of threads, for the module programs' uncounted entries), so it is not a
         bit-field: the thread writes its bit-fields (finalizing, for example), which writes the memory location of each
@@ -22878,6 +22882,9 @@ static QORE_INTERN_NOINLINE bool qore_check_cancel_pending(ThreadData* td, Excep
     if (!qore_check_cancel_intern<check_sandbox>(td, xsink, operation)) {
         return false;
     }
+    if (td) {
+        ++td->cancel_found_count;
+    }
     // a cancellation or an interrupt raised in the thread is counted: see qore_get_cancel_raise_count()
     if (xsink && td) {
         ++td->cancel_raise_count;
@@ -22935,6 +22942,17 @@ extern "C" DLLEXPORT void qore_rt_check_cancel_poll(ExceptionSink* xsink, const 
 unsigned qore_get_cancel_raise_count() {
     ThreadData* td = thread_data.get();
     return td ? td->cancel_raise_count : 0;
+}
+
+unsigned qore_get_cancel_found_count() {
+    ThreadData* td = thread_data.get();
+    return td ? td->cancel_found_count : 0;
+}
+
+bool qore_cancel_stopped(unsigned found_count, ExceptionSink* xsink, const char* operation) {
+    // read before the check below, which counts itself if it finds a request
+    bool found = qore_get_cancel_found_count() != found_count;
+    return qore_check_cancel(xsink, operation) || found;
 }
 
 bool qore_check_io_interrupt(ExceptionSink* xsink, const char* operation) {
