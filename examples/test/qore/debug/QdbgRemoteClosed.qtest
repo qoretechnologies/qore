@@ -13,7 +13,6 @@
 %requires ../../TestInterpreter.qm
 %requires Util
 %requires ./ClosingDebugServer.qm
-%requires ./DebugToolRunner.qm
 
 %exec-class QdbgRemoteClosedTest
 
@@ -22,25 +21,12 @@ public class QdbgRemoteClosedTest inherits QUnit::Test {
         string qore_exe = QdbgRemoteClosedTest::getQoreExecutable();
         string qdbg_remote = normalize_dir(get_script_dir() + "/../../../../bin/qdbg-remote");
         string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
-
-        #! runs the debugger tool, and ends it if it still runs after a case or at the end of the test
-        DebugToolRunner runner();
     }
 
     constructor() : Test("QdbgRemoteClosed", "1.0", \ARGV) {
         addTestCase("the server closes the connection before its welcome", \closedBeforeWelcomeTest());
         addTestCase("the server closes the connection without an answer to a command", \closedBeforeAnswerTest());
         set_return_value(main());
-    }
-
-    #! ends the child of a case that still runs, as after a failure
-    tearDown() {
-        runner.stopAll();
-    }
-
-    #! ends the children that still run at the end of the test
-    globalTearDown() {
-        runner.stopAll();
     }
 
     #! returns the qore executable to run qdbg-remote with; a relative path is made absolute
@@ -82,9 +68,10 @@ public class QdbgRemoteClosedTest inherits QUnit::Test {
         on_exit server.finish();
 
         *string module_dir = ENV.QORE_MODULE_DIR;
-        hash<auto> res = runner.run(getcwd(), {"QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : "")},
-            (qore_exe, qdbg_remote, "-n", "-y", ".", "--no-color", "-w", "-1",
-            sprintf("127.0.0.1:%d", server.getPort())));
-        return res + {"client": server.finish()};
+        string cmd = sprintf("QORE_MODULE_DIR='%s' '%s' '%s' -n -y . --no-color -w -1 localhost:%d < /dev/null 2>&1",
+            qlib_dir + (module_dir ? ":" + module_dir : ""), qore_exe, qdbg_remote, server.getPort());
+        int rc;
+        string out = backquote(cmd, \rc);
+        return {"out": out, "rc": rc, "client": server.finish()};
     }
 }
