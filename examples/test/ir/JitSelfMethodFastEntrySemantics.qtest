@@ -23,9 +23,11 @@
 
 TmpDir tmp("qore-jit-self-method-fast-entry-semantics-");
 
-sub test_exit(int rc) {
+#! ends a failed run; a run that passes ends normally, so that the library's cleanup runs: valgrind reports the
+#! memory of a process that exit() ends as lost (the temporary directory is removed by its destructor then)
+sub test_fail() {
     remove_tree(tmp.path);
-    exit(rc);
+    exit(1);
 }
 
 string qore_bin = TestInterpreter::qore_interpreter();
@@ -297,7 +299,7 @@ string expected = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enabl
     libqore_dir, qore_bin, script_path));
 if (!expected.val() || expected =~ /PARSE|unhandled/i) {
     printf("the reference run failed:\n%s", expected);
-    test_exit(1);
+    test_fail();
 }
 
 int failures = 0;
@@ -347,7 +349,6 @@ if (Option::HAVE_LIBRARY_DEBUGGING) {
 
 if (failures) {
     printf("%d check(s) failed\n", failures);
-    test_exit(1);
+    test_fail();
 }
 printf("OK\n");
-test_exit(0);

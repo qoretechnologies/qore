@@ -24,9 +24,11 @@
 
 TmpDir tmp("qore-jit-method-fast-entry-");
 
-sub test_exit(int rc) {
+#! ends a failed run; a run that passes ends normally, so that the library's cleanup runs: valgrind reports the
+#! memory of a process that exit() ends as lost (the temporary directory is removed by its destructor then)
+sub test_fail() {
     remove_tree(tmp.path);
-    exit(rc);
+    exit(1);
 }
 
 string qore_bin = TestInterpreter::qore_interpreter();
@@ -235,7 +237,6 @@ foreach string mode in ("ast", "ir", "tiered", "jit") {
 
 if (failures) {
     printf("%d check(s) failed\n", failures);
-    test_exit(1);
+    test_fail();
 }
 printf("OK\n");
-test_exit(0);
