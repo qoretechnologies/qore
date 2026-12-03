@@ -722,9 +722,10 @@ same walker as the check (`QoreDetachedValueCheck` in its collecting mode), so t
 the contents of a `Queue` are channel data, not part of the graph: they are checked, never marked.  A node that the
 walk reaches first in a `Queue`'s contents is visited again, and its objects marked, when the walk reaches it outside
 them (an object member, a hash, a list, a closure or call reference), so the order of the edges does not decide
-what is marked; each node is walked at most twice, and counts toward the node limit of the check once per visit.  A registration of code that no sandbox governs marks its graph
-with `QoreRegisteredGraphMarker`, which does not walk a `Queue`'s contents at all (it checks them with the
-non-collecting walk), so the order does not arise there.  A mark set by a
+what is marked; each node is walked at most twice, and every value that the walk reaches, a node reached again
+included, counts toward the value limit of the check (`MaxValues`).  A registration of code that no sandbox governs
+marks its graph with `QoreRegisteredGraphMarker`, which does not walk a `Queue`'s contents at all (it checks them with
+the non-collecting walk), so the order does not arise there.  A mark set by a
 check whose registration then fails for another reason stays set (fails closed).
 
 The rule (qore#7882), decided with the registration classification (`qore_registered_caller_decision()`), not the
