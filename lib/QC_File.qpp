@@ -471,7 +471,8 @@ nothing File::openUnnamed(string dir, softint mode = 0666, softint flags = O_WRO
    if (check_terminal_io(self, "File::openUnnamed", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::openUnnamed", xsink))
+   // it replaces the file the object writes to: an attach-class change of a registered File, as open() (qore#7882)
+   if (check_system_object_attach(self, "File::openUnnamed", xsink))
       return QoreValue();
 
    if (q_check_path(*dir, "FILE-OPEN2-ERROR", xsink)) {
