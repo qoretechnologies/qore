@@ -38,18 +38,24 @@ class JITCleanupFrameCostTest inherits QUnit::Test {
         const Large = 2 * Small;
 
         #! the most that a count may grow, x10, when the statements double
-        /** Measured: x1.96 for the slots, frame users and slot uses (626/635/6181 at 60 statements, 1226/1235/12181 at
+        /** Measured: x1.99 for the slots, frame users and slot uses (787/1151/4555 at 60 statements, 1567/2291/8995 at
             120 statements); a superlinear growth gives more than x2 plus the constant part
         */
         const MaxGrowth10 = 22;
 
-        #! the most users of the frame other than the slot addresses: the memset and the helper calls given the frame
-        /** Measured: 9 at both sizes (the memset and the calls of the shared exits)
+        #! the most users of the frame other than the slot addresses for each statement, x10, and a constant part
+        /** The memset, the calls of the shared exits and the calls that release the temporaries of each statement
+            past the ones released inline with a table of their own (qore_rt_cleanup_release_frame_slots(), qore#8350).
+            Measured: 364 at 60 statements, 724 at 120 statements (x6.0 per statement); a helper call given the frame
+            for each slot would give more than one for each slot
         */
-        const MaxOtherFrameUsers = 32;
+        const MaxOtherFrameUsersPerStmt10 = 80;
+
+        #! the constant part of the users of the frame other than the slot addresses
+        const MaxOtherFrameUsersBase = 32;
 
         #! the most uses of the address of a slot on average, x10
-        /** Measured: x9.9 (6181 uses of 626 slots, 12181 of 1226): the stores, loads and release of each temporary,
+        /** Measured: x5.8 (4555 uses of 787 slots, 8995 of 1567): the stores, loads and release of each temporary,
             on the normal path and the exception path of its statement
         */
         const MaxUsesPerSlot10 = 150;
@@ -81,8 +87,11 @@ class JITCleanupFrameCostTest inherits QUnit::Test {
         }
         # one user of the frame for each slot address, and a few more
         foreach hash<auto> s in (small, large) {
+            int stmts = $# ? Large : Small;
             assertTrue(s.frame_users > s.slots, "a user for each slot address and the memset: " + s.line);
-            assertTrue(s.frame_users - s.slots <= MaxOtherFrameUsers, "few other users of the frame: " + s.line);
+            assertTrue((s.frame_users - s.slots) * 10 <= stmts * MaxOtherFrameUsersPerStmt10
+                + MaxOtherFrameUsersBase * 10, "few other users of the frame for each statement: " + s.line);
+            assertTrue(s.frame_users - s.slots < s.slots, "fewer other users of the frame than slots: " + s.line);
             assertTrue(s.slot_uses * 10 <= s.slots * MaxUsesPerSlot10, "few uses of each slot: " + s.line);
         }
     }

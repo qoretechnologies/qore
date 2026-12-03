@@ -70,9 +70,20 @@ kinds, and by the fit of the slowest kind:
 |2|91434|82453|75384 (intlocals)|42628 (intlocals)
 |3|91630|73083|65568 (rtstack)|60940 (calls)
 
-- A cap bounds the slowest kind. The simplification makes the compile of the generated chain, locals and budget
-  functions 2.1x to 2.4x faster at level 3, but leaves the functions with locals on the runtime stack, long call chains
-  and native int locals as they were (callgrind of the whole compile: rtstack -0.2%, calls +0.09%).
+- A cap bounds the slowest kind. The simplification leaves the functions with locals on the runtime stack and long
+  call chains as they were. Since the exits release locals and temporaries with a table whenever the tables are
+  active (qore#8350), the cleanup slots of the chain, locals and budget functions are in the cleanup frame, which the
+  simplification does not change: of its gains, that on native int locals remains (callgrind of the whole run at level
+  3, on against off, before and after qore#8350):
+
+|!kind|!before qore#8350|!after qore#8350
+|chain, 100 statements|-7.1%|-0.33%
+|locals, 200 statements|-10.0%|-0.84%
+|budget, 100 statements|-7.4%|-0.06%
+|native int locals, 800 statements|-16.9%|-17.0%
+|runtime stack, 200 statements|-0.2%|+0.18%
+|calls, 200 statements|+0.09%|+0.11%
+
 - The timing varied by about +-30% between the runs (two heavy jobs at a time on the host): the kinds that the
   simplification cannot change differ by that much between on and off, and so do the fits.
 - The host is faster than that of the first calibration (3 s at about 73000 instructions at level 3 without the
@@ -202,7 +213,8 @@ The model predicts about 2.9 s, so it is conservative for a module of several sm
 The passes that make the quadratic term are register allocation (`RegAllocBase::allocatePhysRegs`, 22% to 40% of
 the compile of 800 to 1600 straight-line statements, growing 6x to 11x per doubling) and, for functions with many
 promotable locals, `SROA`, `PromoteMemToReg` and `IDFCalculator` (about 4x per doubling together). The slot
-simplification removed most of the second part (qore#8317). A change that shortens the live ranges of the values that
+simplification (qore#8317) and the cleanup slots in the cleanup frame (qore#8350) removed most of the second part. A
+change that shortens the live ranges of the values that
 cross the calls of long straight-line code would lower `b` for the rest and could raise the caps: qore#8380.
 
 ## The cleanup frame
@@ -212,8 +224,9 @@ The temporaries that the exits of a function release with a table are slots of i
 slot, the memset that clears it and each helper call given it) and the uses of the slot addresses, so these must grow
 linearly with the function. `QORE_IR_OPT_STATS` prints a `cleanup-frame` line for each function with its slots, the
 users of the frame and the uses of the slot addresses as lowered (before the slot simplification);
-`ir/JITCleanupFrameCost.qtest` checks that they grow linearly and that the frame has few users besides the slot
-addresses. Hiding the frame from the optimizer with
+`ir/JITCleanupFrameCost.qtest` checks that they grow linearly and that the frame has a few users besides the slot
+addresses for each statement (the calls that release the temporaries of a statement with a table of their own,
+qore#8350). Hiding the frame from the optimizer with
 `llvm.launder.invariant.group` saved 3% to 5% of the whole compile of functions with thousands of slots, but changed
 the code (the escape of the frame at the entry removes the tail markers that let dead stores be removed), so it was
 not adopted; qore#8380 lowers opaque frame intrinsics late instead.

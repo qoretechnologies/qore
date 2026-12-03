@@ -33,7 +33,7 @@ class JITLocalSlotSimplifyTest inherits QUnit::Test {
         #! the line of QORE_JIT_CHECK_SIZE_REFERENCE with QORE_JIT_TIMING
         const CheckPattern = "^\\[JIT\\] size reference check of '([^']+)': ([0-9]+) functions, ([0-9]+) mismatches$";
 
-        #! the number of locals of the function of getChainCode()
+        #! the number of locals of the functions of getChainCode() and getIntChainCode()
         const ChainLocals = 40;
     }
 
@@ -56,8 +56,11 @@ class JITLocalSlotSimplifyTest inherits QUnit::Test {
     }
 
     #! the stores of the slots of big(), the definitions that the promotion of the slots walks the function for
+    /** On native int locals: the cleanup slots of a function whose exits release its locals and temporaries with a
+        table are in the cleanup frame (qore#8350), which the simplification does not change
+    */
     testStats() {
-        string code = getChainCode(ChainLocals);
+        string code = getIntChainCode(ChainLocals);
         hash<auto> off = getStats(code, "QORE_JIT_DISABLE_SLOT_SIMPLIFY=1");
         hash<auto> on = getStats(code, "");
         assertTrue(off.disabled, "disabled: " + off.line);
@@ -65,10 +68,10 @@ class JITLocalSlotSimplifyTest inherits QUnit::Test {
         # the same slots
         assertEq(off.slots, on.slots, "slots");
         assertTrue(on.slots >= ChainLocals, "a slot for each local at least: " + on.line);
-        # the slots are cleared in the entry block without the simplification
-        assertTrue(off.entry_stores >= ChainLocals, "each local cleared in the entry block: " + off.line);
+        # without the simplification, each local is stored when it is made and reset at the exit of the function
+        assertTrue(off.stores >= 2 * ChainLocals, "two stores of each local at least: " + off.line);
         # with it, a store of zero in the entry block that no load reads is removed
-        assertTrue(on.entry_stores * 4 < off.entry_stores, "fewer stores in the entry block: " + on.line + " / "
+        assertTrue(on.entry_stores < off.entry_stores, "fewer stores in the entry block: " + on.line + " / "
             + off.line);
         # more than a third of the stores are removed
         assertTrue(on.removed_stores * 3 > off.stores, "fewer stores: " + on.line + " / " + off.line);
@@ -283,6 +286,30 @@ class JITLocalSlotSimplifyTest inherits QUnit::Test {
 ";
         for (int i = 0; i < locals; ++i) {
             code += sprintf("    auto v%d = n + %d; r += v%d; s += \"x\" + v%d;\n", i, i, i, i);
+        }
+        code += "    return sprintf(\"%d:%s\", r, s);
+}
+for (int c = 0; c < 3; ++c) {
+    printf(\"rv%d:%s\\n\", c, big(c));
+}
+";
+        return code;
+    }
+
+    #! Returns a script with a function of straight-line code with \a locals native int locals
+    /** Each statement makes a native int local of its own, adds it to a native int local and appends it to a string
+        local that live through the function: the native int locals have slots of their own (the cleanup slots of the
+        locals and temporaries that the exits release with a table are in the cleanup frame, qore#8350), which the
+        lowering resets at the exit of the function
+    */
+    private static string getIntChainCode(int locals) {
+        string code = "%modern
+string sub big(int n) {
+    int r = 0;
+    string s = \"\";
+";
+        for (int i = 0; i < locals; ++i) {
+            code += sprintf("    int v%d = n + %d; r += v%d; s += \"x\" + v%d;\n", i, i, i, i);
         }
         code += "    return sprintf(\"%d:%s\", r, s);
 }
