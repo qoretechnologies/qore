@@ -1722,7 +1722,7 @@ public:
     //! As releaseAll(), releasing only the values that hold a reference (see clearSlot())
     /** For IRCallFrame::resetInPlace(), whose slots the end of the frame's last call released (releaseReferences()):
         a slot left NOTHING costs only its test, not a call of QoreValue::discard() (qore#8295).  releaseAll(), which
-        QoreIRInterpreter::execute() inlines, is not changed, so that the code of execute() is not
+        QoreIRInterpreter::execute() inlines, is not changed, so that the code of execute() is not changed either
     */
     DLLLOCAL void clearAll(ExceptionSink* xsink) {
         for (size_t i = slots.size(); i; --i) {
@@ -1750,7 +1750,7 @@ public:
         slots.resize(size);
     }
 
-    //! Forgets the slots of the object locals, for a frame whose slots releaseAll() has set to NOTHING and which keeps
+    //! Forgets the slots of the object locals, for a frame whose slots clearAll() has set to NOTHING and which keeps
     //! its size (IRCallFrame::resetInPlace(), qore#6627)
     DLLLOCAL void clearRealSlots() {
         real_slots.clear();
@@ -7452,7 +7452,8 @@ static QORE_INTERN_NOINLINE bool qore_ir_try_execute_native_leaf_intern(QoreIRCa
         uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure);
 
 //! Returns false at once for a callee whose cached state is not a native leaf (qore#8295)
-/** A negative state is final (-1: not a leaf) or another thread is computing it (-2), and
+/** A negative state is final for the descriptor (-1: not a leaf; the JIT closure-leaf cache resets a descriptor that it
+    replaces before the call) or another thread is computing it (-2), and
     ensureInterpreterNativeLeafState() returns false for both, as every other check of the probe can only add a refusal;
     the test here spares a call of a function that is not a leaf the frame of the probe (its locals take ~1.4 KB and a
     stack protector), which costs it about 45 Ir per call
