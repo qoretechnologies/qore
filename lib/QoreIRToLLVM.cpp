@@ -938,7 +938,11 @@ size_t QoreIRToLLVM::expandFloatToIntForTarget(llvm::Module& module, const llvm:
         b.CreateCondBr(sentinel, cold, tail, llvm::MDBuilder(c).createBranchWeights(1, 1 << 20));
         head_br->eraseFromParent();
         // the saturating conversion in the cold block, also for -2^63, which gives the sentinel as its result
-#if LLVM_VERSION_MAJOR >= 19
+#if LLVM_VERSION_MAJOR >= 22
+        call->moveBefore(*cold, cold->end());
+        llvm::UncondBrInst::Create(tail, cold);
+        llvm::PHINode* phi = llvm::PHINode::Create(i64, 2, "f2i.res", tail->begin());
+#elif LLVM_VERSION_MAJOR >= 19
         call->moveBefore(*cold, cold->end());
         llvm::BranchInst::Create(tail, cold);
         llvm::PHINode* phi = llvm::PHINode::Create(i64, 2, "f2i.res", tail->begin());
@@ -19731,8 +19735,13 @@ void QoreIRToLLVM::removeRedundantRuntimeLocationStores(llvm::Function* llvm_fun
                 continue;
             }
             // an unconditional branch to the block (every block has its terminator here)
+#if LLVM_VERSION_MAJOR >= 22
+            auto* br = llvm::dyn_cast_or_null<llvm::UncondBrInst>(qoreGetTerminator(pred));
+            if (pred == &bb || !br || br->getSuccessor(0) != &bb) {
+#else
             auto* br = llvm::dyn_cast_or_null<llvm::BranchInst>(qoreGetTerminator(pred));
             if (pred == &bb || !br || !br->isUnconditional() || br->getSuccessor(0) != &bb) {
+#endif
                 ok = false;
                 break;
             }
@@ -20986,7 +20995,11 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
 
         // Parameter cache setup runs once, before local instantiation, on the admitted native path.
         locals_entry = llvm::BasicBlock::Create(ctx, "locals_entry", llvm_func, first_ir_bb);
+#if LLVM_VERSION_MAJOR >= 22
+        llvm::UncondBrInst::Create(first_ir_bb, locals_entry);
+#else
         llvm::BranchInst::Create(first_ir_bb, locals_entry);
+#endif
 
         builder->SetInsertPoint(stack_check_bb);
         const BatchCalleeInfo* debug_callee = nullptr;

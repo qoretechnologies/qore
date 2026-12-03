@@ -204,10 +204,10 @@ protected:
 
     DLLLOCAL QoreValue getSlow(int64 timeout_ms, ExceptionSink* xsink);
 
-    DLLLOCAL virtual void buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) {
+    DLLLOCAL virtual void buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) override {
     }
 
-    DLLLOCAL virtual void cleanup(ExceptionSink* xsink);
+    DLLLOCAL virtual void cleanup(ExceptionSink* xsink) override;
 };
 
 //! The private data of a LazySharedMap
@@ -240,9 +240,9 @@ protected:
     //! the most entries, 0 for no limit
     int64 max_size;
 
-    DLLLOCAL virtual void buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry);
+    DLLLOCAL virtual void buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) override;
 
-    DLLLOCAL virtual void cleanup(ExceptionSink* xsink);
+    DLLLOCAL virtual void cleanup(ExceptionSink* xsink) override;
 };
 
 #endif // _QORE_CLASS_LAZYSHAREDVALUE_H
