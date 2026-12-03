@@ -3,7 +3,7 @@
 # ps (the same on an object of a subclass, whose call target is checked), pv (a public method that the subclass does
 # not override, on an object of the subclass, found by name); calls of a reference to a private:internal method of
 # self on an object of a subclass (qore#8371): rp (an argument with a call, checked before it), rq (a plain
-# argument); N iterations
+# argument), ro (a new reference for each call, with an argument that makes a call); N iterations
 class SB {
     private:internal int pin(int a) { return a + 1; }
     int pub(int a) { return a + 1; }
@@ -19,6 +19,17 @@ class SB {
         int t = 0;
         for (int i = 0; i < n; ++i) {
             t += c(f(i));
+        }
+        return t;
+    }
+    private:internal int one_shot(int a) {
+        code c = \pin();
+        return c(f(a));
+    }
+    int run_ref_one_shot(int n) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += one_shot(i);
         }
         return t;
     }
@@ -48,4 +59,5 @@ switch (ENV.L) {
     case "pv": (new SD()).run_pub(n); break;
     case "rp": (new SD()).run_ref_call_arg(n); break;
     case "rq": (new SD()).run_ref(n); break;
+    case "ro": (new SD()).run_ref_one_shot(n); break;
 }
