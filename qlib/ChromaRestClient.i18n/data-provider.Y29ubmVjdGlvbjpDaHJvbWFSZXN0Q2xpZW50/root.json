@@ -4,8 +4,8 @@
     "root": {
       "messages": {
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "Chroma Vector Store Connection",
-          "message": "Chroma Vector Store Connection"
+          "source": "Chroma vector store connection",
+          "message": "Chroma vector store connection"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.short_desc": {
           "source": "A connection to a Chroma vector database",

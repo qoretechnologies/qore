@@ -91,7 +91,7 @@ public class ChromaQueryRequestDataType inherits HashDataType {
                 "required": True,
             },
             "query_embeddings": {
-                "display_name": "Query Embeddings",
+                "display_name": "Query embeddings",
                 "short_desc": "List of query embedding vectors",
                 "desc": "List of query embedding vectors.  Typically one vector per "
                     "request; Chroma accepts a list to batch independent queries.",
@@ -99,7 +99,7 @@ public class ChromaQueryRequestDataType inherits HashDataType {
                 "required": True,
             },
             "n_results": {
-                "display_name": "Number of Results",
+                "display_name": "Number of results",
                 "short_desc": "How many top-K results to return per query",
                 "desc": "Number of nearest-neighbor results to return per query vector.",
                 "type": AbstractDataProviderTypeMap."*softint",
@@ -113,7 +113,7 @@ public class ChromaQueryRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."*hash",
             },
             "where_document": {
-                "display_name": "Where Document (full-text filter)",
+                "display_name": "Where document (full-text filter)",
                 "short_desc": "Chroma full-text filter expression",
                 "desc": "Chroma full-text filter — operates on document content.",
                 "type": AbstractDataProviderTypeMap."*hash",
