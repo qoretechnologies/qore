@@ -359,10 +359,6 @@
           "source": "Filter by order status",
           "message": "Filtrer par statut de commande"
         },
-        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJTdGF0dXM.desc": {
-          "source": "Filter orders by their status",
-          "message": "Filtrer les commandes par leur statut"
-        },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJTdGF0dXM.allowed-value.c3RyaW5nOmF3YWl0aW5nX3BheW1lbnQ.desc": {
           "source": "Awaiting payment",
           "message": "En attente de paiement"
@@ -385,15 +381,11 @@
         },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c3RvcmVJZA.display_name": {
           "source": "Store",
-          "message": "Stockage"
+          "message": "Boutique"
         },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c3RvcmVJZA.short_desc": {
           "source": "Filter by store",
           "message": "Filtrer par boutique"
-        },
-        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c3RvcmVJZA.desc": {
-          "source": "Filter orders by the store they originated from",
-          "message": "Filtrer les commandes selon leur boutique d'origine"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LW9yZGVy.display_name": {
           "source": "Get order",
@@ -3171,17 +3163,9 @@
           "source": "Retrieve a list of shipments from ShipStation with optional filtering by date, carrier, tracking number, and more.",
           "message": "Récupérer une liste d'expéditions depuis ShipStation avec filtrage optionnel par date, transporteur, numéro de suivi et plus encore."
         },
-        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.display_name": {
-          "source": "Carrier",
-          "message": "Transporteur"
-        },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.short_desc": {
           "source": "Filter by carrier",
           "message": "Filtrer par transporteur"
-        },
-        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.desc": {
-          "source": "Filter shipments by carrier",
-          "message": "Filtrer les expéditions par transporteur"
         },
         "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.display_name": {
           "source": "List fulfillments",
@@ -4310,6 +4294,874 @@
         "app.U2hpcFN0YXRpb24.action.aXRlbS1zaGlwLW5vdGlmeQ.option.c3RvcmVfaWQ.desc": {
           "source": "Optionally filter events to a specific store",
           "message": "Filtrer éventuellement les événements selon une boutique spécifique"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJOdW1iZXI.display_name": {
+          "source": "Order Number",
+          "message": "Numéro de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RvcmVJZA.display_name": {
+          "source": "Store",
+          "message": "Boutique"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RvcmVJZA.short_desc": {
+          "source": "Filter by store",
+          "message": "Filtrer par boutique"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.dGFnSWQ.display_name": {
+          "source": "Tag",
+          "message": "Tag"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c2t1.display_name": {
+          "source": "SKU",
+          "message": "SKU"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nom"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.dGFnSWQ.display_name": {
+          "source": "Tag",
+          "message": "Tag"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJOdW1iZXI.display_name": {
+          "source": "Order Number",
+          "message": "Numéro de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJJZA.display_name": {
+          "source": "Order ID",
+          "message": "ID de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.display_name": {
+          "source": "Carrier Code",
+          "message": "Code du transporteur"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2VydmljZUNvZGU.display_name": {
+          "source": "Service Code",
+          "message": "Code de service"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dHJhY2tpbmdOdW1iZXI.display_name": {
+          "source": "Tracking Number",
+          "message": "Numéro de suivi"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c3RvcmVJZA.display_name": {
+          "source": "Store",
+          "message": "Boutique"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c3RvcmVJZA.short_desc": {
+          "source": "Filter by store",
+          "message": "Filtrer par boutique"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJJZA.display_name": {
+          "source": "Order ID",
+          "message": "ID de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJOdW1iZXI.display_name": {
+          "source": "Order Number",
+          "message": "Numéro de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.dHJhY2tpbmdOdW1iZXI.display_name": {
+          "source": "Tracking Number",
+          "message": "Numéro de suivi"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJTdGF0dXM.desc": {
+          "source": "Filter orders by status",
+          "message": "Filtrer les commandes par statut"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJTdGF0dXM.allowed-value.c3RyaW5nOnBlbmRpbmdfZnVsZmlsbG1lbnQ.desc": {
+          "source": "Pending fulfillment",
+          "message": "Traitement en attente"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.Y3VzdG9tZXJOYW1l.display_name": {
+          "source": "Customer Name",
+          "message": "Nom du client"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.Y3VzdG9tZXJOYW1l.short_desc": {
+          "source": "Filter by customer name",
+          "message": "Filtrer par nom de client"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.Y3VzdG9tZXJOYW1l.desc": {
+          "source": "Filter orders by customer name (partial match)",
+          "message": "Filtrer les commandes par nom de client (correspondance partielle)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJOdW1iZXI.short_desc": {
+          "source": "Filter by order number",
+          "message": "Filtrer par numéro de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJOdW1iZXI.desc": {
+          "source": "Filter orders by order number (starts with search)",
+          "message": "Afficher les commandes dont le numéro commence par le texte recherché"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c3RvcmVJZA.desc": {
+          "source": "Filter orders by store ID",
+          "message": "Filtrer les commandes par identifiant de boutique"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlU3RhcnQ.display_name": {
+          "source": "Order Date Start",
+          "message": "Date de commande (à partir du)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlU3RhcnQ.short_desc": {
+          "source": "Start of order date range",
+          "message": "Début de la période de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlU3RhcnQ.desc": {
+          "source": "Filter orders placed on or after this date",
+          "message": "Afficher les commandes passées à partir de cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlRW5k.display_name": {
+          "source": "Order Date End",
+          "message": "Date de commande (jusqu’au)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlRW5k.short_desc": {
+          "source": "End of order date range",
+          "message": "Fin de la période de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.b3JkZXJEYXRlRW5k.desc": {
+          "source": "Filter orders placed on or before this date",
+          "message": "Afficher les commandes passées jusqu’à cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZVN0YXJ0.display_name": {
+          "source": "Modify Date Start",
+          "message": "Date de modification (à partir du)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZVN0YXJ0.short_desc": {
+          "source": "Start of modify date range",
+          "message": "Début de la période de modification"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZVN0YXJ0.desc": {
+          "source": "Filter orders modified on or after this date",
+          "message": "Afficher les commandes modifiées à partir de cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZUVuZA.display_name": {
+          "source": "Modify Date End",
+          "message": "Date de modification (jusqu’au)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZUVuZA.short_desc": {
+          "source": "End of modify date range",
+          "message": "Fin de la période de modification"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.bW9kaWZ5RGF0ZUVuZA.desc": {
+          "source": "Filter orders modified on or before this date",
+          "message": "Afficher les commandes modifiées jusqu’à cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Trier par"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Champ de tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Trier les résultats selon ce champ"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOk9yZGVyRGF0ZQ.desc": {
+          "source": "Sort by order date",
+          "message": "Trier par date de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOk1vZGlmeURhdGU.desc": {
+          "source": "Sort by modify date",
+          "message": "Trier par date de modification"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Trier par date de création"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Sens du tri (ASC ou DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Croissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Décroissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Numéro de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Numéro de page pour la pagination (commençant à 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Taille de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Résultats par page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1vcmRlcnM.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Nombre de résultats par page (500 maximum)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RvcmVJZA.desc": {
+          "source": "Filter customers by store ID",
+          "message": "Filtrer les clients par identifiant de boutique"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RhdGVDb2Rl.display_name": {
+          "source": "State Code",
+          "message": "Code de l'État"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RhdGVDb2Rl.short_desc": {
+          "source": "Filter by state",
+          "message": "Filtrer par État ou province"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c3RhdGVDb2Rl.desc": {
+          "source": "Filter customers by state/province code",
+          "message": "Filtrer les clients par code d’État ou de province"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.Y291bnRyeUNvZGU.display_name": {
+          "source": "Country Code",
+          "message": "Code pays"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.Y291bnRyeUNvZGU.short_desc": {
+          "source": "Filter by country",
+          "message": "Filtrer par pays"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.Y291bnRyeUNvZGU.desc": {
+          "source": "Filter customers by two-letter country code",
+          "message": "Filtrer les clients par code pays à deux lettres"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.bWFya2V0cGxhY2VJZA.display_name": {
+          "source": "Marketplace ID",
+          "message": "Identifiant de la place de marché"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.bWFya2V0cGxhY2VJZA.short_desc": {
+          "source": "Filter by marketplace",
+          "message": "Filtrer par place de marché"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.bWFya2V0cGxhY2VJZA.desc": {
+          "source": "Filter customers by marketplace ID",
+          "message": "Filtrer les clients par identifiant de place de marché"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.dGFnSWQ.short_desc": {
+          "source": "Filter by tag",
+          "message": "Filtrer par étiquette"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.dGFnSWQ.desc": {
+          "source": "Filter customers by tag ID",
+          "message": "Filtrer les clients par identifiant d’étiquette"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Trier par"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Champ de tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Trier les résultats selon ce champ"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOk5hbWU.desc": {
+          "source": "Sort by customer name",
+          "message": "Trier par nom de client"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Trier par date de création"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydEJ5.allowed-value.c3RyaW5nOk1vZGlmeURhdGU.desc": {
+          "source": "Sort by modify date",
+          "message": "Trier par date de modification"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Sens du tri (ASC ou DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Croissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Décroissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Numéro de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Numéro de page pour la pagination (commençant à 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Taille de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Résultats par page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1jdXN0b21lcnM.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Nombre de résultats par page (500 maximum)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c2t1.short_desc": {
+          "source": "Filter by SKU",
+          "message": "Filtrer par SKU"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c2t1.desc": {
+          "source": "Filter products by SKU (starts with search)",
+          "message": "Afficher les produits dont le SKU commence par le texte recherché"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.bmFtZQ.short_desc": {
+          "source": "Filter by name",
+          "message": "Filtrer par nom"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.bmFtZQ.desc": {
+          "source": "Filter products by name (partial match)",
+          "message": "Filtrer les produits par nom (correspondance partielle)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdENhdGVnb3J5SWQ.display_name": {
+          "source": "Category ID",
+          "message": "ID de catégorie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdENhdGVnb3J5SWQ.short_desc": {
+          "source": "Filter by category",
+          "message": "Filtrer par catégorie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdENhdGVnb3J5SWQ.desc": {
+          "source": "Filter products by category ID",
+          "message": "Filtrer les produits par ID de catégorie"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdFR5cGVJZA.display_name": {
+          "source": "Product Type ID",
+          "message": "Identifiant du type de produit"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdFR5cGVJZA.short_desc": {
+          "source": "Filter by product type",
+          "message": "Filtrer par type de produit"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cHJvZHVjdFR5cGVJZA.desc": {
+          "source": "Filter products by product type ID",
+          "message": "Filtrer les produits par identifiant de type de produit"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.dGFnSWQ.short_desc": {
+          "source": "Filter by tag",
+          "message": "Filtrer par étiquette"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.dGFnSWQ.desc": {
+          "source": "Filter products by tag ID",
+          "message": "Filtrer les produits par identifiant d'étiquette"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZUluYWN0aXZl.display_name": {
+          "source": "Include Inactive",
+          "message": "Inclure les produits inactifs"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZUluYWN0aXZl.short_desc": {
+          "source": "Include inactive products",
+          "message": "Inclure les produits inactifs"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.aW5jbHVkZUluYWN0aXZl.desc": {
+          "source": "Include inactive products in results",
+          "message": "Inclure les produits inactifs dans les résultats"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Trier par"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Champ de tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Trier les résultats selon ce champ"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.allowed-value.c3RyaW5nOlNLVQ.desc": {
+          "source": "Sort by SKU",
+          "message": "Trier par SKU"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.allowed-value.c3RyaW5nOk1vZGlmeURhdGU.desc": {
+          "source": "Sort by modify date",
+          "message": "Trier par date de modification"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Trier par date de création"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Sens du tri (ASC ou DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Croissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Décroissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Numéro de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Numéro de page pour la pagination (commençant à 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Taille de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Résultats par page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1wcm9kdWN0cw.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Nombre de résultats par page (500 maximum)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50TmFtZQ.display_name": {
+          "source": "Recipient Name",
+          "message": "Nom du destinataire"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50TmFtZQ.short_desc": {
+          "source": "Filter by recipient name",
+          "message": "Filtrer par nom de destinataire"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50TmFtZQ.desc": {
+          "source": "Filter shipments by recipient name (partial match)",
+          "message": "Filtrer les expéditions par nom de destinataire (correspondance partielle)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50Q291bnRyeUNvZGU.display_name": {
+          "source": "Country Code",
+          "message": "Code pays"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50Q291bnRyeUNvZGU.short_desc": {
+          "source": "Filter by country",
+          "message": "Filtrer par pays"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cmVjaXBpZW50Q291bnRyeUNvZGU.desc": {
+          "source": "Filter shipments by two-letter country code",
+          "message": "Filtrer les expéditions par code pays à deux lettres"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJOdW1iZXI.short_desc": {
+          "source": "Filter by order number",
+          "message": "Filtrer par numéro de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJOdW1iZXI.desc": {
+          "source": "Filter shipments by order number",
+          "message": "Filtrer les expéditions par numéro de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJJZA.short_desc": {
+          "source": "Filter by order ID",
+          "message": "Filtrer par identifiant de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.b3JkZXJJZA.desc": {
+          "source": "Filter shipments by order ID",
+          "message": "Filtrer les expéditions par identifiant de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y2FycmllckNvZGU.desc": {
+          "source": "Filter shipments by carrier code",
+          "message": "Filtrer les expéditions par code de transporteur"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2VydmljZUNvZGU.short_desc": {
+          "source": "Filter by service",
+          "message": "Filtrer par service d’expédition"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2VydmljZUNvZGU.desc": {
+          "source": "Filter shipments by service code",
+          "message": "Filtrer les expéditions par code de service"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dHJhY2tpbmdOdW1iZXI.short_desc": {
+          "source": "Filter by tracking number",
+          "message": "Filtrer par numéro de suivi"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dHJhY2tpbmdOdW1iZXI.desc": {
+          "source": "Filter shipments by tracking number (partial match)",
+          "message": "Filtrer les expéditions par numéro de suivi (correspondance partielle)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVTdGFydA.display_name": {
+          "source": "Ship Date Start",
+          "message": "Date d’expédition (à partir du)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVTdGFydA.short_desc": {
+          "source": "Start of ship date range",
+          "message": "Début de la période d’expédition"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVTdGFydA.desc": {
+          "source": "Filter shipments shipped on or after this date",
+          "message": "Afficher les envois expédiés à partir de cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVFbmQ.display_name": {
+          "source": "Ship Date End",
+          "message": "Date d’expédition (jusqu’au)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVFbmQ.short_desc": {
+          "source": "End of ship date range",
+          "message": "Fin de la période d’expédition"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c2hpcERhdGVFbmQ.desc": {
+          "source": "Filter shipments shipped on or before this date",
+          "message": "Afficher les envois expédiés jusqu’à cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.display_name": {
+          "source": "Create Date Start",
+          "message": "Date de création (à partir du)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.short_desc": {
+          "source": "Start of create date range",
+          "message": "Début de la période de création"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.desc": {
+          "source": "Filter shipments created on or after this date",
+          "message": "Afficher les expéditions créées à partir de cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.display_name": {
+          "source": "Create Date End",
+          "message": "Date de création (jusqu’au)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.short_desc": {
+          "source": "End of create date range",
+          "message": "Fin de la période de création"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.desc": {
+          "source": "Filter shipments created on or before this date",
+          "message": "Afficher les expéditions créées jusqu’à cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVTdGFydA.display_name": {
+          "source": "Void Date Start",
+          "message": "Date d’annulation (à partir du)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVTdGFydA.short_desc": {
+          "source": "Start of void date range",
+          "message": "Début de la période d’annulation"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVTdGFydA.desc": {
+          "source": "Filter voided shipments on or after this date",
+          "message": "Afficher les expéditions annulées à partir de cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVFbmQ.display_name": {
+          "source": "Void Date End",
+          "message": "Date d’annulation (jusqu’au)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVFbmQ.short_desc": {
+          "source": "End of void date range",
+          "message": "Fin de la période d’annulation"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.dm9pZERhdGVFbmQ.desc": {
+          "source": "Filter voided shipments on or before this date",
+          "message": "Afficher les expéditions annulées jusqu’à cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c3RvcmVJZA.desc": {
+          "source": "Filter shipments by store ID",
+          "message": "Filtrer les expéditions par identifiant de boutique"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.aW5jbHVkZVNoaXBtZW50SXRlbXM.display_name": {
+          "source": "Include Items",
+          "message": "Inclure les articles"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.aW5jbHVkZVNoaXBtZW50SXRlbXM.short_desc": {
+          "source": "Include shipment items",
+          "message": "Inclure les articles de l’expédition"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.aW5jbHVkZVNoaXBtZW50SXRlbXM.desc": {
+          "source": "Include shipment items in the response",
+          "message": "Inclure les articles de l’expédition dans la réponse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Trier par"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Champ de tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Trier les résultats selon ce champ"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.allowed-value.c3RyaW5nOlNoaXBEYXRl.desc": {
+          "source": "Sort by ship date",
+          "message": "Trier par date d’expédition"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Trier par date de création"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Sens du tri (ASC ou DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Croissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Décroissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Numéro de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Numéro de page pour la pagination (commençant à 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Taille de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Résultats par page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zaGlwbWVudHM.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Nombre de résultats par page (500 maximum)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.ZnVsZmlsbG1lbnRJZA.display_name": {
+          "source": "Fulfillment ID",
+          "message": "ID d'exécution"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.ZnVsZmlsbG1lbnRJZA.short_desc": {
+          "source": "Filter by fulfillment ID",
+          "message": "Filtrer par ID de traitement"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.ZnVsZmlsbG1lbnRJZA.desc": {
+          "source": "Filter by specific fulfillment ID",
+          "message": "Filtrer par identifiant de traitement de commande précis"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJJZA.short_desc": {
+          "source": "Filter by order ID",
+          "message": "Filtrer par identifiant de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJJZA.desc": {
+          "source": "Filter fulfillments by order ID",
+          "message": "Filtrer les traitements de commandes par identifiant de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJOdW1iZXI.short_desc": {
+          "source": "Filter by order number",
+          "message": "Filtrer par numéro de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.b3JkZXJOdW1iZXI.desc": {
+          "source": "Filter fulfillments by order number",
+          "message": "Filtrer les traitements de commandes par numéro de commande"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.dHJhY2tpbmdOdW1iZXI.short_desc": {
+          "source": "Filter by tracking number",
+          "message": "Filtrer par numéro de suivi"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.dHJhY2tpbmdOdW1iZXI.desc": {
+          "source": "Filter fulfillments by tracking number",
+          "message": "Filtrer les traitements de commandes par numéro de suivi"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cmVjaXBpZW50TmFtZQ.display_name": {
+          "source": "Recipient Name",
+          "message": "Nom du destinataire"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cmVjaXBpZW50TmFtZQ.short_desc": {
+          "source": "Filter by recipient name",
+          "message": "Filtrer par nom de destinataire"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cmVjaXBpZW50TmFtZQ.desc": {
+          "source": "Filter fulfillments by recipient name (partial match)",
+          "message": "Filtrer les traitements de commandes par nom de destinataire (correspondance partielle)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.display_name": {
+          "source": "Create Date Start",
+          "message": "Date de création (à partir du)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.short_desc": {
+          "source": "Start of create date range",
+          "message": "Début de la période de création"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZVN0YXJ0.desc": {
+          "source": "Filter fulfillments created on or after this date",
+          "message": "Afficher les traitements de commandes créés à partir de cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.display_name": {
+          "source": "Create Date End",
+          "message": "Date de création (jusqu’au)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.short_desc": {
+          "source": "End of create date range",
+          "message": "Fin de la période de création"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.Y3JlYXRlRGF0ZUVuZA.desc": {
+          "source": "Filter fulfillments created on or before this date",
+          "message": "Afficher les traitements de commandes créés jusqu’à cette date incluse"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVTdGFydA.display_name": {
+          "source": "Ship Date Start",
+          "message": "Date d’expédition (à partir du)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVTdGFydA.short_desc": {
+          "source": "Start of ship date range",
+          "message": "Début de la période d’expédition"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVTdGFydA.desc": {
+          "source": "Filter fulfillments shipped on or after this date",
+          "message": "Afficher les traitements de commandes dont la date d’expédition est égale ou postérieure à cette date"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVFbmQ.display_name": {
+          "source": "Ship Date End",
+          "message": "Date d’expédition (jusqu’au)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVFbmQ.short_desc": {
+          "source": "End of ship date range",
+          "message": "Fin de la période d’expédition"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c2hpcERhdGVFbmQ.desc": {
+          "source": "Filter fulfillments shipped on or before this date",
+          "message": "Afficher les traitements de commandes dont la date d’expédition est égale ou antérieure à cette date"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.display_name": {
+          "source": "Sort By",
+          "message": "Trier par"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.short_desc": {
+          "source": "Field to sort by",
+          "message": "Champ de tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.desc": {
+          "source": "Sort results by this field",
+          "message": "Trier les résultats selon ce champ"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.allowed-value.c3RyaW5nOlNoaXBEYXRl.desc": {
+          "source": "Sort by ship date",
+          "message": "Trier par date d’expédition"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydEJ5.allowed-value.c3RyaW5nOkNyZWF0ZURhdGU.desc": {
+          "source": "Sort by create date",
+          "message": "Trier par date de création"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.display_name": {
+          "source": "Sort Direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.short_desc": {
+          "source": "Sort direction",
+          "message": "Sens du tri"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.desc": {
+          "source": "Sort direction (ASC or DESC)",
+          "message": "Sens du tri (ASC ou DESC)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.allowed-value.c3RyaW5nOkFTQw.desc": {
+          "source": "Ascending",
+          "message": "Croissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.c29ydERpcg.allowed-value.c3RyaW5nOkRFU0M.desc": {
+          "source": "Descending",
+          "message": "Décroissant"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZQ.display_name": {
+          "source": "Page",
+          "message": "Page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZQ.short_desc": {
+          "source": "Page number",
+          "message": "Numéro de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZQ.desc": {
+          "source": "Page number for pagination (starting at 1)",
+          "message": "Numéro de page pour la pagination (commençant à 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZVNpemU.display_name": {
+          "source": "Page Size",
+          "message": "Taille de page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZVNpemU.short_desc": {
+          "source": "Results per page",
+          "message": "Résultats par page"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1mdWxmaWxsbWVudHM.option.cGFnZVNpemU.desc": {
+          "source": "Number of results per page (max 500)",
+          "message": "Nombre de résultats par page (500 maximum)"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.c2hvd0luYWN0aXZl.display_name": {
+          "source": "Show Inactive",
+          "message": "Afficher les boutiques inactives"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.c2hvd0luYWN0aXZl.short_desc": {
+          "source": "Include inactive stores",
+          "message": "Inclure les boutiques inactives"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.c2hvd0luYWN0aXZl.desc": {
+          "source": "Include inactive/deactivated stores in results",
+          "message": "Inclure les boutiques inactives ou désactivées dans les résultats"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.bWFya2V0cGxhY2VJZA.display_name": {
+          "source": "Marketplace ID",
+          "message": "Identifiant de la place de marché"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.bWFya2V0cGxhY2VJZA.short_desc": {
+          "source": "Filter by marketplace",
+          "message": "Filtrer par place de marché"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC1zdG9yZXM.option.bWFya2V0cGxhY2VJZA.desc": {
+          "source": "Filter stores by marketplace ID",
+          "message": "Filtrer les boutiques par identifiant de place de marché"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC11c2Vycw.option.c2hvd0luYWN0aXZl.display_name": {
+          "source": "Show Inactive",
+          "message": "Afficher les utilisateurs inactifs"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC11c2Vycw.option.c2hvd0luYWN0aXZl.short_desc": {
+          "source": "Include inactive users",
+          "message": "Inclure les utilisateurs inactifs"
+        },
+        "app.U2hpcFN0YXRpb24.action.bGlzdC11c2Vycw.option.c2hvd0luYWN0aXZl.desc": {
+          "source": "Include inactive users in results",
+          "message": "Inclure les utilisateurs inactifs dans les résultats"
         }
       }
     }
