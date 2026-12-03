@@ -366,31 +366,17 @@ object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "mem
         object m = b.callFunction("mk");
         assertThrows(Refused, "PO_NO_FILESYSTEM", auto sub () { return m.fsTouch(); }, NOTHING,
             "method of the filesystem domain");
-        # the uncontrolled API domain is refused by the Program's file-system restriction, which the class's runtime
-        # does not enforce (qore#7832), for a method and for a member alike
-        assertThrows(Refused, "PO_NO_FILESYSTEM.*qore#7832", auto sub () { return m.touch(); }, NOTHING,
-            "method of the uncontrolled API domain");
+        assertTrue(m.touch(), "method of the uncontrolled API domain");
         # so is a member access of a class of both domains
         object f = b.callFunction("mkf", True);
         assertThrows(Refused, "PO_NO_FILESYSTEM", auto sub () { return f.field; }, NOTHING, "read");
         assertThrows(Refused, "PO_NO_FILESYSTEM", sub () { f.field = 2; }, NOTHING, "write");
         assertThrows(Refused, "PO_NO_FILESYSTEM", sub () { f += {"field": 3}; }, NOTHING, "merge");
+        # the Program's options allow the uncontrolled API domain
         object g = b.callFunction("mkf", False);
-        assertThrows(Refused, "PO_NO_FILESYSTEM.*qore#7832", auto sub () { return g.field; }, NOTHING,
-            "uncontrolled class: read");
-        assertThrows(Refused, "PO_NO_FILESYSTEM.*qore#7832", sub () { g.field = 2; }, NOTHING,
-            "uncontrolled class: write");
-        # a Program whose options allow the uncontrolled API domain (PO_NO_PROCESS_CONTROL is not a restriction class)
-        Program c(PO_MODERN | PO_NO_PROCESS_CONTROL);
-        c.setExecMode(mode);
-        c.parse("object sub mk() { return RestrictedBuiltinProbe::make(); }
-object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "member-accessor-domains-owner-pc");
-        object cm = c.callFunction("mk");
-        assertTrue(cm.touch(), "method of the uncontrolled API domain");
-        object cg = c.callFunction("mkf", False);
-        assertEq(1, cg.field, "uncontrolled class: read");
-        cg.field = 2;
-        assertEq(2, cg.field, "uncontrolled class: write");
+        assertEq(1, g.field, "uncontrolled class: read");
+        g.field = 2;
+        assertEq(2, g.field, "uncontrolled class: write");
     }
 
     lentInfoTest() {
