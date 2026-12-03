@@ -814,6 +814,8 @@ void qore_rt_object_slot_release(uint64_t value, ExceptionSink* xsink);
 //! Takes the real reference that the native cache of an object local gave the object it held, which the remove
 //! operator moved out of the cache (qore#7791)
 void qore_rt_object_slot_unmark(uint64_t value);
+//! Marks the object of an object parameter of a fast entry with a real reference (qore#8337)
+void qore_rt_object_param_mark(uint64_t value);
 //! Stores a value in the native cache of an object local, marking its object with a real reference
 void qore_rt_object_slot_replace(uint64_t old_value, uint64_t value, ExceptionSink* xsink);
 
@@ -1089,6 +1091,24 @@ uint64_t qore_rt_list_push_in_place_throwing(uint64_t list_bits, uint64_t val_bi
 //! The compiler must prove that the list is valid, exclusively owned, and has the matching element type.
 uint64_t qore_rt_list_push_float_in_place_unchecked(uint64_t list_bits, double value);
 uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t value);
+
+//! Append an exact native integer to a proven fresh, assigned list<int>.
+/** @param list_bits borrowed list; the compiler proves exclusive ownership and exact element type
+    @param value full-width signed integer, not NaN-boxed bits
+    @return the unchanged borrowed list bits; the list owns the appended value
+    @note This does not replace copy-on-write or type checks for unproven lists.  AOT native code references it weakly
+    (see design/module-api-version.md).
+*/
+uint64_t qore_rt_list_push_int_in_place_unchecked_v1(uint64_t list_bits, int64_t value);
+
+//! Append an already boxed exact integer without replacing its representation.
+/** @param list_bits borrowed fresh, assigned, exclusively owned list<int>
+    @param value_bits borrowed NaN-boxed integer; the list acquires its own reference
+    @return the unchanged borrowed list bits
+    @note Shares an existing wide-integer box rather than allocating a duplicate.  AOT native code references it weakly
+    (see design/module-api-version.md).
+*/
+uint64_t qore_rt_list_push_int_bits_in_place_unchecked_v1(uint64_t list_bits, uint64_t value_bits);
 
 // --- Statement execution helpers ---
 

@@ -24,6 +24,9 @@ class PackageConfigsTest(unittest.TestCase):
         for directory in ("bin", "lib", "include", "lib/cmake/Qore"):
             (self.prefix / directory).mkdir(parents=True, exist_ok=True)
         (self.prefix / "lib/libqore.so").touch()
+        # an installation has its headers: the installed file looks for them to find its prefix (qore#8403)
+        (self.prefix / "include/qore").mkdir()
+        (self.prefix / "include/qore/Qore.h").write_text("/* Qore */\n")
         qore = self.prefix / "bin/qore"
         qore.write_text("#!/bin/sh\nexit 0\n")
         qore.chmod(0o755)
@@ -86,6 +89,18 @@ file(WRITE "${CMAKE_BINARY_DIR}/result.txt"
         self.cmake("-S", source, "-B", build, f"-DQore_DIR={config}")
         return (build / "result.txt").read_text().splitlines()
 
+    def assertInstalledReport(self, cmake_dir, prefix, report, library_dir=None):
+        """Checks a consumer's report: QORE_CMAKE_DIR is spelled as the path the file was loaded through, and the other
+        paths name the files below \a prefix (compared as files: macOS spells /var as /private/var once resolved)"""
+        self.assertEqual("FALSE", report[0])
+        self.assertEqual(str(cmake_dir), report[1])
+        library_dir = library_dir or prefix / "lib"
+        expected = [prefix / "include", prefix / "bin/qore", prefix / "bin/qcc", library_dir / "libqore.so"]
+        self.assertEqual(len(expected), len(report) - 2, report)
+        for path, value in zip(expected, report[2:]):
+            self.assertEqual(os.path.realpath(path), os.path.realpath(value),
+                             f"{value} is not {path} ({report})")
+
     def test_installed_config_is_independent_of_build_directory(self):
         first_source, first = self.generate("first")
         _, second = self.generate("second")
@@ -98,9 +113,7 @@ file(WRITE "${CMAKE_BINARY_DIR}/result.txt"
         # Prove the installed export works with the original source and build gone.
         shutil.rmtree(first.parent)
         report = self.consume(installed, "installed")
-        self.assertEqual(["FALSE", str(installed), str(self.prefix / "include"),
-                          str(self.prefix / "bin/qore"), str(self.prefix / "bin/qcc"),
-                          str(self.prefix / "lib/libqore.so")], report)
+        self.assertInstalledReport(installed, self.prefix, report)
 
     def test_installed_config_with_empty_prefix(self):
         """An empty install prefix configures, and the installed file finds the tree it is installed in (qore#7849)"""
@@ -110,13 +123,61 @@ file(WRITE "${CMAKE_BINARY_DIR}/result.txt"
         # <libdir>/cmake/Qore is three levels below the prefix
         self.assertIn('get_filename_component(_qore_install_prefix "${CMAKE_CURRENT_LIST_DIR}/../../../" ABSOLUTE)',
                       text)
+        # the headers decide when the path it was loaded through does not lead to the installation (qore#8403)
+        self.assertIn('set(_qore_config_header "include/qore/Qore.h")', text)
         installed = self.prefix / "lib/cmake/Qore"
         shutil.copyfile(config, installed / "QoreConfig.cmake")
         shutil.rmtree(build.parent)
         report = self.consume(installed, "empty-prefix-installed")
-        self.assertEqual(["FALSE", str(installed), str(self.prefix / "include"),
-                          str(self.prefix / "bin/qore"), str(self.prefix / "bin/qcc"),
-                          str(self.prefix / "lib/libqore.so")], report)
+        self.assertInstalledReport(installed, self.prefix, report)
+
+    def test_installed_config_through_symlinked_directory(self):
+        """The installed file derives its prefix from where it really is when it is loaded through a symbolic link
+        (qore#8403: on Fedora, /lib64 is a link to usr/lib64, and a Qore_DIR of /lib64/cmake/Qore gave the prefix /)"""
+        _, build = self.generate("symlinked-libdir", empty_prefix=True)
+        config = build / "cmake/install/QoreConfig.cmake"
+        # a system tree whose lib directory is a link to usr/lib, where Qore is installed with the prefix <system>/usr
+        system = self.root / "system"
+        usr = system / "usr"
+        shutil.copytree(self.prefix, usr, symlinks=True)
+        (usr / "share/qore").mkdir(parents=True)
+        (usr / "share/qore/Doxyfile.in").write_text("# module documentation template\n")
+        shutil.copyfile(config, usr / "lib/cmake/Qore/QoreConfig.cmake")
+        (system / "lib").symlink_to("usr/lib", target_is_directory=True)
+        shutil.rmtree(build.parent)
+        linked = system / "lib/cmake/Qore"
+        self.assertTrue((linked / "QoreConfig.cmake").is_file())
+        # the logical prefix of the path it is loaded through, <system>, has no installation
+        self.assertFalse((system / "include").exists())
+        report = self.consume(linked, "symlinked-libdir")
+        self.assertInstalledReport(linked, usr, report)
+        # the documentation template that a module's docs target needs is found in the real prefix
+        self.assertEqual(os.path.realpath(usr / "share/qore/Doxyfile.in"),
+                         os.path.realpath(self.doc_inputs(linked, "symlinked-libdir")[0]))
+
+    def test_installed_config_with_linked_library_directory_below_prefix(self):
+        """A library directory that is a link below the prefix (lib -> arch/lib) leaves the prefix where it is: the
+        headers and programs are in the prefix, not in the link's target (qore#8403)"""
+        _, build = self.generate("split-layout", empty_prefix=True)
+        config = build / "cmake/install/QoreConfig.cmake"
+        root = self.root / "split"
+        prefix = root / "prefix"
+        for directory in ("bin", "include/qore", "arch/lib/cmake/Qore"):
+            (prefix / directory).mkdir(parents=True)
+        (prefix / "include/qore/Qore.h").write_text("/* Qore */\n")
+        shutil.copy2(self.prefix / "bin/qore", prefix / "bin/qore")
+        (prefix / "arch/lib/libqore.so").touch()
+        shutil.copyfile(self.prefix / "lib/cmake/Qore/QoreMacros.cmake", prefix / "arch/lib/cmake/Qore/QoreMacros.cmake")
+        shutil.copyfile(config, prefix / "arch/lib/cmake/Qore/QoreConfig.cmake")
+        (prefix / "lib").symlink_to("arch/lib", target_is_directory=True)
+        shutil.rmtree(build.parent)
+        linked = prefix / "lib/cmake/Qore"
+        # the link's target has no installation of its own
+        self.assertFalse((prefix / "arch/include").exists())
+        report = self.consume(linked, "split-layout")
+        self.assertInstalledReport(linked, prefix, report)
+        # the library is found below the prefix, through the link
+        self.assertEqual(str(prefix / "lib/libqore.so"), report[5])
 
     def doc_inputs(self, config, name, *args):
         """Returns the documentation template and the language reference index a module consumer sees."""

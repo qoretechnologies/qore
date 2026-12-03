@@ -166,8 +166,8 @@
     @par Data Provider Labels Are in Sentence Case
     @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders a display name
     in sentence case in English and without a locale (ex: \c "max_tokens_per_request" -> \c "Max tokens per request"),
-    and the data provider modules' action names follow; code that compares a display name with a literal in title
-    case must change (<a href="https://github.com/qoretechnologies/qore/issues/6784">issue 6784</a>).
+    and the same style applies to action, connection, field and option labels across data providers. Code that
+    compares display text with title-case literals may need updating (<a href="https://github.com/qoretechnologies/qore/issues/6784">issue 6784</a>).
 
     @par Closures Run in the Program That Compiled Them
     A closure created in a method of a class imported from another @ref Qore::Program "Program" runs in the %Program
@@ -1633,13 +1633,19 @@
     selecting those variants as a call in that code does, instead of the public variant of the object's class's method
     (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
 
-    @par Datasources Chosen for Code Restricted from Databases Are Refused at Open
-    A datasource whose connection target was chosen for code restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE",
-    also by library code that it calls, raises \c DATASOURCE-ACCESS-DENIED when it opens; hosts create the datasources
-    that they serve to such code beforehand (see @ref sandbox_raw_datasource_host_duties;
-    <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
+    @par Choosing a Raw Datasource Target
+    The @ref sandbox_raw_datasources "raw datasource policy" governs whether sandboxed code can choose a connection
+    target. A disallowed target setter or an attempt to open a target chosen without permission raises
+    \c DATASOURCE-ACCESS-DENIED. Code restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" can use a
+    host-chosen datasource (see @ref sandbox_raw_datasource_host_duties and <a href="https://github.com/qoretechnologies/qore/issues/8320">issue 8320</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Checked Method Overrides (\@override)
+    Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
+    with an exact matching resolved parameter signature exists, catching stale overrides that would otherwise silently
+    become separate overloads (see @ref override_methods;
+    <a href="https://github.com/qoretechnologies/qore/issues/8386">issue 8386</a>).
+
     @par Strict List and Hash Element Reads
     @ref <list>::at() "<list>::at()" and @ref <hash>::at() "<hash>::at()" raise \c LIST-INDEX-ERROR or
     \c HASH-KEY-ERROR for a missing element instead of returning @ref nothing, and @ref <list>::get() "<list>::get()"
@@ -2260,6 +2266,11 @@
     whoever configures a datasource decides what its options may do; see @ref sandbox_datasource_options
     (<a href="https://github.com/qoretechnologies/qore/issues/5741">issue 5741</a>).
 
+    @par Sandbox Policy for Raw Datasources
+    Hosts can configure @ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()"
+    and libraries can query @ref Qore::SandboxManager::isRawDatasourceCreationAllowed() "isRawDatasourceCreationAllowed()"
+    before creating a datasource for a caller (see @ref sandbox_raw_datasources).
+
     @par DBI Drivers Can Identify Options That Choose the Connection Destination
     Drivers that declare @ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS" mark the options
     that choose a connection target with \c QDBI_OPT_DESTINATION so that %Qore checks their setters when opening the
@@ -2503,10 +2514,10 @@
     when the library was initialized, which later changes do not affect (issue #8215).
 
     @par C++ API: Variants That Their Module Can Make Uncallable
-    The run-time search skips a builtin method variant with \c QCF_CONDITIONAL_ACCESS (\c CONDITIONAL_ACCESS in qpp)
-    while the check of its class (\c QoreClass::setVariantCallableCheck()) refuses it, and calls it only if no other
-    variant matches; parse time leaves such calls to run time (\c _QORE_HAS_QCF_CONDITIONAL_ACCESS;
-    <a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>).
+    With @ref CONDITIONAL_ACCESS "QCF_CONDITIONAL_ACCESS", a module can tell the run-time overload search which
+    builtin methods or constructors are callable. If every matching variant is refused, the best match runs so the
+    module can report its error. The SDK advertises this interface with \c _QORE_HAS_QCF_CONDITIONAL_ACCESS
+    (<a href="https://github.com/qoretechnologies/qore/issues/8285">issue 8285</a>).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
@@ -2634,6 +2645,8 @@
       - see @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
+      - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
+        @ref datasourceprovider_raw_datasources "host-configured providers", a snapshot identifying the host's choice
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
@@ -3132,7 +3145,8 @@
     - @ref tokenizerintro "tokenizer": <a href="https://huggingface.co/">HuggingFace</a>-compatible text
       tokenization with Unicode normalization, UTF-8 byte offsets and decoder sequences
     - @ref yamlintro "yaml": YAML parsing and serialization, formerly an external module, with its companion
-      modules; the standard modules require it
+      modules. The standard modules require it. See @ref yaml_bundled_3_0 for changes to the quoting and reading of
+      YAML mapping keys
 
     @subsection qore_3_0_0_new_user_modules New User Modules
     - @ref a2aclientintro "A2aClient": client API for A2A (Agent-to-Agent) agents
@@ -3195,7 +3209,9 @@
     - @ref connectdataproviderintro "ConnectDataProvider": data provider and connection APIs for Connect RPC
     - @ref constantcontactdataproviderintro "ConstantContactDataProvider": data provider for Constant Contact
     - @ref constantcontactrestclientintro "ConstantContactRestClient": REST client for the Constant Contact API
-    - @ref convertapidataproviderintro "ConvertApiDataProvider": data provider for ConvertAPI file conversion
+    - @ref convertapidataproviderintro "ConvertApiDataProvider" converts files through ConvertAPI. Its
+      @ref ConvertApiDataProvider::ConvertApiConvertHtmlToPdfDataProvider "HTML-to-PDF action" can turn HTML form
+      controls into fillable PDF fields with \c ConvertFormFields
     - @ref convertapirestclientintro "ConvertApiRestClient": REST client for the ConvertAPI file conversion API
     - @ref customeriodataproviderintro "CustomerIoDataProvider": data provider for Customer.io marketing automation
     - @ref customeriorestclientintro "CustomerIoRestClient": REST client for the Customer.io App and Track APIs
@@ -3329,7 +3345,8 @@
     - @ref onedriverestclientintro "OneDriveRestClient": REST client for Microsoft OneDrive
     - @ref onerecordclientintro "OneRecordClient": IATA ONE Record client for air cargo data sharing
     - @ref onerecordserverhandlerintro "OneRecordServerHandler": IATA ONE Record server handler
-    - @ref openapi3intro "OpenApi3": OpenAPI 3.x schemas for REST APIs
+    - @ref openapi3intro "OpenApi3" generates OpenAPI 3.x schemas for REST APIs and lets a
+      @ref openapi3_schema_block "schema block" specify an HTTP success status with <tt>\@status</tt>
     - @ref openapi3dataproviderintro "OpenApi3DataProvider": data provider API for OpenAPI 3.0 / 3.1 schemas
     - @ref opensearchdataproviderintro "OpenSearchDataProvider": data provider and vector store for OpenSearch
     - @ref opensearchloggerappenderintro "OpenSearchLoggerAppender": logger appender for OpenSearch
@@ -3382,7 +3399,8 @@
     - @ref sharepointdataproviderintro "SharePointDataProvider": data provider for Microsoft SharePoint
     - @ref shippodataproviderintro "ShippoDataProvider": data provider for Shippo shipping
     - @ref shipporestclientintro "ShippoRestClient": REST client for the Shippo API
-    - @ref shipstationdataproviderintro "ShipStationDataProvider": data provider for ShipStation shipping
+    - @ref shipstationdataproviderintro "ShipStationDataProvider" provides shipping actions whose find operations
+      expose each provider's search options, including order number for orders
     - @ref shipstationrestclientintro "ShipStationRestClient": REST client for the ShipStation API
     - @ref smartsheetdataproviderintro "SmartSheetDataProvider": data provider for Smartsheet
     - @ref smartsheetrestclientintro "SmartSheetRestClient": REST client for the Smartsheet API
@@ -3411,9 +3429,9 @@
     - @ref unleasheddataproviderintro "UnleashedDataProvider": data provider for Unleashed inventory management
     - @ref unleashedrestclientintro "UnleashedRestClient": REST client for the Unleashed API
     - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document, workflow and
-      @ref unstructureddataproviderextract "structured data extraction" actions with processing
-      locality and billing metadata (issue #8146), including optional @ref unstructureddataproviderpartition
-      "expansion of typographic ligatures in partitioned text" (issue #8370)
+      @ref unstructureddataproviderextract "structured data extraction" actions with processing locality and billing
+      metadata (issue #8146). Its @ref unstructureddataproviderpartition "partitioning action" can expand typographic
+      ligatures in the extracted text (issue #8370)
     - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
@@ -3445,8 +3463,8 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - integer arithmetic and shifts @ref integer_overflow "wrap" in every execution mode, a @ref range_operator "range"
-      (<tt>..</tt>), @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" and a list slice can end at the smallest or
+    - @ref integer_overflow "integer arithmetic wraps at 64 bits and shift counts are taken modulo 64". A
+      @ref range_operator "range", @ref Qore::range() "range()", @ref Qore::xrange() "xrange()" or a list slice can end at the smallest or
       the largest integer instead of running out of memory, and @ref <int>::toBase() "<int>::toBase()" converts the
       smallest integer instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8330">issue 8330</a>)
 
@@ -3457,6 +3475,13 @@
 
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
+
+    - \c "%n" and \c "%N" in @ref Qore::sprintf() "sprintf()" write a negative float NaN as \c "-nan.0" like the
+      other string conversions (it was \c "nan"), and its float conversions write a NaN with its sign on every platform
+      (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
+
+    - an HTTP header with a float NaN or infinity value is sent as one line; the \c ".0" of the value was sent
+      after the line end (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
 
     - \c qdbg-remote and \c qdbg-vsc-adapter end a wait for an answer of their debug server at once when the
       connection ends, and <tt>-w -1</tt> waits for answers without a time limit (see @ref debugging_remote and
@@ -4389,8 +4414,10 @@
       the class with the accessible member is listed first (issue #6614)
     - the parse options that a parse gives only part of its code (a module header, a file with
       @ref push-parse-options "%push-parse-options", code parsed before a directive) are no longer visible to other
-      threads, and changes to the Program's options made meanwhile are kept; @ref lock-options "%lock-options" in a
-      file with %push-parse-options keeps its restrictions after the file (issues #6175, #6207)
+      threads. @ref lock-options "%lock-options" in such a file keeps its restrictions after the file (issues #6175, #6207)
+    - @ref Qore::Program::setParseOptions() "Program-wide option changes" made during a scoped parse survive the
+      scope, and @ref Qore::Program::importSystemApi() "system API imports" check and update the Program's own
+      options (issue #8080)
     - the time zone of a @ref Qore::Program "Program" is read and set atomically: setting it with
       @ref Qore::TimeZone::setRegion() "TimeZone::setRegion()" and the other @ref Qore::TimeZone "TimeZone" methods
       while other threads of the Program read it was a data race (issue #6346)
@@ -4448,6 +4475,8 @@
       is computed once (issue #6138)
     - the negative of an absolute date with microseconds (ex: <tt>-1970-01-01T00:00:01.5Z</tt>) is
       \c 1969-12-31T23:59:58.5Z; the microseconds were negated as an unsigned value and gave another date (issue #6103)
+    - parsing a long @ref short_reldates "ISO 8601 duration" with @ref Qore::date(string) "date(string)" responds to
+      @ref thread_cancellation "thread cancellation" while reading the input
     - the decimal fraction of an ISO 8601 duration component (ex: \c P0.0000001Y for
       @ref Qore::date(string) "date(string)") is converted to microseconds without the error of its binary
       approximation, which could lose a microsecond (\c P0.0000001Y gave 3.153599 seconds; issue #6109)

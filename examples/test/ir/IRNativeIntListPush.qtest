@@ -1,0 +1,111 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore in each execution mode, qcc and its executables in child processes
+# test-platform: macos - the JIT and AOT code generation of in-place int pushes and the weak runtime helper references of qcc executables
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class IRNativeIntListPushTest
+
+/*  An exact int pushed to a fresh list<int> in place is appended by qore_rt_list_push_int_in_place_unchecked_v1()
+    (a native int) or qore_rt_list_push_int_bits_in_place_unchecked_v1() (a NaN-boxed int, whose box is shared) in
+    native code (#5578 port of ee546336e7).  The fixture's results must equal the AST interpreter's in ir, jit and
+    tiered mode and in qcc executables, with and without the specialization
+    (QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH), for full-width ints, snapshots, aliases (copy-on-write), enums and
+    the other element types that keep the generic push.  AOT native code references the helpers weakly, with the
+    generic push for a runtime without them.  qore-native-int-list-push-test checks the helpers' ownership.
+*/
+class IRNativeIntListPushTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        string source = get_script_dir() + "/IRNativeIntListPush.qr";
+    }
+
+    constructor() : Test("native int in-place list push", "1.0", \ARGV) {
+        addTestCase("wide values, snapshots, ownership and fallback in each mode", \checkModes());
+        addTestCase("qcc executables", \checkQcc());
+        addTestCase("native and boxed helper ownership", \nativeOwnership());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command, checks that it succeeds and returns its output on stdout and stderr
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    #! the AST interpreter's output, with checks of its semantics
+    private string astOutput() {
+        string expected = run((qore, "--exec-mode=ast", source));
+        assertRegex("exact:9223372036854775807:", expected, "full positive integer range");
+        assertRegex("exact:-9223372036854775808:", expected, "full negative integer range");
+        assertRegex("alias:140737488355328:12:", expected, "copy-on-write preserves alias");
+        assertRegex("enum-one:enum<PushState>:", expected, "enum identity is preserved");
+        assertRegex("enum-wide:enum<PushState>:", expected, "wide enum identity is preserved");
+        assertRegex("enum-wrong:RUNTIME-TYPE-ERROR:0", expected, "foreign enum is rejected without mutation");
+        assertRegex("enum-int:RUNTIME-TYPE-ERROR:0", expected, "integer is not an enum");
+        assertRegex("enum-arithmetic:RUNTIME-TYPE-ERROR:0", expected, "native arithmetic is not an enum");
+        assertRegex("enum-to-int:integer:0:", expected, "enum to integer conversion is preserved");
+        assertRegex("enum-wide-to-int:integer:0:", expected, "wide enum to integer conversion is preserved");
+        return expected;
+    }
+
+    private checkModes() {
+        string expected = astOutput();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            foreach string prefix in (("", "QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH=1 ")) {
+                assertEq(expected, run((qore, "--exec-mode=" + mode, source), prefix), prefix + mode);
+            }
+        }
+    }
+
+    private checkQcc() {
+        string expected = astOutput();
+        TmpDir dir("qore-native-int-list-push-");
+        foreach string prefix in (("", "QORE_AOT_EH=1 ", "QORE_AOT_NO_DEBUG_INFO=1 ",
+                "QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH=1 ", "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                string executable = dir.path + "/fixture";
+                string ir = run((qcc, level, "--strip-source", "-o", executable, source),
+                    prefix + "QORE_DUMP_LLVM_IR=1 ");
+                bool enabled = prefix !~ /QORE_DISABLE_IR_NATIVE/;
+                assertEq(enabled, regex(ir, "(?:call|invoke) i64 @qore_rt_list_push_int_in_place_unchecked_v1"),
+                    prefix + level + ": the native int helper is selected only with the specialization enabled");
+                if (enabled) {
+                    # an image reaches the runtime identity check on a runtime without the helper
+                    assertRegex("declare extern_weak i64 @qore_rt_list_push_int_in_place_unchecked_v1", ir,
+                        prefix + level + ": the helper is referenced weakly");
+                    # and pushes with the generic in-place helper on such a runtime
+                    assertRegex("list_push_int_generic[0-9]*:", ir,
+                        prefix + level + ": a null helper takes the generic push");
+                }
+                assertEq(expected, run((executable,)), prefix + level);
+            }
+        }
+    }
+
+    private nativeOwnership() {
+        string test_bin = dirname(qore) + "/qore-native-int-list-push-test";
+        assertTrue(is_executable(test_bin), sprintf("%s is built (cmake --build <build directory> --target "
+            "qore-native-int-list-push-test)", test_bin));
+        if (is_executable(test_bin)) {
+            assertEq("native-int-list-push: ok\n", run((test_bin,)));
+        }
+    }
+}

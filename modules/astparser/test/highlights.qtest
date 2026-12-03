@@ -188,6 +188,10 @@ class AstHighlightsTest inherits QUnit::Test {
         assertCapture(src, "on_exit", "keyword.exception");
         assertCapture(src, "m", "function.method");
 
+        src = "class Sub inherits Base { @override int m(int x) { return x; } }";
+        assertCapture(src, "@override", "keyword.modifier");
+        assertCapture(src, "m", "function.method");
+
         src = "x = new Mutex(); delete x; y = cast<C>(z); background f(); push l, 1; x = map $1, l; x = exists y;";
         assertCapture(src, "new", "keyword.operator");
         assertCapture(src, "delete", "keyword.operator");

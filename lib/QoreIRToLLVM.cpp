@@ -4485,9 +4485,9 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                         // (isRealReferenceAlloca())
                         fast_entry_object_param_keys.insert(key);
                         fast_entry_object_param_allocas.insert(alloca);
-                        auto mark_fn = module.getOrInsertFunction("qore_rt_object_slot_replace",
-                            llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
-                        init.CreateCall(mark_fn, {llvm::ConstantInt::get(i64_type, VAL_NOTHING), arg_val, xsink_arg});
+                        auto mark_fn = module.getOrInsertFunction("qore_rt_object_param_mark",
+                            llvm::FunctionType::get(void_type, {i64_type}, false));
+                        init.CreateCall(mark_fn, {arg_val});
                     }
                 }
                 local_allocas[key] = LocalCacheSlot(alloca);
@@ -4638,9 +4638,9 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
             fast_entry_param_allocas_by_local[param_key] = param_alloca;
             fast_entry_object_param_keys.insert(param_key);
             fast_entry_object_param_allocas.insert(param_alloca);
-            auto param_mark = module.getOrInsertFunction("qore_rt_object_slot_replace",
-                llvm::FunctionType::get(void_type, {i64_type, i64_type, ptr_type}, false));
-            init.CreateCall(param_mark, {llvm::ConstantInt::get(i64_type, VAL_NOTHING), param_arg, xsink_arg});
+            auto param_mark = module.getOrInsertFunction("qore_rt_object_param_mark",
+                llvm::FunctionType::get(void_type, {i64_type}, false));
+            init.CreateCall(param_mark, {param_arg});
         }
     }
 
@@ -38093,6 +38093,61 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && facts->never_nothing;
                 bool native_specialization =
                     !QORE_ENV_IS_SET("QORE_DISABLE_IR_NATIVE_IN_PLACE_LIST_PUSH");
+                // an exact int to a list<int>: the element and the value must be the builtin int type itself, as a
+                // scalar base-type match also accepts an enum element (#5578)
+                if (native_specialization && assigned_native
+                        && facts->representation == QoreIRValueRepresentation::NativeInt
+                        && facts->type_info == bigIntTypeInfo
+                        && inst->element_type == bigIntTypeInfo
+                        && val->getType() == i64_type) {
+                    // NativeInt facts can still describe a NaN-boxed snapshot: its box is shared, not unboxed and
+                    // allocated again
+                    const bool boxed = nanboxed_values.count(inst->operands[1].id);
+                    auto helper = module.getOrInsertFunction(
+                        boxed ? "qore_rt_list_push_int_bits_in_place_unchecked_v1"
+                            : "qore_rt_list_push_int_in_place_unchecked_v1",
+                        llvm::FunctionType::get(i64_type, {i64_type, i64_type}, false));
+                    // AOT native code references the helper weakly, so that an image reaches the AOT runtime identity
+                    // check with immediate binding on a runtime without it (the declaration is an identity source),
+                    // and strongly in an executable linked statically with libqore (qcc -S), where a weak reference
+                    // would not take its object out of the archive; without the helper, the push takes the generic
+                    // in-place path
+                    if (!aot_mode || qore_aot_compile_static_link()) {
+                        values[inst->result.id] = builder->CreateCall(helper, {list_boxed, val},
+                            "list_push_int_in_place");
+                        nanboxed_values.insert(inst->result.id);
+                        return true;
+                    }
+                    auto* helper_fn = llvm::cast<llvm::Function>(helper.getCallee());
+                    helper_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+                    llvm::BasicBlock* native_bb = llvm::BasicBlock::Create(ctx, "list_push_int_native", llvm_func);
+                    llvm::BasicBlock* generic_bb = llvm::BasicBlock::Create(ctx, "list_push_int_generic", llvm_func);
+                    llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "list_push_int_done", llvm_func);
+                    builder->CreateCondBr(builder->CreateIsNotNull(helper_fn), native_bb, generic_bb,
+                        llvm::MDBuilder(ctx).createBranchWeights(2000, 1));
+                    builder->SetInsertPoint(native_bb);
+                    llvm::Value* native_result = builder->CreateCall(helper, {list_boxed, val},
+                        "list_push_int_in_place");
+                    builder->CreateBr(done_bb);
+                    builder->SetInsertPoint(generic_bb);
+                    llvm::Value* val_boxed = boxValue(val, inst->operands[1].id);
+                    auto push_ft = llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false);
+                    auto push_fn = module.getOrInsertFunction("qore_rt_list_push_in_place", push_ft);
+                    auto push_fn_throwing = module.getOrInsertFunction("qore_rt_list_push_in_place_throwing",
+                        push_ft);
+                    llvm::Value* generic_result = emitMaybeInvoke(push_fn, push_fn_throwing,
+                        {list_boxed, val_boxed, xsink_arg}, module, llvm_func, inst);
+                    emitExceptionCheck(module, llvm_func, inst);
+                    llvm::BasicBlock* generic_end = builder->GetInsertBlock();
+                    builder->CreateBr(done_bb);
+                    builder->SetInsertPoint(done_bb);
+                    llvm::PHINode* result = builder->CreatePHI(i64_type, 2, "list_push_int_result");
+                    result->addIncoming(native_result, native_bb);
+                    result->addIncoming(generic_result, generic_end);
+                    values[inst->result.id] = result;
+                    nanboxed_values.insert(inst->result.id);
+                    return true;
+                }
                 if (native_specialization && assigned_native
                         && facts->representation == QoreIRValueRepresentation::NativeFloat
                         && QoreTypeInfo::parseReturnsPlain(inst->element_type, NT_FLOAT)
@@ -43842,6 +43897,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43860,6 +43917,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43877,6 +43936,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43893,6 +43954,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43912,6 +43975,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43930,6 +43995,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, scale_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43948,6 +44015,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_int, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -43966,6 +44035,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             llvm::Value* result = builder->CreateCall(helper, {list_boxed, offset_float, xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
+            // the helper's result is a new value: a heap node for an int outside the immediate range (qore#8367)
+            trackResultForCleanup(result, inst->result.id, llvm_func);
             emitExceptionCheck(module, llvm_func, inst);
             return true;
         }
@@ -48597,6 +48668,9 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
 
         values[inst->result.id] = result_phi;
         nanboxed_values.insert(inst->result.id);
+        // a boxed result outside the immediate int range (or a boxed float) is a heap node that the function owns
+        // (qore#8367)
+        trackResultForCleanup(result_phi, inst->result.id, llvm_func);
         return true;
     }
 
@@ -48706,6 +48780,9 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
 
         values[inst->result.id] = result_phi;
         nanboxed_values.insert(inst->result.id);
+        // a boxed result outside the immediate int range (or a boxed float) is a heap node that the function owns
+        // (qore#8367)
+        trackResultForCleanup(result_phi, inst->result.id, llvm_func);
     } else {
         // Diff: empty list returns 0/0.0 (raw typed value)
         llvm::Value* empty_result;
@@ -48951,5 +49028,8 @@ bool QoreIRToLLVM::emitFusedMapFoldLoop(const QoreIRInstruction* inst, llvm::Mod
     result_phi->addIncoming(boxed_result, box_end);
     values[inst->result.id] = result_phi;
     nanboxed_values.insert(inst->result.id);
+    // a boxed result outside the immediate int range (or a boxed float) is a heap node that the function owns
+    // (qore#8367)
+    trackResultForCleanup(result_phi, inst->result.id, llvm_func);
     return true;
 }

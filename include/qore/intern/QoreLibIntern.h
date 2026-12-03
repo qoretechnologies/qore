@@ -749,21 +749,28 @@ DLLLOCAL void inc_container_obj(const AbstractQoreNode* n, int dt);
 DLLLOCAL AbstractQoreNode* missing_openssl_feature(const char* f, ExceptionSink* xsink);
 
 //! Returns the sum of two integers
-/** Integer arithmetic wraps (64-bit two's complement), as in native code: the sum is computed as unsigned, where an
-    overflow is defined, instead of as signed, where C++ leaves it undefined (qore#8330)
+/** Integer arithmetic wraps (64-bit two's complement), as in native code: the compiler builtin gives the wrapped
+    result where a signed overflow is undefined in C++ (qore#8330); with GCC it compiles as cheaply as the signed
+    operation, which the operation computed as unsigned did not in the IR interpreter
 */
 static inline int64 qore_int_add(int64 l, int64 r) {
-    return static_cast<int64>(static_cast<uint64_t>(l) + static_cast<uint64_t>(r));
+    int64 rv;
+    __builtin_add_overflow(l, r, &rv);
+    return rv;
 }
 
 //! Returns the difference of two integers; integer arithmetic wraps (see qore_int_add())
 static inline int64 qore_int_sub(int64 l, int64 r) {
-    return static_cast<int64>(static_cast<uint64_t>(l) - static_cast<uint64_t>(r));
+    int64 rv;
+    __builtin_sub_overflow(l, r, &rv);
+    return rv;
 }
 
 //! Returns the product of two integers; integer arithmetic wraps (see qore_int_add())
 static inline int64 qore_int_mul(int64 l, int64 r) {
-    return static_cast<int64>(static_cast<uint64_t>(l) * static_cast<uint64_t>(r));
+    int64 rv;
+    __builtin_mul_overflow(l, r, &rv);
+    return rv;
 }
 
 //! Returns the negation of an integer; integer arithmetic wraps: the negation of the smallest integer is itself
@@ -1540,6 +1547,19 @@ DLLLOCAL QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset);
     @return \a str
 */
 DLLLOCAL QoreString& q_concat_float(QoreString& str, double f);
+
+//! concatenates a float formatted with a printf format that has a single floating-point conversion to the string
+/** A NaN is written as \c "nan" or \c "-nan" by its sign bit, as glibc writes it: the C library of macOS writes a
+    negative NaN without its sign.  The format must have no flags or width; the decimal point is not fixed (see
+    q_fix_decimal())
+
+    @param str the string to concatenate the value to
+    @param fmt the printf format with a single floating-point conversion, ex: \c "%f"
+    @param f the value to render
+
+    @return \a str
+*/
+DLLLOCAL QoreString& q_concat_float_printf(QoreString& str, const char* fmt, double f);
 
 //! returns a new string with the string representation of a float as written by q_concat_float()
 DLLLOCAL QoreStringNode* q_float_to_string_node(double f);

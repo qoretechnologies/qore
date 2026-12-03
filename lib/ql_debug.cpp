@@ -36,6 +36,7 @@
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreSandboxLimits.h"
@@ -275,7 +276,7 @@ static void dni(ExceptionSink* xsink, QoreStringNode* s, nset_t& nset, const Qor
     if (ntype == NT_FLOAT) {
         s->concat("val: ");
         size_t offset = s->size();
-        s->sprintf("%f", n.getAsFloat());
+        q_concat_float_printf(*s, "%f", n.getAsFloat());
         // issue 1556: external modules that call setlocale() can change
         // the decimal point character used here from '.' to ','
         // only search the double added, QoreString::sprintf() concatenates
@@ -30776,13 +30777,23 @@ static QoreValue f_dbg_fork_while_type_lock_held(const QoreListNode* params, Run
     }
     ForkHoldTest t;
     // the handler of a stripe of the locks of the per-object caches of generics is the one of all stripes
-    t.target = !strncmp(name->c_str(), "cache_stripe:", 13) ? "cache_stripes" : name->c_str();
-    std::thread holder([&t, lock]() {
-        std::unique_lock<std::mutex> held(*lock);
+    bool is_striped = !strncmp(name->c_str(), "cache_stripe:", 13);
+    t.target = is_striped ? "cache_stripes" : name->c_str();
+    // with ThreadSanitizer, the striped leaf locks are not acquired before fork() (QFLM_STRIPED), so a stripe is not
+    // held across it either: TSan reports a race between the holder's unlock and the child's placement-new reset
+    bool hold_lock = !is_striped || QFLM_STRIPED == QFLM_ACQUIRE;
+    std::thread holder([&t, lock, hold_lock]() {
+        if (hold_lock) {
+            lock->lock();
+        }
         std::unique_lock<std::mutex> ul(t.m);
         t.held = true;
         t.cv.notify_all();
         t.cv.wait(ul, [&t] { return t.release; });
+        ul.unlock();
+        if (hold_lock) {
+            lock->unlock();
+        }
         // the lock is released after the test state's mutex, which the prepare hook holds while it releases this
         // thread
     });
@@ -34389,6 +34400,184 @@ static void ut_variant_takes_call_arity(UnitTestCounters& c) {
     UT_ASSERT(c, qore_variant_takes_call_arity(255, 0, true), "many arguments for a variant with extra args");
 }
 
+#ifdef DEBUG
+//! disarms the debug hook of the allocation of the state of a copy of a RuntimeConfig when it leaves its scope
+class UtRuntimeConfigCopyFailure {
+public:
+    DLLLOCAL UtRuntimeConfigCopyFailure(int64 n) {
+        qore_dbg_fail_runtime_config_copy(n);
+    }
+
+    DLLLOCAL ~UtRuntimeConfigCopyFailure() {
+        qore_dbg_fail_runtime_config_copy(0);
+    }
+};
+
+//! true if \a rc is a view of the thread's RuntimeConfig storage: it sees an element set in that storage
+static bool ut_rc_is_thread_view(const RuntimeConfig& rc) {
+    const int old = rc_tls_swap_element(0x5a5a);
+    const bool view = rc.getElement() == 0x5a5a;
+    rc_tls_swap_element(old);
+    return view;
+}
+
+//! Assigns \a src to \a dst with the allocation of a copy's state failing; returns true if std::bad_alloc was raised
+static bool ut_rc_assign_failing(RuntimeConfig& dst, const RuntimeConfig& src) {
+    UtRuntimeConfigCopyFailure fail(1);
+    try {
+        dst = src;
+    } catch (const std::bad_alloc&) {
+        return true;
+    }
+    return false;
+}
+
+//! A RuntimeConfig keeps its state when a copy assignment cannot allocate (PR #5578 capture, 7905ca987c), and the
+//! thread's canonical RuntimeConfig (rc_get_tls_ref()) stays a view of its thread-local storage, which the thread's
+//! data (rc_get_tls_impl()) and rc_tls_swap_element() use, when it is assigned or moved from
+static void ut_runtime_config_assignment(UnitTestCounters& c) {
+    static const QoreProgramLocation loc_a("ut_runtime_config_assignment", 1, 1);
+    static const QoreProgramLocation loc_b("ut_runtime_config_assignment", 2, 2);
+
+    // an owned target keeps its state, or has the source's, if the allocation of a copy fails
+    {
+        RuntimeConfig target;
+        target.setElement(5);
+        target.setLocation(&loc_a);
+        RuntimeConfig src;
+        src.setElement(9);
+        src.setLocation(&loc_b);
+        // an owner's state is assigned in place: the assignment allocates nothing and cannot fail
+        bool threw = ut_rc_assign_failing(target, src);
+        UT_ASSERT(c, !threw && target.getElement() == 9 && target.getLocation() == &loc_b,
+            "RuntimeConfig: a copy assignment to an owner allocates nothing");
+        target.setElement(5);
+        target = src;
+        UT_ASSERT(c, target.getElement() == 9 && target.getLocation() == &loc_b && src.getElement() == 9,
+            "RuntimeConfig: a copy assignment copies the state");
+        target.setElement(6);
+        UT_ASSERT(c, src.getElement() == 9, "RuntimeConfig: a copy has a state of its own");
+    }
+
+    // a target without state stays without state if the allocation of its copy fails, and can then be assigned
+    {
+        RuntimeConfig src;
+        src.setElement(9);
+        // a moved-from owner has no state
+        RuntimeConfig empty;
+        RuntimeConfig taker(std::move(empty));
+        bool threw = ut_rc_assign_failing(empty, src);
+        UT_ASSERT(c, threw && !empty.getElement() && !empty.getLocation(),
+            "RuntimeConfig: a failed copy assignment to a RuntimeConfig without state raises bad_alloc and leaves it "
+            "without state");
+        empty = src;
+        UT_ASSERT(c, empty.getElement() == 9, "RuntimeConfig: a RuntimeConfig without state can be assigned after a "
+            "failed assignment");
+        // assigning a RuntimeConfig without state releases the state of an owner
+        RuntimeConfig none;
+        RuntimeConfig taken(std::move(none));
+        empty = none;
+        UT_ASSERT(c, !empty.getElement(), "RuntimeConfig: assigning a RuntimeConfig without state resets it");
+    }
+
+    // a failed copy construction raises bad_alloc and leaks nothing
+    {
+        RuntimeConfig src;
+        src.setElement(9);
+        bool threw = false;
+        {
+            UtRuntimeConfigCopyFailure fail(1);
+            try {
+                RuntimeConfig copy(src);
+            } catch (const std::bad_alloc&) {
+                threw = true;
+            }
+        }
+        UT_ASSERT(c, threw && src.getElement() == 9, "RuntimeConfig: a failed copy construction raises bad_alloc");
+    }
+
+    // the thread's canonical RuntimeConfig
+    RuntimeConfig& canonical = rc_get_tls_ref();
+    UT_ASSERT(c, ut_rc_is_thread_view(canonical), "RuntimeConfig: the canonical RuntimeConfig is a thread view");
+    const QoreProgramLocation** call_site_ptr = RuntimeConfigCallRefAccess::impl(canonical).call_site_ptr;
+    RuntimeConfig saved(canonical);
+    // restores the canonical RuntimeConfig, also if a check below raises an exception
+    class UtCanonicalRestore {
+    public:
+        UtCanonicalRestore(RuntimeConfig& canonical, const RuntimeConfig& saved)
+                : canonical(canonical), saved(saved) {
+        }
+
+        ~UtCanonicalRestore() {
+            canonical = saved;
+        }
+
+    private:
+        RuntimeConfig& canonical;
+        const RuntimeConfig& saved;
+    };
+    {
+        UtCanonicalRestore restore(canonical, saved);
+        RuntimeConfig src;
+        src.setElement(11);
+        src.setLocation(&loc_b);
+        // a view's state is assigned in place: the assignment allocates nothing and cannot fail
+        bool threw = ut_rc_assign_failing(canonical, src);
+        bool view = ut_rc_is_thread_view(canonical);
+        UT_ASSERT(c, !threw && view, "RuntimeConfig: a copy assignment to the canonical RuntimeConfig allocates "
+            "nothing and keeps its thread storage");
+        canonical = saved;
+        canonical = src;
+        view = ut_rc_is_thread_view(canonical);
+        UT_ASSERT(c, view && canonical.getElement() == 11 && canonical.getLocation() == &loc_b,
+            "RuntimeConfig: a copy assignment to the canonical RuntimeConfig assigns its thread storage");
+        UT_ASSERT(c, view && RuntimeConfigCallRefAccess::impl(canonical).call_site_ptr == call_site_ptr,
+            "RuntimeConfig: the canonical RuntimeConfig keeps the thread's call site slot when assigned");
+
+        // moving from the canonical RuntimeConfig leaves it in place
+        {
+            RuntimeConfig moved(std::move(canonical));
+            UT_ASSERT(c, ut_rc_is_thread_view(canonical) && canonical.getElement() == 11,
+                "RuntimeConfig: moving from the canonical RuntimeConfig leaves its state in place");
+            UT_ASSERT(c, moved.getElement() == 11, "RuntimeConfig: a move from the canonical RuntimeConfig has its "
+                "state");
+            RuntimeConfig assigned;
+            assigned = std::move(canonical);
+            UT_ASSERT(c, ut_rc_is_thread_view(canonical) && assigned.getElement() == 11,
+                "RuntimeConfig: move-assigning from the canonical RuntimeConfig leaves its state in place");
+        }
+        UT_ASSERT(c, ut_rc_is_thread_view(canonical) && canonical.getElement() == 11,
+            "RuntimeConfig: destroying moves from the canonical RuntimeConfig leaves its state in place");
+
+        // moving an owner to the canonical RuntimeConfig assigns its thread storage and releases the owner's state
+        RuntimeConfig owner;
+        owner.setElement(12);
+        canonical = std::move(owner);
+        view = ut_rc_is_thread_view(canonical);
+        UT_ASSERT(c, view && canonical.getElement() == 12 && !owner.getElement(),
+            "RuntimeConfig: move-assigning to the canonical RuntimeConfig assigns its thread storage");
+        UT_ASSERT(c, view && RuntimeConfigCallRefAccess::impl(canonical).call_site_ptr == call_site_ptr,
+            "RuntimeConfig: the canonical RuntimeConfig keeps the thread's call site slot when moved to");
+    }
+    UT_ASSERT(c, ut_rc_is_thread_view(canonical) && canonical.getLocation() == saved.getLocation()
+        && canonical.getElement() == saved.getElement(), "RuntimeConfig: the canonical RuntimeConfig is restored");
+
+    // an owner still transfers its state on a move
+    {
+        RuntimeConfig owner;
+        owner.setElement(7);
+        RuntimeConfig target(std::move(owner));
+        UT_ASSERT(c, target.getElement() == 7 && !owner.getElement(),
+            "RuntimeConfig: moving an owner transfers its state");
+        RuntimeConfig assigned;
+        assigned.setElement(3);
+        assigned = std::move(target);
+        UT_ASSERT(c, assigned.getElement() == 7 && !target.getElement(),
+            "RuntimeConfig: move-assigning an owner transfers its state");
+    }
+}
+#endif
+
 static void ut_old_background_self_call_helper(UnitTestCounters& c) {
     auto is_rebuild_error = [] (ExceptionSink& xsink) -> bool {
         if (!xsink.isException()) {
@@ -34703,6 +34892,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_sandbox_creator_context(c, rc.getProgram());
     ut_sandbox_isolation_joined_twice(c);
     ut_datasource_option_commit_window(c);
+    ut_runtime_config_assignment(c);
 #endif
     return make_unit_test_result(c, xsink);
 }
@@ -38087,6 +38277,214 @@ static QoreValue f_dbg_ir_body_locals(const QoreListNode* params, RuntimeConfig&
     rv->setKeyValue("runtime_stack", names(ir->ast_visible_body_locals), xsink);
     rv->setKeyValue("all_ir_only", ir->areAllBodyLocalsIROnly(), xsink);
     return rv.release();
+}
+
+//! sets \a storage to the set storage that the name in argument \a i selects for qore_ir_analyze_local_assignment();
+//! returns -1 with an exception raised for an unknown name, else 0
+static int dbg_ir_local_set_storage(const QoreListNode* params, size_t i, QoreIRLocalSetStorage& storage,
+        const char* func, ExceptionSink* xsink) {
+    // the value can be an inline short string
+    QoreStringDataHelper name(get_param_value(params, i));
+    if (!name || !strcmp(name.c_str(), "auto")) {
+        storage = QoreIRLocalSetStorage::Auto;
+    } else if (!strcmp(name.c_str(), "dense")) {
+        storage = QoreIRLocalSetStorage::Dense;
+    } else if (!strcmp(name.c_str(), "sparse")) {
+        storage = QoreIRLocalSetStorage::Sparse;
+    } else {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "%s(): the set storage must be \"auto\", \"dense\" or "
+            "\"sparse\"; got \"%s\"", func, name.c_str());
+        return -1;
+    }
+    return 0;
+}
+
+//! analyzes the definite assignment of the locals of \a ir with its parameters assigned on entry, as the IR's own
+//! analysis does, and returns the result as dbg_ir_local_assignment() describes it
+static QoreHashNode* dbg_ir_local_assignment_result(const QoreIRFunction& ir, QoreIRLocalSetStorage storage,
+        ExceptionSink* xsink) {
+    std::unordered_set<const void*> initially_assigned;
+    std::unordered_map<const void*, const char*> names;
+    for (const auto& param : ir.param_local_vars) {
+        if (param.second) {
+            initially_assigned.insert(reinterpret_cast<const void*>(param.second));
+            names.emplace(reinterpret_cast<const void*>(param.second), param.second->getName());
+        }
+    }
+    for (const auto& entry : ir.local_var_slots) {
+        if (entry.first) {
+            names.emplace(reinterpret_cast<const void*>(entry.first), entry.first->getName());
+        }
+    }
+    QoreIRLocalAssignment la = qore_ir_analyze_local_assignment(ir, initially_assigned, storage);
+
+    std::vector<std::string> unsafe;
+    unsafe.reserve(la.unsafe_locals.size());
+    for (const void* key : la.unsafe_locals) {
+        auto it = names.find(key);
+        unsafe.emplace_back(it == names.end() || !it->second ? "?" : it->second);
+    }
+    std::sort(unsafe.begin(), unsafe.end());
+    size_t instructions = 0;
+    for (const auto& block : ir.blocks) {
+        instructions += block->instructions.size();
+    }
+
+    ReferenceHolder<QoreListNode> unsafe_list(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& name : unsafe) {
+        unsafe_list->push(new QoreStringNode(name), xsink);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("unsafe", unsafe_list.release(), xsink);
+    rv->setKeyValue("unassigned_loads", static_cast<int64>(la.unassigned_loads.size()), xsink);
+    rv->setKeyValue("complete", la.complete, xsink);
+    rv->setKeyValue("work_units", static_cast<int64>(la.work_units), xsink);
+    rv->setKeyValue("list_set_stores", static_cast<int64>(la.list_set_stores), xsink);
+    rv->setKeyValue("set_storage_bytes", static_cast<int64>(la.set_storage_bytes), xsink);
+    rv->setKeyValue("blocks", static_cast<int64>(ir.blocks.size()), xsink);
+    rv->setKeyValue("instructions", static_cast<int64>(instructions), xsink);
+    rv->setKeyValue("locals", static_cast<int64>(ir.local_var_slots.size()), xsink);
+    return rv.release();
+}
+
+//! analyzes the definite assignment of the locals of a user function's IR (qore_ir_analyze_local_assignment()),
+//! for the tests of the analysis and of its scaling (qore#8329)
+/** @param code a call reference to a user function, method or closure with one variant, which is lowered to IR if it
+    has not been (as a batch compilation lowers its callees)
+    @param sets how the analysis stores the sets of locals of the blocks: \c "auto" (the default), \c "dense" or
+    \c "sparse" (QoreIRLocalSetStorage)
+
+    @return a hash with the keys:
+    - \c unsafe: the sorted names of the native-unsafe locals (\c "?" for a local without a known name)
+    - \c unassigned_loads: the number of loads that may observe a local that is not assigned
+    - \c complete: False if the analysis was cancelled
+    - \c work_units: the steps of the analysis (QoreIRLocalAssignment::work_units)
+    - \c list_set_stores: the number of sets of the blocks stored as sorted lists
+    - \c set_storage_bytes: the most memory that the stored sets took (QoreIRLocalAssignment::set_storage_bytes)
+    - \c blocks: the number of blocks of the IR
+    - \c instructions: the number of instructions of the IR
+    - \c locals: the number of locals with slots in the IR
+
+    @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function, method or closure with one variant
+    that can be lowered to IR, or \a sets is not a known storage
+*/
+static QoreValue f_dbg_ir_local_assignment(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    QoreIRLocalSetStorage storage;
+    if (dbg_ir_local_set_storage(params, 1, storage, "dbg_ir_local_assignment", xsink)) {
+        return QoreValue();
+    }
+    const QoreFunction* qf = code->getFunction();
+    const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const QoreIRFunction* ir = uvb ? uvb->getCachedIR() : nullptr;
+    if (!ir && uvb) {
+        // lowered here as a batch compilation lowers its callees, without promoting it to the IR tier
+        uvb->forceIRLowering(qf->getName(), false, false);
+        ir = uvb->getCachedIR();
+    }
+    if (!ir) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_local_assignment() requires a call reference to a user "
+            "function, method or closure with one variant that can be lowered to IR");
+        return QoreValue();
+    }
+    return dbg_ir_local_assignment_result(*ir, storage, xsink);
+}
+
+//! analyzes the definite assignment of the locals of a function made of IR for one of a few cases, as
+//! dbg_ir_local_assignment() does (qore#8329)
+/** @param name the case:
+    - \c "unkeyed-load": a load that names no local and a slot that the function does not have, in a function
+      without locals (its sets of locals have no words): an unassigned load
+    - \c "unkeyed-load-with-local": the same load after a store and a load of a local \c a: one unassigned load
+    - \c "join-one-path": \c a stored on one of two paths and loaded where they join: \c a is unsafe
+    - \c "join-both-paths": \c a stored on both paths and loaded where they join: \c a is safe
+    - \c "loop": \c a stored in the body of a loop that may not run and loaded after it: \c a is unsafe
+    @param sets how the analysis stores the sets of locals of the blocks: \c "auto" (the default), \c "dense" or
+    \c "sparse" (QoreIRLocalSetStorage)
+
+    @return the hash that dbg_ir_local_assignment() returns
+
+    @throw DBG-ARGUMENT-ERROR an unknown case, or \a sets is not a known storage
+*/
+static QoreValue f_dbg_ir_local_assignment_synthetic(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the value can be an inline short string
+    QoreStringDataHelper name_helper(get_param_value(params, 0));
+    const char* name = name_helper.c_str();
+    QoreIRLocalSetStorage storage;
+    if (dbg_ir_local_set_storage(params, 1, storage, "dbg_ir_local_assignment_synthetic", xsink)) {
+        return QoreValue();
+    }
+    LocalVar local("a", bigIntTypeInfo);
+    QoreIRFunction func("dbg_ir_local_assignment_synthetic");
+    auto add_block = [&func](const char* block_name) -> QoreIRBasicBlock* {
+        func.blocks.push_back(std::make_unique<QoreIRBasicBlock>(block_name));
+        return func.blocks.back().get();
+    };
+    auto local_inst = [&local](QoreIRBasicBlock* block, QoreIROpcode op) {
+        auto inst = std::make_unique<QoreIRLocalInstruction>(op, &local);
+        inst->slot_id = 0;
+        block->instructions.push_back(std::move(inst));
+    };
+    auto br = [](QoreIRBasicBlock* block, QoreIRBasicBlock* target) {
+        auto inst = std::make_unique<QoreIRBranchInstruction>();
+        inst->target = target;
+        block->instructions.push_back(std::move(inst));
+    };
+    auto br_if = [](QoreIRBasicBlock* block, QoreIRBasicBlock* true_target, QoreIRBasicBlock* false_target) {
+        auto inst = std::make_unique<QoreIRBranchIfInstruction>();
+        inst->true_target = true_target;
+        inst->false_target = false_target;
+        block->instructions.push_back(std::move(inst));
+    };
+    auto ret = [](QoreIRBasicBlock* block) {
+        block->instructions.push_back(std::make_unique<QoreIRInstruction>(QoreIROpcode::Return));
+    };
+
+    QoreIRBasicBlock* entry = add_block("entry");
+    if (!strcmp(name, "unkeyed-load") || !strcmp(name, "unkeyed-load-with-local")) {
+        if (!strcmp(name, "unkeyed-load-with-local")) {
+            func.local_var_slots.emplace(&local, 0);
+            local_inst(entry, QoreIROpcode::StoreLocal);
+            local_inst(entry, QoreIROpcode::LoadLocal);
+        }
+        // a load that names no local and a slot that the function does not have
+        auto load = std::make_unique<QoreIRLocalInstruction>(QoreIROpcode::LoadLocal, nullptr);
+        load->slot_id = 7;
+        entry->instructions.push_back(std::move(load));
+        ret(entry);
+    } else if (!strcmp(name, "join-one-path") || !strcmp(name, "join-both-paths")) {
+        func.local_var_slots.emplace(&local, 0);
+        QoreIRBasicBlock* then_block = add_block("then");
+        QoreIRBasicBlock* else_block = add_block("else");
+        QoreIRBasicBlock* merge = add_block("merge");
+        br_if(entry, then_block, else_block);
+        local_inst(then_block, QoreIROpcode::StoreLocal);
+        br(then_block, merge);
+        if (!strcmp(name, "join-both-paths")) {
+            local_inst(else_block, QoreIROpcode::StoreLocal);
+        }
+        br(else_block, merge);
+        local_inst(merge, QoreIROpcode::LoadLocal);
+        ret(merge);
+    } else if (!strcmp(name, "loop")) {
+        func.local_var_slots.emplace(&local, 0);
+        QoreIRBasicBlock* header = add_block("header");
+        QoreIRBasicBlock* body = add_block("body");
+        QoreIRBasicBlock* exit = add_block("exit");
+        br(entry, header);
+        br_if(header, body, exit);
+        local_inst(body, QoreIROpcode::StoreLocal);
+        br(body, header);
+        local_inst(exit, QoreIROpcode::LoadLocal);
+        ret(exit);
+    } else {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_local_assignment_synthetic(): unknown case \"%s\"",
+            name);
+        return QoreValue();
+    }
+    return dbg_ir_local_assignment_result(func, storage, xsink);
 }
 
 //! removes the installed native code of a user function without recompiling it, as a recompilation does while it
@@ -46761,6 +47159,12 @@ void init_debug_functions(QoreNamespace& qns) {
         codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_ir_body_locals", f_dbg_ir_body_locals, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_ir_local_assignment", f_dbg_ir_local_assignment, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo,
+        QoreValue(new QoreStringNode("auto")), "sets");
+    qns.addBuiltinVariant("dbg_ir_local_assignment_synthetic", f_dbg_ir_local_assignment_synthetic, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", stringTypeInfo,
+        QoreValue(new QoreStringNode("auto")), "sets");
     qns.addBuiltinVariant("dbg_jit_drop_native_code", f_dbg_jit_drop_native_code, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_recompile_native_code", f_dbg_jit_recompile_native_code, QCF_NO_FLAGS,

@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - JIT and AOT code generation of call reference calls and their checks, with qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class SelfMethodRefPrivateInternalParentTest
+
+#! Calls of references to methods of self on objects of classes that inherit the method's class privately (qore#8371)
+/** A reference to a method of self that the code of a class creates (\pin()) calls the method that a lookup by name
+    from the class context of that code finds, as the AST interpreter calls it, on an object of a subclass that
+    inherits the class through a private:internal parent too: qcc code made the reference as one to a method that the
+    object's class has, which is looked up without a class context.  A call looks the method up before it evaluates
+    its arguments, positional or named, so an inaccessible method raises its error before them, and a call of a
+    reference whose object has been deleted names the method that the call looks up.  The values and the exceptions
+    are those of the AST interpreter in every execution mode and in qcc executables.
+*/
+class SelfMethodRefPrivateInternalParentTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        string fixture = get_script_dir() + "/SelfMethodRefPrivateInternalParent.qr";
+        #! the prefix that bounds the runs of the interpreter, the qcc compiles and the runs of the executables
+        string timeout_prefix;
+        *string expected;
+
+        #! the directory of the compiled files, removed when the test ends
+        TmpDir dir("qore-self-method-ref-private-internal-parent-");
+    }
+
+    constructor() : Test("self method references through private:internal parents", "1.0", \ARGV) {
+        string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        timeout_prefix = timeout_cmd.val() ? quote(timeout_cmd) + " -k 10s 240s " : "";
+        addTestCase("interpreter results", \interpreter());
+        addTestCase("execution modes match the interpreter", \modes());
+        addTestCase("qcc executables match the interpreter", \aot());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env() {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " ";
+    }
+
+    private string getExpected() {
+        return expected ?? (expected = ExecModeHarness::run_stdout(env() + timeout_prefix + quote(qore)
+            + " --exec-mode=ast " + quote(fixture)));
+    }
+
+    private assertLine(string out, string line) {
+        assertTrue(inlist(line, out.split("\n")), line);
+    }
+
+    interpreter() {
+        string out = getExpected();
+        list<hash<auto>> kinds = (
+            {"kind": "base", "v": 1},
+            {"kind": "public", "v": 2},
+            {"kind": "public private", "v": 3},
+            {"kind": "private", "v": 4},
+            {"kind": "internal", "v": 5},
+            {"kind": "internal child", "v": 6},
+        );
+        foreach hash<auto> k in (kinds) {
+            string kind = k.kind;
+            # the reference calls the private:internal method of the class of the code that made it, also on an
+            # object of a class that inherits that class through a private:internal parent
+            assertLine(out, sprintf("%s pin: \"MrBase::pin %d\"", kind, k.v));
+            assertLine(out, sprintf("%s repeated: 20", kind));
+            # negative: the arguments delete the object after the method was looked up: the error names its class
+            assertLine(out, sprintf("%s pin args: OBJECT-ALREADY-DELETED: cannot call MrBase::pin() on an object "
+                "that has already been deleted", kind));
+        }
+        # negative: the object deleted before the call: the error names the method that the call looks up, also on
+        # an object of a class that the code of the method's class reaches only through a private:internal parent
+        foreach string kind in (("internal", "internal child")) {
+            assertLine(out, sprintf("%s pin deleted: OBJECT-ALREADY-DELETED: cannot call MrBase::pin() on an object "
+                "that has already been deleted", kind));
+        }
+        foreach hash<auto> k in (kinds) {
+            string kind = k.kind;
+            # named arguments: the method is looked up before them, as for positional arguments
+            assertLine(out, sprintf("%s pin named: \"MrBase::pin %d\"", kind, k.v));
+            assertLine(out, sprintf("%s pin named args: OBJECT-ALREADY-DELETED: cannot call MrBase::pin() on an "
+                "object that has already been deleted", kind));
+            foreach string name in (("pin named boom", "pin boom")) {
+                assertLine(out, sprintf("%s %s: MR-BOOM: the argument raised", kind, name));
+            }
+        }
+        # a public method of the base class is not found by name from its code on an object of a class that inherits
+        # it private:internal, before the arguments that would delete the object
+        foreach string kind in (("internal", "internal child", "internal child private")) {
+            string cls = kind == "internal" ? "MrInternal" : (kind == "internal child" ? "MrInternalChild"
+                : "MrInternalChildPrivate");
+            assertLine(out, sprintf("%s pub args: METHOD-DOES-NOT-EXIST: no method %s::pub() has been defined and no "
+                "pseudo-method <object>::pub() is available (class lang: Qore)", kind, cls));
+            assertLine(out, sprintf("%s pub named args: METHOD-DOES-NOT-EXIST: no method %s::pub() has been defined",
+                kind, cls));
+        }
+        assertLine(out, "internal child private pin deleted: OBJECT-ALREADY-DELETED: cannot call "
+            "MrInternalChildPrivate::pin() on an object that has already been deleted");
+        # a reference called by code outside the class: an inaccessible method raises its error before the arguments
+        # run, with positional and with named arguments
+        foreach string args in (("positional", "named")) {
+            assertLine(out, sprintf("outside internal child %s: \"MrBase::pin 1\"", args));
+            assertLine(out, sprintf("outside internal child %s side effects: 1", args));
+            assertLine(out, sprintf("outside internal child private %s: METHOD-IS-PRIVATE: "
+                "MrInternalChildPrivate::pin() is private and cannot be accessed externally", args));
+            assertLine(out, sprintf("outside internal child private %s side effects: 0", args));
+        }
+        # negative: a private method of the name of a class that the code of the base class cannot access is found
+        # by name, and its error is raised before the arguments, which would delete the object or raise an error
+        foreach string name in (("pin", "pin args", "repeated", "pin named", "pin named args", "pin named boom",
+                "pin boom")) {
+            assertLine(out, sprintf("internal child private %s: METHOD-IS-PRIVATE: MrInternalChildPrivate::pin() is "
+                "private and cannot be accessed externally", name));
+        }
+    }
+
+    modes() {
+        string ast = getExpected();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + timeout_prefix + quote(qore) + " --exec-mode=" + mode
+                + " " + quote(fixture)), mode);
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier(env() + timeout_prefix + quote(qore) + " --exec-mode=tiered "
+            + quote(fixture)), "IR tier");
+    }
+
+    aot() {
+        string ast = getExpected();
+        # the self calls of private:internal methods test only that self has not been deleted before the arguments
+        # (qore#8233), and make the full check with QORE_DISABLE_AOT_NON_VIRTUAL_SELF_CALL_CHECK=1
+        foreach string control in (("", "QORE_DISABLE_AOT_NON_VIRTUAL_SELF_CALL_CHECK=1 ")) {
+            foreach string opt in (("-O0", "-O3")) {
+                string label = opt + (control ? " " + trim(control) : "");
+                string executable = dir.path + "/aot" + opt + (control ? "-control" : "");
+                int status;
+                string out = backquote(control + env() + timeout_prefix + quote(qcc) + " " + opt + " -o "
+                    + quote(executable) + " " + quote(fixture) + " 2>&1", \status);
+                assertEq(0, status, out);
+                hash<ModeRunResult> r = ExecModeHarness::run_command(env() + timeout_prefix + quote(executable));
+                assertEq(0, r.rc, r.out);
+                assertEq("", r.stderr, label);
+                assertEq(ast, r.stdout, label);
+            }
+        }
+    }
+}

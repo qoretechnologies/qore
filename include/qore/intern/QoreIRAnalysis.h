@@ -558,13 +558,32 @@ struct QoreIRLocalAssignment {
     std::unordered_set<const QoreIRInstruction*> unassigned_loads;
     //! false if the analysis was cancelled: every local is unsafe, and no load is known to observe an assignment
     bool complete = false;
+    //! the steps of the analysis: the instructions that it visited and the words and elements of the sets of locals
+    //! that it processed, for the tests of its scaling (qore#8329)
+    size_t work_units = 0;
+    //! the number of sets of locals of the blocks that were stored as sorted lists, not bitsets
+    size_t list_set_stores = 0;
+    //! the most memory that the stored sets of locals of the blocks took (the sums of the capacities of the storage
+    //! of each kind of set, at their peaks), for the tests of its scaling
+    size_t set_storage_bytes = 0;
+};
+
+//! How qore_ir_analyze_local_assignment() stores the sets of locals of the blocks; the results do not depend on it
+enum class QoreIRLocalSetStorage : uint8_t {
+    //! each set as a bitset or a sorted list, whichever takes less memory
+    Auto,
+    //! bitsets (for tests)
+    Dense,
+    //! sorted lists (for tests)
+    Sparse,
 };
 
 //! Analyzes the definite assignment of the local variables of a function, as qore_ir_get_native_unsafe_locals()
 //! does, and also finds each load that may observe a variable that is not assigned: a variable that a load observes
 //! before its assignment is unsafe for all its loads, but its other loads can still observe an assignment
 DLLLOCAL QoreIRLocalAssignment qore_ir_analyze_local_assignment(
-    const QoreIRFunction& ir_func, const std::unordered_set<const void*>& initially_assigned);
+    const QoreIRFunction& ir_func, const std::unordered_set<const void*>& initially_assigned,
+    QoreIRLocalSetStorage storage = QoreIRLocalSetStorage::Auto);
 
 //! Run conservative, semantics-preserving optimizations on a lowered function.
 //! @param func function to optimize in place
