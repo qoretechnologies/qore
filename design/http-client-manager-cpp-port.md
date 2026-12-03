@@ -720,7 +720,10 @@ Reuse Safety (curl-aligned model)".  Pieces specific to the C++ manager:
   address of the acquisition's `CreatingGuard`, which is unique among the
   guards alive at the same time, and every token in the map belongs to a
   live guard.  A waiter whose bound has passed takes the creation over
-  explicitly by replacing the token with its own.  A guard ends the
+  explicitly by replacing the token with its own, and wakes the other
+  waiters: a waiter that finds a new owner starts the bound again for it,
+  so each owner has the whole bound and the waiters behind one creator do
+  not take over from each other in turn.  A guard ends the
   creation (erases the key and notifies `create_cond_`) only while the
   token is still its own, so a creator that was taken over ends nothing
   when it completes (success, error, cancellation or exception): the
@@ -728,14 +731,18 @@ Reuse Safety (curl-aligned model)".  Pieces specific to the C++ manager:
   begun after the owner ended its own is not ended by a late creator.
   `closeAll()` and `retire()` clear every slot.  A late creator's
   connection is pooled like any other new connection, unless the pool
-  has reached `max_connections_per_host` by then: step 5 checks the limit
-  again under the pool's write lock (step 3 does not count connections
-  being created), and a surplus connection is handed to its caller, who
+  has reached `max_connections_per_host` by then: step 5 evicts the
+  connections that have closed or reached `max_age` since step 3 and
+  checks the limit again under the pool's write lock (step 3 does not
+  count connections being created), and a surplus connection is handed to
+  its caller, who
   holds its stream reservation, with no pool key and no manager
   back-pointer: it is not counted against the pool, sends no close
   notification, and is closed when the caller releases its last
-  reference, as the concrete connection of a hand-over that could not be
-  pooled is.  The type of `creating_` changed from
+  reference (the destructors of the H1, H2 and H3 connections call
+  `closeConnection()`), as the concrete
+  connection of a hand-over that could not be pooled is; its protocol is
+  recorded in `observed_protocols_` as a pooled one's is.  The type of `creating_` changed from
   `std::unordered_set<std::string>` within module API 2.4 (no binary
   module uses the class, whose only subclass is in the library, and the
   member's size and alignment are unchanged, which a `static_assert`

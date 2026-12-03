@@ -625,31 +625,50 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
                     return nullptr;
                 }
 
-                int64_t wait_ms = b->getConnectWaitTimeoutMs();
+                // the wait bound of the creation of the current owner: a waiter takes over only when the owner
+                // that it sees has had the whole bound, which restarts when another waiter takes the creation over,
+                // so that waiters behind one creator do not take over from each other in turn (qore#8364)
+                auto start_bound = [b]() -> int64_t {
+                    int64_t wait_ms = b->getConnectWaitTimeoutMs();
 #ifdef DEBUG
-                if (wait_ms > 0) {
-                    const int dbg_grace = qore_http_manager_create_wait_grace_ms.load(std::memory_order_relaxed);
-                    if (dbg_grace >= 0) {
-                        wait_ms = (int64_t)b->opts_.connect_timeout_ms + dbg_grace;
+                    if (wait_ms > 0) {
+                        const int dbg_grace = qore_http_manager_create_wait_grace_ms.load(std::memory_order_relaxed);
+                        if (dbg_grace >= 0) {
+                            wait_ms = (int64_t)b->opts_.connect_timeout_ms + dbg_grace;
+                        }
                     }
-                }
-                // tests are told here that the acquisition found the key taken and waits for its creation to end,
-                // with create_lock_ held: the hook takes no lock of the manager, and the hold point is armed only to
-                // report it (qore#8307, qore#8335)
-                if (void (*hook)(HttpClientConnectionManagerBase*, int64_t)
-                        = qore_http_manager_create_wait_hook.load()) {
-                    hook(b, wait_ms);
-                }
+                    // tests are told here that the acquisition found the key taken and waits for its creation to
+                    // end, or that it waits again for the owner that took the creation over, with create_lock_
+                    // held: the hook takes no lock of the manager (qore#8307, qore#8335, qore#8364)
+                    if (void (*hook)(HttpClientConnectionManagerBase*, int64_t)
+                            = qore_http_manager_create_wait_hook.load()) {
+                        hook(b, wait_ms);
+                    }
+#endif
+                    return wait_ms;
+                };
+                int64_t wait_ms = start_bound();
+#ifdef DEBUG
+                // the hold point is armed only to report the wait (qore#8307)
                 qore_dbg_http_hold(QoreDbgHttpHoldPoint::CreateWait);
 #endif
-                const bool no_limit = wait_ms < 0;
-                const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now()
+                bool no_limit = wait_ms < 0;
+                std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now()
                     + std::chrono::milliseconds(no_limit ? 0 : wait_ms);
+                // the owner whose creation the bound runs for
+                const void* owner = it->second;
                 bool became_free = true;
                 // the slot is ended only by its current owner (or cleared by closeAll() and retirement), so the
                 // wait ends when the creation that the slot stands for has ended, not when a creator that was
                 // taken over completes (qore#8364)
                 while ((it = b->creating_.find(key)) != b->creating_.end()) {
+                    if (it->second != owner) {
+                        // another waiter took the creation over: its creation has the whole bound
+                        owner = it->second;
+                        wait_ms = start_bound();
+                        no_limit = wait_ms < 0;
+                        deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(no_limit ? 0 : wait_ms);
+                    }
                     if (!no_limit && std::chrono::steady_clock::now() >= deadline) {
                         became_free = false;
                         break;
@@ -670,8 +689,10 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
                     continue;
                 }
                 // Timeout — take over creation explicitly: the slot's owner becomes this thread, and the creator
-                // that it replaces neither ends the slot nor wakes its waiters when it completes (qore#8364)
+                // that it replaces neither ends the slot nor wakes its waiters when it completes (qore#8364); the
+                // other waiters are woken to start the bound of the new owner's creation
                 it->second = &cg;
+                b->create_cond_.notify_all();
             } else {
                 b->creating_.emplace(key, &cg);
             }
@@ -827,12 +848,23 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
             // no pool key: no notification would remove it from the pool (see setPoolKey())
             if (!reserved && (conn_raw->isClosed() || conn_raw->isDraining())) {
                 closed = true;
-            } else if (b->opts_.max_connections_per_host
-                    && pool_count_locked() >= b->opts_.max_connections_per_host) {
-                surplus = true;
-            } else if (!conn_raw->setPoolKey(key)) {
-                closed = true;
             } else {
+                if (b->opts_.max_connections_per_host) {
+                    // the connections that have closed or reached max_age since step 3 are evicted first, so that
+                    // only live connections count against the limit; they are released after the pool lock by the
+                    // drain guard, as in step 3
+                    qore_http_manager_ops(b).evictDeadLocked(key, &max_age_evicted, &closed_evicted);
+                    surplus = pool_count_locked() >= b->opts_.max_connections_per_host;
+                }
+                if (!surplus && !conn_raw->setPoolKey(key)) {
+                    closed = true;
+                }
+            }
+            if (surplus) {
+                // the protocol is observed as for a pooled connection: the caller uses the connection
+                b->observed_protocols_.fetch_or(1u << static_cast<unsigned>(conn_raw->getProtocol()),
+                    std::memory_order_release);
+            } else if (!closed) {
                 b->pool_[key].push_back(conn_raw);
                 // the pool takes the creator's reference; the caller's is taken under the pool lock as above
                 conn_raw->ref();

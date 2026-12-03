@@ -123,7 +123,7 @@ public:
             the same time (one took over the creation of the other after its wait bound) and that finds the pool
             full when it is complete is handed to its caller without being pooled: it is not counted against the
             pool, sends no close notification to the manager, and is closed when the caller releases its last
-            reference to it (qore#8364).
+            reference to it, by the destructor of the connection, which closes it (qore#8364).
         */
         int max_connections_per_host = 0;
 
@@ -699,7 +699,9 @@ protected:
         matching the creator's own ready wait); a negative
         @c connect_timeout_ms waits without a limit; a timeout of 0 takes over
         at once.  On timeout, the waiter takes over creation explicitly: it
-        replaces the slot's owner token with its own.  Only the current owner
+        replaces the slot's owner token with its own and wakes the other
+        waiters, whose bound restarts for the new owner, so that each owner
+        has the whole bound before it is taken over.  Only the current owner
         of a slot ends it (erases it and wakes its waiters); a creator whose
         slot was taken over ends nothing when it completes, and its
         connection is pooled like any other new connection, or handed to its
@@ -738,7 +740,8 @@ protected:
     //! Sticky bitmask of protocols ever added to the pool.
     /** Bit N corresponds to the underlying_type value N of
         @c HttpClientProtocol.  Set when a connection is added to the
-        pool; never cleared.  Used by @ref hasEverObservedProtocol().
+        pool, or handed to its caller without being pooled as the pool has
+        reached @c max_connections_per_host; never cleared.  Used by @ref hasEverObservedProtocol().
         Atomic so the isHttp2Active() / isHttp3Active() read paths can
         check it without taking @c pool_lock_. */
     std::atomic<unsigned> observed_protocols_{0};
