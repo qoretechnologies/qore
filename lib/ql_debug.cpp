@@ -34117,8 +34117,9 @@ static void ut_datasource_connect_choosers(UnitTestCounters& c) {
         std::unique_ptr<Datasource> cp(ds.copy());
         UT_ASSERT_EQ(c, 0, cp->open(&xsink), "the copy is opened");
         UT_ASSERT_EQ(c, 0, cp->getConnectChoosers(ch, &xsink), "the record of the copy is read");
-        // the copier is equivalent to the creator (the same code, not sandboxed): one entry
-        UT_ASSERT_EQ(c, 5, (int)ch.size(), "the creator, the three setters and the option setter of the copy");
+        // the copier is kept apart from the equivalent creator, as a copier does not choose the target (qore#8320)
+        UT_ASSERT_EQ(c, 6, (int)ch.size(), "the copier, the creator, the three setters and the option setter of the "
+            "copy");
         cp->close();
 
         // a chain of copies made by the same code stays bounded: equivalent records are kept once
@@ -34127,17 +34128,18 @@ static void ut_datasource_connect_choosers(UnitTestCounters& c) {
             for (int i = 0; i < 10; ++i) {
                 chain.reset(chain->copy());
             }
-            UT_ASSERT_EQ(c, 1, (int)qore_ds_private::get(*chain)->getCreators()->size(),
-                "a chain of copies by the same code has one creator");
+            UT_ASSERT_EQ(c, 2, (int)qore_ds_private::get(*chain)->getCreators()->size(),
+                "a chain of copies by the same code has one creator and one copier");
         }
 
         // setPendingConnectionValues(): the target keeps its creators and gets those of the source
         Datasource target(drv);
         qore_ds_private::get(target)->setPendingConnectionValues(qore_ds_private::get(*cp));
-        UT_ASSERT_EQ(c, 1, (int)qore_ds_private::get(target)->getCreators()->size(),
-            "the creators of the source are equivalent to the target's");
+        // the creator of the source is equivalent to the target's; its copier is an entry of its own (qore#8320)
+        UT_ASSERT_EQ(c, 2, (int)qore_ds_private::get(target)->getCreators()->size(),
+            "the creator of the source is equivalent to the target's");
         qore_ds_private::get(target)->setPendingConnectionValues(qore_ds_private::get(*cp));
-        UT_ASSERT_EQ(c, 1, (int)qore_ds_private::get(target)->getCreators()->size(),
+        UT_ASSERT_EQ(c, 2, (int)qore_ds_private::get(target)->getCreators()->size(),
             "a second merge adds nothing");
     }
 
@@ -34147,13 +34149,23 @@ static void ut_datasource_connect_choosers(UnitTestCounters& c) {
         QoreProgram* sp = new QoreProgram(PO_NO_CHILD_PO_RESTRICTIONS);
         QoreSandboxManager* sm = new QoreSandboxManager;
         sp->setSandboxManager(sm);
-        sm->deref(nullptr);
         std::unique_ptr<Datasource> ds;
         {
             ProgramThreadCountContextHelper tch(&xsink, sp, true);
             UT_ASSERT(c, !xsink, "the sandboxed Program is entered");
             ds.reset(new Datasource(drv));
         }
+        // the sandbox denies raw datasources by default: the target that the sandboxed creator chose is refused
+        // (qore#8320)
+        ds->setPendingDBName("x");
+        UT_ASSERT_EQ(c, -1, ds->open(&xsink), "the sandbox-created datasource is refused by default");
+        UT_ASSERT(c, xsink.isException()
+            && QoreStringDataHelper(xsink.getExceptionErr()) == "DATASOURCE-ACCESS-DENIED",
+            "the refusal raises DATASOURCE-ACCESS-DENIED");
+        xsink.clear();
+        // the records of the choosers are tested under a sandbox that allows raw datasources
+        sm->setRawDatasourcePolicy(true);
+        sm->deref(nullptr);
         // D4d: a setter that is not restricted does not replace the sandboxed creator
         ds->setPendingDBName("x");
         UT_ASSERT_EQ(c, 0, ds->open(&xsink), "the sandbox-created datasource is opened");

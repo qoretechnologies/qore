@@ -630,7 +630,7 @@ int ManagedDatasource::reset(ExceptionSink *xsink) {
 void ManagedDatasource::setPendingUsername(const char *u) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the
     // previous setter is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingParam(QDCP_USER, u, setter);
 }
@@ -638,7 +638,7 @@ void ManagedDatasource::setPendingUsername(const char *u) {
 void ManagedDatasource::setPendingPassword(const char *p) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the
     // previous setter is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingParam(QDCP_PASS, p, setter);
 }
@@ -646,7 +646,7 @@ void ManagedDatasource::setPendingPassword(const char *p) {
 void ManagedDatasource::setPendingDBName(const char *d) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the
     // previous setter is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingParam(QDCP_DB, d, setter);
 }
@@ -659,7 +659,7 @@ void ManagedDatasource::setPendingDBEncoding(const char *c) {
 void ManagedDatasource::setPendingHostName(const char *h) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the
     // previous setter is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingParam(QDCP_HOST, h, setter);
 }
@@ -667,7 +667,7 @@ void ManagedDatasource::setPendingHostName(const char *h) {
 void ManagedDatasource::setPendingPort(int port) {
     // the calling code is the setter of the value (qore#6142), recorded before the lock is taken; the previous setter
     // is released after the lock
-    qore_ds_setter_t setter = qore_ds_option_setter::getCaller();
+    qore_ds_setter_t setter = qore_ds_private::get(*this)->makeSetter();
     DsLocker al(*this);
     qore_ds_private::get(*this)->setPendingPort(port, setter);
 }

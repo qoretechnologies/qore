@@ -10767,6 +10767,22 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found) {
         && visit_thread_provenance(td, policy, false, allows);
 }
 
+bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return true;
+    }
+    // as qore_thread_sandbox_allows_uncontrolled_apis(): the first manager that denies them ends the walk (qore#8320)
+    auto allows = [found](QoreSandboxManager* sm) -> bool {
+        if (found) {
+            *found = true;
+        }
+        return sm->getRawDatasourcePolicy();
+    };
+    return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
+        && visit_thread_provenance(td, policy, false, allows);
+}
+
 bool qore_thread_sandbox_governed_by(const QoreSandboxManager* sm) {
     assert(sm);
     ThreadData* td = thread_data.get();

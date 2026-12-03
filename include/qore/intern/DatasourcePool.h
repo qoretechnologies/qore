@@ -46,6 +46,7 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreDsConnectionName.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/qore_ds_private.h"
 
 #include <map>
 #include <deque>
@@ -54,6 +55,7 @@
 #include <vector>
 
 class qore_ds_option_setter;
+class ManagedDatasource;
 
 typedef std::map<int, int> thread_use_t;   // for marking a datasource in use
 typedef std::deque<int> free_list_t;       // for the free list
@@ -86,6 +88,12 @@ protected:
         Declared before \c opts, so that it is created before the reference to the options is taken
     */
     std::shared_ptr<const std::vector<std::shared_ptr<const qore_ds_option_setter>>> creators;
+    //! the setter of each connection value, or nullptr if it is \c opt_setter (qore#8320)
+    /** Set for a pool made from a datasource (Datasource::newPool()), whose values have setters of their own
+    */
+    qore_ds_setter_t param_setters[QDCP_COUNT];
+    //! the setter of each option, if it is not \c opt_setter (qore#8320); see \c param_setters
+    qore_ds_option_setter_map_t opt_setters;
     // options
     QoreHashNode* opts;
     // event queue
@@ -97,9 +105,12 @@ protected:
 
 public:
     //! creates the configuration of a pool; the calling code is recorded as the setter of the options
+    /** With \a source, the creator is recorded for the choice of the code of \a source (qore#8320)
+    */
     DLLLOCAL DatasourceConfig(DBIDriver* n_driver, const char* n_user, const char* n_pass, const char* n_db,
                                 const char* n_encoding, const char* n_host, int n_port,
-                                const QoreHashNode* n_opts, Queue* n_q, QoreValue n_arg);
+                                const QoreHashNode* n_opts, Queue* n_q, QoreValue n_arg,
+                                const qore_ds_option_setter* source = nullptr);
 
     //! copies the configuration of a pool for a copy of the pool, which \a copier makes (qore#6142)
     /** The creators of the copy are \a copier and the creators of \a old; the setter of the values and options stays
@@ -107,8 +118,34 @@ public:
     */
     DLLLOCAL DatasourceConfig(const DatasourceConfig& old, const std::shared_ptr<const qore_ds_option_setter>& copier);
 
+    //! creates the configuration of a pool from the copy snapshot of a datasource (qore#8320)
+    /** The values, the options and the code that set each of them, and the creators (the copier and the creators of
+        the datasource) are those of \a snap, which is taken; the first creator of the original that is not a copier is
+        the fallback setter (\c opt_setter)
+    */
+    DLLLOCAL DatasourceConfig(DBIDriver* n_driver, qore_ds_copy_snapshot&& snap);
+
     //! a copy must name the code that makes it
     DatasourceConfig(const DatasourceConfig& old) = delete;
+
+    //! returns a new datasource with the configuration of the pool, which \a copier makes (qore#8320)
+    /** The creators of the datasource are \a copier and the creators of the pool, and its values and options keep
+        their setters, as for a connection of the pool; it has no event queue
+
+        @return the new datasource, or nullptr if an exception was raised
+    */
+    DLLLOCAL ManagedDatasource* newDatasource(const qore_ds_setter_t& copier, ExceptionSink* xsink) const;
+
+    //! returns the setter of the connection value \a p
+    DLLLOCAL const qore_ds_setter_t& getValueSetter(qore_ds_conn_param p) const {
+        return param_setters[p] ? param_setters[p] : opt_setter;
+    }
+
+    //! returns the setter of the option \a name
+    DLLLOCAL const qore_ds_setter_t& getOptionSetter(const char* name) const {
+        qore_ds_option_setter_map_t::const_iterator i = opt_setters.find(name);
+        return i != opt_setters.end() && i->second ? i->second : opt_setter;
+    }
 
     DLLLOCAL ~DatasourceConfig() {
         assert(!q);
@@ -315,8 +352,10 @@ protected:
     };
 
     //! copies the pool with the lock of the pool that is copied held, which the caller acquires with \a lock
+    /** With \a mn and \a mx not 0, the copy has those limits instead of those of \a old (newPool(), qore#8320)
+    */
     DLLLOCAL DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
-            CopyLock&& lock, ExceptionSink* xsink);
+            CopyLock&& lock, ExceptionSink* xsink, unsigned mn = 0, unsigned mx = 0);
 
     //! copies a pool for the code \a copier, which is recorded before the lock of \a old is taken (qore#6142)
     DLLLOCAL DatasourcePool(const DatasourcePool& old, const std::shared_ptr<const qore_ds_option_setter>& copier,
@@ -357,8 +396,22 @@ public:
 #endif
 
     // 1 <= mn <= mx; init() raises DATASOURCEPOOL-CONSTRUCTOR-ERROR otherwise
-    DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass, const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port = 0, const QoreHashNode* opts = 0, Queue* q = nullptr, QoreValue a = QoreValue());
+    DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, const char* user, const char* pass, const char* db, const char* charset, const char* hostname, unsigned mn, unsigned mx, int port = 0, const QoreHashNode* opts = 0, Queue* q = nullptr, QoreValue a = QoreValue(),
+            const qore_ds_option_setter* source = nullptr);
     DLLLOCAL DatasourcePool(const DatasourcePool& old, ExceptionSink* xsink);
+
+    //! creates a pool with the limits \a mn and \a mx from the copy snapshot of a datasource (Datasource::newPool(),
+    //! qore#8320)
+    DLLLOCAL DatasourcePool(ExceptionSink* xsink, DBIDriver* ndsl, qore_ds_copy_snapshot&& snap, unsigned mn,
+            unsigned mx);
+
+    //! returns a new pool with the configuration of this pool and the limits \a mn and \a mx, which the calling code
+    //! makes as a copier (qore#8320)
+    DLLLOCAL DatasourcePool* newPool(unsigned mn, unsigned mx, ExceptionSink* xsink) const;
+
+    //! returns a new datasource with the configuration of this pool, which the calling code makes as a copier
+    //! (qore#8320); nullptr if an exception was raised
+    DLLLOCAL ManagedDatasource* newDatasource(ExceptionSink* xsink) const;
 
     DLLLOCAL virtual ~DatasourcePool();
 

@@ -41,6 +41,7 @@
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreQueue.h>
 
+#include <memory>
 #include <string>
 
 class DBIDriver;
@@ -50,6 +51,7 @@ class ResolvedCallReferenceNode;
 class SqlMutationContext;
 class QoreModuleCommandRestrictions;
 class QoreSandboxManager;
+class qore_ds_option_setter;
 
 //! defined if Datasource::getOptionRestrictions() and Datasource::getOptionPolicyManagerRef() are available
 /** A driver judges an option by the code that set it, not by the code that opens the connection (qore#5741)
@@ -232,6 +234,17 @@ public:
         @since %Qore 0.8.13
     */
     DLLLOCAL Datasource(DBIDriver* driver, DatasourceStatementHelper* dsh);
+
+    //! constructor; internal only: a datasource created for the choice of the code of \a source (qore#8320)
+    /** The records that the creation makes (the creator, and the setters of the connection values and options until
+        clearChooserSource() is called) are made with \a source as their chooser source; see
+        qore_ds_option_setter(const qore_ds_option_setter*, bool)
+    */
+    DLLLOCAL Datasource(DBIDriver* driver, DatasourceStatementHelper* dsh,
+            const std::shared_ptr<const qore_ds_option_setter>& source);
+
+    //! ends the creation for the choice of another code (qore#8320); internal only
+    DLLLOCAL void clearChooserSource();
 
     //! copy constructor; internal only
     /**

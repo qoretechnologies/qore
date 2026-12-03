@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dbitargetprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class DatasourceRawProviderTest
+
+#! A datasource that a provider module resolves for sandboxed code fails closed under the raw datasource policy
+/** A datasource provider module that the process configured (QORE_DATASOURCE_PROVIDERS) and that resolves names for
+    the calling code (get_mod_caller_scoped()) gives sandboxed code a datasource string; the datasource created from
+    it, by the sandboxed code or by library code for it (as DataProvider::checkSymbol() creates it with
+    get_ds_string()), records the sandboxed code as the code that chose the target.  Until the host can give proof
+    that it chose the provider set (a follow-up of qore#8320), such a datasource is refused with
+    DATASOURCE-ACCESS-DENIED when it opens for code whose sandbox does not allow raw datasources: the path fails
+    closed.  It opens for trusted code and under a sandbox that allows raw datasources.
+
+    The provider modules read the environment that the process started with, so the checks are in
+    raw-provider/raw-provider-worker.qr, which is run in each execution mode in an environment that names the test's
+    provider module
+*/
+public class DatasourceRawProviderTest inherits QUnit::Test {
+    #! the environment variables passed on to the worker
+    const PassedEnv = ("PATH", "HOME", "QORE_INCLUDE_DIR");
+
+    #! the result of every probe of every caller
+    const Expected = {
+        "trusted.resolve": "resolved",
+        "trusted.own-open": "opened",
+        "trusted.library-open": "opened",
+        # the name is resolved for the sandboxed code, but the datasource does not open
+        "denied.resolve": "resolved",
+        "denied.own-open": "DATASOURCE-ACCESS-DENIED",
+        "denied.library-open": "DATASOURCE-ACCESS-DENIED",
+        "allowed.resolve": "resolved",
+        "allowed.own-open": "opened",
+        "allowed.library-open": "opened",
+    };
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : Test("DatasourceRawProviderTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("a provider-resolved datasource in each execution mode", \testExecModes());
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        string dir = get_script_dir() + DirSep + "raw-provider";
+        # the provider module is found by name, with the test's own module first; the module path of the test run
+        # gives the "dbitargetprobe" driver
+        string module_dir = dir + PathSep + (ENV.QORE_MODULE_DIR ?? (get_script_dir() + "/../../../../qlib"));
+        list<string> pass = (
+            sprintf("QORE_MODULE_DIR=%s", quote(module_dir)),
+            "QORE_DATASOURCE_PROVIDERS=RawPolicyDsProvider",
+        );
+        foreach string var in (PassedEnv) {
+            # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
+            if (exists ENV{var}) {
+                # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
+                pass += sprintf("%s=%s", var, quote(ENV{var}));
+            }
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("env -i %s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b "
+                "--enable-debug --exec-mode=%s %s", pass.join(" "), quote(libqore_dir), quote(libqore_dir),
+                quote(qore_bin), mode, quote(dir + DirSep + "raw-provider-worker.qr")),
+                ExecModeHarness::NativeCheck::None);
+            hash<string, string> results = {};
+            foreach string line in (out.split("\n")) {
+                *list<*string> parts = (line =~ x/^([-a-z]+\.[-a-z]+)=(.*)$/);
+                if (parts) {
+                    results{parts[0]} = parts[1];
+                } else if (line.val()) {
+                    fail(sprintf("%s: unexpected worker output: %y", mode, out));
+                }
+            }
+            foreach hash<auto> i in (Expected.pairIterator()) {
+                assertEq(i.value, results{i.key}, sprintf("%s: %s", mode, i.key));
+            }
+            assertEq(Expected.size(), results.size(), mode + ": result count");
+        }
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

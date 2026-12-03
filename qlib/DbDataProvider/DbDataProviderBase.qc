@@ -316,6 +316,12 @@ public class DbDataProviderBase inherits AbstractDataProvider {
             throw "PERMISSION-DENIED", "code that is restricted from the DATABASE domain cannot open a database "
                 "connection from a connection string or configuration; use a datasource that the host provides";
         }
+        # code that a sandbox governs chooses a connection target only if its sandbox allows raw datasources: an early,
+        # clear error; the check when the datasource connects is the boundary (qore#8320)
+        if (!SandboxManager::isRawDatasourceCreationAllowed()) {
+            throw "DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+                "datasource (its sandbox does not allow raw datasources); use a datasource that the host provides";
+        }
         return new Datasource(ds_string);
     }
 

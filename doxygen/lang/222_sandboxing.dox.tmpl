@@ -955,6 +955,47 @@ authenticate();
     \c Datasource::addOptionChooser() in the C++ API (\c _QORE_HAS_DATASOURCE_CONNECT_CHOOSERS), and the domains with
     \c QoreDatasourceConnectChoosers::getCallerDomainRestrictions() (\c _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS).
 
+    @subsection sandbox_raw_datasources Raw Datasources: Who May Choose a Connection Target
+
+    Code that a sandbox governs may always use the datasources and pools that trusted code created and lent it.  Whether
+    it may also choose a connection target itself is the sandbox's <b>raw datasource policy</b>
+    (@ref Qore::SandboxManager::setRawDatasourcePolicy() "SandboxManager::setRawDatasourcePolicy()", qore#8320), which
+    denies by default.  Code chooses the target of a datasource when it creates one (with a constructor, a connection
+    string, an option hash or by deserialization), when it sets a connection value (the user name, the password, the
+    database name, the host name or the port) and when it sets an option that chooses the destination (see
+    @ref sandbox_datasource_connect_choosers).  Code that copies a datasource does not choose its target: a copy
+    repeats the target of its original, chosen by the original's choosers, so sandboxed code may copy a datasource
+    that it was lent, and a target that sandboxed code chose stays its own after any copy.
+
+    Before a connection is opened, and before its destinations are checked, the code that chose its target is checked:
+    if any of the creators, the setters of the connection values in use or the setters of the destination options may
+    not choose a target, the open raises \c DATASOURCE-ACCESS-DENIED, which names the chooser (never the target or the
+    credentials).  So a datasource or pool that sandboxed code created, or whose target it changed, is refused also when
+    trusted code opens it, and every connection that such a pool grows is refused.  The policy is read from the sandbox
+    at each open, so a host that changes it later is honored in both directions.  Code may choose a target if no
+    sandbox governs it, or every sandbox that governs it allows raw datasources, and it is not restricted from the
+    database domain (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE", also for the code that library code acts for); a
+    sandbox that allows uncontrolled APIs (see @ref sandbox_uncontrolled_api) allows raw datasources too, as
+    uncontrolled APIs reach any database.
+
+    The value setters and the option setters of code that may not choose a target are refused at once with
+    \c DATASOURCE-ACCESS-DENIED, so that the error does not wait for the next connection: an option is refused only
+    if the check at the open would count it, that is if the driver declares it as a destination option, or the driver
+    declares none (@ref Qore::SQL::DBI_CAP_DESTINATION_OPTIONS "DBI_CAP_DESTINATION_OPTIONS").  Library code can ask
+    @ref Qore::SandboxManager::isRawDatasourceCreationAllowed() "SandboxManager::isRawDatasourceCreationAllowed()"
+    before it creates a datasource from a target that its caller gave, for an early, clear error.
+
+    A datasource that a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" creates is chosen by the
+    code that created the snapshot: its records have that code's raw datasource policy (and its functional domains),
+    while the network and filesystem policy of the destinations stays that of the running code.  A value or option
+    that the running code sets on the datasource afterwards is its own.
+
+    A datasource name that a datasource provider module resolves for sandboxed code (a module of
+    \c QORE_DATASOURCE_PROVIDERS that resolves names for the calling code) gives a target that the sandboxed code
+    chose: the datasource that it creates from the resolved string, or that library code creates for it (such as a
+    data provider looked up by the name), is refused when it opens if the sandbox does not allow raw datasources.  A
+    host that wants such code to use its datasources lends it a datasource or pool.
+
     @subsection sandbox_module_state Module State
 
     The public variables of a module and the static members of its classes are shared by every Program that imports

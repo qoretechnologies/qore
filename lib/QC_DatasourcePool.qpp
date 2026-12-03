@@ -35,6 +35,7 @@
 
 #include "qore/intern/QC_ColumnarResult.h"
 #include "qore/intern/QC_DatasourcePool.h"
+#include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/SqlMutationContext.h"
 
@@ -49,23 +50,26 @@ static constexpr int64 DP_LIMIT = 0x7fffffff;
 
 static const char *DSPC_ERR = "DATASOURCEPOOL-CONSTRUCTOR-ERROR";
 
-static void dsp_constructor_hash(const QoreHashNode* opts, QoreObject* self, Queue* queue, const QoreValue& arg, ExceptionSink* xsink) {
+// returns a new pool from a hash, or nullptr with an exception; for the choice of the code of source if given
+// (qore#8320)
+DatasourcePool* dsp_create_from_hash(const QoreHashNode* opts, Queue* queue, const QoreValue& arg,
+        ExceptionSink* xsink, const qore_ds_option_setter* source) {
    ReferenceHolder<Queue> q(queue, xsink);
 
    std::string str;
    // the driver name, user name, password and database name are not shown in an exception (qore#6961)
    bool has_type = check_hash_key(opts, "type", DSPC_ERR, str, xsink, true);
    if (*xsink)
-      return;
+      return nullptr;
 
    if (!has_type) {
       xsink->raiseException(DSPC_ERR, "expecting a string value with the 'type' key giving the driver name");
-      return;
+      return nullptr;
    }
 
    if (!q_dbi_valid_driver_name(str.c_str())) {
       q_dbi_raise_invalid_driver_name(xsink, "DATASOURCEPOOL-UNSUPPORTED-DATABASE");
-      return;
+      return nullptr;
    }
 
    DBIDriver* db_driver = DBI.find(str.c_str());
@@ -73,34 +77,34 @@ static void dsp_constructor_hash(const QoreHashNode* opts, QoreObject* self, Que
       if (!*xsink)
          xsink->raiseException("DATASOURCEPOOL-UNSUPPORTED-DATABASE",
             "no DBI driver can be found for database type '%s'", str.c_str());
-      return;
+      return nullptr;
    }
 
    std::string user;
    bool has_user = check_hash_key(opts, "user", DSPC_ERR, user, xsink, true);
-   if (*xsink) return;
+   if (*xsink) return nullptr;
 
    std::string pass;
    bool has_pass = check_hash_key(opts, "pass", DSPC_ERR, pass, xsink, true);
-   if (*xsink) return;
+   if (*xsink) return nullptr;
 
    std::string db;
    bool has_db = check_hash_key(opts, "db", DSPC_ERR, db, xsink, true);
-   if (*xsink) return;
+   if (*xsink) return nullptr;
 
    std::string charset;
    bool has_charset = check_hash_key(opts, "charset", DSPC_ERR, charset, xsink);
-   if (*xsink) return;
+   if (*xsink) return nullptr;
 
    std::string host;
    bool has_host = check_hash_key(opts, "host", DSPC_ERR, host, xsink);
-   if (*xsink) return;
+   if (*xsink) return nullptr;
 
    bool found;
    int port = (int)opts->getKeyValue("port").getAsBigInt();
    if (port < 0) {
       xsink->raiseException(DSPC_ERR, "port value must be zero (meaning use the default port) or positive (value given: %d)", port);
-      return;
+      return nullptr;
    }
 
    // get options; a "min" or "max" option of zero or one that is not given takes its default, which depends on
@@ -114,7 +118,7 @@ static void dsp_constructor_hash(const QoreHashNode* opts, QoreObject* self, Que
    if (!p.isNothing()) {
       if (p.getType() != NT_HASH) {
          xsink->raiseException(DSPC_ERR, "'options' key is not type 'hash', instead got type '%s'", p.getTypeName());
-         return;
+         return nullptr;
       }
 
       opt_hash = p.get<const QoreHashNode>();
@@ -122,18 +126,18 @@ static void dsp_constructor_hash(const QoreHashNode* opts, QoreObject* self, Que
       // a "min" or "max" option that is NOTHING or NULL means the default, as with the positional constructor
       QoreValue mv = opt_hash->getKeyValueExistence("min", found, xsink);
       if (*xsink) {
-         return;
+         return nullptr;
       }
       if (found && !mv.isNullOrNothing()) {
          min = mv.getAsBigInt();
          if (min < 0) {
             xsink->raiseException(DSPC_ERR, "minimum connections must be > 0 (value given: " QLLD ")", min);
-            return;
+            return nullptr;
          }
          if (min > DP_LIMIT) {
             xsink->raiseException(DSPC_ERR, "minimum connections must be <= " QLLD " (value given: " QLLD ")",
                DP_LIMIT, min);
-            return;
+            return nullptr;
          }
          // an explicit minimum of zero means the default
          has_min = min > 0;
@@ -141,23 +145,23 @@ static void dsp_constructor_hash(const QoreHashNode* opts, QoreObject* self, Que
 
       mv = opt_hash->getKeyValueExistence("max", found, xsink);
       if (*xsink) {
-         return;
+         return nullptr;
       }
       if (found && !mv.isNullOrNothing()) {
          max = mv.getAsBigInt();
          if (has_min && max < min) {
             xsink->raiseException(DSPC_ERR, "maximum connections must be >= min(" QLLD ") (value given: " QLLD ")",
                min, max);
-            return;
+            return nullptr;
          }
          if (max <= 0) {
             xsink->raiseException(DSPC_ERR, "maximum connections must be > 0 (value given: " QLLD ")", max);
-            return;
+            return nullptr;
          }
          if (max > DP_LIMIT) {
             xsink->raiseException(DSPC_ERR, "maximum connections must be <= " QLLD " (value given: " QLLD ")",
                DP_LIMIT, max);
-            return;
+            return nullptr;
          }
          has_max = true;
       }
@@ -176,11 +180,20 @@ static void dsp_constructor_hash(const QoreHashNode* opts, QoreObject* self, Que
    SimpleRefHolder<DatasourcePool> ds(new DatasourcePool(xsink, db_driver,
       has_user ? user.c_str() : nullptr, has_pass ? pass.c_str() : nullptr, has_db ? db.c_str() : nullptr,
       has_charset ? charset.c_str() : nullptr, has_host ? host.c_str() : nullptr, min, max, port, opt_hash,
-      q.release(), arg.refSelf()));
-   if (!*xsink)
-      self->setPrivate(CID_DATASOURCEPOOL, ds.release());
-   else
+      q.release(), arg.refSelf(), source));
+   if (*xsink) {
       ds->destructor(xsink);
+      return nullptr;
+   }
+   return ds.release();
+}
+
+static void dsp_constructor_hash(const QoreHashNode* opts, QoreObject* self, Queue* queue, const QoreValue& arg,
+        ExceptionSink* xsink) {
+    DatasourcePool* dsp = dsp_create_from_hash(opts, queue, arg, xsink, nullptr);
+    if (dsp) {
+        self->setPrivate(CID_DATASOURCEPOOL, dsp);
+    }
 }
 
 static QoreHashNode* DatasourcePool_serializer(const QoreObject& self, const DatasourcePool& dsp, QoreSerializationContext& context, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -568,6 +581,57 @@ DatasourcePool::copy() {
       return;
    }
    self->setPrivate(CID_DATASOURCEPOOL, nds.release());
+}
+
+//! Returns a new datasource with the configuration of this pool and the code that chose it
+/** The calling code is recorded as the code that copied the pool, which does not choose its target (see
+    @ref sandbox_raw_datasources); the creators of the pool and the setters of its connection values and options are
+    kept.  Library code that needs a connection of its own to the target of a datasource or pool that it was given
+    uses this method or newPool() instead of creating one from getConfigHash(), which would make the calling code the
+    code that chose the target.  The event queue is not kept.
+
+    @return a new @ref Qore::SQL::Datasource "Datasource", not connected, with the configuration of this pool
+
+    @throw DBI-OPTION-ERROR an option of the pool cannot be set
+
+    @since %Qore 3.0
+*/
+AbstractDatasource DatasourcePool::newDatasource() {
+    ManagedDatasource* nds = ds->newDatasource(xsink);
+    if (!nds) {
+        return QoreValue();
+    }
+    QoreObject* rv = new QoreObject(QC_DATASOURCE, getProgram());
+    rv->setPrivate(CID_DATASOURCE, nds);
+    return rv;
+}
+
+//! Returns a new pool with the configuration of this pool and the code that chose it
+/** As copy(), with the given limits
+
+    @param min the minimum number of connections of the pool, which are opened when it is created
+    @param max the maximum number of connections of the pool
+
+    @return a new @ref Qore::SQL::DatasourcePool "DatasourcePool" with the configuration of this pool
+
+    @throw DATASOURCEPOOL-CONSTRUCTOR-ERROR \a min is not positive or \a max is less than \a min
+
+    @since %Qore 3.0
+*/
+AbstractDatasource DatasourcePool::newPool(softint min = 3, softint max = 10) [flags=NAMED_ARGS] {
+    if (min <= 0 || max < min || max > DP_LIMIT) {
+        xsink->raiseException("DATASOURCEPOOL-CONSTRUCTOR-ERROR", "invalid pool limits: min must be > 0 and max >= "
+            "min (min: %lld, max: %lld)", min, max);
+        return QoreValue();
+    }
+    SimpleRefHolder<DatasourcePool> pool(ds->newPool((unsigned)min, (unsigned)max, xsink));
+    if (*xsink) {
+        pool->destructor(xsink);
+        return QoreValue();
+    }
+    QoreObject* rv = new QoreObject(QC_DATASOURCEPOOL, getProgram());
+    rv->setPrivate(CID_DATASOURCEPOOL, pool.release());
+    return rv;
 }
 
 //! Commits the current transaction and releases the connection to the pool
