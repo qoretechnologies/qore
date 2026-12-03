@@ -21,6 +21,10 @@
     name, and the lists leave such connections out.  Trusted code gets every connection, also for restricted code
     with a capability or a policy barrier, while restricted code that such a grant calls back does not.
 
+    Code restricted only from other functional domains (the file system or the network), with no sandbox and not
+    restricted from external information, may receive the host's secrets: it gets the host's connections with their
+    credentials, as trusted code does.
+
     The provider modules read the environment that the process started with, so the checks are in
     restricted-caller/restricted-caller-worker.qr, which is run in each execution mode in an environment that names
     the test's provider modules
@@ -30,7 +34,7 @@ public class ConnectionProviderRestrictedCallerTest inherits QUnit::Test {
     const PassedEnv = ("PATH", "HOME", "QORE_INCLUDE_DIR");
 
     #! the callers of the worker
-    const Callers = ("trusted", "sbx-a", "sbx-b", "noext");
+    const Callers = ("trusted", "sbx-a", "sbx-b", "noext", "nofs", "nonet");
 
     #! the URL of the host's connection, with its password
     const HostUrl = "rchost://hostuser:host-secret@host.invalid";
@@ -56,7 +60,9 @@ public class ConnectionProviderRestrictedCallerTest inherits QUnit::Test {
             "trusted.grant-barrier": HostUrl,
         } + ConnectionProviderRestrictedCallerTest::restricted("sbx-a", "tenant-a")
           + ConnectionProviderRestrictedCallerTest::restricted("sbx-b", "tenant-b")
-          + ConnectionProviderRestrictedCallerTest::restricted("noext", "none");
+          + ConnectionProviderRestrictedCallerTest::restricted("noext", "none")
+          + ConnectionProviderRestrictedCallerTest::domainRestricted("nofs")
+          + ConnectionProviderRestrictedCallerTest::domainRestricted("nonet");
     }
 
     private {
@@ -92,6 +98,31 @@ public class ConnectionProviderRestrictedCallerTest inherits QUnit::Test {
             # restricted code that a grant calls back gets nothing
             caller + ".grant-callback": "CONNECTION-ERROR",
             # trusted code that a restricted caller calls lends it with a policy barrier
+            caller + ".grant-barrier": HostUrl,
+        };
+    }
+
+    #! the results of a caller restricted only from a functional domain other than external information
+    /** Such a caller may receive the host's secrets: each lookup function gives it the host's connection with its
+        password, as it gives trusted code
+    */
+    static hash<auto> domainRestricted(string caller) {
+        return {
+            caller + ".conn-host": HostUrl,
+            caller + ".conn-scoped": "rcscoped://none:secret-none@none.invalid",
+            caller + ".conn-unknown": "CONNECTION-ERROR",
+            caller + ".url-host": HostUrl,
+            caller + ".url-literal": "lit://u:p@h",
+            caller + ".list": "rc-host,rc-scoped",
+            caller + ".hash-host-pw": "host-secret",
+            caller + ".hash-scoped-pw": "secret-none",
+            caller + ".dp-host": "rc-host",
+            caller + ".dp-scoped": "rc-scoped",
+            caller + ".oracle": "differs",
+            caller + ".leak": "none",
+            caller + ".grant-cap": HostUrl,
+            # it gets the host's connection itself, so also when a grant calls it back
+            caller + ".grant-callback": HostUrl,
             caller + ".grant-barrier": HostUrl,
         };
     }

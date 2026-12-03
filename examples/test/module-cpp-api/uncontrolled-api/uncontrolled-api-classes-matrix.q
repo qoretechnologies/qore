@@ -248,7 +248,7 @@ load_module("UncontrolledApiLibProgram");
         }));
     }
     # a library module that does not declare the domain, loaded first by code with a restriction class or with the
-    # baseline restriction: refused as for the baseline
+    # baseline restriction: treated as for the baseline (a library module has its own options, qore#6874)
     Program undeclared(PO_NEW_STYLE | PO_NO_NETWORK);
     undeclared.setExecMode(mode);
     printf("first-load|undeclared-module-class|%y\n", run(auto sub () {

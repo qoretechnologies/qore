@@ -1,0 +1,235 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - concurrent first reads of a static variable: thread locks and their deadlock detection
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "ancestryprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires ancestryprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class StaticVarInitWaitTest
+
+#! Tests that a first access of a static variable waits for the initializer that another thread runs (qore#7880)
+/** The initializer of a static variable that is deferred to its first access runs once: a concurrent first access
+    waits for it and gets its value, or its exception if it fails.  An initializer that reads its own variable does not
+    wait for itself, and initializers that read each other's variables in two threads raise THREAD-DEADLOCK instead of
+    hanging.  The initialization hook of the test module holds an initializer at its start until another thread waits
+    for it (or until all of a set of initializers started), so that the interleavings are forced.
+*/
+class StaticVarInitWaitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("StaticVarInitWaitTest", "1.0") {
+        addTestCase("a concurrent first read waits for the initializer", \waitTest());
+        addTestCase("the initializer's exception is the waiting read's", \failureTest());
+        addTestCase("a waiting read that cannot copy the initializer's exception", \failedCopyTest());
+        addTestCase("an initializer that reads its own variable", \recursionTest());
+        addTestCase("initializers that read each other's variables in two threads", \cycleTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program whose class SV has the static variable v, whose initializer was deferred at parse commit
+    #! and fails in its run number \a fail_run (0 for none)
+    Program makeSource(int fail_run = 0) {
+        Program src(PO_NEW_STYLE);
+        src.parse(sprintf("const FailRun = %d;\n", fail_run) + "class SV {
+    public {
+        static int calls = 0;
+        static string v = SV::f();
+    }
+    static string f() {
+        int n = ++SV::calls;
+        if (n == 1) {
+            throw \"AOT-PENDING-CLASS\", \"pending at parse commit\";
+        }
+        if (n == FailRun) {
+            throw \"INIT-ERROR\", sprintf(\"run %d\", n);
+        }
+        return sprintf(\"init-%d\", n);
+    }
+}
+string sub read_v() {
+    return SV::v;
+}
+int sub calls() {
+    return SV::calls;
+}", "static-var-init-wait-source");
+        assertEq(1, src.callFunction("calls"));
+        return src;
+    }
+
+    #! reads \a func of \a src in two threads at once; returns the results (values or exception hashes)
+    list<auto> readTwice(Program src, string func1, *string func2) {
+        Counter done(2);
+        list<auto!> reads = (NOTHING, NOTHING);
+        list<string> funcs = (func1, func2 ?? func1);
+        for (int t = 0; t < 2; ++t) {
+            background sub (int t) {
+                on_exit done.dec();
+                try {
+                    reads[t] = src.callFunction(funcs[t]);
+                } catch (hash<ExceptionInfo> ex) {
+                    reads[t] = ex;
+                }
+            }(t);
+        }
+        done.waitForZero();
+        return reads;
+    }
+
+    waitTest() {
+        Program src = makeSource();
+        if (!AncestryProbe::staticVarWaitArm(src, "SV", ("v",), False)) {
+            testSkip("the libqore initialization hook is only available in debug builds");
+        }
+        list<auto> reads;
+        hash<auto> h;
+        {
+            on_exit h = AncestryProbe::staticVarWaitDisarm();
+            reads = readTwice(src, "read_v");
+        }
+        # the initializer ran once, held until the other read waited for it, and both reads have its value
+        assertEq(1, h.starts);
+        assertEq(1, h.waits);
+        assertEq(0, h.timeouts);
+        assertEq(("init-2", "init-2"), reads);
+        assertEq(2, src.callFunction("calls"));
+    }
+
+    failureTest() {
+        Program src = makeSource(2);
+        if (!AncestryProbe::staticVarWaitArm(src, "SV", ("v",), False)) {
+            testSkip("the libqore initialization hook is only available in debug builds");
+        }
+        list<auto> reads;
+        hash<auto> h;
+        {
+            on_exit h = AncestryProbe::staticVarWaitDisarm();
+            reads = readTwice(src, "read_v");
+        }
+        assertEq(1, h.starts);
+        assertEq(1, h.waits);
+        assertEq(0, h.timeouts);
+        # both reads have the exception of the one run: the waiting read did not run the initializer again
+        foreach auto r in (reads) {
+            assertEq("hash", r.type(), sprintf("read %d", $#));
+            assertEq("INIT-ERROR", r.err, sprintf("read %d", $#));
+            assertEq("run 2", r.desc, sprintf("read %d", $#));
+        }
+        assertEq(2, src.callFunction("calls"));
+        # the variable stays uninitialized: a later read runs the initializer again
+        assertEq("init-3", src.callFunction("read_v"));
+        assertEq(3, src.callFunction("calls"));
+    }
+
+    #! a read that waited for a failed initializer and cannot copy its exceptions (std::bad_alloc) runs the initializer
+    #! itself; another read that waited for the failed run then reads the value of that run
+    failedCopyTest() {
+        Program src = makeSource(2);
+        if (!AncestryProbe::staticVarWaitArm(src, "SV", ("v",), False, 2)) {
+            testSkip("the libqore initialization hook is only available in debug builds");
+        }
+        AncestryProbe::staticVarFailNextCopies(1);
+        list<auto!> reads = (NOTHING, NOTHING, NOTHING);
+        hash<auto> h;
+        {
+            on_exit h = AncestryProbe::staticVarWaitDisarm();
+            Counter done(3);
+            for (int t = 0; t < 3; ++t) {
+                background sub (int t) {
+                    on_exit done.dec();
+                    try {
+                        reads[t] = src.callFunction("read_v");
+                    } catch (hash<ExceptionInfo> ex) {
+                        reads[t] = ex;
+                    }
+                }(t);
+            }
+            done.waitForZero();
+        }
+        AncestryProbe::staticVarFailNextCopies(0);
+        assertEq(0, h.timeouts);
+        # the failed run, and the run of the read whose copy failed
+        assertEq(2, h.starts);
+        assertEq(3, src.callFunction("calls"));
+        list<auto> errors = select reads, $1.typeCode() == NT_HASH;
+        list<auto> values = select reads, $1.typeCode() != NT_HASH;
+        assertEq(1, errors.size(), "the read that ran the failed initializer has its exception");
+        assertEq("INIT-ERROR", errors[0].err);
+        assertEq(("init-3", "init-3"), values, "the other reads have the value of the second run");
+        assertEq("init-3", src.callFunction("read_v"));
+        assertEq(3, src.callFunction("calls"));
+    }
+
+    recursionTest() {
+        Program src(PO_NEW_STYLE);
+        src.parse("class SV {
+    public {
+        static int calls = 0;
+        static string v = SV::f();
+    }
+    static string f() {
+        if (!SV::calls++) {
+            throw \"AOT-PENDING-CLASS\", \"pending at parse commit\";
+        }
+        # the initializer reads its own variable, which has no value yet
+        return (SV::v ?? \"none\") + sprintf(\"-%d\", SV::calls);
+    }
+}
+string sub read_v() {
+    return SV::v;
+}", "static-var-init-wait-recursion");
+        assertEq("none-2", src.callFunction("read_v"));
+        assertEq("none-2", src.callFunction("read_v"));
+    }
+
+    cycleTest() {
+        Program src(PO_NEW_STYLE);
+        src.parse("class SV {
+    public {
+        static int a_calls = 0;
+        static int b_calls = 0;
+        static string a = SV::fa();
+        static string b = SV::fb();
+    }
+    static string fa() {
+        if (!SV::a_calls++) {
+            throw \"AOT-PENDING-CLASS\", \"pending at parse commit\";
+        }
+        return \"a:\" + SV::b;
+    }
+    static string fb() {
+        if (!SV::b_calls++) {
+            throw \"AOT-PENDING-CLASS\", \"pending at parse commit\";
+        }
+        return \"b:\" + SV::a;
+    }
+}
+string sub read_a() {
+    return SV::a;
+}
+string sub read_b() {
+    return SV::b;
+}", "static-var-init-wait-cycle");
+        if (!AncestryProbe::staticVarWaitArm(src, "SV", ("a", "b"), True)) {
+            testSkip("the libqore initialization hook is only available in debug builds");
+        }
+        list<auto> reads;
+        hash<auto> h;
+        {
+            on_exit h = AncestryProbe::staticVarWaitDisarm();
+            reads = readTwice(src, "read_a", "read_b");
+        }
+        # both initializers started before either read the other's variable; the cycle raised THREAD-DEADLOCK in a
+        # thread instead of hanging, and the other thread got the exception of the initializer that it waited for
+        assertEq(2, h.starts);
+        assertEq(0, h.timeouts);
+        foreach auto r in (reads) {
+            assertEq("hash", r.type(), sprintf("read %d", $#));
+            assertEq("THREAD-DEADLOCK", r.err, sprintf("read %d", $#));
+        }
+    }
+}

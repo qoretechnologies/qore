@@ -108,6 +108,23 @@ static bool reflection_allows(const QoreReflectionCaller& caller, int64 dom, int
     return true;
 }
 
+//! returns the restriction classes of \a implied that refuse an uncontrolled API whose runtime does not enforce
+//! them (qore#7832): those that the caller restricts and, if the target Program refuses the API, those it restricts
+static int64 reflection_denied_implied(const QoreReflectionCaller& caller, int64 implied, const QoreProgram* target) {
+    int64 denied = 0;
+    for (int i = 0; i < 64; ++i) {
+        int64 bit = static_cast<int64>(1ULL << i);
+        if ((implied & bit) && !caller.allowsDomain(bit, nullptr)) {
+            denied |= bit;
+        }
+    }
+    if (target
+            && qore_program_refuses_uncontrolled_apis(target, QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~implied)) {
+        denied |= target->getParseOptions().getLo() & implied;
+    }
+    return denied;
+}
+
 int reflection_check_class_call(const QoreReflectionCaller& caller, const QoreClass* cls, const QoreProgram* target,
         bool create, ExceptionSink* xsink) {
     bool caller_refused = false;
@@ -115,10 +132,25 @@ int reflection_check_class_call(const QoreReflectionCaller& caller, const QoreCl
     if (reflection_allows(caller, cls->getDomain(), reflection_class_implied_domain(cls), target, &caller_refused)) {
         return caller.checkClassCallAccess(cls, target, xsink);
     }
-    // the message of create_object() when the calling code's restrictions refuse the class
+    // the domains of the class that are refused, each checked as the class's domain was, and the restriction classes
+    // of an uncontrolled API whose runtime does not enforce them (qore#7832)
+    int64 denied = 0;
+    int64 dom = cls->getDomain();
+    for (int64 bit = 1; bit && bit <= dom; bit <<= 1) {
+        bool refused_by_caller = false;
+        if ((dom & bit) && !caller.allowsDomain(bit, target, &refused_by_caller)) {
+            denied |= bit;
+        }
+    }
+    if (!denied) {
+        denied = reflection_denied_implied(caller, reflection_class_implied_domain(cls), target);
+    }
+    // the message of create_object() when the calling code's restrictions refuse the class, with the refused domains
+    // and the options that refuse them (qore#152)
     xsink->raiseException(create ? "CREATE-OBJECT-ERROR" : "INVALID-FUNCTION-ACCESS", "%s sandboxing restrictions "
-        "do not allow access to the '%s' class", caller_refused ? "current Program" : "the class's Program's",
-        cls->getName());
+        "do not allow access to the '%s' class; functional domain: %s",
+        caller_refused ? "current Program" : "the class's Program's", cls->getName(),
+        qore_describe_functional_domains(denied ? denied : dom).c_str());
     return -1;
 }
 
@@ -214,7 +246,22 @@ int reflection_check_class_value_access(const QoreReflectionCaller& caller, cons
 
 int reflection_check_method_access(const QoreReflectionCaller& caller, const QoreMethod* m,
         ExceptionSink* xsink) {
-    if (!m || !caller.appliesMemberAccess()) {
+    if (!m) {
+        return 0;
+    }
+    // the variant is selected for the arguments: a method of a class whose owning Program has been deleted is refused
+    // if any of its variants has a functional domain, as a direct call is
+    {
+        int64 dom = 0;
+        QoreExternalFunctionIterator i(*m->getFunction());
+        while (i.next()) {
+            dom |= i.getVariant()->getDomain();
+        }
+        if (qore_class_check_deleted_owner(*m->getClass(), dom, xsink)) {
+            return -1;
+        }
+    }
+    if (!caller.appliesMemberAccess()) {
         return 0;
     }
     QoreExternalFunctionIterator i(*m->getFunction());
@@ -239,6 +286,20 @@ static int64 reflection_denied_domains(const QoreReflectionCaller& caller, int64
     return denied;
 }
 
+//! returns the functional domains of \a dom that the caller, the target Program or the Program that owns \a cls
+//! does not allow
+static int64 reflection_denied_class_domains(const QoreReflectionCaller& caller, int64 dom, const QoreClass* cls,
+        const QoreProgram* target, ExceptionSink* xsink) {
+    int64 denied = 0;
+    for (int i = 0; i < 64; ++i) {
+        int64 bit = static_cast<int64>(1ULL << i);
+        if ((dom & bit) && !caller.allowsClassDomain(bit, cls, target, nullptr, xsink)) {
+            denied |= bit;
+        }
+    }
+    return denied;
+}
+
 int reflection_check_variant_call(const QoreReflectionCaller& caller, const QoreExternalVariant* variant,
         const char* cname, const char* fname, const QoreProgram* target, ExceptionSink* xsink) {
     // a method variant that is not public, used by a caller to which member access applies
@@ -249,17 +310,36 @@ int reflection_check_variant_call(const QoreReflectionCaller& caller, const Qore
         }
     }
     bool caller_refused = false;
+    // the variant of a method is also checked against the Program that owns its class, which runs its code, as a
+    // direct call is: that Program need not be the one of the reflection object (the class of an object that has no
+    // Program or that another Program created)
+    const QoreClass* vcls = variant->getClass();
+    bool allowed = vcls ? caller.allowsClassDomain(variant->getDomain(), vcls, target, &caller_refused, xsink)
+        : caller.allowsDomain(variant->getDomain(), target, &caller_refused);
+    if (*xsink) {
+        return -1;
+    }
     // an uncontrolled API is refused for the restriction classes that its runtime does not enforce (qore#7832)
     const int64 implied = reflection_variant_implied_domain(*variant);
-    const int64 vdom = variant->getDomain() | implied;
-    if (reflection_allows(caller, variant->getDomain(), implied, target, &caller_refused)) {
-        return caller.checkClassCallAccess(variant->getClass(), target, xsink);
+    if (allowed && implied) {
+        allowed = reflection_allows(caller, 0, implied, target, &caller_refused);
+    }
+    if (allowed) {
+        return caller.checkClassCallAccess(vcls, target, xsink);
+    }
+    int64 denied = vcls ? reflection_denied_class_domains(caller, variant->getDomain(), vcls, target, xsink)
+        : reflection_denied_domains(caller, variant->getDomain(), target);
+    if (*xsink) {
+        return -1;
+    }
+    if (!denied) {
+        denied = reflection_denied_implied(caller, implied, target);
     }
     // the message of a call resolved at run time when the calling code's restrictions refuse the variant
     xsink->raiseException("INVALID-FUNCTION-ACCESS", "%s do not allow access to %s '%s%s%s(%s)'; functional domain: "
         "%s", caller_refused ? "parse options" : "the parse options of the Program it was found in",
-        cname ? "method" : "function", cname ? cname : "", cname ? "::" : "", fname, variant->getSignatureText(),
-        q_describe_functional_domains(reflection_denied_domains(caller, vdom, target)).c_str());
+        cname ? "method" : "function", cname ? cname : "", cname ? "::" : "", fname,
+        variant->getSignatureText(), q_describe_functional_domains(denied).c_str());
     return -1;
 }
 

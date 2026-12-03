@@ -878,7 +878,7 @@ public sub registerDbVendorApp(hash<DbVendorInfo> vendor) [dom=PROCESS_CONTROL] 
     };
 
     conn_opts.charset = <ConnectionOptionInfo>{
-        "display_name": "Character Set",
+        "display_name": "Character set",
         "short_desc": "Connection character set",
         "desc": "The character set to use for the connection (e.g. utf8)",
         "type": "string",
@@ -887,7 +887,7 @@ public sub registerDbVendorApp(hash<DbVendorInfo> vendor) [dom=PROCESS_CONTROL] 
     # JDBC classpath (only if JDBC is an option)
     if (vendor.supports_jdbc) {
         conn_opts.classpath = <ConnectionOptionInfo>{
-            "display_name": "JDBC Classpath",
+            "display_name": "JDBC classpath",
             "short_desc": "JDBC driver classpath",
             "desc": "The path to the JDBC driver JAR file(s)",
             "type": "string",
@@ -896,14 +896,14 @@ public sub registerDbVendorApp(hash<DbVendorInfo> vendor) [dom=PROCESS_CONTROL] 
     }
 
     conn_opts.min = <ConnectionOptionInfo>{
-        "display_name": "Min Pool Size",
+        "display_name": "Min pool size",
         "short_desc": "Minimum pool connections",
         "desc": "Minimum number of connections in the pool",
         "type": "int",
     };
 
     conn_opts.max = <ConnectionOptionInfo>{
-        "display_name": "Max Pool Size",
+        "display_name": "Max pool size",
         "short_desc": "Maximum pool connections",
         "desc": "Maximum number of connections in the pool",
         "type": "int",

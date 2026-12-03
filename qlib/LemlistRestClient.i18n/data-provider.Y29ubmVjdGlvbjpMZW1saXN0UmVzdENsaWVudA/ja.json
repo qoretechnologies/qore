@@ -32,7 +32,7 @@
           "message": "認証に使用するLemlist APIキーです。\n\nAPIキーを確認するには、Lemlistにログインし、**設定** → **統合** → **APIおよびWebhook** に移動して、**キーを生成**をクリックします。"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

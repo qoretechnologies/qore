@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) server stream sends and their flow control
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -67,6 +66,10 @@ const H1SteadyMinRate = 32 * 1024;
 
 #! how long that client reads, in milliseconds
 const H1SteadyMs = 8000;
+
+#! the first message of the case whose real client takes it: far more than the socket buffers of a loopback
+#! connection hold, so that most of it has been taken by the client when its send ends
+const H1FirstSize = 16 * 1024 * 1024;
 
 #! far below the client's timeout (@ref HangGuard), which a disconnect that gets no answer waits for, in milliseconds
 const DisconnectBoundMs = 30000;
@@ -135,7 +138,7 @@ class StallConnection inherits WebSocketConnection {
                 call_function("dbg_quic_simulate_stream_progress", stream_id, stall_handler.progress_reads);
             }
         }
-        send(binary(strmul("a", Payload)));
+        send(binary(strmul("a", stall_handler.first_size)));
         # waits for the stream's send buffer, which never drains, and ends the connection; or only queues the frame,
         # before direct sends are enabled
         send(binary(strmul("b", stall_handler.second_size)));
@@ -155,6 +158,8 @@ class StallHandler inherits WebSocketHandler {
     public {
         #! reports the connections that ended
         Queue closed();
+        #! the size of the first message
+        int first_size = Payload;
         #! the size of the second message
         int second_size = Payload;
         #! the size of a third message, if any
@@ -212,6 +217,8 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
             \testH1SteadyAboveRate());
         addTestCase("HTTP/1.1: a client taking the data steadily below the rate, seen in steps, is cut off",
             \testH1SteadyBelowRate());
+        addTestCase("HTTP/1.1: a client below the rate, seen in steps, is cut off after the real client took a message",
+            \testH1SteadyBelowRateAfterMessage());
         addTestCase("the options of the minimum rate", \testRateOptions());
         foreach string ver in (("2.0", "3.0")) {
             addTestCase(sprintf("HTTP/%s: frames queued before direct sends: no progress", ver), \testQueuedStall(),
@@ -258,6 +265,7 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
         appender.messages.clear();
         handler.sends_ended.clear();
         handler.closed.clear();
+        handler.first_size = Payload;
         handler.second_size = Payload;
         handler.third_size = 0;
         handler.setSendTimeout(SendTimeout);
@@ -395,8 +403,8 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
 
     #! a client taking the data steadily above the minimum rate, seen to progress only in steps, is not cut off
     /** The peer is simulated with dbg_http_ws_simulate_send_progress(): progress at twice the minimum rate, seen
-        once per half window, derived from the clock that the server's checks read, so that the case does not depend on
-        when the client's thread runs (a real client pacing its reads fell below the rate on a loaded host, and was cut
+        once per half window of the waiting time that the server's rate window charges, so that the case does not
+        depend on when the threads run (a real client pacing its reads fell below the rate on a loaded host, and was cut
         off then, rightly).  The real client takes nothing meanwhile, so the send waits and checks the rate all the
         while; testH1BelowRate() checks the rate with the progress of a real client.
     */
@@ -431,6 +439,43 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
         on_exit call_function("dbg_http_ws_simulate_send_progress", 0, 0);
         Socket c = h1Connect();
         on_exit c.close();
+        assertEq(Type::Int, handler.closed.get(HangGuard).type(), "the connection ended");
+        assertRegex("took less than the minimum rate", appender.messages.get(HangGuard).msg, "for its rate");
+    }
+
+    #! the data that the real client takes does not count while a peer is simulated (qore#8078)
+    /** The real client takes the whole first message, larger than the socket buffers can hold, so that the send of
+        that message ends with megabytes taken by the real peer, and then takes nothing.  The simulated peer at a
+        quarter of the minimum rate must be cut off as in testH1SteadyBelowRate(): the progress measured when the send
+        of the first message ended was the real peer's, which raised the window's count above the simulated progress
+        and its allowance for a progress step to the megabytes of the message, so that the cut-off came only after
+        more than a minute.  It flaked testH1SteadyBelowRate() when the socket buffers took the first message.
+    */
+    testH1SteadyBelowRateAfterMessage() {
+        handler.first_size = H1FirstSize;
+        handler.second_size = H1Payload;
+        handler.setSendTimeout(HangGuard);
+        handler.setSendMinRate(H1SteadyMinRate, RateWindow);
+        call_function("dbg_http_ws_simulate_send_progress", H1SteadyMinRate / 4, RateWindowMs / 2);
+        on_exit call_function("dbg_http_ws_simulate_send_progress", 0, 0);
+        Socket c = h1Connect();
+        on_exit c.close();
+        # the frame of the first message: a 10-byte header (64-bit length) and the payload
+        binary hdr;
+        while (hdr.size() < 10) {
+            hdr += c.recvBinary(10 - hdr.size(), HangGuard);
+        }
+        assertEq(0x82, hdr[0], "the first frame is a final binary frame");
+        assertEq(127, hdr[1], "the first frame is unmasked, with a 64-bit length");
+        int len = 0;
+        for (int i = 2; i < 10; ++i) {
+            len = (len << 8) | hdr[i];
+        }
+        assertEq(H1FirstSize, len, "the first frame holds the whole first message");
+        int got = 0;
+        while (got < len) {
+            got += c.recvBinary(len - got, HangGuard).size();
+        }
         assertEq(Type::Int, handler.closed.get(HangGuard).type(), "the connection ended");
         assertRegex("took less than the minimum rate", appender.messages.get(HangGuard).msg, "for its rate");
     }

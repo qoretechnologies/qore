@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of program-creator-restrictions-directive.qtest that the test compiles with qcc -m into a directory of
+# library code: it requires the library module PcrShadow, which restricted code that requires this module has a module
+# of its own named after
+
+%modern
+%requires PcrShadow
+
+module PcrTransAot {
+    version = "1.0";
+    desc = "a compiled library module that requires the library module PcrShadow";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrTransAot {
+public string sub who() {
+    return "A->" + PcrShadow::who();
+}
+}

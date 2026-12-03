@@ -32,6 +32,13 @@
   applies to `build-debug/` when testing the debug build. The links are shared by the builds of the
   tree and lead to the build built last, but a qore of another build loads its own build's module
   in their place, or the source if its build has none (`design/aot-linked-module-sources.md`).
+- The default build is a single compilation unit (SCU).  Check a change with the separate units (non-SCU) only when a
+  change to `lib/` or `include/` adds, removes or reorders `#include`s, adds a header or moves declarations between
+  headers, or when a changed `lib/*.cpp` or `lib/*.qpp` starts using a function, type, macro or constant that it did
+  not use before (in an SCU build it can come from another unit's includes).  Then build only the changed `.cpp`
+  object targets in a configured-only `-DSINGLE_COMPILATION_UNIT=OFF` tree (e.g.
+  `ninja lib/CMakeFiles/libqore.dir/<file>.cpp.o`) and compile a one-line file that includes each changed header;
+  never a full non-SCU build by default (CI's `check-build-separate-units` job is the full check).
 
 ## Coding Style & Naming Conventions
 - C++ code uses 4-space indentation and braces on the same line; follow nearby file style.
@@ -159,7 +166,7 @@
 - `run_tests.sh` passes `examples/test/valgrind.supp` to every valgrind that a test starts (`VALGRIND_OPTS`); give it
   to a manual run with `--suppressions=examples/test/valgrind.supp`.  It suppresses the reports of LLVM 21's JIT that
   are not errors (each by its exact frames, with the standalone reproduction in the file), never a report of Qore's own
-  code (`qore/misc/valgrind-suppressions.qtest` checks it); add a library false positive there only with such a
+  code (`qore/misc/ValgrindSuppressions-*.qtest` checks it); add a library false positive there only with such a
   reproduction.
 - Disable signal handling with `-b` (`--disable-signals`), for example
   `QORE_PCRE2_NO_JIT=1 valgrind qore -b --exec-mode=ir --enable-debug <test>`.  Qore wakes its signal handling thread
@@ -168,6 +175,26 @@
   code 159; the valgrind log shows "Process terminating with default action of signal 31 (SIGSYS)").  This happens
   with or without a Qore signal handler, at any wake-up including the one at exit; seen with valgrind 3.25.1 (musl)
   and 3.26.0 (glibc).
+- The same applies to an executable that `qcc` built from a script: give it `-b` before the program's own arguments
+  (`valgrind ./prog -b --enable-debug <args>`; the AOT runtime reads its `-b`, `-d` and `--enable-debug` flags before
+  the first other argument, see `qore_aot_run_program()` in `lib/QoreAOTRuntime.cpp`).  An executable linked from
+  `.qo` objects (or from several sources) has a generated `main()` that reads no flags and runs with signal handling.
+  `qcc` itself always runs without signal handling.
+- With glibc 2.42 or later on Linux 6.13 or later, valgrind (up to at least 3.26.0) can report an invalid access "on
+  thread N's stack, in frame #0, created by F" at the first store into the frame of a function with a large frame,
+  just below a page boundary, rarely and mostly under load.  That is not a Qore error: glibc installs the guard pages
+  of thread stacks with `madvise(MADV_GUARD_INSTALL)`, which valgrind does not track, so its records of the thread
+  stacks overlap (https://bugs.kde.org/show_bug.cgi?id=514297, qore#8062); `-d -d` shows overlapping
+  `stacks register` lines.  Run valgrind under `test/cpp/valgrind-noguard.c`, which makes that call fail so that
+  glibc uses `mprotect(PROT_NONE)` guard pages, which valgrind tracks:
+  ```
+  cc -O2 -o build/valgrind-noguard test/cpp/valgrind-noguard.c
+  QORE_PCRE2_NO_JIT=1 build/valgrind-noguard valgrind qore -b --exec-mode=ir --enable-debug <test>
+  ```
+- Run the tests and code that read or write Parquet or Arrow IPC data with the dataframe module with
+  `ARROW_DEFAULT_MEMORY_POOL=system` under valgrind: the module allocates every Arrow buffer from Arrow's default
+  memory pool, mimalloc in the Debian and Ubuntu Arrow packages, and valgrind reports an `Invalid free()` for every
+  block of mimalloc, as it intercepts `free()` there but not `mi_malloc_aligned()` (#6210).
 - A test of signal handling skips under `-b` (`HAVE_SIGNAL_HANDLING` is `False`).  To check one under valgrind, use a
   verification build whose `QORE_STATUS_SIGNAL` (`include/qore/intern/QoreSignal.h`) is another signal, such as
   `SIGUSR2`; never commit that change.

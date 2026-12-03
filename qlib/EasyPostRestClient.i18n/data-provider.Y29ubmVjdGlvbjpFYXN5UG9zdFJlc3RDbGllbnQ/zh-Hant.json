@@ -24,7 +24,7 @@
           "message": "您的 EasyPost API 金鑰。測試金鑰以 `EZTK...` 開頭，僅返回模擬的標籤/追蹤資料；生產金鑰以 `EZAK...` 開頭，會計費真實運送。請至 https://www.easypost.com/account/api-keys 取得金鑰。"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

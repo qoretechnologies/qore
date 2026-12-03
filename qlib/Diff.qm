@@ -928,10 +928,14 @@ if (patch) {
 
         @throw FILE-OPEN2-ERROR if either file cannot be opened
         @throw FILE-READ-ERROR if either file cannot be read
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
 
         @since Diff 1.1
     */
-    public string sub diff_files(string path1, string path2, int ctx_lines = 3) {
+    public string sub diff_files(string path1, string path2, int ctx_lines = 3) [dom=FILESYSTEM] {
         # the files are compared as they are, without a check of their encoding
         ReadOnlyFile f1(path1, NOTHING, ENCODING_ERRORS_KEEP);
         string s1 = f1.read(-1);

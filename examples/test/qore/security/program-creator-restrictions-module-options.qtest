@@ -10,8 +10,11 @@
 %prepend-module-path "${SCRIPT_DIR}/program-creator-restrictions"
 %requires QUnit
 %requires FsUtil
+%requires ../../TestInterpreter.qm
 # loaded here first, so that its Program has the options of this unrestricted Program
 %requires PcrLoader
+# loaded here first for the same reason: it starts threads for its callers
+%requires PcrThreads
 
 %exec-class ProgramCreatorRestrictionsModuleOptionsTest
 
@@ -64,6 +67,16 @@ class ProgramCreatorRestrictionsModuleOptionsTest inherits QUnit::Test {
             "%allow-opaque-references",
         );
 
+        #! the names of the options of the directives that give capabilities
+        const CapabilityOptionNames = (
+            "no-child-restrictions",
+            "allow-injection",
+            "allow-debugger",
+            "enable-debug",
+            "allow-reparse",
+            "allow-opaque-references",
+        );
+
         #! directives that change the options of a module without giving it a capability; none removes a
         #! restriction
         const OtherDirectives = (
@@ -112,6 +125,14 @@ string sub load_source(string name, string src) {
         addTestCase("a container Program that trusted code locked keeps its lock for the module", \lockedContainer());
 %ifdef QoreDebug
         addTestCase("the module's code changes the options of its own Program at run time", \runTimeOptions());
+        addTestCase("a module that restricted code chooses gets no capability from the Program that loads it",
+            \inheritedCapabilities());
+        addTestCase("a compiled module that restricted code chooses gets no capability from the Program that loads "
+            "it", \inheritedCapabilitiesCompiled());
+        addTestCase("a module that restricted code chooses keeps the capabilities that every restricted caller has",
+            \callerCapabilities());
+        addTestCase("a compiled module that restricted code chooses takes and locks the restrictions of that code",
+            \lockedRestrictionsCompiled());
 %endif
         set_return_value(main());
     }
@@ -282,6 +303,19 @@ public string sub use() { %s return 'ran'; }
             expected{"source: " + dir} = "PARSE-EXCEPTION";
             actual{"source: " + dir} = restricted.callFunction("load_source", name, moduleText(name, dir, ""));
         }
+        # the module's code is refused each capability at run time, also one that its Program could have from the
+        # code that loads it, and is allowed the option that changes only syntax
+        foreach string opt in (CapabilityOptionNames + ("allow-weak-references",)) {
+            name = sprintf("PcrOptMod%d", ++n);
+            string path = tmp.path + DirSep + name + ".qm";
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(replace(moduleText(name, "", ""), "license = 'MIT';", sprintf("license = 'MIT';
+    init = sub () { call_function('dbg_change_own_parse_options', True, new ParseOptions('%s')); };", opt)));
+            f.close();
+            expected{"run time: " + opt} = opt == "allow-weak-references" ? "loaded" : "OPTIONS-LOCKED";
+            actual{"run time: " + opt} = restricted.callFunction("load_path", path);
+        }
 %endif
         assertEq(expected, actual);
     }
@@ -383,6 +417,327 @@ bool sub has(ParseOptions po) { return %s::has(po); }", m[0], m[0]), "use");
                 expected{how + ": restriction kept"} = True;
                 actual{how + ": restriction kept"} = host.callFunction("has", fs);
             }
+        }
+        assertEq(expected, actual);
+    }
+
+    #! returns the source of a module without directives whose initialization raises an exception whose code names
+    #! the options that give capabilities that its Program has (\c "CAPS:" and the list of their names)
+    private string capsModuleText(string name, *string directives) {
+        return replace(moduleText(name, directives ?? "", ""), "license = 'MIT';", sprintf("license = 'MIT';
+    init = sub () {
+        ParseOptions po = call_function('dbg_own_parse_options');
+        list<string> l = ();
+        foreach string c in (%s) {
+            if (po.hasAll(new ParseOptions(c))) {
+                l += c;
+            }
+        }
+        throw 'CAPS:' + l.join(',');
+    };", "(" + (map sprintf("%y", $1), CapabilityOptionNames).join(", ") + ")"));
+    }
+
+    #! writes a module from capsModuleText() (or a separated module's directory); returns the path to load
+    private string capsModule(*bool separated) {
+        string name = sprintf("PcrOptMod%d", ++n);
+        string dir = tmp.path;
+        if (separated) {
+            dir += DirSep + name;
+            mkdir(dir);
+        }
+        File f();
+        f.open2(dir + DirSep + name + ".qm", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(capsModuleText(name));
+        f.close();
+        if (separated) {
+            f.open2(dir + DirSep + "use.qc", O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(sprintf("public namespace %s {\npublic string sub use2() { return 'ran'; }\n}\n", name));
+            f.close();
+        }
+        return separated ? dir : dir + DirSep + name + ".qm";
+    }
+
+    #! returns the capabilities that a load reported (see capsModuleText()), or the result of the load
+    private string caps(string out) {
+        return (out =~ x/^(CAPS:[-a-z,]*)/)[0] ?? out;
+    }
+
+    #! the Program of a module that restricted code chooses gets none of the capabilities of the Program that it takes
+    #! its options from (library code that the restricted code calls, or a container), in the path, separated and
+    #! source forms (qore#8119); code with restrictions that may lift the restrictions of its children, and code
+    #! without restrictions, give the module the capabilities of that Program
+    inheritedCapabilities() {
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        # the capabilities of the Program of library code that loads a module for code without restrictions; this
+        # Program has %allow-injection, and PcrLoader's Program has PO_ENABLE_DEBUG if this one has it
+        string reference = caps(PcrLoader::load_path(capsModule()));
+        assertRegex("^CAPS:.*allow-injection", reference);
+        assertEq(!!(get_parse_options() & PO_ENABLE_DEBUG), reference =~ /enable-debug/);
+        # restricted code (one restriction) has library code load a module that it chooses
+        Program restricted = tenant(PO_NO_THREAD_CONTROL);
+        foreach bool separated in ((False, True)) {
+            string how = separated ? "separated" : "file";
+            expected{"restricted via library: " + how} = "CAPS:";
+            actual{"restricted via library: " + how} = caps(restricted.callFunction("load_path",
+                capsModule(separated)));
+        }
+        string name = sprintf("PcrOptSrc%d", ++n);
+        expected."restricted via library: source" = "CAPS:";
+        actual."restricted via library: source" = caps(restricted.callFunction("load_source", name,
+            capsModuleText(name)));
+        # restricted code that may lift the restrictions of its children (not sandboxed) is exempt: the module has
+        # the capabilities of the Program of the library code
+        Program exempt(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_CONTROL);
+        exempt.parse(TenantSource, "tenant");
+        expected."exempt via library" = reference;
+        actual."exempt via library" = caps(exempt.callFunction("load_path", capsModule()));
+        # unrestricted code
+        expected."unrestricted via library" = reference;
+        actual."unrestricted via library" = caps(PcrLoader::load_path(capsModule()));
+        # a container that trusted code created with a capability: restricted code that loads a module into it does
+        # not give the module the capability; trusted code does
+        Program host(PO_NEW_STYLE | PO_ALLOW_INJECTION);
+        expected."restricted into a container" = "CAPS:";
+        actual."restricted into a container" = caps(restricted.callFunction("load_in", host, capsModule()));
+        Program host2(PO_NEW_STYLE | PO_ALLOW_INJECTION);
+        expected."trusted into a container" = "CAPS:allow-injection";
+        string out;
+        try {
+            host2.loadModule(capsModule());
+            out = "loaded";
+        } catch (hash<ExceptionInfo> ex) {
+            out = ex.err;
+        }
+        actual."trusted into a container" = caps(out);
+        assertEq(expected, actual);
+    }
+
+    #! returns \a value quoted for the shell
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+
+    #! the Program of a compiled module (qcc -m) that restricted code chooses gets none of the capabilities of the
+    #! Program that loads it (qore#8119); code with restrictions that may lift the restrictions of its children, and
+    #! code without restrictions, give it the capabilities of that Program (a compiled module never inherits
+    #! PO_ENABLE_DEBUG)
+    inheritedCapabilitiesCompiled() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qcc);
+        string bin = tmp.path + DirSep + "bin";
+        if (!is_dir(bin)) {
+            mkdir(bin);
+        }
+        # compiles a module from capsModuleText() and returns the path of the compiled module
+        code compile = string sub (*string directives) {
+            string name = sprintf("PcrOptAot%d", ++n);
+            string src = tmp.path + DirSep + name + ".qm";
+            File f();
+            f.open2(src, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(capsModuleText(name, directives));
+            f.close();
+            string target = bin + DirSep + name + ".qmod";
+            int rc;
+            string out = backquote(sprintf("env LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O0 -m %s -o %s 2>&1",
+                quote(lib_dir), quote(lib_dir), quote(qcc), quote(src), quote(target)), \rc);
+            assertEq(0, rc, out);
+            assertTrue(is_file(target), out);
+            return target;
+        };
+        string reference = caps(PcrLoader::load_path(compile()));
+        assertRegex("^CAPS:.*allow-injection", reference);
+        assertNRegex("enable-debug", reference);
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        Program restricted = tenant(PO_NO_THREAD_CONTROL);
+        expected."restricted via library" = "CAPS:";
+        actual."restricted via library" = caps(restricted.callFunction("load_path", compile()));
+        # a restricted caller that has the capability keeps it in the module
+        expected."restricted with the capability via library" = "CAPS:allow-injection";
+        actual."restricted with the capability via library" = caps(capsTenant(PO_NO_THREAD_CONTROL
+            | PO_ALLOW_INJECTION).callFunction("load_path", compile()));
+        Program exempt(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_CONTROL);
+        exempt.parse(TenantSource, "tenant");
+        expected."exempt via library" = reference;
+        actual."exempt via library" = caps(exempt.callFunction("load_path", compile()));
+        expected."unrestricted via library" = reference;
+        actual."unrestricted via library" = caps(PcrLoader::load_path(compile()));
+        # a compiled module whose own directive gives a capability is refused to restricted code, as its source
+        # module is, and has the capability for code without restrictions
+        expected."restricted via library: %allow-debugger" = "PARSE-EXCEPTION";
+        actual."restricted via library: %allow-debugger" = caps(restricted.callFunction("load_path",
+            compile("%allow-debugger")));
+        expected."unrestricted via library: %allow-debugger" = reference + ",allow-debugger";
+        actual."unrestricted via library: %allow-debugger" = caps(PcrLoader::load_path(compile("%allow-debugger")));
+        assertEq(expected, actual);
+    }
+
+    #! returns a restricted Program with the given options and functions that load modules in several ways
+    private Program capsTenant(int po) {
+        Program p(PO_NEW_STYLE | po);
+        p.parse("%modern
+%requires PcrLoader
+%requires PcrThreads
+string sub load_path(string path) {
+    return PcrLoader::load_path(path);
+}
+string sub load_own(string path) {
+    try {
+        load_module(path);
+        return 'loaded';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub via(Program b, string path) {
+    return b.callFunction('load_path', path);
+}
+string sub load_on_thread(string path) {
+    try {
+        return PcrThreads::call_on_thread(string sub () { return PcrLoader::load_path(path); });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "tenant");
+        return p;
+    }
+
+    #! the Program of a module that restricted code chooses keeps the positive options that every Program whose
+    #! restrictions count has, as a Program that restricted code creates keeps those of its creator (qore#8119): an
+    #! option that one of them lacks is removed, and so is every option when restrictions come from code that is not
+    #! one Program (the record of the code that a thread runs for restricted code)
+    callerCapabilities() {
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        Program with_inj = capsTenant(PO_NO_THREAD_CONTROL | PO_ALLOW_INJECTION);
+        Program with_inj2 = capsTenant(PO_NO_EXTERNAL_PROCESS | PO_ALLOW_INJECTION);
+        Program without_inj = capsTenant(PO_NO_EXTERNAL_PROCESS);
+        # a restricted caller that has the option keeps it in the module that it loads itself or through library code
+        expected."own load" = "CAPS:allow-injection";
+        actual."own load" = caps(with_inj.callFunction("load_own", capsModule()));
+        expected."via library" = "CAPS:allow-injection";
+        actual."via library" = caps(with_inj.callFunction("load_path", capsModule()));
+        # restricted callers that all have it
+        expected."both with" = "CAPS:allow-injection";
+        actual."both with" = caps(with_inj.callFunction("via", with_inj2, capsModule()));
+        # one of the restricted callers lacks it, in either order
+        expected."with, then without" = "CAPS:";
+        actual."with, then without" = caps(with_inj.callFunction("via", without_inj, capsModule()));
+        expected."without, then with" = "CAPS:";
+        actual."without, then with" = caps(without_inj.callFunction("via", with_inj, capsModule()));
+        # library code loads the module on a thread that it starts for the restricted caller
+        expected."thread of library code" = "CAPS:";
+        actual."thread of library code" = caps(with_inj.callFunction("load_on_thread", capsModule()));
+        assertEq(expected, actual);
+    }
+
+    #! returns the source of a module whose initialization raises an exception whose code tells whether its Program
+    #! has \c PO_NO_THREAD_CONTROL, the result of disabling it with the entry point of Program::disableParseOptions(),
+    #! whether the Program has it afterwards, and the results of setting \c PO_ALLOW_WEAK_REFERENCES, which changes
+    #! only syntax, and \c PO_ALLOW_INJECTION, a capability, with the entry point of Program::setParseOptions()
+    #! (\c "RES:<has|none>:<ok|error code>:<kept|dropped>:<ok|error code>:<ok|error code>")
+    private string restrictionModuleText(string name) {
+        return replace(moduleText(name, "", ""), "license = 'MIT';", "license = 'MIT';
+    init = sub () {
+        ParseOptions ntc(PO_NO_THREAD_CONTROL);
+        bool has = call_function('dbg_own_parse_options').hasAll(ntc);
+        string r;
+        try {
+            call_function('dbg_change_own_parse_options', False, ntc);
+            r = 'ok';
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+        bool kept = call_function('dbg_own_parse_options').hasAll(ntc);
+        string weak;
+        try {
+            call_function('dbg_change_own_parse_options', True, new ParseOptions(PO_ALLOW_WEAK_REFERENCES));
+            weak = 'ok';
+        } catch (hash<ExceptionInfo> ex) {
+            weak = ex.err;
+        }
+        string inj;
+        try {
+            call_function('dbg_change_own_parse_options', True, new ParseOptions(PO_ALLOW_INJECTION));
+            inj = 'ok';
+        } catch (hash<ExceptionInfo> ex) {
+            inj = ex.err;
+        }
+        throw sprintf('RES:%s:%s:%s:%s:%s', has ? 'has' : 'none', r, kept ? 'kept' : 'dropped', weak, inj);
+    };");
+    }
+
+    #! returns what a load of a module from restrictionModuleText() reported, or the result of the load
+    private static string res(string out) {
+        return (out =~ x/^(RES:[a-z]+:[-a-zA-Z]+:[a-z]+:[-a-zA-Z]+:[-a-zA-Z]+)/)[0] ?? out;
+    }
+
+    #! the Program of a compiled module (qcc -m) that restricted code chooses takes the restrictions of that code and
+    #! locks them, as the Program of its source module does (qore#8122): the module's own code cannot disable them; a
+    #! caller whose restrictions do not count and code without restrictions give it none
+    lockedRestrictionsCompiled() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qcc);
+        string bin = tmp.path + DirSep + "bin";
+        if (!is_dir(bin)) {
+            mkdir(bin);
+        }
+        # writes the module's source and returns its path, or the path of the module that qcc compiles from it
+        code module = string sub (bool compiled, *string body) {
+            string name = sprintf("PcrOptLock%d", ++n);
+            string src = tmp.path + DirSep + name + ".qm";
+            File f();
+            f.open2(src, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(body ? moduleText(name, "", body) : restrictionModuleText(name));
+            f.close();
+            if (!compiled) {
+                return src;
+            }
+            string target = bin + DirSep + name + ".qmod";
+            int rc;
+            string out = backquote(sprintf("env LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O0 -m %s -o %s 2>&1",
+                quote(lib_dir), quote(lib_dir), quote(qcc), quote(src), quote(target)), \rc);
+            assertEq(0, rc, out);
+            assertTrue(is_file(target), out);
+            return target;
+        };
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        Program restricted = capsTenant(PO_NO_THREAD_CONTROL);
+        Program exempt = capsTenant(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_CONTROL);
+        foreach bool compiled in ((False, True)) {
+            string how = compiled ? "compiled" : "source";
+            # restricted code loads the module itself or through library code: its Program has the restriction,
+            # locked, with the lock of a module of restricted code, which allows only the option that changes syntax
+            expected{how + ": restricted, own load"} = "RES:has:OPTIONS-LOCKED:kept:ok:OPTIONS-LOCKED";
+            actual{how + ": restricted, own load"} = res(restricted.callFunction("load_own", module(compiled)));
+            expected{how + ": restricted via library"} = "RES:has:OPTIONS-LOCKED:kept:ok:OPTIONS-LOCKED";
+            actual{how + ": restricted via library"} = res(restricted.callFunction("load_path", module(compiled)));
+            # a caller whose restrictions do not count, and code without restrictions, through library code
+            expected{how + ": exempt via library"} = "RES:none:ok:dropped:ok:ok";
+            actual{how + ": exempt via library"} = res(exempt.callFunction("load_path", module(compiled)));
+            expected{how + ": unrestricted via library"} = "RES:none:ok:dropped:ok:ok";
+            actual{how + ": unrestricted via library"} = res(PcrLoader::load_path(module(compiled)));
+            # a module whose code uses what the restriction of the caller forbids is refused to restricted code
+            expected{how + ": restricted via library, restricted code"} = compiled ? "AOT-MODULE-RESTRICTED"
+                : "PARSE-EXCEPTION";
+            actual{how + ": restricted via library, restricted code"} = restricted.callFunction("load_path",
+                module(compiled, Domains.THREAD_CONTROL.use));
+            expected{how + ": restricted, own load, restricted code"} = compiled ? "AOT-MODULE-RESTRICTED"
+                : "PARSE-EXCEPTION";
+            actual{how + ": restricted, own load, restricted code"} = restricted.callFunction("load_own",
+                module(compiled, Domains.THREAD_CONTROL.use));
+            expected{how + ": unrestricted via library, restricted code"} = "loaded";
+            actual{how + ": unrestricted via library, restricted code"} = PcrLoader::load_path(module(compiled,
+                Domains.THREAD_CONTROL.use));
         }
         assertEq(expected, actual);
     }

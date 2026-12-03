@@ -17,16 +17,17 @@ hashdecl HD {
     int c;
 }
 
-#! holds a list and a hash as members
+#! holds a list and a hash as members, of type auto, as a typed member takes a freed container as no value
+#! (qore#7760)
 class Holder {
     public {
-        list<auto> l;
-        hash<auto> h;
+        auto l;
+        auto h;
     }
 }
 
-list<auto> gl;
-hash<auto> gh;
+auto gl;
+auto gh;
 
 hash<auto> sub mk() {
     hash<auto> r = {};
@@ -74,13 +75,13 @@ sub freed_hash() {
 }
 
 #! the changes outside of a closure: of a local, a member, a global and a list element, and of typed and hashdecl
-#! containers
+#! containers; the freed containers are held as auto, as a typed variable takes them as no value (qore#7760)
 sub freed_direct() {
     list<auto> w;
     w := list(1, 2, 3);
     hash<auto> h;
     h := mk();
-    list<auto> s = w;
+    auto s = w;
     try { splice s, 0, 1; printf("direct splice: %y\n", s); } catch (hash<ExceptionInfo> ex) {
         printf("direct splice: %s\n", ex.err); }
     s = w;
@@ -102,24 +103,24 @@ sub freed_direct() {
     gh = h;
     try { gh += new C(); printf("global += object: %y\n", gh); } catch (hash<ExceptionInfo> ex) {
         printf("global += object: %s\n", ex.err); }
-    list<auto> ll = (w,);
+    list<auto!> ll = (w,);
     try { splice ll[0], 0, 1; printf("element splice: %y\n", ll[0]); } catch (hash<ExceptionInfo> ex) {
         printf("element splice: %s\n", ex.err); }
 
     list<int> wi;
     # a container of the lvalue's type: a weak assignment that converts the container raises (#7237, #7572)
     wi := cast<list<int>>(list(1, 2));
-    list<int> si = wi;
+    auto si = wi;
     try { si += (3, 4); printf("list<int> += list: %y\n", si); } catch (hash<ExceptionInfo> ex) {
         printf("list<int> += list: %s\n", ex.err); }
     hash<string, int> wt;
     wt := cast<hash<string, int>>(mk());
-    hash<string, int> st = wt;
+    auto st = wt;
     try { st += {"c": 3}; printf("hash<string, int> += hash: %y\n", st); } catch (hash<ExceptionInfo> ex) {
         printf("hash<string, int> += hash: %s\n", ex.err); }
     hash<HD> wd;
     wd := cast<hash<HD>>(mk());
-    hash<HD> sd = wd;
+    auto sd = wd;
     try { sd += new C(); printf("hash<HD> += object: %y\n", sd); } catch (hash<ExceptionInfo> ex) {
         printf("hash<HD> += object: %s\n", ex.err); }
     try { hash<HD> md = wd - "a"; md.c = 1; printf("hash<HD> - key then change: %y\n", md); }

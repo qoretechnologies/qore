@@ -198,8 +198,8 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       @ref WebSocketHandler::WebSocketConnection::getCloseReason() "WebSocketConnection::getCloseReason()", which
       return the close's status code and reason, also in
       @ref WebSocketHandler::WebSocketConnection::connectionClosed() "connectionClosed()"; a fragmented message is
-      checked against the limit as its fragments arrive; the \c max_message_size option is documented as it applies
-      (0 means the built-in limit of 16 MiB, which HTTP/2 and HTTP/3 connections always use); on HTTP/2 and HTTP/3,
+      checked against the handler's \c max_message_size as its fragments arrive on all three transports (the
+      default is 16 MiB); on HTTP/2 and HTTP/3,
       a heartbeat that finds the stream's send buffer full (the client is still reading earlier data) no longer
       closes the connection without a close code, the answer to the client's close frame waits for the send buffer
       to drain instead of being dropped, and a close frame received before the processing of the frames stops (on an
@@ -1110,12 +1110,17 @@ public class WebSocketConnection {
     gotMessage(binary msg) {
     }
 
-    #! This method is called when a message is received
-    /** @param msg the raw message information
+    #! Called for each reassembled data message dispatched to this connection over HTTP/1.1, HTTP/2, or HTTP/3
+    /** @param msg the raw message information before incoming extension transforms
 
         @return see @ref WSHandlerRawCallbackReturnCodes for values and meanings
 
-        @note this base class always returns @ref WSC_Process
+        @note The base class returns @ref WSC_Process. Returning @ref WSC_Break starts the close handshake with
+        @ref WebSocketUtil::WSCC_NormalClosure "WSCC_NormalClosure" (1000). If the callback throws
+        \c OBJECT-ALREADY-DELETED, dispatch stops. For other exceptions, the handler logs the error,
+        drops that message, and continues with the next one.
+
+        @note When @ref setEchoMode() is active, the I/O thread echoes data messages directly and bypasses this callback.
 
         @note A text message that is not valid UTF-8 closes the connection with
         @ref WebSocketUtil::WSCC_InvalidData "WSCC_InvalidData" (1007) before this method is called (RFC 6455 section
@@ -1129,7 +1134,9 @@ public class WebSocketConnection {
     }
 
     #! This method is called when the connection is closed
-    /** Called by the @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"; getCloseCode() and getCloseReason()
+    /** Called by the @ref WebSocketHandler::WebSocketHandler "WebSocketHandler" after removing the connection from the
+        handler's list and calling @ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl()
+        "deregisterConnectionImpl()". getCloseCode() and getCloseReason()
         return the status code and reason with which the connection was closed
 
         The implementation in this class is empty; implement this method in a subclass to provide custom behavior
@@ -2337,11 +2344,39 @@ class WebSocketStreamProcessor {
                     # message; permessage-deflate uses RSV1 to flag compressed
                     # payloads.  The C++ reassembler handles fragmentation so
                     # fin is always True by construction.
-                    hash<auto> ext_ctx = {
+                    hash<WsMsgInfo> raw = <WsMsgInfo>{
                         "op": type == "text" ? WSOP_Text : WSOP_Binary,
+                        "msg": msg,
+                        "masked": True,
+                        "fin": True,
                         "rsv1": frame.rsv1 ?? False,
                         "rsv2": frame.rsv2 ?? False,
                         "rsv3": frame.rsv3 ?? False,
+                    };
+                    int state;
+                    try {
+                        state = wsc.gotRawMessage(raw);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "OBJECT-ALREADY-DELETED") {
+                            return;
+                        }
+                        try {
+                            handler.logError("H2/H3 WebSocket gotRawMessage() error: %s", get_exception_string(ex));
+                        } catch () {}
+                        continue;
+                    }
+                    if (state == WSC_Continue) {
+                        continue;
+                    }
+                    if (state == WSC_Break) {
+                        wsc.startStreamClose(WSCC_NormalClosure, "");
+                        continue;
+                    }
+                    hash<auto> ext_ctx = {
+                        "op": raw.op,
+                        "rsv1": raw.rsv1,
+                        "rsv2": raw.rsv2,
+                        "rsv3": raw.rsv3,
                         "fin": True,
                         # the limit applies to a decompressed message too
                         "max_message_size": handler.getMaxMessageSize(),
@@ -2736,6 +2771,13 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         #! connection hash
         hash<string, WebSocketConnection> ch;
 
+        #! the connections that have ended, from their removal from ch until their end is marked (qore#8042)
+        /** A connection is removed from ch before its deregistration hooks run, so that getConnectionIds() and
+            sendAll() called from them do not include it; a stop that waits for the connections to end still waits
+            for the ones whose hooks are running (see getConnectionsOf()).  Protected by rwl.
+        */
+        hash<string, WebSocketConnection> ending;
+
         #! the deadline that startClosingConnections() returned last, with close_deadline_us; see
         #! waitForConnectionsClosed()
         *date close_deadline;
@@ -2773,12 +2815,11 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
         date send_min_rate_window = DefaultSendMinRateWindow;
 
         #! Maximum WebSocket message size in bytes (0 = the built-in limits)
-        /** Limits the size of a frame (with HTTP/1.1, also of the fragments of a message as they arrive) and of a
+        /** Limits the reassembled message size on HTTP/1.1, HTTP/2 and HTTP/3 as fragments arrive, and the size of a
             message after it is decompressed by the permessage-deflate extension; 0 (the default) means the built-in
             limit of 16 MiB for frames, and
             @ref WebSocketUtil::PerMessageDeflateExtension::DefaultMaxMessageSize "DefaultMaxMessageSize" for
-            decompressed messages.  HTTP/2 and HTTP/3 connections always limit a message to 16 MiB.  A message
-            over the limit closes the connection with status code 1009 (Message Too Big), which
+            decompressed messages. A message over the limit closes the connection with status code 1009 (Message Too Big), which
             @ref WebSocketConnection::getCloseCode() "WebSocketConnection::getCloseCode()" returns in
             @ref WebSocketConnection::connectionClosed() "connectionClosed()"
 
@@ -3281,6 +3322,11 @@ handler.setCloseTimeout(2s);
                 is_http3 ? "HTTP/3" : "HTTP/2",
                 is_http3 ? "9220" : "8441");
 
+            # The per-stream decoder is registered before routing. Configure it before the server accepts CONNECT.
+            *code<nothing(int)> set_limit = cx."header-info".set_websocket_message_limit;
+            if (max_message_size > 0 && set_limit) {
+                set_limit(max_message_size);
+            }
             # Negotiate extensions if supported
             *hash<auto> ext_result = negotiateExtensions(http_get_field(hdr, "sec-websocket-extensions"));
             # HTTP/2 and HTTP/3 header field names must be lowercase
@@ -3720,7 +3766,9 @@ handler.setCloseTimeout(2s);
             deferred = True;
             # tell the server that this handler runs its end of the connection (ws_end)
             accept_end();
-            ws_poll_op.setDoneCallback(end);
+            # handed over, so that this frame keeps no reference to it if the end runs before this call returns: it is
+            # released in the thread that runs it (qore#7986)
+            ws_poll_op.setDoneCallback(remove end);
             # If stop() was called during the setup window (before setWsPollOp() wired the poll op),
             # its transport close was skipped; replay it now that the poll op is registered so the
             # connection is torn down instead of lingering until an unrelated timeout.  An error is logged, not
@@ -3794,7 +3842,9 @@ handler.setCloseTimeout(2s);
             deferred = True;
             accept_end();
             stream_proc.setDoneCallback(sub () {
-                submit_end(end);
+                # the end is handed over to the thread that runs it (qore#7986): the stream processor keeps this
+                # callback while it runs, and it runs once
+                submit_end(remove end);
             });
             # If stop() was called during the setup window (before setStreamProcessor() wired the processor), its
             # transport close was skipped; replay it now that the processor is wired.  An error is logged, not
@@ -3968,6 +4018,22 @@ handler.setCloseTimeout(2s);
         } catch (hash<ExceptionInfo> ex) {
             logError("exception closing WebSocket stream: %s", get_exception_string(ex));
         }
+        # the connection is removed before the hooks run: getConnectionIds() and sendAll() called from them do not
+        # include a connection that has ended, as for a ServerSentEventHandler (qore#8042); a stop that waits for the
+        # connections to end still waits for it until its end is marked (see getConnectionsOf())
+        {
+            rwl.writeLock();
+            on_exit rwl.writeUnlock();
+            remove ch{cid};
+            ending{cid} = wsc;
+            # Safety net: clean up any pending extension data for this connection
+            remove pending_extensions{cid};
+        }
+        on_exit {
+            rwl.writeLock();
+            on_exit rwl.writeUnlock();
+            remove ending{cid};
+        }
         try {
             deregisterConnectionImpl(wsc);
             wsc.connectionClosed();
@@ -3976,11 +4042,6 @@ handler.setCloseTimeout(2s);
         }
         # a stop that waits for the connection to end (see startClosingConnections()) can go on
         wsc.markEnded();
-        rwl.writeLock();
-        on_exit rwl.writeUnlock();
-        remove ch{cid};
-        # Safety net: clean up any pending extension data for this connection
-        remove pending_extensions{cid};
     }
 
     #! called when a connection is established; the default implementation creates a WebSocketConnection object
@@ -4225,6 +4286,12 @@ handler.setCloseTimeout(2s);
         rwl.readLock();
         on_exit rwl.readUnlock();
         foreach WebSocketConnection wsc in (ch.iterator()) {
+            if (!exists lid || wsc.getListenerId() == lid) {
+                rv += wsc;
+            }
+        }
+        # the connections that have ended and whose end has not been marked: a stop waits for their hooks (qore#8042)
+        foreach WebSocketConnection wsc in (ending.iterator()) {
             if (!exists lid || wsc.getListenerId() == lid) {
                 rv += wsc;
             }

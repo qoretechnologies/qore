@@ -69,7 +69,8 @@ class SystemCallTest inherits QUnit::Test {
 %ifdef Windows
         testSkip("Windows");
 %endif
-        int rc = system("trap 'exit 42' INT; kill -s INT $$; sleep 1; exit 0");
+        # The shell handles the self-sent signal before it runs the next command.
+        int rc = system("trap 'exit 42' INT; kill -s INT $$; exit 0");
         assertEq(42, rc, "system() child should handle SIGINT");
     }
 

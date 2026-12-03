@@ -20,7 +20,6 @@
 # lib/ql_debug.cpp checks an exception that the debugger raises at a folded statement, which a debugger written in Qore
 # cannot raise).
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT code generation of the debugger's step events and of the native-compilation budget
 
 %modern
 
@@ -267,7 +266,9 @@ printf("STMTLOCS:%y\n", dbg.stmt_locs);
         tmp.file.write(source);
         tmp.file.close();
         hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s -b --exec-mode=jit %s",
-            qore_bin, tmp.path), NOTHING, "QORE_JIT_MAX_IR_INSTRUCTIONS=10 QORE_JIT_TIMING=1");
+            qore_bin, tmp.path), NOTHING,
+            # the size is read from the diagnostic of the budget; not split over it (qore#6379)
+            "QORE_JIT_MAX_IR_INSTRUCTIONS=10 QORE_JIT_SPLIT_MIN_INSTS=0 QORE_JIT_TIMING=1");
         assertRegex("^r=", res.stdout, "the probe ran: " + res.out);
         *list<*string> count;
         foreach string line in (res.trace) {
@@ -346,7 +347,7 @@ printf("STMTLOCS:%y\n", dbg.stmt_locs);
         # a budget smaller than work(), which is then skipped with a diagnostic giving its size after its first call
         hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s -b --exec-mode=jit %s %s "
             "%s count 0", qore_bin, parent.path, child.path, target), NOTHING,
-            "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_MAX_IR_INSTRUCTIONS=5 QORE_JIT_TIMING=1");
+            "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_MAX_IR_INSTRUCTIONS=5 QORE_JIT_SPLIT_MIN_INSTS=0 QORE_JIT_TIMING=1");
         *list<*string> count;
         foreach string line in (res.trace) {
             count = line =~ x/skipped native promotion of 'work@[^']*' \(compilation budget exceeded; ([0-9]+) IR/;

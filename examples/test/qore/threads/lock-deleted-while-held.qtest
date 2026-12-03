@@ -1,0 +1,174 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class LockDeletedWhileHeldTest
+
+#! the location of the Qore code that took a lock
+hashdecl LockSite {
+    string file;
+    int line;
+}
+
+#! A lock deleted while another thread holds it raises LOCK-ERROR, which in a debug build of the library names the
+#! location of the Qore code that took the lock (qore#8166)
+/** A release build gives the error without the location: the record is made by debug builds only.
+*/
+class LockDeletedWhileHeldTest inherits QUnit::Test {
+    constructor() : QUnit::Test("lock deleted while held", "1.0", \ARGV) {
+        addTestCase("an RWLock deleted while another thread holds its write lock", \rwlockTest());
+        addTestCase("a Mutex deleted while another thread holds it", \mutexTest());
+        addTestCase("a lock taken again names its latest site", \retakenTest());
+        addTestCase("a lock taken in a Program deleted before the lock", \subProgramTest());
+        addTestCase("an RWLock released when the thread holding it ends", \rwlockThreadEndTest());
+        set_return_value(main());
+    }
+
+    rwlockTest() {
+        RWLock l();
+        check(l, "RWLock", hash<LockSite> sub () {
+            # the location of the lock is that of this line: the call stack's top frame is the call on it
+            l.writeLock(); return here();
+        }, sub () {
+            l.writeUnlock();
+        });
+    }
+
+    mutexTest() {
+        Mutex l();
+        check(l, "Mutex", hash<LockSite> sub () {
+            l.lock(); return here();
+        }, sub () {
+            l.unlock();
+        });
+    }
+
+    #! a lock released and taken again names the site of its latest grab
+    retakenTest() {
+        Mutex l();
+        check(l, "Mutex", hash<LockSite> sub () {
+            l.lock();
+            l.unlock();
+            l.lock(); return here();
+        }, sub () {
+            l.unlock();
+        });
+    }
+
+    #! the site of a lock taken by the code of a Program that is deleted while the lock is held
+    subProgramTest() {
+        Mutex l();
+        Program p(PO_NEW_STYLE);
+        string label = "lock-site-sub-program";
+        p.parse("sub take(Mutex m) {\n    m.lock();\n}\n", label);
+        check(l, "Mutex", hash<LockSite> sub () {
+            p.callFunction("take", l);
+            # the lock is taken on the second line of the Program's code
+            return <LockSite>{"file": label, "line": 2};
+        }, sub () {
+            l.unlock();
+        }, sub () {
+            delete p;
+        });
+    }
+
+    #! a thread whose resources are cleaned up (as when it ends) while it holds the write lock releases it, and the lock
+    #! then names the site of the next thread that takes it
+    rwlockThreadEndTest() {
+        RWLock l();
+        Counter done(1);
+        *hash<ExceptionInfo> end_err;
+        background sub () {
+            on_exit done.dec();
+            l.writeLock();
+            # the cleanup of the thread's resources, as at the thread's end, releases the lock with an exception
+            try {
+                throw_thread_resource_exceptions();
+            } catch (hash<ExceptionInfo> ex) {
+                end_err = ex;
+            }
+        }();
+        done.waitForZero();
+        assertEq("LOCK-ERROR", end_err.err, "the cleanup releases the lock");
+        assertEq(-1, l.lockTID(), "the lock is free");
+        check(l, "RWLock", hash<LockSite> sub () {
+            l.writeLock(); return here();
+        }, sub () {
+            l.writeUnlock();
+        });
+    }
+
+    #! returns the location of the caller's statement
+    static hash<LockSite> here() {
+        hash<auto> frame = get_thread_call_stack()[1];
+        return <LockSite>{"file": frame.file, "line": frame.line};
+    }
+
+    #! a thread takes the lock with \a take (which returns its site), and this thread deletes the lock while it holds
+    #! it, after calling \a before_delete if given
+    private check(object l, string name, code take, code release, *code before_delete) {
+        Counter held(1);
+        Counter go(1);
+        Counter done(1);
+        *hash<LockSite> site;
+        *hash<ExceptionInfo> take_err;
+        background sub () {
+            on_exit done.dec();
+            on_exit {
+                if (held.getCount()) {
+                    held.dec();
+                }
+            }
+            try {
+                site = take();
+            } catch (hash<ExceptionInfo> ex) {
+                take_err = ex;
+                return;
+            }
+            held.dec();
+            go.waitForZero();
+            # the lock is deleted: its release raises an exception, which is not what is checked
+            try {
+                release();
+            } catch () {
+            }
+        }();
+        on_exit {
+            if (go.getCount()) {
+                go.dec();
+            }
+            done.waitForZero();
+        }
+        held.waitForZero();
+        assertEq(NOTHING, take_err, "the lock is taken");
+        if (take_err) {
+            return;
+        }
+        if (before_delete) {
+            before_delete();
+        }
+        *hash<ExceptionInfo> err;
+        try {
+            delete l;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("LOCK-ERROR", err.err, "the deletion raises LOCK-ERROR");
+        string msg = sprintf("^TID [0-9]+ deleted %s object while TID [0-9]+ was holding the lock", name);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the location of the code that took the lock
+            assertRegex(msg + " \\(taken at (.*):([0-9]+)\\)$", err.desc, "the error names where the lock was taken");
+            *list<*string> loc = (err.desc =~ x/\(taken at (.*):([0-9]+)\)$/);
+            assertEq(site.file, loc[0], "the file of the location");
+            assertEq(site.line, loc[1].toInt(), "the line of the location");
+        } else {
+            # a release build records no location
+            assertRegex(msg + "$", err.desc, "the error has no location");
+        }
+    }
+}

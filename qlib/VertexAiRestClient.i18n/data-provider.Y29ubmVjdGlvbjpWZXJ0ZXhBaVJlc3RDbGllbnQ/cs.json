@@ -16,7 +16,7 @@
           "message": "Chatový model Vertex AI používaný klienty LLM, když je tato připojení vybráno pro chat.\n\nChatové modely tvoří samostatnou skupinu oproti modelům pro vektorizaci a nelze je navzájem zaměňovat.\n\nPříklady hodnot: `gemini-2.0-flash` (výchozí), `gemini-2.5-pro`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatový model"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Názvy modelů namapované na umístění Vertex AI, ve kterém se musí zpracovat jejich požadavky, kvůli rezidenci dat.\n\nPožadavek na uvedený model je odmítnut, pokud jeho umístění není `gcp_region` připojení, takže model se nikdy nezpracuje mimo umístění, které je pro něj nastaveno; pro každé umístění použijte samostatné připojení.\n\nPříklad hodnoty: `{\"gemini-2.5-pro\": \"europe-west4\"}`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.display_name": {
-          "source": "Model Locations",
+          "source": "Model locations",
           "message": "Umístění modelů"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX21vZGVsX2xvY2F0aW9ucw.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Umístění Vertex AI, které obsluhuje vlastní URL připojení, například soukromý koncový bod nebo proxy.\n\nMusí jít o `gcp_region` připojení, aby se požadavky zpracovávaly v umístění, které připojení uvádí. Nenastavujte je, pokud připojení používá veřejný koncový bod regionu.\n\nPříklad hodnoty: `europe-west4`"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX2VuZHBvaW50X2xvY2F0aW9u.display_name": {
-          "source": "Endpoint Location",
+          "source": "Endpoint location",
           "message": "Umístění koncového bodu"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX2VuZHBvaW50X2xvY2F0aW9u.short_desc": {
@@ -52,7 +52,7 @@
           "message": "ID projektu GCP (vyžadováno)"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "ID GCP projektu"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Volitelný projekt GCP pro účtování a kvóty; pokud je nastaven, posílá se jako hlavička x-goog-user-project, takže kvóty a účtování jsou přiřazeny tomuto projektu. Není vyžadován pro projektové koncové body Vertex, kde je autoritativní projekt v cestě URL"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Quota Project ID",
+          "source": "GCP quota project ID",
           "message": "ID projektu pro účtování GCP"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Region Vertex AI (např. us-central1, europe-west4), mnoho-regionální (us nebo eu) nebo globální umístění"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.display_name": {
-          "source": "GCP Region",
+          "source": "GCP region",
           "message": "Oblast GCP"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Umístění souboru JSON služebního účtu GCP pro ověření JWT; zpracováváno pomocí `FileLocationHandler::getTextFileFromLocation()`, takže může být prostá cesta nebo jakýkoli registrovaný schéma (např. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); pokud je vynecháno, používají se výchozí přihlašovací údaje aplikace"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Service-Account JSON Location",
+          "source": "Service-account JSON location",
           "message": "Umístění souboru JSON službového účtu"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - JIT background compile thread, its detachment by a Program teardown, and the compile lock
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode
 
@@ -41,7 +40,9 @@ class BgCompileIdleDetachedTest inherits QUnit::Test {
     constructor() : QUnit::Test("background compiler idle with a detached compile", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        # the debug objects that the checks count are registered only with JIT debug information (qore#8142)
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_DEBUG_INFO=1", libqore_dir,
+            libqore_dir, libqore_dir);
         script = get_script_dir() + "/BgCompileIdleDetached.qr";
         foreach string mode in (("jit", "tiered")) {
             addTestCase(mode + ": not idle while a detached compile ends", \idleTest(), (mode,));

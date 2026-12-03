@@ -1,0 +1,352 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#7996: an HTTP/1.1 request is counted by its listener from its dispatch until it ends, and the stop of the
+    listener waits for it.  A deleted object is no value for a class type (qore#7760): when the target's own code
+    deleted the connection's socket, the target or the listener's Counter, the call that ends the dispatch raised
+    RUNTIME-OVERLOAD-ERROR, the count never ended, and the stop of the listener waited for it forever.  Each case
+    deletes one of them on one path of the dispatch: the count ends, the connection is closed, and the stop of the
+    listener returns.
+
+    The tests synchronize on the target's calls and on the listener's dispatch Counter, never on time; timeouts only
+    bound a failing run, which then ends the count itself so that the stop of the listener, and the process, end.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+
+%exec-class HttpServerDeletedDispatchObjectsTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Answers every request
+class OkHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! receives the path of each request that the handler runs
+        Queue handled();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        handled.push(hdr.path);
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Forwards to the server's async target; deletes an object of the request's dispatch as its path says
+class DeletingTarget inherits HttpAsyncTarget {
+    public {
+        HttpAsyncTarget d;
+        #! receives the listener of each request when it is prepared, before anything is deleted
+        Queue listeners;
+        #! receives the path of each request when the target has deleted the object of its case
+        Queue deleted;
+    }
+
+    private {
+        #! the socket of a request whose dispatch context cannot be saved (/abort-delsock)
+        *Socket abort_sock;
+        #! the path of a request whose dispatch context cannot be saved
+        *string abort_path;
+    }
+
+    constructor(HttpAsyncTarget d, Queue listeners, Queue deleted) {
+        self.d = d;
+        self.listeners = listeners;
+        self.deleted = deleted;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        string path = info.hdr.path;
+        switch (path) {
+            case "/delsock-after": {
+                # the result is made, then the socket is deleted: the result cannot be handled
+                hash<HttpRequestResultInfo> r = d.onHttpRequest(info);
+                Socket s = info.sock;
+                delete s;
+                deleted.push(path);
+                return r;
+            }
+            case "/delsock-raise": {
+                Socket s = info.sock;
+                delete s;
+                deleted.push(path);
+                throw "TEST-ERROR", "the request fails after its socket was deleted";
+            }
+            case "/deltarget-after": {
+                # the result is made, then the target is deleted: the result cannot be handled
+                hash<HttpRequestResultInfo> r = d.onHttpRequest(info);
+                Queue q = deleted;
+                delete self;
+                q.push(path);
+                return r;
+            }
+            case "/delcounter-raise": {
+                Counter c = info.listener.dispatch_counter;
+                delete c;
+                deleted.push(path);
+                throw "TEST-ERROR", "the request fails after its Counter was deleted";
+            }
+        }
+        return d.onHttpRequest(info);
+    }
+
+    *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+        return d.tryInlineRequest(info);
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        string path = info.hdr.path;
+        listeners.push(info.listener);
+        switch (path) {
+            case "/prep-delsock-raise": {
+                # the preparation fails in the thread of the controller's callbacks after the socket was deleted
+                Socket s = info.sock;
+                delete s;
+                deleted.push(path);
+                throw "TEST-ERROR", "the preparation fails after the socket was deleted";
+            }
+            case "/prep-delcounter-raise": {
+                Counter c = info.listener.dispatch_counter;
+                delete c;
+                deleted.push(path);
+                throw "TEST-ERROR", "the preparation fails after the Counter was deleted";
+            }
+            case "/prep-deltarget": {
+                # the target is deleted in the preparation: its task cannot be submitted
+                Queue q = deleted;
+                delete self;
+                q.push(path);
+                return;
+            }
+            case "/abort-delsock":
+            case "/abort-deltarget": {
+                abort_path = path;
+                abort_sock = info.sock;
+                break;
+            }
+        }
+        return d.prepareHttpRequest(info);
+    }
+
+    cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        d.cancelPreparedHttpRequest(info);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        d.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+
+    auto saveDispatchContext() {
+        # the dispatch context of the request of an /abort-* case cannot be saved: its task ends the dispatch
+        # without running the request
+        *string path = remove abort_path;
+        if (path) {
+            if (path == "/abort-delsock") {
+                Socket s = remove abort_sock;
+                delete s;
+                deleted.push(path);
+            } else {
+                Queue q = deleted;
+                delete self;
+                q.push(path);
+            }
+            throw "TEST-ERROR", "the dispatch context cannot be saved";
+        }
+        return d.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto save_data) {
+        d.restoreDispatchContext(save_data);
+    }
+}
+
+#! Pushes the controller's log messages of the requests that failed with the test's error
+class RequestErrorSignal inherits LoggerAppenderWithLayout {
+    public {
+        Queue errors();
+    }
+
+    constructor() : LoggerAppenderWithLayout("request-error", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /^Error .* for .*TEST-ERROR/) {
+            errors.push(params);
+        }
+    }
+}
+
+#! A server whose async target is a DeletingTarget
+class TestServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts, Queue listeners, Queue deleted) : HttpServer(opts) {
+        asyncTarget = new DeletingTarget(asyncTarget, listeners, deleted);
+    }
+}
+
+class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HTTP server: the dispatch of a request whose objects were deleted ends", "1.0",
+            \ARGV) {
+        addTestCase("h1: the socket is deleted after the request's result was made", \deletedTest(),
+            "/delsock-after");
+        addTestCase("h1: the socket is deleted by a request that fails", \deletedTest(), "/delsock-raise");
+        addTestCase("h1: the target is deleted after the request's result was made", \deletedTest(),
+            "/deltarget-after");
+        addTestCase("h1: the listener's Counter is deleted by a request that fails", \deletedTest(),
+            "/delcounter-raise");
+        addTestCase("h1: the socket is deleted by a preparation that fails", \deletedTest(), "/prep-delsock-raise");
+        addTestCase("h1: the listener's Counter is deleted by a preparation that fails", \deletedTest(),
+            "/prep-delcounter-raise");
+        addTestCase("h1: the target is deleted in the preparation, and the task cannot be submitted", \deletedTest(),
+            "/prep-deltarget");
+        addTestCase("h1: the socket is deleted when the dispatch context cannot be saved", \deletedTest(),
+            "/abort-delsock");
+        addTestCase("h1: the target is deleted when the dispatch context cannot be saved", \deletedTest(),
+            "/abort-deltarget");
+        set_return_value(main());
+    }
+
+    #! Returns the error that ends the reads of the connection, after any data that it receives
+    private static string readToEnd(Socket s) {
+        while (True) {
+            try {
+                s.recvBinary(65536, HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }
+    }
+
+    #! Stops the server, whose target may have been deleted
+    private static stopServer(HttpServer srv) {
+        try {
+            srv.stop();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! Ends a count that a failing run left, so that the stops that wait for it return
+    private static releaseCount(*Counter c) {
+        try {
+            while (c && c.getCount() > 0) {
+                c.dec();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    deletedTest(string path) {
+        Queue listeners();
+        Queue deleted();
+        OkHandler h();
+        RequestErrorSignal sig();
+        Logger logger("deleted-dispatch-objects", LoggerLevel::getLevelError());
+        logger.addAppender(sig);
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+        }, listeners, deleted);
+        on_exit stopServer(srv);
+        srv.setHandler("ok", "", NOTHING, h);
+        srv.setDefaultHandler("ok", h);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        Socket sock();
+        on_exit sock.close();
+        sock.connect("127.0.0.1:" + li.port, HangTimeout);
+        sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
+        HttpServer::HttpListenerInterface l = listeners.get(HangTimeout);
+        # the Counter that counts the request (a deleted Counter is no value)
+        *Counter dc = l.dispatch_counter;
+        on_exit releaseCount(dc);
+        assertEq(path, deleted.get(HangTimeout), "the target has deleted the object of the case");
+
+        # the dispatch ends, whose connection is closed
+        if (path !~ /delcounter/) {
+            assertEq(0, dc.waitForZero(HangTimeout), "the count of the request ends");
+        }
+        assertEq("SOCKET-CLOSED", readToEnd(sock), "the connection of the request is closed");
+        # the error of a request that fails is logged, also when its Counter was deleted
+        if (path =~ /-raise$/) {
+            *string err;
+            try {
+                err = sig.errors.get(HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            # the error is logged in the phase of the request that failed
+            assertRegex(path =~ /^\/prep-/ ? "^Error preparing request for .*TEST-ERROR"
+                : "^Error handling keep-alive request for .*TEST-ERROR", err ?? "",
+                "the error of the request is logged");
+        }
+
+        # the stop of the listener returns; a failing run ends the count itself, so that the stop thread ends
+        Counter stop_done(1);
+        *hash<ExceptionInfo> stop_err;
+        background sub () {
+            on_exit stop_done.dec();
+            try {
+                srv.stopListenerID(li.id);
+            } catch (hash<ExceptionInfo> ex) {
+                stop_err = ex;
+            }
+        }();
+        int left = stop_done.waitForZero(HangTimeout);
+        if (left) {
+            releaseCount(dc);
+            stop_done.waitForZero(HangTimeout);
+        }
+        assertEq(0, left, "the stop of the listener returns");
+        assertEq(NOTHING, stop_err, "the stop of the listener raises no exception");
+        if (path =~ /^\/(prep|abort)-/) {
+            assertEq(0, h.handled.size(), "the handler of the request does not run");
+        }
+    }
+}

@@ -271,7 +271,9 @@ sub weak_cases() {
         RefReadHolder wo := o;
         out("weak-object-same", read_auto(\wo) == o);
         delete o;
-        out("weak-object-deleted-is-object", read_auto(\wo) instanceof object);
+        # the deleted object is read as it is (instanceof does not match a deleted object, which is no value for the
+        # object type: qore#7760)
+        out("weak-object-deleted-is-object", type(read_auto(\wo)) == Type::Object);
     }
 }
 
@@ -490,6 +492,269 @@ sub destructor_cases() {
     }
 }
 
+# reads through references to globals of the Program that the thread runs, which are read without the context of
+# the reference unless the global is imported, thread_local, or holds a reference or weak reference (qore#8263)
+our int g_loop;
+our int g_later = 1;
+our int g_thread_write = 1;
+our auto g_any = 1;
+our auto g_unset;
+our *int g_opt_int;
+our int g_int_unset;
+our hash<auto> g_exported = {"e": 1};
+our hash<auto> g_alias_src = {"a": 1};
+our hash<auto> g_ro_src = {"ro": 1};
+our auto g_holds_ref;
+our auto g_holds_ref_target = {"t": 1};
+our auto g_weak_hash;
+our auto g_weak_object;
+our int g_counter;
+our int g_assigned;
+our int g_ctor_count = 0;
+our auto g_plain_obj;
+our auto g_self;
+our auto g_switch;
+our hash<auto> g_switch_target = {"s": 1};
+our hash<auto> g_stack = {"gs": 1};
+thread_local int t_local = 1;
+
+#! a class whose constructor counts its calls
+class RefReadCounted {
+    constructor() {
+        ++g_ctor_count;
+    }
+}
+
+#! reads the reference twice, giving the types read
+string sub read_twice_type(reference<auto> r) {
+    string a = type(r);
+    string b = type(r);
+    return a + "," + b;
+}
+
+#! reads the reference, runs the code given, and reads it again
+list<auto> sub read_twice_after(reference<auto> r, code c) {
+    auto a = r;
+    c();
+    return (a, r);
+}
+
+#! a recursion that reads a global through a reference until the stack limit
+auto sub stack_read_global(reference<auto> r, int d) {
+    auto v = r;
+    return stack_read_global(\g_stack, d + 1);
+}
+
+namespace RefReadNs {
+    our hash<auto> g_ns;
+}
+
+#! reads the reference after the code given ran
+auto sub read_after(reference<auto> r, code c) {
+    c();
+    return r;
+}
+
+#! reads the int reference after the code given ran
+int sub read_int_after(reference<int> r, code c) {
+    c();
+    return r;
+}
+
+class RefReadGlobalReader {
+    #! reads globals through references in a method: the read has no object context of the method
+    int read() {
+        return read_int(\g_later) + read_int(\g_loop);
+    }
+}
+
+sub global_cases() {
+    {
+        int sum;
+        for (int n = 0; n < 50; ++n) {
+            g_loop = n;
+            sum += read_int(\g_loop);
+        }
+        out("global-int-loop", sum);
+    }
+    out("global-read-after-change", read_int_after(\g_later, sub () { g_later = 9; }));
+    out("global-read-after-change-auto", read_after(\g_later, sub () { g_later = 10; }));
+    out("global-read-after-thread-write", read_int_after(\g_thread_write, sub () {
+        Counter c(1);
+        code w = sub () { g_thread_write = 11; c.dec(); };
+        background w();
+        c.waitForZero();
+    }));
+    out("global-in-method", (new RefReadGlobalReader()).read());
+    RefReadNs::g_ns = {"ns": 1};
+    out("global-namespace", read_auto(\RefReadNs::g_ns));
+    out("global-root-namespace", read_int(\::g_later));
+    # the type of the parameter is enforced as before
+    g_any = "str";
+    run("global-wrong-type", int sub () { return read_int(\g_any); });
+    g_any = 1;
+    run("global-wrong-type-after-change", int sub () { return read_int_after(\g_any, sub () { g_any = "x"; }); });
+    out("global-unset", read_auto(\g_unset));
+    out("global-unset-or-nothing", read_auto(\g_opt_int));
+    out("global-int-unset", read_auto(\g_int_unset));
+    run("global-int-unset-int-param", int sub () { return read_int(\g_int_unset); });
+    g_unset = 1;
+    delete g_unset;
+    out("global-deleted", read_auto(\g_unset));
+    out("global-null", read_after(\g_unset, sub () { g_unset = NULL; }));
+    # a global that holds a reference, which is followed in the context of the reference
+    g_holds_ref = \g_holds_ref_target;
+    out("global-holds-reference", read_auto(\g_holds_ref));
+    g_holds_ref_target.u = 2;
+    out("global-holds-reference-changed", read_auto(\g_holds_ref));
+    {
+        hash<auto> h = {"lr": 1};
+        g_holds_ref = \h;
+        out("global-holds-local-reference", read_auto(\g_holds_ref));
+    }
+    # a global that holds a value when the reference is read first and a reference when it is read again: each read
+    # checks what the global holds
+    g_switch = 1;
+    out("global-value-then-reference", read_twice_after(\g_switch, sub () { g_switch = \g_switch_target; }));
+    # a global that holds a weak reference
+    {
+        hash<auto> h = {"w": 1};
+        g_weak_hash := h;
+        out("global-weak-hash", read_auto(\g_weak_hash));
+        RefReadHolder o();
+        g_weak_object := o;
+        out("global-weak-object-same", read_auto(\g_weak_object) == o);
+        delete o;
+        out("global-weak-object-deleted", read_auto(\g_weak_object));
+    }
+    # a reference whose lvalue is a declaration with a constructor call evaluates the declaration (runs the
+    # constructor) at each read, as before (the variable that it assigns is not read here: an executable compiled
+    # with qcc reads it as NOTHING afterwards, before qore#8263 too)
+    out("global-decl-new-object", read_twice_type(\our RefReadCounted g_decl_obj()));
+    out("global-decl-new-object-count", g_ctor_count);
+    # a plain global that holds an object is read without running code, beside a declaration whose reference is
+    # read in the same function: only the reads of the declaration run its constructor (in a qcc executable, the
+    # declaration's node is a global reference whose evaluation runs the constructor: qore#8263 with qore#8291)
+    g_plain_obj = new RefReadCounted();
+    out("global-plain-object", read_twice_type(\g_plain_obj));
+    out("global-plain-object-count", g_ctor_count);
+    out("global-decl-new-object-again", read_twice_type(\our RefReadCounted g_decl_obj2()));
+    out("global-plain-object-after-decl", read_twice_type(\g_plain_obj));
+    out("global-decl-new-object-again-count", g_ctor_count);
+    # a global that holds a reference to itself (the description of the exception gives the stack size, which depends
+    # on the execution mode)
+    g_self = \g_self;
+    try {
+        out("global-self-reference", read_auto(\g_self));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("global-self-reference => %s\n", ex.err);
+    }
+    out("global-self-reference-after", read_int(\g_later));
+    # a recursion that reads a global through references reaches the stack limit, after which the reads are as before
+    try {
+        stack_read_global(\g_stack, 0);
+        printf("global-stack-limit => no exception\n");
+    } catch (hash<ExceptionInfo> ex) {
+        printf("global-stack-limit => %s\n", ex.err);
+    }
+    out("global-stack-limit-after", read_auto(\g_stack));
+    # a thread_local variable is read in each thread
+    {
+        out("thread-local", read_int(\t_local));
+        Counter c(1);
+        int tv;
+        code w = sub () { t_local = 5; tv = read_int(\t_local); c.dec(); };
+        background w();
+        c.waitForZero();
+        out("thread-local-other-thread", tv);
+        out("thread-local-unchanged", read_int(\t_local));
+    }
+    # globals imported into another Program, also under another name and read-only, are read through the variable
+    # of this Program; a reference to a global of the other Program is read in it
+    {
+        Program p(PO_NEW_STYLE);
+        p.importFunction("read_auto");
+        p.importGlobalVariable("g_exported");
+        p.importGlobalVariable("g_alias_src", "g_alias");
+        p.importGlobalVariable("g_ro_src", True);
+        p.parse("our hash<auto> g_child = {\"c\": 1};\n"
+            "auto sub read_exported() { return read_auto(\\g_exported); }\n"
+            "auto sub read_alias() { return read_auto(\\g_alias); }\n"
+            "auto sub read_ro() { return read_auto(\\g_ro_src); }\n"
+            "auto sub read_child() { return read_auto(\\g_child); }\n"
+            "reference<auto> sub get_child_ref() { return \\g_child; }\n"
+            "sub set_child(int v) { g_child.v = v; }\n"
+            "auto sub read_given(reference<auto> r) { return r; }\n", "child");
+        p.run();
+        out("imported-global", p.callFunction("read_exported"));
+        g_exported.f = 2;
+        out("imported-global-changed", p.callFunction("read_exported"));
+        out("imported-global-alias", p.callFunction("read_alias"));
+        g_alias_src.b = 2;
+        out("imported-global-alias-changed", p.callFunction("read_alias"));
+        out("imported-global-read-only", p.callFunction("read_ro"));
+        out("child-global", p.callFunction("read_child"));
+        reference<auto> r = p.callFunction("get_child_ref");
+        out("child-global-reference", read_auto(\r));
+        out("child-global-reference-direct", r);
+        p.callFunction("set_child", 3);
+        out("child-global-reference-changed", read_auto(\r));
+        out("parent-global-in-child", p.callFunction("read_given", \g_later));
+        out("parent-imported-global-in-child", p.callFunction("read_given", \g_exported));
+        delete p;
+        try {
+            out("deleted-program-global-reference", read_auto(\r));
+        } catch (hash<ExceptionInfo> ex) {
+            out_ex("deleted-program-global-reference", ex);
+        }
+        out("imported-global-after-delete", g_exported);
+    }
+    # reads and writes through references to a global from several threads at once, and assignments of another
+    # global that the threads read through references
+    {
+        g_counter = 0;
+        g_assigned = 0;
+        hash<auto> res;
+        Counter start(1);
+        Counter done(Threads + 1);
+        code worker = sub (int id) {
+            start.waitForZero();
+            int last = -1;
+            bool ok = True;
+            for (int n = 0; n < Iterations; ++n) {
+                int v = read_int(\g_counter);
+                if (v < last) {
+                    ok = False;
+                }
+                last = v;
+                inc(\g_counter);
+                if (read_int(\g_assigned) < 0) {
+                    ok = False;
+                }
+            }
+            res{"t" + id} = ok;
+            done.dec();
+        };
+        code assigner = sub () {
+            start.waitForZero();
+            for (int n = 0; n < Iterations; ++n) {
+                g_assigned = n;
+            }
+            done.dec();
+        };
+        for (int i = 0; i < Threads; ++i) {
+            background worker(i);
+        }
+        background assigner();
+        start.dec();
+        done.waitForZero();
+        out("threads-global-sum", g_counter);
+        out("threads-global-reads-monotonic", (foldl $1 && $2, res.values()));
+        out("threads-global-count", res.size());
+        out("threads-global-assigned", g_assigned);
+    }
+}
+
 local_cases();
 closure_cases();
 path_cases();
@@ -500,3 +765,4 @@ program_cases();
 stack_cases();
 thread_cases();
 destructor_cases();
+global_cases();

@@ -284,8 +284,13 @@ public class YamlSchemaValidator {
         @return a new YamlSchemaValidator
 
         @throw YAML-SCHEMA-ERROR if the file cannot be read or schema is invalid
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
+            the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static YamlSchemaValidator load(string location) {
+        check_caller_file_access(sprintf("the schema file %y", location));
         string content = ReadOnlyFile::readTextFile(location);
         return new YamlSchemaValidator(content);
     }
@@ -294,8 +299,13 @@ public class YamlSchemaValidator {
     /** @param location the file path to the YAML schema
 
         @return a new YamlSchemaValidator
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
+            the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static YamlSchemaValidator loadYaml(string location) {
+        check_caller_file_access(sprintf("the schema file %y", location));
         string content = ReadOnlyFile::readTextFile(location);
         hash<auto> schema_hash = parse_yaml(content);
         return new YamlSchemaValidator(schema_hash);

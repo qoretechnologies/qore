@@ -46,6 +46,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -758,6 +759,73 @@ constexpr uint16_t QORE_AOT_HANDLER_ABANDON_RETURN_VERSION = QORE_AOT_BATCH_AOT3
 constexpr uint16_t QORE_AOT_MISSING_RETURN_LOCATION_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
 //! First format version whose closure records have the location of the closure's signature (see v54 above, qore#7787)
 constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+//! v55 (the AOT4 batch; the reader refuses v54 and older images, also those that a qcc executable embeds):
+//!      - the signature flags of a user variant (a function, constructor, method or static method variant) have the
+//!        bit QORE_AOT_SIG_FLAG_DEPRECATED (0x0020) when the variant is declared deprecated: the variant read gets
+//!        QCF_DEPRECATED, and a call to it gives the DEPRECATED warning that a call to the variant parsed from source
+//!        gives; no record grows (qore#7899)
+//!      - call-reference entry records (QoreAOTCallRefEntry) are 48 bytes: a closure's entry (<closure>_direct_fast_cref)
+//!        has the number (ncaptures) and names (capture_names) of its captured values after the parameter kinds, and
+//!        images register them with qore_aot_register_callref_entries_v2() / qore_aot_unregister_callref_entries_v2()
+//!        (weak); qore_aot_register_callref_entries_v1() / _unregister_..._v1(), which v54 images call from their
+//!        constructor functions with 40-byte records before the reader can refuse them, are kept as no-ops (qore#5578 A2)
+//!      - no other format change, but the code that a v54 compiler wrote calls other runtime entry points:
+//!        qore_rt_call_ref_*_v1() also call closures and calls into a module's Program, and call sites keep no per-site
+//!        slot (qore#5578 A2)
+//!      - SetImplicitArgv (opcode 275, Base group) can have two operands, the values of a fold's implicit argument
+//!        list (the accumulator and the element), which it sets in one of the thread's spare lists; its result, the
+//!        old arguments, is borrowed by the IR interpreter (no ReleaseOwnedTemp of it follows the PopImplicitArg) and
+//!        referenced by native code (its PopImplicitArg releases it); no other format change, but the code that a v55
+//!        compiler writes calls qore_rt_push_implicit_args2() for it instead of building the list per element
+//!        (qore#5809)
+//!      - debugger steps record their matching statement end, and source throw and rethrow records can name
+//!        the fallthrough block used when a debugger dismisses the exception (qore#5825, qore#7919)
+//!      - the exit restoration table of a serialized IR function (qore_aot_write_ir_catch_tables()) is followed by the
+//!        exit releases of its iterators: a u32 count and, sorted by position, (u16 block index, u16 instruction
+//!        index, u16 value count, u32 value id for each value) entries, the values that the frame's exit on an
+//!        exception releases before the iterator of a fold whose expression has no handler around it (its accumulator
+//!        and its element, QoreIRIteratorCreateInstruction::exit_release_values), which the IR interpreter that runs a
+//!        module's debug IR releases in the AST interpreter's order (qore#7930); each entry's values are followed by a
+//!        u16 count and the u32 value ids of the temporaries of the fold's expression, which the exit releases before
+//!        them (QoreIRIteratorCreateInstruction::exit_release_temps, qore#7976), in which a value id 0 separates their
+//!        temp scopes; an entry has values or temporaries
+//!      - the exit release table of a serialized IR function is followed by its exception cleanup releases: a u32
+//!        count and, sorted by position, (u16 block index, u16 instruction index, u32 value 1) entries, the
+//!        ReleaseOwnedTemp instructions of the exception cleanup of a functional operator
+//!        (QoreIRInstruction::exception_cleanup_release), which the IR interpreter that runs a module's debug IR does
+//!        not count as uses of the values that they release, as for the IR that it was made from: a fold over an
+//!        iterator then releases its first element when the next accumulator replaces it (qore#7975)
+//! The shared format version for the changes of the AOT4 batch (see v55 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
+//! v56 (the AOT5 batch; the reader refuses v55 and older images, also those that a qcc executable embeds):
+//!      - a date literal without an explicit time zone (an absolute date whose zone is the ambient one) is written as
+//!        value tag VT_AMBIENT_DATE (23) with its civil fields: year (u16), month, day, hour, minute and second (u8
+//!        each) and microseconds (u32); the reader resolves them in the time zone that the loading Program has when
+//!        the image is loaded, before any %set-time-zone directive of the image is replayed; a date literal with an
+//!        explicit offset is written as before (qore#8045)
+//!      - the reverse iterator of a foldr (IteratorCreateReverse, opcode 294) is written in the IteratorCreate group
+//!        (45, QoreIRIteratorCreateInstruction) instead of the Base group, with a u32 iterable value id of 0 after its
+//!        common fields (its iterable is its only operand), so that the exit release table of a serialized IR function
+//!        gives its exit releases (the accumulator and the element of a foldr with no handler around it, and the
+//!        temporaries of its expression), as for the iterator of a foldl; the reader takes the opcode only in the
+//!        IteratorCreate group (qore#8076)
+//! The shared format version for the changes of the AOT5 batch (see v56 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT5_VERSION = 56;
+//! First format version with the civil fields of an ambient date literal (VT_AMBIENT_DATE, see v56 above, qore#8045)
+constexpr uint16_t QORE_AOT_AMBIENT_DATE_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
+//! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
+//! qore#7899)
+constexpr uint16_t QORE_AOT_DEPRECATED_VARIANT_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! First format version whose serialized IR functions record the values that the frame's exit releases before the
+//! iterator of a fold, and the temporaries of the fold's expression released before them (see v55 above, qore#7930,
+//! qore#7976)
+constexpr uint16_t QORE_AOT_EXIT_RELEASE_VALUES_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! First format version whose serialized IR functions record the releases of the exception cleanup of their
+//! functional operators (see v55 above, qore#7975)
+constexpr uint16_t QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! First format version in which the reverse iterator of a foldr is written in the IteratorCreate group with its exit
+//! releases (see v56 above, qore#8076)
+constexpr uint16_t QORE_AOT_FOLDR_EXIT_RELEASE_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).
@@ -803,14 +871,23 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! debug IR of a v54 image has the release of what a handler compiled as a function of its own handed over on the
 //! paths of a debugger's requests that abandon its return (qore#7625), its closure records have the location of the
 //! closure's signature, and its native code passes the location of the signature to the missing return value helper
-//! of a fast entry (qore#7787)
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+//! of a fast entry (qore#7787).
+//! Old compiled artifacts must be rebuilt (see v55 above): the reader refuses v54 and older images the same way; the
+//! signature of each deprecated user variant of a v55 image records that it is deprecated (qore#7899), and its IR
+//! functions record the exit releases of their iterators (qore#7930).
+//! Old compiled artifacts must be rebuilt (see v56 above): the reader refuses v55 and older images the same way; the
+//! ambient date literals of a v56 image keep their civil fields and are resolved in the loading Program's zone
+//! (qore#8045), and the reverse iterators of its foldr operators have their exit releases (qore#8076)
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
 constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
 //! Variant-flags bit of FUNCTIONS and METHODS records (QORE_AOT_FEAT_METHOD_SYNC): the variant is synchronized
 constexpr uint8_t QORE_AOT_VARIANT_FLAG_SYNCHRONIZED = 0x01;
 //! Variant-flags bit of FUNCTIONS records (QORE_AOT_VARIANT_PUBLIC_VERSION): the variant is module-public
 constexpr uint8_t QORE_AOT_VARIANT_FLAG_PUBLIC = 0x02;
+//! Signature-flags bit of a user variant's signature (writeVariantSignature(), see v55 above): the variant is declared
+//! deprecated (QCF_DEPRECATED), and a call to it gives a DEPRECATED warning as with its source (qore#7899)
+constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
 //! First format version with source locations of calls, members and default arguments (see v26 above).
 constexpr uint16_t QORE_AOT_SOURCE_LOCATIONS_VERSION = 26;
 //! First format version whose ListIndexSlice steps record which selectors are ranges (see v27 above).
@@ -953,16 +1030,22 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT3_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
 static_assert(QORE_AOT_HANDLER_ABANDON_RETURN_VERSION == QORE_AOT_BATCH_AOT3_VERSION
     && QORE_AOT_MISSING_RETURN_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION
-    && QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT3_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT3_VERSION,
-    "the format changes of the AOT3 batch share one format version (v54), which the reader requires");
+    && QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION,
+    "the format changes of the AOT3 batch share one format version (v54)");
+static_assert(QORE_AOT_DEPRECATED_VARIANT_VERSION == QORE_AOT_BATCH_AOT4_VERSION
+    && QORE_AOT_EXIT_RELEASE_VALUES_VERSION == QORE_AOT_BATCH_AOT4_VERSION,
+    "the format changes of the AOT4 batch share one format version (v55)");
+static_assert(QORE_AOT_AMBIENT_DATE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
+    && QORE_AOT_FOLDR_EXIT_RELEASE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT5_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT5_VERSION,
+    "the format changes of the AOT5 batch share one format version (v56), which the reader requires");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
@@ -1537,6 +1620,8 @@ enum class QoreAOTValueTag : uint8_t {
     //! String in an encoding other than UTF-8 (from format version 24).
     //! Encoded as byte length(u32) + string offset(u32) + encoding name offset(u32).
     VT_STRING_ENC = 22,
+    //! Civil date resolved in the loading Program: year(u16), month/day/hour/minute/second(u8), microseconds(u32).
+    VT_AMBIENT_DATE = 23,
 };
 
 //! Returns true if a string constant cannot be an AOTExprKind::CONST_STRING (see format version 24)
@@ -2235,6 +2320,10 @@ public:
     //! value and fails narrowing.  Mutable so readValue can be called on a
     //! const-referenced reader (common from handler paths).
     mutable bool wrap_const_ref_in_rcr = false;
+
+    //! Zone inherited when loading this image, before replaying any %set-time-zone directive.
+    //! An engaged null pointer represents UTC.
+    std::optional<const AbstractQoreZoneInfo*> ambient_literal_zone;
 
     //! When true, VT_CONST_REF returns a deferred RuntimeConstantRefNode if
     //! the ConstantEntry exists but its value has not been materialized yet.
@@ -2992,8 +3081,29 @@ private:
     bool old_set;
 };
 
+//! Returns the parse options that the Program of AOT module \a feature inherits from the Program \a p loading it
+/** A library module inherits none of them but PO_ENABLE_DEBUG (qore#6874), if the innermost module load of the thread
+    is the load of \a feature; otherwise the module inherits the restrictions of \a p
+*/
 DLLLOCAL QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
-        const QoreModuleParseOptionMask& mask);
+        const QoreModuleParseOptionMask& mask, const char* feature);
+
+//! Returns true if the innermost module load of the thread is the load of compiled module \a feature as library code
+/** The one test of the initialization of a compiled module for whether it is library code (qore#6874): its inherited
+    options (qore_get_masked_module_parse_options()), the restrictions of the calling code that a module that is not
+    library code takes (qore#8119, qore#7860) and the domains that its header declares; an initialization outside
+    its own load is not library code (fails closed)
+*/
+DLLLOCAL bool qore_module_load_is_own_library_load(const char* feature);
+
+//! Returns true if the innermost module load of the thread is the load of compiled module \a feature as a dependency
+//! of a library AOT module before that module's initialization (qore#6874)
+/** Such a dependency is required by the library module's compiled code, not by the code that loads the library
+    module: it takes none of the restrictions of the calling code (qore#7860), as its inherited options do not
+    (qore_get_masked_module_parse_options()); an initialization outside its own load is not such a dependency (fails
+    closed)
+*/
+DLLLOCAL bool qore_module_load_is_own_library_aot_dependency(const char* feature);
 
 //! Serialize the functional domains that the code of a Program uses into the FUNCTIONAL_DOMAIN section
 /** Nothing is written if \a dom is empty.  Loading an AOT module checks the restrictions of the Program loading it
@@ -5773,10 +5883,14 @@ typedef std::function<QoreValue(const QoreAOTBinaryReader& reader, const uint8_t
 bool serializeIRFunction(QoreAOTBinaryWriter& writer, const QoreIRFunction& func,
     const AOTExprWriteFunc& writeExpr);
 
-//! Writes the catch-exit depths, the catch-cleanup results and the exit restorations of an IR function, after its
-//! blocks (see QORE_AOT_CATCH_TABLES_VERSION, qore#6733, and QORE_AOT_EXIT_RESTORE_VERSION, qore#7379)
-/** Each table is a u32 count and (u16 block index, u16 instruction index, u32 value) entries sorted by position; the
-    index of an instruction is that of the written IR, in which a PushTempMarkPair is two instructions.
+//! Writes the catch-exit depths, the catch-cleanup results, the exit restorations and the exit releases of an IR
+//! function, after its blocks (see QORE_AOT_CATCH_TABLES_VERSION, qore#6733, QORE_AOT_EXIT_RESTORE_VERSION, qore#7379,
+//! and QORE_AOT_EXIT_RELEASE_VALUES_VERSION, qore#7930)
+/** Each of the first three tables is a u32 count and (u16 block index, u16 instruction index, u32 value) entries
+    sorted by position; the exit releases are a u32 count and (u16 block index, u16 instruction index, u16 value count,
+    u32 value id for each value, u16 temporary count, u32 value id for each temporary of the fold's expression)
+    entries sorted by position.  The index of an instruction is that of the written IR, in which a PushTempMarkPair is
+    two instructions.
 
     @return true on success, false (with the serialization error set) if an instruction is out of the format's range
 */
@@ -5944,6 +6058,44 @@ bool classifyAndWriteExpr(QoreAOTBinaryWriter& writer, const QoreValue& expr,
         const std::vector<AOTLocalSlotId>& parent_locals,
         const std::vector<AOTGlobalSlotId>& parent_globals,
         const AOTConstantReverseMap* const_reverse_map = nullptr);
+
+//! Write a GLOBAL_VARREF expression for \a global_var, matching parent_globals by exact Var* pointer identity first,
+//! then falling back to a name-only slot entry or a "name:<name>" reference (qore#8291)
+bool qore_aot_write_global_varref(QoreAOTBinaryWriter& writer, const Var* global_var,
+        const char* fallback_name, const std::vector<AOTGlobalSlotId>& parent_globals);
+
+//! Write the inner lvalue expression of a ParseReferenceNode, encoding any global/thread-local VarRefNewObjectNode at
+//! the lvalue root as ASSIGN(GLOBAL_VARREF, constructor) and any local/closure VarRefNewObjectNode at the lvalue root
+//! as LOCAL_VARREF using existing AOTExprKind tags so the variable identity is preserved across AOT serialization
+//! without changing the binary format (qore#8291)
+bool qore_aot_write_parse_ref_lvalue(QoreAOTBinaryWriter& writer, const QoreValue& lv_expr,
+        const std::vector<AOTLocalSlotId>& parent_locals,
+        const std::vector<AOTGlobalSlotId>& parent_globals,
+        const AOTConstantReverseMap* const_reverse_map = nullptr);
+
+//! Scope owner for a QoreValue root that tracks in-place root replacement (e.g., by
+//! qore_aot_normalize_parse_ref_lvalue()) and discards the current root unless released (qore#8291)
+struct AOTQoreValueRootGuard {
+    QoreValue& root;
+
+    explicit AOTQoreValueRootGuard(QoreValue& r) : root(r) {}
+
+    ~AOTQoreValueRootGuard() {
+        root.discard(nullptr);
+    }
+
+    AOTQoreValueRootGuard(const AOTQoreValueRootGuard&) = delete;
+    AOTQoreValueRootGuard& operator=(const AOTQoreValueRootGuard&) = delete;
+
+    void release() {
+        root = QoreValue();
+    }
+};
+
+//! Normalize the inner lvalue expression read for a ParseReferenceNode: mark local VarRefNode roots thread-safe and
+//! reconstruct any ASSIGN(GLOBAL_VARREF, init_expr) root emitted by qore_aot_write_parse_ref_lvalue() into an
+//! AOTGlobalVarRefInitNode (qore#8291)
+void qore_aot_normalize_parse_ref_lvalue(QoreValue& inner);
 
 //! Write a default-argument value payload for AOT metadata without a fallback marker
 /** Writes either a direct QoreAOTValueTag payload or a VT_EXPR_NATIVE payload.

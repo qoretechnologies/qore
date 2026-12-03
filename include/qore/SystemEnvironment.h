@@ -33,6 +33,8 @@
 
 #define _QORE_SYSTEMENVIRONMENT_H
 
+#include <qore/common.h>
+
 #include <cstddef>
 #include <string>
 
@@ -354,5 +356,66 @@ private:
     std::string value;
     bool is_set = false;
 };
+
+class QoreHashNode;
+
+//! returns the read-only copy of the environment of the process that the library made when it was initialized
+/** The copy holds the environment as it was when qore_init() initialized the library: before any module is loaded
+    and before any %Qore code runs, so code that changes the environment later (\c setenv(), \c unsetenv(), also a
+    module or %Qore code) does not change it.  In the \c qore program, in executables built by \c qcc and in an
+    application that initializes the library first in \c main(), it is the environment that the process was started
+    with, as far as no native code that ran before (a static initializer of the program or of a library loaded with
+    it) changed it; an application that changes the environment before it calls qore_init() decides what the copy
+    holds.
+
+    Use it for settings that must not be changeable by code that runs after the library was initialized, for example
+    security-relevant settings of a binary module that are read from the environment; use SystemEnvironment or
+    QoreEnvironmentValue for the current environment.  It is available on every platform, including those where the
+    environment of the process at startup cannot be read otherwise.
+
+    The hash maps each variable name to its value (<tt>hash<string, string></tt>), with the bytes of the environment
+    tagged with the default character encoding of the library (as in \c ENV); a name that the environment held more
+    than once has the value of its first entry, which \c getenv() returns, and an entry without \c '=' is left out.
+
+    The copy is made once and never changed: it can be read from any thread without a lock.  The library owns it: the
+    caller must not change it or release its reference; it may take a reference of its own (QoreHashNode::ref()) or a
+    copy (QoreHashNode::copy()), which it then releases.  The pointer is valid until qore_cleanup() releases the
+    copy; before qore_init() and after qore_cleanup(), the function returns \c nullptr.
+
+    @return the read-only copy of the environment at library initialization, owned by the library, or \c nullptr if
+    the library is not initialized
+
+    @par Example:
+    @code{.cpp}
+// the administrator's setting, as it was when the process started
+std::string allow;
+if (qore_get_startup_environment_value("APP_ALLOWED_CLASSES", allow)) {
+    applyAllowList(allow);
+}
+    @endcode
+
+    @note \c Qore::get_startup_environment() returns a copy of it to %Qore code
+
+    @see qore_get_startup_environment_value()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const QoreHashNode* qore_get_startup_environment();
+
+//! copies the value of a variable of the read-only copy of the environment that the library made at initialization
+/** See qore_get_startup_environment() for what the copy holds; the value is read without a lock.
+
+    @param name the name of the variable
+    @param value receives the bytes of the value if the variable was set; unchanged otherwise
+
+    @return true if the variable was set (also to an empty value) in the environment at library initialization,
+    false if not, or if the library is not initialized or \a name is \c nullptr
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_get_startup_environment_value(const char* name, std::string& value);
+
+//! defined if qore_get_startup_environment() and qore_get_startup_environment_value() are available (qore#8215)
+#define _QORE_HAS_STARTUP_ENVIRONMENT 1
 
 #endif

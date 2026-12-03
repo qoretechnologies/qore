@@ -40,16 +40,7 @@ public:
     DLLLOCAL MatrixXd fitTransform(const MatrixXd& X, const VectorXd& y,
         ExceptionSink* xsink);
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "SelectKBest"; }
-
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
 
     //! Get per-feature scores
     DLLLOCAL QoreListNode* getScores(ExceptionSink* xsink) const;
@@ -60,19 +51,48 @@ public:
     //! Get indices of selected features
     DLLLOCAL QoreListNode* getSelectedIndices(ExceptionSink* xsink) const;
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreSelectKBest* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
 
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
 private:
+    //! The state that a fit computes
+    struct FitState {
+        int n_features = 0;
+        VectorXd scores;
+        std::vector<bool> support;
+        int n_selected = 0;
+    };
+
     //! ANOVA F-statistic for each feature vs target (classification)
-    DLLLOCAL void computeFClassif(const MatrixXd& X, const VectorXd& y);
+    DLLLOCAL static void computeFClassif(const MatrixXd& X, const VectorXd& y, FitState& st);
 
     //! Mutual information between each feature and target
-    DLLLOCAL void computeMutualInfo(const MatrixXd& X, const VectorXd& y);
+    DLLLOCAL static void computeMutualInfo(const MatrixXd& X, const VectorXd& y, FitState& st);
 
     //! Select top-k based on scores
-    DLLLOCAL void selectTopK();
+    DLLLOCAL void selectTopK(FitState& st) const;
+
+    //! Computes the state of a fit aside; must be called with the lock held
+    /** @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int computeFit(const MatrixXd& X, const VectorXd& y, FitState& st, ExceptionSink* xsink) const;
+
+    //! Returns the selected columns of X for the given support mask
+    DLLLOCAL static MatrixXd selectColumns(const MatrixXd& X, const std::vector<bool>& support, int n_selected);
+
+    //! Makes a computed state the state of the selector; must be called with the lock held
+    DLLLOCAL void commit(FitState& st);
 
     int k;
     std::string score_func;
@@ -82,7 +102,6 @@ private:
     std::vector<bool> support;
     int n_selected = 0;
     std::vector<std::string> field_names;
-    mutable std::mutex mtx;
 };
 
 #endif

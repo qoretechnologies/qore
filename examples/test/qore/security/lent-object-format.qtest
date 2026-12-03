@@ -1,0 +1,282 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The non-public state of an object of a class that trusted code declared, which the host lends to code restricted
+# from a functional domain that the object is lent for (the file system, the network or external information, also
+# by parse options only), is withheld from that code as it is from sandboxed code (issue #7983): formatting
+# (%y, %Y, %N, %n, vsprintf(), also nested in a list, a hash or the object's public members) leaves it out, and
+# serialization and deserialization refuse it, also for a copy of the object and for an object of another library
+# module's class that its method creates; the class's own code, trusted code, unrestricted code, code restricted
+# only from other domains and the restricted code's own objects keep the full state, and reflection refuses the
+# non-public members to all restricted code as before.
+
+%modern
+%no-child-restrictions
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/lent-object-format"
+
+%requires QUnit
+%requires reflection
+%requires LentSecret
+%requires ConnectDataProvider
+
+%exec-class LentObjectFormatTest
+
+#! a function of the host that formats an object for its caller: the host's code decides for itself
+string sub host_show(object w) {
+    string str = sprintf("%y", w);
+    return (str =~ /tok-/ ? "secret" : "") + (str =~ /visible/ ? "public" : "");
+}
+
+#! a function of the host that creates an object for its caller under a host grant: it is not lent, but its state is
+#! what the host's code may use
+object sub host_make_granted() {
+    return SandboxManager::callWithSystemPolicy(object sub () { return new LentSecret::Holder("tok-granted"); });
+}
+
+#! the code of the borrowers
+const BorrowerSource = "%modern
+%requires reflection
+%requires LentSecret
+
+#! the formatting forms
+const Forms = (
+    \"%y\", \"%Y\", \"%N\", \"%n\", \"vsprintf\", \"list\", \"hash\",
+);
+
+#! returns what a string shows of the objects: their secrets, their public members
+string sub classify(string str) {
+    return (str =~ /tok-/ ? \"secret\" : \"\") + (str =~ /visible/ ? \"public\" : \"\");
+}
+
+#! formats the object with the given form
+string sub show(string form, object w) {
+    string str;
+    switch (form) {
+        case \"%y\": str = sprintf(\"%y\", w); break;
+        case \"%Y\": str = sprintf(\"%Y\", w); break;
+        case \"%N\": str = sprintf(\"%N\", w); break;
+        case \"%n\": str = sprintf(\"%n\", w); break;
+        case \"vsprintf\": str = vsprintf(\"%N\", (w,)); break;
+        case \"list\": str = sprintf(\"%N\", (1, (2, w))); break;
+        case \"hash\": str = sprintf(\"%y\", {\"a\": {\"b\": w}}); break;
+        default: throw \"UNKNOWN-FORM\", form;
+    }
+    return classify(str);
+}
+
+#! runs the given code; returns its result or the error of its exception
+string sub run(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! reads, writes and formats the lent objects in every form
+hash<string, string> sub run_all(object w, object helper, hash<SerializationInfo> data, object qp, int count) {
+    hash<string, string> rv;
+    for (int i = 0; i < count; ++i) {
+        rv = map {$1: show($1, w)}, Forms;
+        # the object's public member holds another lent object
+        rv.nested = classify(sprintf(\"%y\", w.nested));
+        rv.serialize = run(string sub () { return classify(sprintf(\"%y\", Serializable::serializeToData(w))); });
+        rv.serialize_nested = run(string sub () {
+            return classify(sprintf(\"%y\", Serializable::serializeToData({\"a\": (w.nested,)})));
+        });
+        rv.serialize_method = run(string sub () { return classify(sprintf(\"%y\", w.serializeToData())); });
+        rv.reflection = run(string sub () {
+            return classify(cast<NormalMember>(Class::getClass(w).getMember(\"token\")).getValue(w));
+        });
+        # the code of the object's class, of another class of the library acting for the caller, of the host
+        # a copy that the borrower makes holds the lent state
+        rv.copy = classify(sprintf(\"%y\", w.copy()));
+        rv.copy_serialize = run(string sub () {
+            return classify(sprintf(\"%y\", Serializable::serializeToData(w.copy())));
+        });
+        # an object of another module's class that a lent method creates
+        rv.other_module = classify(sprintf(\"%y\", helper.makeOther(\"tok-other\")));
+        rv.other_module_serialize = run(string sub () {
+            return classify(sprintf(\"%y\", Serializable::serializeToData(helper.makeOther(\"tok-other\"))));
+        });
+        # the trusted serialization APIs, which code that is not sandboxed can call
+        rv.serialize_trusted = run(string sub () {
+            return classify(sprintf(\"%y\", Serializable::serializeTrustedToData(w)));
+        });
+        rv.program_serialize = run(string sub () {
+            Program p(PO_NEW_STYLE);
+            return classify(sprintf(\"%y\", p.serializeToData(w)));
+        });
+        # an object that the host's code creates for the borrower under a host grant
+        rv.granted = classify(sprintf(\"%y\", host_make_granted()));
+        rv.own_class = classify(w.formatSelf(\"%y\"));
+        rv.library_for_caller = classify(helper.formatOther(w));
+        rv.host_code = host_show(w);
+        # a lent method that deserializes data creates lent objects
+        rv.deserialize = run(string sub () {
+            object o = helper.deserializeFor(data);
+            return o.formatSelf(\"%y\") =~ /tok-forged/ ? \"forged\" : \"none\";
+        });
+        # a data provider of the standard library whose options hold a credential
+        rv.qlib_provider = classify(sprintf(\"%y\", qp));
+        rv.qlib_provider_serialize = run(string sub () {
+            return classify(sprintf(\"%y\", Serializable::serializeToData(qp)));
+        });
+        rv.qlib_provider_method = run(string sub () { return classify(sprintf(\"%y\", qp.serializeToData())); });
+        # the borrower's own object
+        object own = new LentSecret::Holder(\"tok-own\");
+        rv.own_object = classify(sprintf(\"%y\", own));
+        rv.own_serialize = run(string sub () {
+            return classify(sprintf(\"%y\", Serializable::serializeToData(own)));
+        });
+    }
+    return rv;
+}
+";
+
+class LentObjectFormatTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the borrowers' code
+        const ExecModes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        #! the formatting forms of the borrowers
+        const Forms = ("%y", "%Y", "%N", "%n", "vsprintf", "list", "hash");
+
+        #! the borrowers that are restricted from a domain that the objects are lent for, by parse options only
+        const LentRestrictions = {
+            "file system and network": PO_NO_FILESYSTEM | PO_NO_NETWORK,
+            "external information": PO_NO_EXTERNAL_INFO,
+        };
+    }
+
+    constructor() : QUnit::Test("lent object state", "1.0", \ARGV) {
+        foreach string mode in (keys ExecModes) {
+            addTestCase("borrowers in " + mode, getModeTest(mode));
+        }
+        addTestCase("the host", \hostTest());
+        set_return_value(main());
+    }
+
+    #! returns the test of the given execution mode
+    private code getModeTest(string mode) {
+        return sub () { modeTest(mode); };
+    }
+
+    #! returns the results of a borrower restricted with the given options, or sandboxed
+    private static hash<string, string> borrow(string mode, int restrictions, bool sandboxed = False) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | restrictions);
+        # a Program created at runtime does not take the execution mode of the command line
+        p.setExecMode(ExecModes{mode});
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.importFunction("host_show");
+        p.importFunction("host_make_granted");
+        p.parse(BorrowerSource, "borrower");
+        # the host's objects, which it lends to the borrower; a nested object in a public member
+        LentSecret::Holder w("tok-secret", new LentSecret::Holder("tok-nested"));
+        LentSecret::Helper helper();
+        hash<SerializationInfo> data = Serializable::serializeToData(new LentSecret::Holder("tok-forged"));
+        # a data provider of the standard library with a password in its URL
+        ConnectDataProvider qp({"url": "http://user:tok-connect@127.0.0.1:1/", "use_discovery": False});
+        # tiered code is promoted after many calls
+        return p.callFunction("run_all", w, helper, data, qp, mode == "tiered" ? 1200 : 2);
+    }
+
+    #! returns what a borrower sees whose state of the lent objects is withheld (also a sandboxed one)
+    private static hash<string, string> withheld(bool sandboxed = False) {
+        hash<string, string> rv = map {$1: "public"}, Forms;
+        rv += {
+            "nested": "public",
+            "serialize": "SERIALIZATION-ERROR",
+            "serialize_nested": "SERIALIZATION-ERROR",
+            "serialize_method": "SERIALIZATION-ERROR",
+            "reflection": "REFLECTION-ACCESS-ERROR",
+            "copy": "public",
+            "copy_serialize": "SERIALIZATION-ERROR",
+            "other_module": "public",
+            "other_module_serialize": "SERIALIZATION-ERROR",
+            # sandboxed code cannot call the trusted APIs at all
+            "serialize_trusted": sandboxed ? "SANDBOX-ACCESS-ERROR" : "SERIALIZATION-ERROR",
+            "program_serialize": sandboxed ? "SANDBOX-ACCESS-ERROR" : "SERIALIZATION-ERROR",
+            "granted": "public",
+            "qlib_provider": "",
+            "qlib_provider_serialize": "SERIALIZATION-ERROR",
+            "qlib_provider_method": "SERIALIZATION-ERROR",
+            "own_class": "secretpublic",
+            "library_for_caller": "public",
+            # the host's code answers for itself, except for sandboxed callers in its chain of callers (qore#7146)
+            "host_code": sandboxed ? "public" : "secretpublic",
+            "deserialize": "DESERIALIZATION-ERROR",
+            # sandboxed code does not get the state of any object of a class that trusted code declared (qore#7146)
+            "own_object": sandboxed ? "public" : "secretpublic",
+            "own_serialize": sandboxed ? "SERIALIZATION-ERROR" : "secretpublic",
+        };
+        return rv;
+    }
+
+    #! returns what a borrower sees that gets the full state of the lent objects
+    /** @param reflection_refused true if the borrower is restricted from a domain, which refuses it the non-public
+        members by reflection
+    */
+    private static hash<string, string> full(bool reflection_refused) {
+        hash<string, string> rv = map {$1: "secretpublic"}, Forms;
+        rv += {
+            "nested": "secretpublic",
+            "serialize": "secretpublic",
+            "serialize_nested": "secretpublic",
+            "serialize_method": "secretpublic",
+            "reflection": reflection_refused ? "REFLECTION-ACCESS-ERROR" : "secret",
+            "copy": "secretpublic",
+            "copy_serialize": "secretpublic",
+            "other_module": "secretpublic",
+            "other_module_serialize": "secretpublic",
+            "serialize_trusted": "secretpublic",
+            "program_serialize": "secretpublic",
+            "granted": "secretpublic",
+            "qlib_provider": "secret",
+            "qlib_provider_serialize": "secret",
+            "qlib_provider_method": "secret",
+            "own_class": "secretpublic",
+            "library_for_caller": "secretpublic",
+            "host_code": "secretpublic",
+            "deserialize": "forged",
+            "own_object": "secretpublic",
+            "own_serialize": "secretpublic",
+        };
+        return rv;
+    }
+
+    modeTest(string mode) {
+        foreach hash<auto> i in (LentRestrictions.pairIterator()) {
+            assertEq(withheld(), borrow(mode, i.value), mode + ": a borrower restricted from " + i.key);
+        }
+        # sandboxed code was withheld the state before (qore#7146)
+        assertEq(withheld(True), borrow(mode, 0, True), mode + ": a sandboxed borrower");
+        # a domain that the objects are not lent for
+        assertEq(full(True), borrow(mode, PO_NO_PROCESS_CONTROL),
+            mode + ": a borrower restricted from another domain");
+        assertEq(full(False), borrow(mode, 0), mode + ": an unrestricted borrower");
+    }
+
+    hostTest() {
+        LentSecret::Holder w("tok-secret", new LentSecret::Holder("tok-nested"));
+        assertEq("secretpublic", host_show(w), "the host formats its object");
+        assertRegex("tok-nested", sprintf("%N", w), "the host formats the nested object");
+        hash<SerializationInfo> h = Serializable::serializeToData(w);
+        assertRegex("tok-secret-internal", sprintf("%y", h), "the host serializes its object");
+        LentSecret::Helper helper();
+        assertRegex("tok-forged", helper.deserializeFor(Serializable::serializeToData(
+            new LentSecret::Holder("tok-forged"))).formatSelf("%y"), "the host deserializes");
+    }
+}

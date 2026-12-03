@@ -1,0 +1,24 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%include InlineHandlerFlowLoop.qc
+
+%exec-class InlineHandlerFlowLoopPart6
+
+#! runs part 6 of 6 of the cases of InlineHandlerFlowLoopBase: half of the requests that abandon a return
+class InlineHandlerFlowLoopPart6 inherits InlineHandlerFlowLoopBase {
+    constructor() : InlineHandlerFlowLoopBase("InlineHandlerFlowLoopPart6", 6) {
+    }
+}

@@ -1,0 +1,19 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! a separated module for module-init-not-lent.qtest, which is not library code: the object that its init closure
+#! creates is the module's state, which is not lent (qore#7870)
+
+%modern
+%requires InitState
+
+module InitStateSep {
+    version = "1.0";
+    desc = "probe of the objects that a separated module that is not library code creates in its initialization";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        InitStateSep::SepRegistry::init();
+    };
+}

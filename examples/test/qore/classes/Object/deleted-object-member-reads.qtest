@@ -1,0 +1,181 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DeletedObjectMemberReadsTest
+
+# the object whose members are read after it was deleted
+class C {
+    public {
+        int a = 1;
+        hash<auto> h = {"x": 1};
+        *string s = "x";
+    }
+
+    auto bare() {
+        delete self;
+        return a;
+    }
+
+    auto viaSelf() {
+        delete self;
+        return self.a;
+    }
+
+    bool existsBare() {
+        delete self;
+        return exists a;
+    }
+
+    bool existsSelf() {
+        delete self;
+        return exists self.a;
+    }
+
+    auto nested() {
+        delete self;
+        return h.x;
+    }
+
+    auto loop() {
+        delete self;
+        auto rv = "unset";
+        # the read of a member of self in a loop is the cached (prehashed) read of the JIT and of AOT code
+        for (int i = 0; i < 3; ++i) {
+            rv = a;
+        }
+        return rv;
+    }
+
+    # a closure of the object that deletes the object while it runs, then reads a member of self
+    code getClosure() {
+        return auto sub () { delete self; return a; };
+    }
+
+    code getSelfClosure() {
+        return auto sub () { delete self; return self.a; };
+    }
+
+    callAfterDelete() {
+        delete self;
+        bare();
+    }
+
+    writeAfterDelete() {
+        delete self;
+        a = 2;
+    }
+}
+
+# a class with a member gate, which no read of a member of a deleted object calls
+class G {
+    public {
+        int calls = 0;
+    }
+
+    auto memberGate(string m) {
+        ++calls;
+        return m;
+    }
+
+    auto readAfterDelete() {
+        delete self;
+        return self.undeclared;
+    }
+}
+
+# a read of a member of a deleted object from outside it gives no value; in a method of the deleted object, a read of a
+# member of self raises OBJECT-ALREADY-DELETED, by the member's name and as self.<member>, and in a closure of it a read
+# by the member's name does, while self is no value there (qore#1223)
+public class DeletedObjectMemberReadsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DeletedObjectMemberReadsTest", "1.0") {
+        addTestCase("reads from outside the object give no value", \outsideTest());
+        addTestCase("reads of members of self raise", \selfTest());
+        addTestCase("reads by name in a closure of a deleted object raise; self is no value", \closureTest());
+        addTestCase("no member gate of a deleted object runs", \gateTest());
+        addTestCase("writes and method calls raise", \negativeTest());
+        set_return_value(main());
+    }
+
+    outsideTest() {
+        C x();
+        object o = new C();
+        auto ao = new C();
+        C c2();
+        C c3 = c2;
+        auto a3 = c2;
+        delete x;
+        delete o;
+        delete ao;
+        delete c2;
+        # each read twice, so that a cached read is made too
+        for (int i = 0; i < 2; ++i) {
+            assertNothing(x.a, "typed object member");
+            assertNothing(o.a, "object member");
+            assertNothing(ao.a, "auto member");
+            assertFalse(exists x.a, "exists of a member");
+            assertNothing(x.h.x, "nested member");
+            assertNothing(x{"a"}, "member by name");
+            string m = "a";
+            assertNothing(x.(m), "member by expression");
+            assertNothing(x{"a", "s"}, "slice");
+            assertNothing(keys x, "keys");
+            assertNothing(c3.a, "member through another reference to the object");
+            assertNothing(a3.a, "member through another untyped reference to the object");
+        }
+    }
+
+    selfTest() {
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { new C().bare(); });
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { new C().viaSelf(); });
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { new C().existsBare(); });
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { new C().existsSelf(); });
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { new C().nested(); });
+            assertThrows("OBJECT-ALREADY-DELETED", sub () { new C().loop(); });
+        }
+    }
+
+    closureTest() {
+        for (int i = 0; i < 2; ++i) {
+            # the object exists when the closure is called
+            C c();
+            code f = c.getClosure();
+            assertThrows("OBJECT-ALREADY-DELETED", f);
+            # in a closure of the deleted object, self is no value (qore#5931): self.<member> gives no value
+            C c2();
+            code g = c2.getSelfClosure();
+            assertNothing(g());
+        }
+    }
+
+    gateTest() {
+        G g();
+        assertEq("undeclared", g.undeclared, "the member gate answers while the object exists");
+        assertEq(1, g.calls);
+        delete g;
+        assertNothing(g.undeclared, "no value from outside once the object is deleted");
+        # the read through self raises the error of the member access: memberGate() is not called
+        try {
+            new G().readAfterDelete();
+            assertTrue(False, "the read through self raises");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("OBJECT-ALREADY-DELETED", ex.err);
+            assertEq(-1, ex.desc.find("memberGate"), "memberGate() is not called: " + ex.desc);
+        }
+    }
+
+    negativeTest() {
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { new C().callAfterDelete(); });
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { new C().writeAfterDelete(); });
+        # a deleted object is no value: a method call through a variable that holds one is a call on no value
+        C x();
+        delete x;
+        assertThrows("PSEUDO-METHOD-DOES-NOT-EXIST", sub () { x.bare(); });
+    }
+}

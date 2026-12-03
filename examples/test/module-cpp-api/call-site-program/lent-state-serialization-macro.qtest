@@ -1,0 +1,32 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "callsiteprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires callsiteprobe
+%requires QUnit
+
+%exec-class LentStateSerializationMacroTest
+
+#! _QORE_HAS_LENT_STATE_SERIALIZATION: the feature macro of the rule that withholds the non-public state of lent objects
+#! from code restricted from a lent domain (qore#7983)
+/** A binary module built with the library's public headers sees the macro; the rule itself is tested by
+    qore/security/lent-object-format.qtest
+*/
+class LentStateSerializationMacroTest inherits QUnit::Test {
+    constructor() : Test("_QORE_HAS_LENT_STATE_SERIALIZATION", "1.0", \ARGV) {
+        addTestCase("the macro is defined for binary modules", \macroTest());
+        set_return_value(main());
+    }
+
+    macroTest() {
+        assertTrue(CallSiteProbe::lentStateSerialization(), "the public headers define the macro");
+    }
+}

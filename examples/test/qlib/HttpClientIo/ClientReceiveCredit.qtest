@@ -384,6 +384,7 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         }
         addTestCase("h2: HTTPClient streaming (receive callback) gets every byte", \testHttpClientRecvCallback());
         addTestCase("h2: a stream whose buffered data was all sent is drained, not gone", \testH2DrainedStreamLive());
+        addTestCase("h2: a window update whose TLS write waits for a read is sent", \testH2WindowUpdateWaitsForRead());
         set_return_value(main());
     }
 
@@ -591,6 +592,63 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         assertEq(0, r.wait(), "the reader ended");
         assertNothing(r.err);
         assertEq(written + ChunkSize, r.bytes, "every byte arrives");
+    }
+
+    #! A stream WINDOW_UPDATE whose TLS write waits for a TLS read is sent once the read is done (issue #8058)
+    /** A TLS write made while a TLS read is incomplete (a partial TLS record) waits for the socket to be readable.  The
+        client's pass made its write first and then its read, and waited only for the socket to be readable: the
+        update stayed in the session while the server, which had sent the whole window, sent nothing more
+    */
+    testH2WindowUpdateWaitsForRead() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the TLS write is held only with dbg_http2_client_tls_write_waits_read()");
+        }
+        HttpClientIo::HttpClientConnectionManager mgr = getMgr("h2");
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(getUrl());
+        on_exit stream.cancel();
+        Queue q = stream.startSseStreaming("GET", "/", {"Accept": "text/event-stream"});
+        Writer w(handler.streams.get(HangGuard));
+        hash<auto> before = call_function("dbg_http_stream_credit_stats");
+        # the events are more than the stream's window: the last one needs the window update
+        int events = 64;
+        string payload = strmul("u", 1 + H2Window / events);
+        Counter written(1);
+        *hash<ExceptionInfo> write_err;
+        background sub () {
+            on_exit written.dec();
+            try {
+                foreach int i in (xrange(events)) {
+                    w.writeAll(sprintf("id: %d\ndata: %s\n\n", i, payload));
+                }
+                w.end();
+            } catch (hash<ExceptionInfo> ex) {
+                write_err = ex;
+            }
+        }();
+        # the client holds the whole window, so the server can send no more until the client's window update
+        assertGt(-1, call_function("dbg_http_stream_credit_wait_deferred", before.deferred + H2Window, HangGuard),
+            "the client receives the stream's window");
+        # the client's next TLS write, that of the window update granted as the events are taken, waits for a read
+        call_function("dbg_http2_client_tls_write_waits_read", 1);
+        on_exit call_function("dbg_http2_client_tls_write_waits_read", 0);
+        int n = 0;
+        # the item that ended the stream: the NOTHING sentinel for a clean end, or a hash with an "err" key
+        auto end;
+        while (True) {
+            auto e = q.get(HangGuard);
+            if (!e || e.hasKey("err")) {
+                end = e;
+                break;
+            }
+            assertEq(string(n), e.id);
+            ++n;
+        }
+        assertEq(0, call_function("dbg_http2_client_tls_write_waits_read", 0), "the window update's write waited");
+        assertEq(events, n, "the event Queue gets every event");
+        assertNothing(end, "the stream ends with the end sentinel, not an error");
+        assertEq(0, written.waitForZero(HangGuard));
+        assertNothing(write_err, "the server wrote every event");
     }
 
     testOneStreamNotRead(string proto) {

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - qcc native code generation and the release of boxed values by native code
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -94,6 +93,7 @@ class IRForwardedLocalReadTest inherits QUnit::Test {
         }
         addTestCase("ir tier", \testIrTier());
         addTestCase("aot", \testAot());
+        addTestCase("aot outlined", \testAotOutlined());
 
         set_return_value(main());
     }
@@ -128,6 +128,30 @@ class IRForwardedLocalReadTest inherits QUnit::Test {
             assertTrue(is_file(exe), sprintf("AOT -O%d compile produced an executable: %s", level, compile_out));
             assertEq(astOutput(), ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s",
                 shellQuote(libqore_dir), shellQuote(exe))), sprintf("AOT -O%d output matches AST", level));
+        }
+    }
+
+    #! the scenario compiled with its functions outlined into helpers of a few statements
+    /** A helper had none of the facts of the values of its coordinator, whose instructions it lowers: its native code
+        read the native value of a local as a value borrowed from the local, which a later write to the local released
+        before the member that the IR forwarded it to was read (qore#6379)
+    */
+    testAotOutlined() {
+        if (!is_file(qcc_bin) && !backquote("command -v " + qcc_bin + " 2>/dev/null")) {
+            testSkip("qcc not available");
+        }
+        TmpDir tmp("qore-ir-forwarded-local-read-");
+        foreach int level in ((0, 3)) {
+            string exe = sprintf("%s/scenario-outlined-O%d", tmp.path, level);
+            string compile_out = backquote(sprintf("QORE_AOT_OUTLINE_FN_MIN_INSTS=1 QORE_AOT_OUTLINE_FN_MIN_BLOCKS=1 "
+                "QORE_AOT_OUTLINE_FN_TARGET_INSTS=40 QORE_AOT_DEBUG=1 LD_LIBRARY_PATH=%s %s -O%d -o %s %s 2>&1",
+                shellQuote(libqore_dir), shellQuote(qcc_bin), level, shellQuote(exe), shellQuote(fixture)));
+            assertTrue(is_file(exe), sprintf("AOT -O%d outlined compile produced an executable: %s", level,
+                compile_out));
+            assertRegex("'ForwardedReadMethods::selfCalls' outlined [0-9]+ region", compile_out,
+                sprintf("AOT -O%d: the method with the forwarded reads is outlined", level));
+            assertEq(astOutput(), ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s",
+                shellQuote(libqore_dir), shellQuote(exe))), sprintf("AOT -O%d outlined output matches AST", level));
         }
     }
 

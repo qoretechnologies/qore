@@ -224,6 +224,13 @@ DLLLOCAL void rc_sync_to_thread(const RuntimeConfig& rc);
 */
 DLLLOCAL void rc_tls_set_call_site_ptr(const QoreProgramLocation** call_site_ptr);
 
+//! Sets the implicit element of the thread's RuntimeConfig and returns the old one
+/** The element is read and written directly in the thread's RuntimeConfig data, which is constant-initialized and needs
+    none of the set-up of rc_get_tls_ref(): the implicit element is set and restored for each element of a map, select
+    or streaming operator whose code reads it (qore#5694)
+*/
+DLLLOCAL int rc_tls_swap_element(int element);
+
 //! Sets the location of a call for the call stack frame of the called code for the helper's lifetime
 /** A call node sets it immediately before the code that creates the frame of the called code, after evaluating any
     expression that it evaluates before the call, such as the object of a method call; the frame takes it (see

@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+
+# the "restrictedbuiltinprobe" test module (module-cpp-api/restricted-builtin-class/restrictedbuiltinprobe-module.cpp)
+# is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class CApiMethodOwnerDomainTest
+
+#! A method call through the public C++ API is decided as a direct call, whatever code makes it (qore#8086)
+/** QoreExternalMethodFunction::evalStaticMethod() and QoreExternalMethodFunction::evalNormalMethod(), which take the
+    %Program of the method, called by the "restrictedbuiltinprobe" test module: a call of a builtin method of a class
+    that a %Program owns (added to its namespace at run time, as the classes of language bridge modules are, or created
+    for it) is decided against the options of that %Program, and against those of the calling code if that is code of
+    another %Program, as a direct call of the method is, whether the variant is selected for the arguments or fixed by
+    the caller, and whether code that is not module code makes the call, module code does, or restricted code does
+    through module code, also when the %Program given is not the one that owns the class; a method of a class that no
+    %Program owns is decided against the options of the calling code.  The calls of the C++ API that take no %Program
+    (QoreObject::evalMethod(), QoreObject::evalMethodVariant(), QoreObject::evalStaticMethod(),
+    QoreObject::evalStaticMethodVariant(), QoreClass::execConstructor(), QoreClass::execConstructorVariant()) are
+    decided in the same way; a function called in a %Program with QoreExternalFunction::evalFunction() without a
+    caller as when the call selects the variant (a builtin function against the options of that %Program, a
+    user function with a declared domain against those of the calling code); once the %Program that owns the class
+    has been deleted, a call of its code with a functional domain is refused, as a direct call is.  The controls: a
+    domain that the owning %Program allows, a %Program without restrictions, a %Program that calls into its own class,
+    and the options of the calling code after a refused call.  The checks are in
+    capi-method-owner-domain/capi-method-owner-domain-worker.q,
+    which is run in each execution mode.
+*/
+class CApiMethodOwnerDomainTest inherits QUnit::Test {
+    public {
+        #! the cases that the worker runs for each owner Program, with the variant selected for the arguments and fixed
+        const PerOwnerVariantCases = ("static-call", "normal-call", "owned-object-normal-call",
+            "source-class-normal-call", "module-static-call", "module-normal-call", "module-owned-object-normal-call",
+            "module-source-class-normal-call", "allowed-domain-static-call", "allowed-domain-normal-call",
+            "allowed-domain-source-class-normal-call", "allowed-domain-module-static-call",
+            "allowed-domain-module-normal-call", "object-static-call", "object-static-ctx-call", "object-normal-call",
+            "object-normal-ctx-call", "class-constructor-call", "class-constructor-type-call",
+            "class-constructor-class-call", "allowed-domain-class-constructor-call", "function-call");
+
+        #! the cases that the worker runs for each owner Program with the calls that take a variant given none
+        #! (qore#8227)
+        const PerOwnerNullVariantCases = ("object-static-call", "object-static-ctx-call",
+            "allowed-domain-object-static-call", "object-normal-call", "object-normal-ctx-call",
+            "allowed-domain-object-normal-call", "user-method-call", "class-constructor-call",
+            "allowed-domain-class-constructor-call");
+
+        #! the cases of a Program given that does not own the class, and of a class that no Program owns
+        const OtherProgramCases = ("other-program-normal-call", "other-restricted-program-normal-call",
+            "system-class-normal-call");
+
+        #! the cases of a restricted Program that calls into the Program without restrictions
+        const RestrictedCallerCases = ("restricted-caller-static-call", "restricted-caller-normal-call",
+            "restricted-caller-allowed-domain", "restricted-caller-other-program-normal-call",
+            "restricted-caller-system-class-normal-call", "restricted-caller-system-class-other-program-normal-call");
+
+        #! the cases of a restricted Program that calls module code that calls into the Program itself
+        const ViaModuleCases = ("restricted-via-module-static-call", "restricted-via-module-normal-call",
+            "restricted-via-module-owned-object-normal-call", "restricted-via-module-allowed-domain");
+
+        #! the cases of a Program that calls into its own class
+        const SelfCases = ("restricted-self-static-call", "restricted-self-normal-call",
+            "restricted-self-allowed-domain", "self-static-call", "self-normal-call");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string worker = get_script_dir() + DirSep + "capi-method-owner-domain" + DirSep
+            + "capi-method-owner-domain-worker.q";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("CApiMethodOwnerDomainTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    #! returns the cases with the variant selected for the arguments, then those with the variant fixed
+    private static list<string> variants(list<string> cases) {
+        return cases + (map $1 + "-variant", cases);
+    }
+
+    #! returns the cases of the worker, in the order it runs them
+    private static list<string> cases() {
+        list<string> per_owner = variants(PerOwnerVariantCases) + (map $1 + "-null-variant", PerOwnerNullVariantCases);
+        return (map "restricted-" + $1, per_owner) + (map "unrestricted-" + $1, per_owner)
+            + variants(OtherProgramCases)
+            + variants(RestrictedCallerCases) + ("restricted-caller-options-kept",)
+            + variants(ViaModuleCases) + ("restricted-via-module-options-kept",)
+            + variants(SelfCases) + ("restricted-self-options-kept",)
+            + variants(("restricted-caller-user-function-call", "user-function-restricted-program-call",
+                "restricted-caller-user-method-call", "user-method-restricted-program-call"))
+            + ("deleted-owner-direct-call",)
+            + variants(("deleted-owner-normal-call", "deleted-owner-object-static-call",
+                "deleted-owner-object-static-ctx-call", "deleted-owner-object-normal-call",
+                "deleted-owner-object-normal-ctx-call", "deleted-owner-class-constructor-call",
+                "deleted-owner-class-constructor-type-call", "deleted-owner-class-constructor-class-call",
+                "deleted-owner-allowed-domain"))
+            + (map $1 + "-null-variant", ("deleted-owner-object-static-call", "deleted-owner-object-static-ctx-call",
+                "deleted-owner-object-normal-call", "deleted-owner-object-normal-ctx-call",
+                "deleted-owner-class-constructor-call"))
+            + ("options-restored",);
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected output of the worker
+    private static string expected() {
+        return (map $1 + "=ok\n", cases()).join("");
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # the worker's own code runs with the execution mode, and the Programs that it creates with its argument
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker) + " " + mode), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered"), ExecModeHarness::IRTierName);
+    }
+}

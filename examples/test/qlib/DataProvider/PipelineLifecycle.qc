@@ -94,11 +94,17 @@ class PipelineLifecycleBase inherits QUnit::Test {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
 
-        addPartCase(1, "pipelines in global variables end with the program", \testGlobal());
-        addPartCase(1, "thread callback errors are raised", \testCallbackErrors());
-        addPartCase(1, "records refused by a synchronous pipeline are not counted", \testSyncCount());
-        addPartCase(1, "a synchronous pipeline processes the records of an iterator", \testSyncIterator());
-        addPartCase(1, "the queue threads release the pipeline when they end with the run", \testHoldReleased());
+        # each case takes about 30 s in a run that loads the modules from their source (QORE_TEST_SOURCE_MODULES=1),
+        # whose children compile the modules' code with JIT and tiered execution: three of them at most in a part
+        # (qore#7957)
+        addPartCase(1, "pipelines in global and top-level variables end with the program", \testGlobal(),
+            (("global", "top-level", "global-idle"),));
+        addPartCase(7, "fan-out, aborted and copied pipelines in global variables end with the program", \testGlobal(),
+            (("global-fanout", "global-abort", "global-copy"),));
+        addPartCase(8, "thread callback errors are raised", \testCallbackErrors());
+        addPartCase(9, "records refused by a synchronous pipeline are not counted", \testSyncCount());
+        addPartCase(9, "a synchronous pipeline processes the records of an iterator", \testSyncIterator());
+        addPartCase(9, "the queue threads release the pipeline when they end with the run", \testHoldReleased());
         addPartCase(2, "waiters return when another thread aborts the run", \testRace(), "race-abort");
         addPartCase(3, "waiters return when another thread ends the run", \testRace(), "race-waitdone");
         addPartCase(4, "runs of a fan-out pipeline that flushes end when several threads end them", \testRace(),
@@ -118,8 +124,9 @@ class PipelineLifecycleBase inherits QUnit::Test {
         }
     }
 
-    testGlobal() {
-        map runCase($1), ("global", "top-level", "global-idle", "global-fanout", "global-abort", "global-copy");
+    #! the cases of the pipelines in global and top-level variables in \a cases
+    testGlobal(list<string> cases) {
+        map runCase($1), cases;
     }
 
     testCallbackErrors() {

@@ -1,0 +1,322 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes started without an execution mode and in qcc executables
+# test-platform: macos - AOT code generation and linking of qcc modules and executables, and binary module loading
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "callsiteprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ExecModeHarness
+
+%exec-class CallSiteProgramAotTest
+
+#! The Program of the code at the call site of the innermost builtin call, for AOT code (qore#7028)
+/** The code that calls the builtin is compiled with qcc: as a module that a sandboxed Program loads, and as the host's
+    executable.  The builtin call reports the Program of the code that made it, as for the code that the interpreter
+    runs: the Program of the module for the module's code (a module's code runs in its own Program), the sandboxed
+    Program for its own code, and the host for the host's code.
+*/
+class CallSiteProgramAotTest inherits QUnit::Test {
+    public {
+        const ModuleName = "CallSiteTenantMod";
+
+        #! the code of the module, which calls the builtin method of an object of the host
+        const ModuleCode = "%modern
+%requires callsiteprobe
+module CallSiteTenantMod {
+    version = \"1.0\";
+    desc = \"call-site Program test module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace CallSiteTenantMod {
+    #! calls the builtin method directly
+    public hash<auto> sub modReport(object o) {
+        return o.report();
+    }
+
+    #! returns a closure of the module that calls the builtin method
+    public code sub modClosure() {
+        return hash<auto> sub (object o) {
+            return o.report();
+        };
+    }
+
+    #! the ID of the module's Program, which its code runs in
+    public int sub modProgramId() {
+        return CallSiteProbe::report().current;
+    }
+
+    #! calls the builtin function through a call reference that it gets from a Program object
+    public hash<auto> sub modViaRef(Program p) {
+        code r = p.getCallReference(\"CallSiteProbe::report\");
+        return r();
+    }
+
+    #! calls the builtin function in a closure that it makes in a Program with an expression
+    public hash<auto> sub modExprClosure(Program p) {
+        code c = p.getExpression('auto sub () { return CallSiteProbe::report(); }', 'expr').eval();
+        return c();
+    }
+
+    #! returns a closure of the module that returns its argument
+    public code sub modArgClosure() {
+        return auto sub (auto a) { return a; };
+    }
+
+    #! calls the builtin function in a closure of its own
+    public hash<auto> sub modOwnClosure() {
+        code c = auto sub () { return CallSiteProbe::report(); };
+        return c();
+    }
+
+    #! calls the builtin function in a background expression
+    public hash<auto> sub modBackground() {
+        Queue q();
+        background q.push(CallSiteProbe::report());
+        return q.get();
+    }
+}
+";
+
+        #! the main script: prints one \"<case> <result>\" line per case
+        const MainCode = "%modern
+%requires callsiteprobe
+
+const TenantCode = \"%modern
+%requires CallSiteTenantMod
+hash<auto> sub via_module(object o) { return CallSiteTenantMod::modReport(o); }
+code sub module_closure() { return CallSiteTenantMod::modClosure(); }
+int sub module_program_id() { return CallSiteTenantMod::modProgramId(); }
+hash<auto> sub module_via_ref(Program p) { return CallSiteTenantMod::modViaRef(p); }
+hash<auto> sub module_background() { return CallSiteTenantMod::modBackground(); }
+hash<auto> sub module_expr_closure(Program p) { return CallSiteTenantMod::modExprClosure(p); }
+hash<auto> sub module_own_closure() { return CallSiteTenantMod::modOwnClosure(); }
+code sub mk_arg_closure() { return auto sub (auto a) { return a; }; }
+code sub mk_bmr(object o) { return \\\\o.report(); }
+# a method reference does not keep its object: the object lives in a global variable
+our object bmr_obj;
+code sub mk_bmr_own() { bmr_obj = CallSiteProbe::make(); return \\\\bmr_obj.report(); }
+code sub mk_bsr() { return \\\\CallSiteProbe::CtorProbe::sreport(); }
+code sub mk_hsm() { return \\\\HostInherited::sm(); }
+code sub mk_hfn() { return \\\\host_inherited_fn(); }
+class TenantSub inherits HostInherited {}
+our object gtc;
+code sub mk_sub_closure() { gtc = new TenantSub(); return gtc.mkcl(); }
+class TenantVariants inherits HostVariants {
+    static hash<auto> s(int x) { return CallSiteProbe::report(); }
+}
+code sub mk_vs() { return \\\\TenantVariants::s(); }
+code sub mk_arg_ref() { return \\\\ident(); }
+auto sub ident(auto a) { return a; }
+code sub module_arg_closure() { return CallSiteTenantMod::modArgClosure(); }
+hash<auto> sub expr_closure(Program p) {
+    code c = p.getExpression('auto sub () { return CallSiteProbe::report(); }', 'expr').eval();
+    return c();
+}
+hash<auto> sub expr_background(Program p) {
+    code c = p.getExpression('auto sub () { Queue q(); background q.push(CallSiteProbe::report()); return q.get(); }',
+        'expr').eval();
+    return c();
+}
+hash<auto> sub via_ref(Program p) { code r = p.getCallReference(\\\"CallSiteProbe::report\\\"); return r(); }
+code sub own_closure() { return hash<auto> sub (object o) { return o.report(); }; }
+\";
+
+# host code that the tenant inherits (qore#8010)
+public class HostInherited {
+    static hash<auto> sm() { return CallSiteProbe::report(); }
+    code mkcl() { return hash<auto> sub () { return CallSiteProbe::report(); }; }
+}
+public class HostVariants {
+    static hash<auto> s() { return CallSiteProbe::report(); }
+}
+public hash<auto> sub host_inherited_fn() { return CallSiteProbe::report(); }
+
+sub check(string name, int expected, hash<auto> h, int host) {
+    printf(\"%s %s\\n\", name, (h.call_site == expected && h.current == host)
+        ? \"ok\" : sprintf(\"FAIL: expected %d, current %d: %y\", expected, host, h));
+}
+
+#! as check(), for a builtin function, which runs in the Program of the code that calls it
+sub check_site(string name, int expected, hash<auto> h) {
+    printf(\"%s %s\\n\", name, h.call_site == expected ? \"ok\" : sprintf(\"FAIL: expected %d: %y\", expected, h));
+}
+
+Program tenant(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+SandboxManager sm();
+sm.setUncontrolledApiPolicy(True);
+tenant.setSandboxManager(sm);
+tenant.parse(TenantCode, \"tenant\");
+
+object probe = CallSiteProbe::make();
+int host = CallSiteProbe::report().current;
+int tenant_id = tenant.getProgramId();
+int module_id = tenant.callFunction(\"module_program_id\");
+printf(\"distinct %s\\n\", (host != tenant_id && host != module_id && tenant_id != module_id) ? \"ok\" : \"FAIL\");
+
+check(\"host\", host, probe.report(), host);
+code c = tenant.callFunction(\"own_closure\");
+check(\"tenant-closure\", tenant_id, c(probe), host);
+check(\"module-function\", module_id, tenant.callFunction(\"via_module\", probe), host);
+c = tenant.callFunction(\"module_closure\");
+check(\"module-closure\", module_id, c(probe), host);
+# a call reference that the code gets from another Program's object is not that Program's code
+Program trusted(PO_MODERN);
+trusted.parse(\"%requires callsiteprobe\\n\", \"trusted\");
+check_site(\"module-via-ref\", -1, tenant.callFunction(\"module_via_ref\", trusted));
+check_site(\"tenant-via-ref\", -1, tenant.callFunction(\"via_ref\", trusted));
+# nor is a closure that the code makes in another Program with an expression, or a background expression in it
+check_site(\"module-expr-closure\", -1, tenant.callFunction(\"module_expr_closure\", trusted));
+check_site(\"tenant-expr-closure\", -1, tenant.callFunction(\"expr_closure\", trusted));
+check_site(\"tenant-expr-background\", -1, tenant.callFunction(\"expr_background\", trusted));
+# a builtin in an argument expression of the host's call of a tenant's or module's closure or reference is the host's
+code ac = tenant.callFunction(\"mk_arg_closure\");
+code ar = tenant.callFunction(\"mk_arg_ref\");
+code mc = tenant.callFunction(\"module_arg_closure\");
+check_site(\"host-arg-closure\", host, ac(CallSiteProbe::report()));
+check_site(\"host-arg-ref\", host, ar(CallSiteProbe::report()));
+check_site(\"host-arg-named\", host, ac(a: CallSiteProbe::report()));
+check_site(\"host-arg-module-closure\", host, mc(CallSiteProbe::report()));
+code hc = hash<auto> sub () { return ac(CallSiteProbe::report()); };
+check_site(\"host-arg-in-closure\", host, hc());
+# the host's call of a tenant's reference to a builtin method or static method is not the host's call
+code bmr = tenant.callFunction(\"mk_bmr\", probe);
+check_site(\"host-tenant-method-ref\", -1, bmr());
+bmr = tenant.callFunction(\"mk_bmr_own\");
+check_site(\"host-tenant-own-method-ref\", -1, bmr());
+code bsr = tenant.callFunction(\"mk_bsr\");
+check_site(\"host-tenant-static-ref\", -1, bsr());
+code hbsr = hash<auto> sub () { return bsr(); };
+check_site(\"host-tenant-static-ref-in-closure\", -1, hbsr());
+# the host's call of a tenant's reference to code that the tenant inherits from the host is not the host's call
+code hsm = tenant.callFunction(\"mk_hsm\");
+check_site(\"host-tenant-inherited-static-ref\", -1, hsm());
+code hfn = tenant.callFunction(\"mk_hfn\");
+check_site(\"host-tenant-inherited-fn-ref\", -1, hfn());
+# a closure of inherited host code on a tenant subclass object, and a tenant variant overloading an inherited one
+code scl = tenant.callFunction(\"mk_sub_closure\");
+check_site(\"host-tenant-subclass-closure\", -1, scl());
+code vs = tenant.callFunction(\"mk_vs\");
+check_site(\"host-tenant-variants-host\", -1, vs());
+check_site(\"host-tenant-variants-tenant\", tenant_id, vs(1));
+# a closure of the module's own code is the module's code
+check_site(\"module-own-closure\", module_id, tenant.callFunction(\"module_own_closure\"));
+# a builtin that a background expression calls is the code of the Program that the expression runs in
+check_site(\"module-background\", module_id, tenant.callFunction(\"module_background\"));
+Queue q();
+background q.push(CallSiteProbe::report());
+check_site(\"host-background\", host, q.get());
+";
+
+        const Expected = "distinct ok\nhost ok\ntenant-closure ok\nmodule-function ok\nmodule-closure ok\n"
+            + "module-via-ref ok\ntenant-via-ref ok\nmodule-expr-closure ok\ntenant-expr-closure ok\n"
+            + "tenant-expr-background ok\nhost-arg-closure ok\nhost-arg-ref ok\nhost-arg-named ok\n"
+            + "host-arg-module-closure ok\nhost-arg-in-closure ok\nhost-tenant-method-ref ok\n"
+            + "host-tenant-own-method-ref ok\nhost-tenant-static-ref ok\nhost-tenant-static-ref-in-closure ok\n"
+            + "host-tenant-inherited-static-ref ok\nhost-tenant-inherited-fn-ref ok\n"
+            + "host-tenant-subclass-closure ok\nhost-tenant-variants-host ok\nhost-tenant-variants-tenant ok\n"
+            + "module-own-closure ok\nmodule-background ok\n"
+            + "host-background ok\n";
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("builtin call-site Program in AOT code", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+
+        addTestCase("a qcc module that a sandboxed Program loads", \moduleTest());
+        addTestCase("a qcc executable as the host", \executableTest());
+        set_return_value(main());
+    }
+
+    moduleTest() {
+        TmpDir tmp("qore-call-site-program-aot-mod-");
+        string src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        write(src_dir + "/" + ModuleName + ".qm", ModuleCode);
+        string main = tmp.path + "/main.qr";
+        write(main, MainCode);
+
+        # the module's source
+        int status;
+        string out = run(env(src_dir) + quote(qore_bin) + " " + quote(main), \status);
+        assertEq(0, status, out);
+        assertEq(Expected, out, "the module's source");
+
+        foreach string level in (("-O0", "-O3")) {
+            string mod_dir = tmp.path + "/qmod" + level;
+            mkdir(mod_dir);
+            string qmod = mod_dir + "/" + ModuleName + ".qmod";
+            string compile_out = run(env(src_dir) + quote(qcc_bin) + " " + level + " --module -o " + quote(qmod)
+                + " " + quote(src_dir + "/" + ModuleName + ".qm"), \status);
+            assertEq(0, status, compile_out);
+            assertTrue(is_file(qmod), "module compiled: " + compile_out);
+            # only the AOT image can satisfy the module requirement
+            out = run(env(mod_dir) + quote(qore_bin) + " " + quote(main), \status);
+            assertEq(0, status, out);
+            assertEq(Expected, out, "the AOT module " + level);
+        }
+    }
+
+    executableTest() {
+        TmpDir tmp("qore-call-site-program-aot-exe-");
+        string src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        write(src_dir + "/" + ModuleName + ".qm", ModuleCode);
+        string main = tmp.path + "/main.qr";
+        write(main, MainCode);
+        foreach string level in (("-O0", "-O3")) {
+            string exe = tmp.path + "/main" + level;
+            int status;
+            string compile_out = run(env(src_dir) + quote(qcc_bin) + " " + level + " -o " + quote(exe) + " "
+                + quote(main), \status);
+            assertEq(0, status, compile_out);
+            assertTrue(is_file(exe), "executable compiled: " + compile_out);
+            # the warnings of the module loader on stderr are not output of the executable
+            hash<ModeRunResult> r = ExecModeHarness::run_command(env(src_dir) + quote(exe));
+            assertEq(0, r.rc, r.out);
+            assertEq("", r.stderr, "the AOT executable " + level + ": stderr");
+            assertEq(Expected, r.stdout, "the AOT executable " + level);
+        }
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env(string module_dir) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s ", quote(libqore_dir),
+            quote(libqore_dir), quote(libqore_dir),
+            quote(module_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")));
+    }
+
+    private string run(string cmd, reference<int> status) {
+        return backquote(cmd + " 2>&1", \status);
+    }
+
+    private static write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        f.write(body);
+    }
+}

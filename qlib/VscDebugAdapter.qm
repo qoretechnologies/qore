@@ -102,6 +102,9 @@ module VscDebugAdapter {
     - the client is not notified when another debugger client changes a breakpoint
 
     @subsection vda_v0_3
+    - a \c "warning" event of the debug server (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning"), as the
+      warning that code compiled without \c qcc \c -g is loaded, is shown in the debug console as an \c important
+      output event (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
     - the \c "exit" event of the debug server at the end of a program run
       (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Exit", with the result of the run) is not sent to the IDE: the
       Debug Adapter Protocol has no event for it, and the \c exited event of a launched program is sent when its thread
@@ -110,6 +113,8 @@ module VscDebugAdapter {
       \c false, and an attached program ends with \c terminateDebuggee \c true; the \c restart request ends a
       launched program and launches it again, or attaches an attached program again; integers are shown in
       hexadecimal with the \c hex option of the \c format argument of requests
+    - @ref VscDebugAdapter::VscDebugLogger "VscDebugLogger" raises \c PERMISSION-DENIED for a log file given by code
+      restricted from the file system (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - the "Exceptions by code" exception filter stops at the exceptions with the codes of its condition
     - step-in targets: the \c stepInTargets request gives the calls of the current statement, and \c stepIn with a
       \c targetId steps into the chosen call
@@ -175,6 +180,8 @@ module VscDebugAdapter {
     - the output of a program of a remote debug server (\c qdbg-server) is shown in the IDE, and the server's own
       log is not sent as output; the output that a thread writes before it stops is shown before the stop; fixed
       \c qdbg-vsc-adapter writing every event of a remote debug server to the debug console of the IDE
+    - the adapter looks for and reads the files of sources only if the calling code may use the file system; the
+      debug server gives their text otherwise (qore#8205)
 
     @subsection vda_v0_2
     - updated to use a Logger
@@ -195,9 +202,18 @@ public class VscDebugLogger inherits Logger {
         bool m_logging = True;
     }
 
+    #! Creates the logger
+    /** @param filename the file to log to, created if it does not exist; no file is used if not given
+        @param appendToLog if @ref False "False", the file is truncated
+
+        @throw PERMISSION-DENIED a file is given and the calling code is restricted from the file system (see
+        @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    */
     constructor(*string filename, bool appendToLog) {
         setLevel("INFO");
         if (filename.val()) {
+            # the file is the caller's (qore#6980)
+            check_caller_file_access(sprintf("the log file %y", filename));
             VscLoggerAppender appender(self, "vsc-file-appender", filename);
             addAppender(appender);
 
@@ -353,7 +369,7 @@ public class VscDebugAdapter inherits DebugCommandLine {
         no event is handled while a request is handled.  The loop ends when a request such as \c disconnect ends
         the session or when the IDE closes the input.
     */
-    public run() {
+    public run() [dom=TERMINAL_IO] {
         Counter events_done(1);
         background processEvents(events_done);
         try {
@@ -396,7 +412,7 @@ vda.run();
 
         @see stopProgramOutputCapture()
     */
-    public bool captureProgramOutput() {
+    public bool captureProgramOutput() [dom=PROCESS_CONTROL,TERMINAL_IO] {
         if (m_outputCapture) {
             return False;
         }
@@ -431,7 +447,7 @@ vda.run();
     /** Waits until the output that was written before has been queued for the IDE, also if a process that a program
         started still has the pipes open.
     */
-    public stopProgramOutputCapture() {
+    public stopProgramOutputCapture() [dom=PROCESS_CONTROL,TERMINAL_IO] {
         if (!m_outputCapture) {
             return;
         }
@@ -809,6 +825,10 @@ vda.run();
             # the output of the programs of a remote debug server
             sendVscEvent("output", {"category": event.category, "output": event.output});
             break;
+        case "warning":
+            # a warning of the runtime about a debugged program, shown in the debug console (qore#7789)
+            sendVscEvent("output", {"category": "important", "output": sprintf("warning: %s\n", event.desc)});
+            break;
         }
     }
 
@@ -1150,7 +1170,7 @@ vda.run();
         \c source request
     */
     private:internal hash getSource(hash ls) {
-        if (!ls.source.val() && ls.file =~ /^\// && is_file(ls.file)) {
+        if (!ls.source.val() && ls.file =~ /^\// && isLocalFile(ls.file)) {
             return {"name": basename(ls.file), "path": ls.file, "sourceReference": 0};
         }
         hash src;
@@ -1232,6 +1252,38 @@ vda.run();
         if (!file || line < 1) {
             return;
         }
+        try {
+            return readFileLine(file, line);
+        } catch (hash<ExceptionInfo> ex) {
+            # the calling code may not use the file system: the file is not read here (qore#8205)
+            if (ex.err == "INVALID-FUNCTION-ACCESS") {
+                return;
+            }
+            rethrow;
+        }
+    }
+
+    #! Returns True if a file exists here, if the calling code may use the file system
+    private:internal bool isLocalFile(string file) {
+        try {
+            return checkLocalFile(file);
+        } catch (hash<ExceptionInfo> ex) {
+            # the calling code may not use the file system: the file is not looked for (qore#8205)
+            if (ex.err == "INVALID-FUNCTION-ACCESS") {
+                return False;
+            }
+            rethrow;
+        }
+    }
+
+    #! Returns True if a file exists; the functional domain is checked against the calling code (qore#8205)
+    private:internal bool checkLocalFile(string file) [dom=FILESYSTEM] {
+        return is_file(file);
+    }
+
+    #! Reads a line of a file; the functional domain is checked against the calling code before the file is looked
+    #! for (qore#8205)
+    private:internal *string readFileLine(string file, int line) [dom=FILESYSTEM] {
         *hash<auto> stat = hstat(file);
         if (!stat || stat.type != "REGULAR") {
             return;
@@ -1421,6 +1473,18 @@ vda.run();
         }
     }
 
+    #! Completes debugger configuration after the client installs its breakpoints
+    /** A launched program can continue past its bootstrap stop. For an attached program the adapter processes
+        the stop events held during configuration and reports any thread that remains stopped.
+
+        @param args optional request arguments. No fields are required.
+        @return nothing
+
+        @par Example
+        @code{.json}
+{"seq": 2, "type": "request", "command": "configurationDone"}
+        @endcode
+    */
     public nothing vsc_configurationDone(*hash args) {
         # the configuration phase has ended: the launched program held at its first bootstrap stop (see the
         # attach handling in processEvents()) may now run.  Resume it if it is held; if it has not yet reached

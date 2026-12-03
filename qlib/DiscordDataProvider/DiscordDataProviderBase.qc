@@ -148,7 +148,7 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y (%y) body: %y", method, rest.getUrl(), path, body);
+                debug("REST %y %y (%y) body: %y", method, rest.getSafeUrl(), path, body);
                 return rest.restDoRequest(method, path, body);
             } catch (hash<ExceptionInfo> ex) {
                 # the status code and headers of an error response

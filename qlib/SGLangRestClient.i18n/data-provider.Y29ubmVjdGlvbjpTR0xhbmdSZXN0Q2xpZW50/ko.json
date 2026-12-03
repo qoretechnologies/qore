@@ -16,7 +16,7 @@
           "message": "`/v1/*` 라우팅에 사용되는 OpenAI 호환 API 버전 세그먼트입니다. 기본값은 `v1`이며, SGLang은 현재 `v1`만 제공하지만, 이 옵션은 향후 호환성을 위해 허용합니다."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "OpenAI-Compatible API Version",
+          "source": "OpenAI-compatible API version",
           "message": "OpenAI 호환 API 버전"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "인증을 활성화한 SGLang 배포용 선택적 API 키; `Authorization: Bearer` 헤더로 전송됩니다. 로컬 추론 배포는 일반적으로 키가 필요하지 않습니다."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "대상 SGLang 인스턴스에서 제공하는 모델 이름; SGLang은 서버당 정확히 하나의 모델만 제공하므로 연결에서 이를 캡처합니다. 클라이언트 코드(예: `getModel()`을 통해)가 OpenAI 호환 요청 본문의 `model` 필드를 채우는 데 사용됩니다."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "모델 이름"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.short_desc": {

@@ -1,0 +1,358 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check compiles a program with qcc and runs the executable
+# test-platform: macos - AOT code generation and the layout of the nodes that AOT code reads inline
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTValueLayoutTest
+
+#! Tests that AOT code reads the fields of lists, hashes and objects that it tests inline at the offsets of the libqore
+#! that runs it (qore#7850, qore#7946)
+/** The private data of lists, hashes and objects is not covered by the AOT runtime identity: AOT code reads its
+    offsets from \c qore_rt_value_layout, which libqore fills when it is initialized, and takes the runtime helper of
+    the test when that libqore does not know the layout (a debug build leaves it unknown with
+    \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN).  The inline live-value check of a guarded call (qore#7850) and the weak share
+    test of a store (qore#7342) are checked: their code, and their results with the layout known and unknown.
+*/
+class AOTValueLayoutTest inherits QUnit::Test {
+    public {
+        #! a guarded call in a loop: a weakly assigned local given to a list<int> parameter, and a deleted object
+        const LiveSource = "%modern
+%allow-weak-references
+class C {}
+int sub size_of(list<int> l) { return l.size(); }
+int sub obj_size(object o) { return 1; }
+int sub weak_loop(int n) {
+    list<int> l = (1, 2);
+    list<int> w;
+    w := l;
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += size_of(w);
+    }
+    return t;
+}
+string sub freed_call() {
+    list<int> w;
+    {
+        list<int> l = (1, 2);
+        w := l;
+    }
+    try {
+        return sprintf(\"%d\", size_of(w));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub deleted_call() {
+    object o = new C();
+    object p = o;
+    delete o;
+    try {
+        return sprintf(\"%d\", obj_size(p));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+printf(\"%d %s %s\\n\", weak_loop(3), freed_call(), deleted_call());
+";
+
+        #! a weakly designated list stored in another local: the local gets a copy of its own (qore#7342)
+        const ShareSource = "%modern
+%allow-weak-references
+sub main() {
+    list<int> l = (1, 2);
+    list<int> w;
+    w := l;
+    list<int> c = w;
+    c[0] = 9;
+    printf(\"%y %y\\n\", l, c);
+}
+main();
+";
+    }
+
+    private {
+        string qore = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore);
+        string qcc = TestInterpreter::qcc_compiler() ?? "qcc";
+        TmpDir tmp("qore-aot-value-layout-");
+    }
+
+    constructor() : QUnit::Test("AOT value layout", "1.0", \ARGV) {
+        addTestCase("the live-value check of a guarded call is inline", \liveCheck());
+        addTestCase("the weak share test of a store reads the layout of the running libqore", \weakShare());
+        set_return_value(main());
+    }
+
+    liveCheck() {
+        string dump;
+        string exe = compile("live", LiveSource, 3, "QORE_DUMP_IR_AFTER_OPT=1", \dump);
+        string fn = getFunction(dump, "weak_loop");
+        # the fast path tests the value inline: the helper is called only where the layout is not known
+        list<string> blocks = getBlocks(fn);
+        int calls;
+        foreach string block in (blocks) {
+            if (block =~ /call i32 @qore_rt_value_is_live\(/) {
+                ++calls;
+                assertRegex("^layout_unknown", block, "the helper is called only for an unknown layout: " + block);
+            }
+        }
+        assertGt(0, calls, "the call of a weakly assigned local is checked: " + fn);
+        # the offsets are read from the layout of the running libqore through a pointer of the code's own, with
+        # invariant loads that are taken out of the loop: no block of the check reads them again
+        int reads;
+        foreach string block in (blocks) {
+            if (block =~ /@qore_aot_value_layout_ptr/) {
+                ++reads;
+                assertFalse(block =~ /^(live_|layout_known)/, "the layout is read before the loop: " + block);
+            }
+        }
+        assertGt(0, reads, "the offsets are read from the layout of the running libqore: " + fn);
+        # a weak symbol: a libqore without the table still loads the code, which then reads an unknown layout of its
+        # own in place of the table; the constructor of the code selects the table once, and the functions read only
+        # the pointer that it sets
+        assertTrue(dump =~ /^@qore_rt_value_layout = extern_weak global /m, "the table is a weak external symbol");
+        assertTrue(dump =~ /^@qore_aot_value_layout_ptr = internal (unnamed_addr )?global ptr @qore_aot_value_layout_unknown,/m,
+            "the pointer of the code reads an unknown layout until its constructor sets it: " + dump);
+        string init = getDefinition(dump, "qore_aot_value_layout_init");
+        assertTrue(init =~ /select i1 [^\n]*(@qore_aot_value_layout_unknown[^\n]*@qore_rt_value_layout|@qore_rt_value_layout[^\n]*@qore_aot_value_layout_unknown)/
+            && init =~ /store ptr [^\n]*@qore_aot_value_layout_ptr/,
+            "a missing table reads as an unknown layout: " + init);
+        assertTrue(dump =~ /^@llvm\.global_ctors = appending global [^\n]*@qore_aot_value_layout_init/m,
+            "the pointer is set when the code is loaded: " + dump);
+        assertFalse(fn =~ /@qore_rt_value_layout/, "the function reads the table only through the pointer: " + fn);
+        # the loop of the call reads nothing of the layout: the loads of the fields and of the pointer are taken out of
+        # it, which needs them to be speculatable (a dereferenceable pointer)
+        list<string> loop = getLoopBlocks(blocks);
+        assertGt(0, (select loop, $1 =~ /^live_/).size(), "the check is made in the loop: " + fn);
+        hash<string, bool> layout_values = getLayoutValues(fn);
+        foreach string block in (loop) {
+            assertFalse(readsLayout(block, layout_values), "the layout is read before the loop: " + block);
+        }
+        # the plain pointer, the usual node, is tested with one compare of its tag before the node path; an opaque
+        # reference is tested apart, only for a value that is not a plain pointer
+        int node_preds;
+        foreach string block in (blocks) {
+            if (block =~ /label %live_node[0-9]*[,\s]/) {
+                ++node_preds;
+                assertEq(1, (regex_extract(block, "(= icmp )", Qore::RE_Global) ?? ()).size(),
+                    "one tag compare before the node path: " + block);
+            }
+        }
+        assertGt(0, node_preds, "the node path is entered after a tag test: " + fn);
+        # the results of the AST interpreter and IR execution: a freed list and a deleted object are no value for the
+        # parameter (qore#7760)
+        checkRuns(exe, "6 RUNTIME-OVERLOAD-ERROR RUNTIME-OVERLOAD-ERROR");
+    }
+
+    weakShare() {
+        string dump;
+        string exe = compile("share", ShareSource, 0, "QORE_DUMP_LLVM_IR=1", \dump);
+        string fn = getFunction(dump, "main");
+        list<string> tests = select getBlocks(fn), $1 =~ /^ws_container/;
+        assertGt(0, tests.size(), "the store tests the container inline: " + fn);
+        # the fields are loaded once, in the entry block, through the pointer of the code: the test uses them
+        assertRegex("@qore_aot_value_layout_ptr", fn, "the function reads the pointer of the code: " + fn);
+        assertFalse(fn =~ /@qore_rt_value_layout\b/, "the function reads the table only through the pointer: " + fn);
+        hash<string, bool> fields = getLayoutFields(fn);
+        assertGt(0, fields.size(), "the fields are loaded from the layout of the running libqore: " + fn);
+        foreach string block in (tests) {
+            assertTrue(usesValue(block, fields), "the offsets are read from the layout of the running libqore: "
+                + block);
+        }
+        checkRuns(exe, "[1, 2] [9, 2]");
+    }
+
+    #! compiles \a src with qcc -O\a opt and the dump option \a dump_env, and returns the executable; \a dump gets stderr
+    private string compile(string name, string src, int opt, string dump_env, reference<string> dump) {
+        string path = tmp.path + DirSep + name + ".q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(src);
+        f.close();
+        string exe = tmp.path + DirSep + name;
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -O%d -o %s %s",
+            getEnv(), dump_env, qcc, opt, exe, path), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, name + ": qcc ends normally: " + r.stderr);
+        dump = r.stderr;
+        return exe;
+    }
+
+    #! runs the executable with the layout known and, with a debug build of the library, unknown: the results are the
+    #! same
+    private checkRuns(string exe, string expected) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "known layout: " + r.stderr);
+        assertEq(expected, trim(r.out), "known layout");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            r = ExecModeHarness::run_command(sprintf("%s QORE_DEBUG_VALUE_LAYOUT_UNKNOWN=1 %s", getEnv(), exe), NOTHING,
+                "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, "unknown layout: " + r.stderr);
+            assertEq(expected, trim(r.out), "unknown layout: the runtime helpers give the same results");
+        }
+    }
+
+    #! returns the definition of the function of \a name in the LLVM IR dump \a dump
+    private string getFunction(string dump, string name) {
+        # the name of a Qore function is followed by its signature hash
+        *list<*string> m = regex_extract(dump, sprintf("(define [^\\n]*@%s_[^\\n]*\\n(?:[^\\n]*\\n)*?\\}\\n)", name));
+        assertTrue(exists m[0], sprintf("the function %y is dumped: %s", name, dump));
+        return m[0] ?? "";
+    }
+
+    #! returns the definition of the function \a symbol (its exact name) in the LLVM IR dump \a dump
+    private string getDefinition(string dump, string symbol) {
+        *list<*string> m = regex_extract(dump, sprintf("(define [^\\n]*@%s\\([^\\n]*\\n(?:[^\\n]*\\n)*?\\}\\n)",
+            symbol));
+        assertTrue(exists m[0], sprintf("the function %y is dumped: %s", symbol, dump));
+        return m[0] ?? "";
+    }
+
+    #! returns the label of the basic block \a block (see getBlocks())
+    private static string getLabel(string block) {
+        return (block =~ x/^"?([-A-Za-z0-9_.$]+)"?:/)[0] ?? "";
+    }
+
+    #! returns the blocks of \a blocks that are in a loop: those that can be reached again from their successors
+    private static list<string> getLoopBlocks(list<string> blocks) {
+        hash<string, list<string>> succ;
+        foreach string block in (blocks) {
+            # in a function body, a block's label operands are those of its terminator
+            succ{getLabel(block)} = (regex_extract(block, "label %\"?([-A-Za-z0-9_.$]+)", Qore::RE_Global) ?? ());
+        }
+        list<string> rv = ();
+        foreach string block in (blocks) {
+            string label = getLabel(block);
+            hash<string, bool> seen;
+            list<string> todo = succ{label} ?? ();
+            bool in_loop;
+            while (todo) {
+                string next = shift todo;
+                if (next == label) {
+                    in_loop = True;
+                    break;
+                }
+                if (seen{next}) {
+                    continue;
+                }
+                seen{next} = True;
+                todo += succ{next} ?? ();
+            }
+            if (in_loop) {
+                push rv, block;
+            }
+        }
+        return rv;
+    }
+
+    #! returns the names of the values of the function definition \a fn that are the layout or addresses in it: those
+    #! defined with a layout symbol, and the addresses, selects and phis made of them
+    private static hash<string, bool> getLayoutValues(string fn) {
+        hash<string, bool> rv;
+        bool changed = True;
+        while (changed) {
+            changed = False;
+            foreach string line in (fn.split("\n")) {
+                *list<*string> def = (line =~ x/^\s+%"?([-A-Za-z0-9_.$]+)"? = (\w+)/);
+                if (!def || rv{def[0]}) {
+                    continue;
+                }
+                bool layout = line =~ /@(qore_aot_value_layout_ptr|qore_rt_value_layout|qore_aot_value_layout_unknown)\b/;
+                if (!layout && inlist(def[1], ("getelementptr", "select", "phi", "bitcast"))) {
+                    foreach *string op in (regex_extract(line, "%\"?([-A-Za-z0-9_.$]+)", Qore::RE_Global) ?? ()) {
+                        if (rv{op}) {
+                            layout = True;
+                            break;
+                        }
+                    }
+                }
+                if (layout) {
+                    rv{def[0]} = True;
+                    changed = True;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! returns the names of the values of the function definition \a fn that are fields of the layout: those loaded
+    #! from one of its addresses (see getLayoutValues())
+    private static hash<string, bool> getLayoutFields(string fn) {
+        hash<string, bool> layout_values = getLayoutValues(fn);
+        hash<string, bool> rv;
+        foreach string line in (fn.split("\n")) {
+            *list<*string> def = (line =~ x/^\s+%"?([-A-Za-z0-9_.$]+)"? = load [^\n]*?, ptr %"?([-A-Za-z0-9_.$]+)/);
+            if (def && layout_values{def[1]}) {
+                rv{def[0]} = True;
+            }
+        }
+        return rv;
+    }
+
+    #! returns True if the basic block \a block uses one of \a values as an operand
+    private static bool usesValue(string block, hash<string, bool> values) {
+        foreach string line in (block.split("\n")) {
+            # the operands: after the name that the line defines
+            line =~ s/^\s+%"?[-A-Za-z0-9_.$]+"? = //;
+            foreach *string op in (regex_extract(line, "%\"?([-A-Za-z0-9_.$]+)", Qore::RE_Global) ?? ()) {
+                if (values{op}) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    #! returns True if the basic block \a block reads the layout: names a layout symbol or loads from one of
+    #! \a layout_values (see getLayoutValues())
+    private static bool readsLayout(string block, hash<string, bool> layout_values) {
+        if (block =~ /@(qore_aot_value_layout_ptr|qore_rt_value_layout|qore_aot_value_layout_unknown)\b/) {
+            return True;
+        }
+        foreach *string addr in (regex_extract(block, "= load [^\n]*?, ptr %\"?([-A-Za-z0-9_.$]+)", Qore::RE_Global)
+                ?? ()) {
+            if (layout_values{addr}) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! returns the basic blocks of the function definition \a fn, each starting with its label
+    private static list<string> getBlocks(string fn) {
+        list<string> blocks = ();
+        string cur = "";
+        foreach string line in (fn.split("\n")) {
+            if (line =~ /^"?[-A-Za-z0-9_.$]+"?:/) {
+                if (cur.val()) {
+                    push blocks, cur;
+                }
+                cur = line + "\n";
+            } else if (cur.val() || line !~ /^define /) {
+                cur += line + "\n";
+            }
+        }
+        if (cur.val()) {
+            push blocks, cur;
+        }
+        return blocks;
+    }
+
+    #! returns the environment of a run: the library path and the module path of the test run
+    private string getEnv() {
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libdir, libdir);
+        if (ENV.QORE_MODULE_DIR) {
+            env += sprintf(" QORE_MODULE_DIR=%s", ENV.QORE_MODULE_DIR);
+        }
+        return env;
+    }
+}

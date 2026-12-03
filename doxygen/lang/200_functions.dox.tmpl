@@ -440,7 +440,12 @@ int sub fibonacci(int num) {
     @see @ref synchronized
 
     @subsection deprecated-functions "Deprecated" Functions
-    Functions declared with the @ref deprecated keyword will cause a @ref deprecated-warning "deprecated warning" to be raised when the function is referenced (but not when it's declared).
+    Functions and methods declared with the @ref deprecated keyword cause a @ref deprecated-warning "deprecated warning"
+    to be raised at parse time when a call resolves to a deprecated variant (including an abstract method variant), or
+    when a call is resolved at run time and every accessible candidate variant — including inherited and overridden
+    variants in a class hierarchy (excluding runtime-noop variants under @ref require-types "%require-types" or
+    @ref strict-args "%strict-args") — is
+    declared @ref deprecated (but not when the function or method is declared).
 
     In this way API functions (or methods) can be declared as @ref deprecated before eventual removal from the API set.
 
@@ -452,6 +457,10 @@ int sub fibonacci(int num) {
 
     @par Attribute List Syntax
     <tt>[dom=</tt><em>domain</em><tt>[,</tt><em>domain</em> ...<tt>][;]]</tt>
+
+    As <tt>[dom=</tt> after a parameter list starts an attribute list, an index expression that assigns to a
+    variable named \c dom (<tt>x[dom = y]</tt>) must be written with parentheses around the assignment:
+    <tt>x[(dom = y)]</tt> (since %Qore 3.0).
 
     The domains are given without the \c QDOM_ prefix, in upper or lower case, separated by commas; elements of the
     list are separated by semicolons, and a trailing semicolon is allowed.  The only key is \c dom; an unknown key or
@@ -517,7 +526,7 @@ public class Registry {
       including a call that dispatches to an override in a subclass, @ref Qore::call_function() "call_function()",
       @ref Qore::call_object_method() "call_object_method()", @ref Qore::create_object() "create_object()", a base
       class constructor run for a subclass without a base class constructor list, and the reflection API raise an
-      \c INVALID-FUNCTION-ACCESS exception.  This includes a call of a builtin method that a %Qore class (also one of
+      \c INVALID-FUNCTION-ACCESS exception naming the restricted domain.  This includes a call of a builtin method that a %Qore class (also one of
       a module or of another %Program) inherits from a builtin class of the domain and that the call reaches through a
       method of the %Qore class, such as the implementation of an abstract method that the class inherits from another
       parent class, or an overload of a method that the class declares itself: the builtin method is checked against
@@ -556,13 +565,14 @@ public class Registry {
     override.
 
     @par Functional Domains and User Modules
-    The code of a @ref user_modules "user module" runs in the module's own @ref Qore::Program "Program", which has the
-    restrictions of the %Program that loads the module, so module code that uses a functional domain that the loading
-    %Program may not use cannot be loaded by it.  A module that uses functional domains itself, such as a module that
-    registers process-wide functionality when it is loaded, declares them with the \c domains key of its
-    @ref user_module_declarations "module declaration": its %Program then does not have the restrictions of those
-    domains, if the module is found in a directory of the process-wide module path (see
-    @ref user_module_declarations).  The code that calls the module is still checked against its own restrictions.
+    The code of a @ref user_modules "user module" runs in the module's own @ref Qore::Program "Program".  A library
+    module (one found in a directory of the process-wide module path) is parsed with its own options whatever %Program
+    loads it; any other module has the restrictions of the %Program that loads it, so module code that uses a
+    functional domain that the loading %Program may not use cannot be loaded by it (see
+    @ref module_parse_option_masks).  A module declares the functional domains that its own code uses with the
+    \c domains key of its @ref user_module_declarations "module declaration", and its functions and methods that give
+    their callers a capability of a domain declare it.  The code that calls the module is still checked against its
+    own restrictions.
 
     @since %Qore 3.0
 */

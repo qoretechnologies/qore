@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
+# test-platform: macos - JIT and AOT code generation of method calls whose overrides return another type
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%exec-class MethodOverrideResultTypeTest
+
+#! the value of a method call is that of the override that the call runs, whatever the declared return type
+/** The declared return type of a method does not bind an override, which can return any value.  The compiled modes
+    took it as the type of the call's value: int(), float() and string() of a method call's result converted an
+    object of an override silently (qore#5660's checked conversion was dropped), and AOT code converted the value of
+    an override to the native type of the method that the code names, also with no conversion in the code
+    (qore#8037).  Every execution mode and the programs compiled with qcc at -O0 and -O3 must print what the AST
+    interpreter prints.
+*/
+class MethodOverrideResultTypeTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string prefix;
+        string worker = get_script_dir() + "/method-override-result-type.qr";
+    }
+
+    constructor() : QUnit::Test("MethodOverrideResultType", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT", \aotTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string astOutput() {
+        string ast = ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=ast "
+            + quote(worker), ExecModeHarness::NativeCheck::None);
+        # the AST interpreter refuses the object in each conversion and keeps the object of each override
+        assertRegex("^toInt: RUNTIME-OVERLOAD-ERROR\n", ast, "AST: int() of an override's object");
+        assertRegex("\nloopKeep: {<X object>: {}}\n", ast, "AST: the value of an override");
+        assertRegex("\nfinalSum: 6\n", ast, "AST: a final class's method");
+        return ast;
+    }
+
+    modesTest() {
+        string ast = astOutput();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode
+                + " " + quote(worker), ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=tiered "
+            + quote(worker)), ExecModeHarness::IRTierName);
+    }
+
+    aotTest() {
+        if (!qcc_bin) {
+            testSkip("no qcc");
+        }
+        string ast = astOutput();
+        TmpDir tmp("qore-method-override-result-type-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "method-override-result-type" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " " + quote(worker));
+            assertTrue(is_file(exe), opt + ": qcc produced the executable");
+            assertEq(ast, ExecModeHarness::run_any(prefix + quote(exe) + " -b"), "AOT " + opt);
+        }
+    }
+}

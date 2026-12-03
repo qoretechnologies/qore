@@ -336,8 +336,26 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
         return -1;
     }
 
+    private:internal {
+        #! The program of the code that created the provider (qore#7945)
+        /** Restricted code that is lent the provider is refused its connection and credentials, while restricted code
+            that created it gets them (see
+            @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a copy
+            keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
+            deserializes it, which holds what was serialized
+        */
+        transient *int secret_owner = SandboxManager::getCallerProgramId();
+    }
+
     #! Returns the underlying datasource — useful for cleanup or schema operations
+    /** @throw PERMISSION-DENIED the calling code is restricted and did not create the provider: the provider does not
+        give restricted code that it is lent the datasource, and so its credentials, that it was created with (see
+        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
+    */
     Qore::SQL::AbstractDatasource getDatasource() {
+        if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner, "datasource")) {
+            SandboxManager::checkSecretAccess(secret_owner, "datasource");
+        }
         return ds;
     }
 

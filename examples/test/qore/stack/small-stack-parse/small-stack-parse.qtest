@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - thread stack sizes, the stack guard and the parse stack reserve of threads with small stacks
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class SmallStackParseTest
+
+#! Tests that threads with small stacks parse and run code, and that code too deep for them fails with an exception
+/** A thread with a 128KB stack (musl's default thread stack size) could not parse any code: the parse stack reserve
+    (64KB) and the stack guard (80KB on x86_64 and aarch64) together were larger than the stack, so the first stack
+    check of every parse raised \c PARSE-STACK-LIMIT-EXCEEDED (qore#8032).  The parse stack reserve of a thread is now
+    a quarter of the stack that it can use above its stack limit, at most 64KB.
+
+    Each run is a child process (small-stack-parse-worker.q) in an execution mode that parses and runs code in a thread
+    with the stack size of the run: small code, code with classes, a closure and a regular expression, code that loads
+    a module from its source, deeply nested code, which must fail with \c PARSE-STACK-LIMIT-EXCEEDED or
+    \c STACK-LIMIT-EXCEEDED, runaway recursion, which must raise \c STACK-LIMIT-EXCEEDED, and small code again in the
+    same thread.  No run may crash.
+
+    IR lowering keeps its own reserve, which is larger than the stack that a thread of 192KB or less can use above its
+    limit, so in such a thread the code runs on the AST tier also with the IR, JIT and tiered execution modes
+    (qore#8033).
+*/
+class SmallStackParseTest inherits QUnit::Test {
+    public {
+        #! the thread stack sizes in KB in which all code must parse and run; 0 for the default thread stack size
+        const StackSizesKb = (128, 160, 192, 256, 0);
+
+        #! the smallest thread stack size in KB in which the module of the worker must load
+        /** The module is parsed from its source and loads Util, an AOT module, which loads json, a binary module: in
+            a release build on x86_64 Linux this needs about 52KB of stack above the stack limit, more than a 128KB
+            thread has (48KB with the 80KB stack guard), and much more in a debug build; in a smaller thread the load
+            must fail with \c PARSE-STACK-LIMIT-EXCEEDED
+        */
+        const ModuleMinKb = 192;
+
+        #! the largest thread stack size in KB in which the deeply nested code of the worker must fail
+        const DeepFailMaxKb = 192;
+
+        #! thread stack sizes in KB at or near the stack guard, which may leave no stack for code
+        const TinyStackSizesKb = (64, 84, 96);
+
+        #! the expected outcome of the small code (the code of the issue, with the sort() function)
+        const SmallResult = "ok: 2 [1, 2, 3]";
+
+        #! the expected outcome of the code with classes
+        const ClassResult = "ok: 2 3 6 value";
+
+        #! the expected outcome of the code that loads a module
+        const ModuleResult = "ok: 2 2.00 KiB 3";
+
+        #! the parse error of code that is nested too deeply for the stack of the thread
+        const ParseStackError = "PARSE-STACK-LIMIT-EXCEEDED: the code is nested too deeply to be parsed within the "
+            "stack of this thread";
+
+        #! the outcomes that deeply nested code may have where it cannot run
+        const StackErrorRegex = "^(PARSE-STACK-LIMIT-EXCEEDED: the code is nested too deeply to be parsed within the "
+            "stack of this thread|STACK-LIMIT-EXCEEDED: )";
+
+        #! the deep cases of the worker
+        const DeepCases = ("DEEP-ADD", "DEEP-CALL", "DEEP-BLOCK");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string worker = get_script_dir() + "/small-stack-parse-worker.q";
+        #! the results of the runs: mode -> stack size -> case -> outcome
+        hash<string, hash<string, hash<string, string>>> results;
+    }
+
+    constructor() : QUnit::Test("small stack parse", "1.0", \ARGV) {
+        addTestCase("small code parses and runs in small thread stacks", \smallCodeTest());
+        addTestCase("code with classes parses and runs in small thread stacks", \classCodeTest());
+        addTestCase("modules load in small thread stacks", \moduleTest());
+        addTestCase("deeply nested code fails with an exception in small thread stacks", \deepCodeTest());
+        addTestCase("runaway recursion raises STACK-LIMIT-EXCEEDED in small thread stacks", \recursionTest());
+        addTestCase("thread stacks at the stack guard", \tinyStackTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!HAVE_MANAGE_STACK) {
+            testSkip("stack management is not available");
+        }
+    }
+
+    smallCodeTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int kb in (StackSizesKb) {
+                *hash<string, string> r = getResults(mode, kb);
+                if (!r) {
+                    continue;
+                }
+                string label = getLabel(mode, kb);
+                assertEq(SmallResult, r.SMALL, label);
+                # the thread parses and runs code after the failures of the other cases
+                assertEq(SmallResult, r.AFTER, label + " after the other cases");
+                if (kb) {
+                    # the thread got at least the stack size that it was created with
+                    assertGe(kb, r.STACK.toInt(), label + ": the stack size of the thread");
+                }
+            }
+        }
+    }
+
+    classCodeTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int kb in (StackSizesKb) {
+                *hash<string, string> r = getResults(mode, kb);
+                if (r) {
+                    assertEq(ClassResult, r.CLASS, getLabel(mode, kb));
+                }
+            }
+        }
+    }
+
+    moduleTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int kb in (StackSizesKb) {
+                *hash<string, string> r = getResults(mode, kb);
+                if (!r) {
+                    continue;
+                }
+                if (!kb || kb >= ModuleMinKb || r.MODULE =~ /^ok/) {
+                    assertEq(ModuleResult, r.MODULE, getLabel(mode, kb));
+                } else {
+                    # a smaller stack cannot hold the module's load: it fails with the parse error, or with
+                    # STACK-LIMIT-EXCEEDED where code that runs while the module is loaded reaches the limit first
+                    assertRegex(StackErrorRegex, r.MODULE, getLabel(mode, kb));
+                }
+            }
+        }
+    }
+
+    deepCodeTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int kb in (StackSizesKb) {
+                *hash<string, string> r = getResults(mode, kb);
+                if (!r) {
+                    continue;
+                }
+                foreach string c in (DeepCases) {
+                    string label = sprintf("%s: %s", getLabel(mode, kb), c);
+                    if (kb && kb <= DeepFailMaxKb) {
+                        # the stack cannot hold the code: the parse or the call stops with an exception
+                        assertRegex(StackErrorRegex, r{c}, label);
+                    } else if (r{c} =~ /^ok/) {
+                        assertEq(c == "DEEP-ADD" ? "ok: 901" : "ok: 1", r{c}, label);
+                    } else {
+                        assertRegex(StackErrorRegex, r{c}, label);
+                    }
+                }
+            }
+        }
+    }
+
+    recursionTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int kb in (StackSizesKb) {
+                *hash<string, string> r = getResults(mode, kb);
+                if (r) {
+                    assertRegex("^STACK-LIMIT-EXCEEDED: ", r.RECURSION, getLabel(mode, kb));
+                }
+            }
+        }
+    }
+
+    #! threads with stacks at the stack guard, which leave little or no stack for code, fail with an exception
+    /** A stack size no larger than the stack guard cannot be set (\c SET-DEFAULT-THREAD-STACK-SIZE-ERROR); a thread
+        with a stack only a little larger than the guard parses and runs code or fails with a stack error; no run may
+        crash
+    */
+    tinyStackTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach int kb in (TinyStackSizesKb) {
+                *hash<string, string> r = runWorker(mode, kb, True);
+                if (!r) {
+                    continue;
+                }
+                string label = getLabel(mode, kb);
+                if (r.THREAD) {
+                    # the thread's own code ran out of stack before it could report its outcomes: its exception is
+                    # reported on stderr
+                    assertRegex("STACK-LIMIT-EXCEEDED: ", r.STDERR, label + ": stderr");
+                    continue;
+                }
+                if (r."SET-SIZE") {
+                    assertRegex("^SET-DEFAULT-THREAD-STACK-SIZE-ERROR: ", r."SET-SIZE", label);
+                    continue;
+                }
+                if (exists r.ERROR) {
+                    # the thread's own code ran out of stack
+                    assertRegex(StackErrorRegex, r.ERROR, label);
+                    continue;
+                }
+                foreach string c in (("SMALL", "CLASS", "MODULE", "AFTER")) {
+                    if (r{c} !~ /^ok/) {
+                        assertRegex(StackErrorRegex, r{c}, sprintf("%s: %s", label, c));
+                    }
+                }
+                foreach string c in (DeepCases) {
+                    assertRegex(StackErrorRegex, r{c}, sprintf("%s: %s", label, c));
+                }
+                assertRegex("^(PARSE-)?STACK-LIMIT-EXCEEDED: ", r.RECURSION, label + ": recursion");
+            }
+        }
+    }
+
+    #! returns the label of a run's assertions
+    private static string getLabel(string mode, int kb) {
+        return sprintf("%s, %s", mode, kb ? sprintf("%d KB thread stack", kb) : "default thread stack");
+    }
+
+    #! returns the results of a run of the worker, made once for each mode and stack size
+    private *hash<string, string> getResults(string mode, int kb) {
+        string key = kb.toString();
+        if (!exists results{mode}{key}) {
+            *hash<string, string> r = runWorker(mode, kb);
+            if (!r) {
+                # a failed run is reported once: the other cases skip it
+                results{mode}{key} = {};
+                return;
+            }
+            assertEq(NOTHING, r."SET-SIZE", getLabel(mode, kb));
+            assertEq(NOTHING, r.ERROR, getLabel(mode, kb));
+            assertEq(NOTHING, r.THREAD, getLabel(mode, kb));
+            results{mode}{key} = r;
+        }
+        return results{mode}{key} ?: NOTHING;
+    }
+
+    #! runs the worker in its own process and returns its results
+    /** @param mode the execution mode
+        @param kb the stack size of the worker's thread in KB; 0 for the default thread stack size
+        @param tiny if @ref True, the worker's thread may end with an exception reported on stderr, which is returned
+        as \c STDERR, as a stack at the stack guard may not hold the handling of the exception
+
+        @return the results, or @ref nothing if the run failed (with a failed assertion)
+    */
+    private *hash<string, string> runWorker(string mode, int kb, *bool tiny) {
+        string label = getLabel(mode, kb);
+        string cmd = sprintf("%s --enable-debug --exec-mode=%s %s %s %d", quote(qore_bin), mode, quote(worker), mode,
+            kb);
+        hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(cmd);
+        # a signal gives an exit status of 128 + the signal (SIGSEGV: 139)
+        assertEq(0, rv.rc, sprintf("%s: exit status (output: %s)", label, rv.out));
+        hash<string, string> rh;
+        foreach string line in (rv.stdout.split("\n")) {
+            *list<*string> m = (line =~ x/^([-A-Z]+): (.*)$/);
+            if (m) {
+                rh{m[0]} = m[1];
+            }
+        }
+        assertEq("done", rh.STATUS, sprintf("%s: the worker completed; output:\n%s", label, rv.out));
+        if (rv.rc || rh.STATUS != "done") {
+            return;
+        }
+        if (tiny && rh.THREAD) {
+            rh.STDERR = rv.stderr;
+        } else {
+            assertEq("", rv.stderr, label + ": stderr");
+        }
+        ExecModeHarness::check_loader_warnings(rv);
+        ExecModeHarness::check_native(rv, ExecModeHarness::NativeCheck::Jit);
+        return rh;
+    }
+
+    #! returns the string quoted for the shell
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

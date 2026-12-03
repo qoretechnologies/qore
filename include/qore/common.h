@@ -388,6 +388,15 @@ enum qore_exec_mode_t {
 //! Serialization flag; include static class vars
 constexpr size_t QSF_INCLUDE_STATIC_CLASS_VARS = (1 << 0);
 
+//! Serialization flag: serialize only data; an object anywhere in the value raises \c SERIALIZATION-ERROR
+/** The object is rejected when the serialization reaches it, before any serialization code of its class (a
+    \c serializeMembers() method or a builtin serializer) runs; the serialization of a value without objects is the
+    same as without this flag
+
+    @since %Qore 3.0
+*/
+constexpr size_t QSF_DATA_ONLY = (1 << 1);
+
 //! Deserialization flag: deserialize static class vars
 constexpr size_t QDF_STATIC_CLASS_VARS = (1 << 0);
 

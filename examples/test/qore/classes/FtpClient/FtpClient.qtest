@@ -74,6 +74,7 @@ class FtpTest inherits QUnit::Test {
         addTestCase("test PASV", \testPasv());
         addTestCase("FtpClient class test case", \testFtpClient());
         addTestCase("FtpClient simulated server", \testFtpClientSim());
+        addTestCase("FtpClient feature and fact listings", \machineListingsTest());
         addTestCase("FtpClient size and restarted transfers", \testSizeAndRestart());
         addTestCase("FtpClient large transfers and output streams", \testLargeTransfersAndStreams());
 
@@ -456,6 +457,54 @@ class FtpTest inherits QUnit::Test {
             assertEq(file_data, os.data, mode + " after a failed transfer");
         }
         fc.setModeAuto();
+    }
+
+    machineListingsTest() {
+        TmpDir dir();
+        string name = " report 1.txt";
+        File file();
+        file.open2(dir.path + DirSep + name, O_CREAT | O_WRONLY);
+        file.write("data");
+        file.close();
+        file.open2(dir.path + DirSep + "trailing ", O_CREAT | O_WRONLY);
+        file.close();
+        mkdir(dir.path + DirSep + "empty");
+        FtpServer serv(0, m_options.verbose, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setPwd(dir.path);
+        FtpClient fc("ftp://user:pass@127.0.0.1:" + serv.getPort());
+        on_exit fc.disconnect();
+        assertEq({}, fc.getFeatures(), "server without FEAT");
+        serv.setMachineListings();
+        assertEq({"MLST": "Type*;Size*;Modify*;Perm*;", "UTF8": ""}, fc.getFeatures());
+        list<hash<FtpEntryInfo>> stat = fc.mlst(name);
+        assertEq(1, stat.size());
+        assertEq(name, stat[0].name);
+        assertEq("file", stat[0].facts.type);
+        assertEq("4", stat[0].facts.size);
+        assertEq("r", stat[0].facts.perm);
+        assertRegex("^\\d{14}$", stat[0].facts.modify);
+        assertEq("dir", fc.mlst()[0].facts.type);
+        assertThrows("FTP-MLST-ERROR", \fc.mlst(), "missing");
+        foreach string mode in ("pasv", "port") {
+            if (mode == "port") {
+                fc.setModePORT();
+            } else {
+                fc.setModePASV();
+            }
+            list<hash<FtpEntryInfo>> entries = fc.mlsd();
+            hash<auto> by_name = map {$1.name: $1.facts}, entries;
+            assertEq(stat[0].facts, by_name{name}, mode);
+            assertEq("dir", by_name.empty.type, mode);
+            assertEq("0", by_name{"trailing "}.size, mode + " trailing space in pathname");
+            assertEq((), fc.mlsd("empty"), mode + " empty directory");
+            assertThrows(mode == "port" ? "FTP-DATA-ERROR" : "FTP-LIST-ERROR", \fc.mlsd(), "missing");
+            assertEq((), fc.mlsd("empty"), mode + " listing after a refused command");
+        }
+        serv.setMachineListings(True, True);
+        assertThrows("FTP-FACTS-ERROR", \fc.mlst(), name);
+        assertThrows("FTP-FACTS-ERROR", \fc.mlsd());
+        assertThrows("FTP-LIST-ERROR", \fc.mlsd(), "bad\npath");
     }
 
     testSizeAndRestart() {

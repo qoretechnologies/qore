@@ -32,7 +32,7 @@
           "message": "此連接所使用的 Paddle 環境，也決定目標 URL。\n\n- `api`: **生產** - `https://api.paddle.com`\n- `sandbox-api`: **沙盒** - `https://sandbox-api.paddle.com`\n\n兩個環境完全獨立：資料不同，接受的 API 金鑰也不同，因此必須與 `token` 中的金鑰相符。\n\n預設為 **沙盒**，因此未設定此項的連接會對接測試資料，而非真實客戶的計費。"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "執行緒類型"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Paddle API 金鑰 (`pdl_live_apikey_…` 或 `pdl_sdbx_apikey_…`)，作為承載令牌傳送。\n\n**取得方式：**\n1. 登入此連接目標環境的 Paddle 控制台\n2. 前往 Paddle > 開發者工具 > 驗證\n3. 建立 API 金鑰，並授予整合所需的權限\n\n**注意：** 金鑰僅屬於一個環境；沙盒金鑰會被生產環境拒絕，反之亦然。請將 `instance_type` 設為相符。"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

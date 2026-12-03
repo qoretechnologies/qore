@@ -1,0 +1,387 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%allow-weak-references
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class DataOnlySerializationTest
+
+#! an enum serialized as data
+enum DataOnlyColor {
+    Red = 1,
+    Green = 2,
+}
+
+#! a typed hash serialized as data
+hashdecl DataOnlyLine {
+    string sku;
+    int qty = 1;
+    *date due;
+}
+
+#! records every call of its serialization hook
+class Recorder inherits Serializable {
+    public {
+        int id;
+        static int calls = 0;
+    }
+
+    constructor(int id) {
+        self.id = id;
+    }
+
+    private:internal *hash<auto> serializeMembers(*hash<auto> members) {
+        ++Recorder::calls;
+        return members;
+    }
+}
+
+#! a class whose static variable holds a recorder, serialized with QSF_INCLUDE_STATIC_CLASS_VARS
+class StaticRecorderHolder inherits Serializable {
+    public {
+        int id = 1;
+        static Recorder recorder(99);
+    }
+}
+
+#! a class without a serialization hook whose member holds a recorder
+class RecorderHolder inherits Serializable {
+    public {
+        Recorder inner;
+    }
+
+    constructor(int id) {
+        inner = new Recorder(id);
+    }
+}
+
+#! records every write of the serialized data
+class RecordingOutputStream inherits OutputStream {
+    public {
+        int writes = 0;
+        int bytes = 0;
+    }
+
+    write(binary data) {
+        ++writes;
+        bytes += data.size();
+    }
+
+    close() {
+    }
+}
+
+#! QSF_DATA_ONLY serializes only data: an object anywhere in the value is rejected before any code of its class
+#! runs, and the output for a value without objects is that of ordinary serialization (qore#7973)
+class DataOnlySerializationTest inherits QUnit::Test {
+    constructor() : Test("Data-only serialization", "1.0") {
+        addTestCase("data-only values serialize as without the flag", \dataTest());
+        addTestCase("data-only output round-trips with ordinary deserialization", \roundTripTest());
+        addTestCase("containers referenced more than once stay shared", \sharedContainerTest());
+        addTestCase("scalar and empty values", \scalarTest());
+        addTestCase("nested objects are rejected before their hooks run", \nestedObjectTest());
+        addTestCase("a top-level object is rejected", \topLevelObjectTest());
+        addTestCase("an object reachable only through a shared container is rejected", \sharedObjectTest());
+        addTestCase("weak references", \weakReferenceTest());
+        addTestCase("builtin classes are rejected before their serializers", \builtinClassTest());
+        addTestCase("the methods of an object reject the object", \receiverTest());
+        addTestCase("the trusted forms reject objects", \trustedTest());
+        addTestCase("the Program forms reject objects", \programTest());
+        addTestCase("static class variables are not serialized for a rejected object", \staticVarTest());
+        addTestCase("other serialization errors are unchanged", \otherErrorsTest());
+        addTestCase("a rejected value writes nothing to an output stream", \streamTest());
+        addTestCase("objects are serialized without the flag", \withoutFlagTest());
+        set_return_value(main());
+    }
+
+    #! returns a nested value without objects
+    private static hash<auto> getData() {
+        list<int> ints = (1, 2, 3);
+        hash<string, int> counts = {"a": 1, "b": 2};
+        list<hash<DataOnlyLine>> lines = map <DataOnlyLine>{"sku": "sku-" + $1, "qty": $1}, xrange(12);
+        lines[0].due = 2026-11-28T10:11:12.345678+01:00;
+        list<string> no_strings = ();
+        return {
+            "ints": ints,
+            "counts": counts,
+            "lines": lines,
+            "auto": (1, "two", 3.0, 4n, True, NULL, NOTHING, ("nested", {"deep": (1, (2, (3,)))})),
+            "empty-list": no_strings,
+            "empty-hash": {},
+            "date": 2026-11-28T00:00:00Z,
+            "reldate": 3D + 2h,
+            "binary": <0001feff>,
+            "string": convert_encoding("žluťoučký", "ISO-8859-2"),
+            "enum": DataOnlyColor::Green,
+            "tenant": {
+                "orders": map ("id": $1, "items": map ("line": $1), xrange(3)), xrange(4),
+            },
+        };
+    }
+
+    #! asserts that \a code raises the data-only SERIALIZATION-ERROR for an object of class \a cls
+    private assertRejected(code code, string cls) {
+        assertThrows("SERIALIZATION-ERROR", sprintf("object of class '%s' with QSF_DATA_ONLY", cls), code);
+    }
+
+    dataTest() {
+        hash<auto> data = DataOnlySerializationTest::getData();
+        binary ordinary = Serializable::serialize(data);
+        assertEq(ordinary, Serializable::serialize(data, QSF_DATA_ONLY));
+        assertEq(ordinary, Serializable::serialize(data, QSF_DATA_ONLY | QSF_INCLUDE_STATIC_CLASS_VARS));
+        assertEq(Serializable::serializeToData(data), Serializable::serializeToData(data, QSF_DATA_ONLY));
+
+        BinaryOutputStream ordinary_stream();
+        Serializable::serialize(data, ordinary_stream);
+        BinaryOutputStream data_only_stream();
+        Serializable::serialize(data, data_only_stream, QSF_DATA_ONLY);
+        # getData() takes the data from the stream
+        binary streamed = data_only_stream.getData();
+        assertEq(ordinary_stream.getData(), streamed);
+        assertEq(ordinary, streamed);
+    }
+
+    roundTripTest() {
+        hash<auto> data = DataOnlySerializationTest::getData();
+        binary bin = Serializable::serialize(data, QSF_DATA_ONLY);
+        hash<auto> restored = Serializable::deserialize(bin);
+        assertEq(data, restored);
+        assertEq("list<int>", restored.ints.fullType());
+        assertEq("hash<string, int>", restored.counts.fullType());
+        assertEq("list<hash<DataOnlyLine>>", restored.lines.fullType());
+        assertEq("list<string>", restored."empty-list".fullType());
+        assertEq(DataOnlyColor::Green, restored."enum");
+        assertEq("ISO-8859-2", restored.string.encoding());
+        assertEq(data.date, restored.date);
+        assertEq(data.lines[0].due, restored.lines[0].due);
+        assertEq(<0001feff>, restored.binary);
+
+        hash<SerializationInfo> info = Serializable::deserializeToData(bin);
+        assertEq(Serializable::serializeToData(data), info);
+        assertEq(data, Serializable::deserialize(info));
+        # the data holds no object
+        foreach hash<auto> i in (info._index.pairIterator()) {
+            assertFalse(i.value.hasKey("_class"));
+        }
+    }
+
+    sharedContainerTest() {
+        list<int> shared_list = (1, 2, 3);
+        hash<auto> shared_hash = {"x": 1};
+        list<auto> data = (shared_list, shared_list, shared_hash, {"again": shared_hash}, shared_list);
+        binary bin = Serializable::serialize(data, QSF_DATA_ONLY);
+        assertEq(Serializable::serialize(data), bin);
+        hash<SerializationInfo> info = Serializable::deserializeToData(bin);
+        # the outer list, the shared list, the shared hash and the hash that refers to it
+        assertEq(4, info._index.size());
+        assertEq(data, Serializable::deserialize(bin));
+    }
+
+    scalarTest() {
+        list<auto> values = (NOTHING, NULL, 0, -1, 9223372036854775807, 1.5, 1.5n, "", True, False,
+            2026-01-01, 1s, binary(), (), {});
+        foreach auto value in (values) {
+            binary bin = Serializable::serialize(value, QSF_DATA_ONLY);
+            assertEq(Serializable::serialize(value), bin, sprintf("value %d", $#));
+            assertEq(value, Serializable::deserialize(bin), sprintf("value %d", $#));
+        }
+    }
+
+    nestedObjectTest() {
+        Recorder::calls = 0;
+        list<auto> plain = (1, (2, (3, new Recorder(1))));
+        assertRejected(sub () { Serializable::serialize(plain, QSF_DATA_ONLY); }, "Recorder");
+        hash<auto> in_hash = {"a": {"b": {"c": new Recorder(2)}}};
+        assertRejected(sub () { Serializable::serialize(in_hash, QSF_DATA_ONLY); }, "Recorder");
+        list<Recorder> typed_list = (new Recorder(3),);
+        assertRejected(sub () { Serializable::serialize({"x": typed_list}, QSF_DATA_ONLY); }, "Recorder");
+        hash<string, Recorder> typed_hash = {"r": new Recorder(4)};
+        assertRejected(sub () { Serializable::serialize((typed_hash,), QSF_DATA_ONLY); }, "Recorder");
+        list<auto> auto_list = (1, new Recorder(5));
+        assertRejected(auto sub () { return Serializable::serializeToData(auto_list, QSF_DATA_ONLY); }, "Recorder");
+        # an object member of an object: the outer object is rejected first
+        assertRejected(sub () { Serializable::serialize((new RecorderHolder(6),), QSF_DATA_ONLY); },
+            "RecorderHolder");
+        # an object after a lot of data
+        list<auto!> late = map ("n": $1), xrange(1000);
+        late += new Recorder(7);
+        assertRejected(sub () { Serializable::serialize(late, QSF_DATA_ONLY); }, "Recorder");
+        assertEq(0, Recorder::calls);
+    }
+
+    topLevelObjectTest() {
+        Recorder::calls = 0;
+        Recorder r(1);
+        assertRejected(sub () { Serializable::serialize(r, QSF_DATA_ONLY); }, "Recorder");
+        assertRejected(auto sub () { return Serializable::serializeToData(r, QSF_DATA_ONLY); }, "Recorder");
+        assertEq(0, Recorder::calls);
+    }
+
+    sharedObjectTest() {
+        Recorder::calls = 0;
+        list<auto> inner = (1, new Recorder(1));
+        list<auto> outer = (inner, inner);
+        assertRejected(sub () { Serializable::serialize(outer, QSF_DATA_ONLY); }, "Recorder");
+        hash<auto> h = {"r": new Recorder(2)};
+        hash<auto> data = {"first": h, "second": h};
+        assertRejected(sub () { Serializable::serialize(data, QSF_DATA_ONLY); }, "Recorder");
+        assertEq(0, Recorder::calls);
+    }
+
+    weakReferenceTest() {
+        Recorder::calls = 0;
+        # a live weak reference to an object is an object
+        Recorder r(1);
+        hash<auto> weak_obj;
+        weak_obj.r := r;
+        assertRejected(sub () { Serializable::serialize(weak_obj, QSF_DATA_ONLY); }, "Recorder");
+        assertEq(0, Recorder::calls);
+
+        # a dead weak reference is no value
+        {
+            Recorder dead(2);
+            weak_obj.r := dead;
+        }
+        delete r;
+        assertEq(Serializable::serialize(weak_obj), Serializable::serialize(weak_obj, QSF_DATA_ONLY));
+        assertEq(0, Recorder::calls);
+
+        # an object in a container that only a weak reference refers to
+        hash<auto> object_target = {"r": new Recorder(3)};
+        list<auto!> weak_object_hash = (NOTHING,);
+        weak_object_hash[0] := object_target;
+        assertRejected(sub () { Serializable::serialize(weak_object_hash, QSF_DATA_ONLY); }, "Recorder");
+        list<auto> object_list = (new Recorder(4),);
+        hash<auto> weak_object_list;
+        weak_object_list.l := object_list;
+        assertRejected(sub () { Serializable::serialize(weak_object_list, QSF_DATA_ONLY); }, "Recorder");
+        assertEq(0, Recorder::calls);
+
+        # a weak reference to a container is data
+        hash<auto> target = {"a": 1};
+        list<auto> weak_hash = (target, NOTHING);
+        weak_hash[1] := target;
+        binary bin = Serializable::serialize(weak_hash, QSF_DATA_ONLY);
+        assertEq(Serializable::serialize(weak_hash), bin);
+        hash<SerializationInfo> info = Serializable::deserializeToData(bin);
+        # index 0 is the outer list, 1 the hash of its first element and 2 the hash of the weak reference
+        assertEq("2", info._index."0"._elements[1]._weak);
+        list<auto> restored = Serializable::deserialize(bin);
+        assertEq(target, restored[0]);
+    }
+
+    builtinClassTest() {
+        # a class with a builtin serializer
+        TimeZone tz("Europe/Prague");
+        assertRejected(sub () { Serializable::serialize({"tz": tz}, QSF_DATA_ONLY); }, "TimeZone");
+        # without the flag it is serialized by its builtin serializer
+        assertEq("Europe/Prague", Serializable::deserialize(Serializable::serialize(tz)).region());
+        # a builtin class that cannot be serialized gets the data-only error, as no check of its class runs
+        Mutex m();
+        assertRejected(sub () { Serializable::serialize((m,), QSF_DATA_ONLY); }, "Mutex");
+        assertThrows("SERIALIZATION-ERROR", sub () { Serializable::serialize((m,)); });
+    }
+
+    receiverTest() {
+        Recorder::calls = 0;
+        Recorder r(1);
+        assertRejected(sub () { r.serialize(QSF_DATA_ONLY); }, "Recorder");
+        assertRejected(auto sub () { return r.serializeToData(QSF_DATA_ONLY); }, "Recorder");
+        RecordingOutputStream stream();
+        assertRejected(sub () { r.serialize(stream, QSF_DATA_ONLY); }, "Recorder");
+        assertEq(0, stream.writes);
+        assertEq(0, Recorder::calls);
+    }
+
+    trustedTest() {
+        Recorder::calls = 0;
+        hash<auto> data = DataOnlySerializationTest::getData();
+        assertEq(Serializable::serializeTrusted(data), Serializable::serializeTrusted(data, QSF_DATA_ONLY));
+        list<auto> value = (data, new Recorder(1));
+        assertRejected(sub () { Serializable::serializeTrusted(value, QSF_DATA_ONLY); }, "Recorder");
+        assertRejected(auto sub () { return Serializable::serializeTrustedToData(value, QSF_DATA_ONLY); }, "Recorder");
+        RecordingOutputStream stream();
+        assertRejected(sub () { Serializable::serializeTrusted(value, stream, QSF_DATA_ONLY); }, "Recorder");
+        assertEq(0, stream.writes);
+        assertEq(0, Recorder::calls);
+    }
+
+    programTest() {
+        Recorder::calls = 0;
+        Program pgm(PO_NEW_STYLE);
+        hash<auto> data = DataOnlySerializationTest::getData();
+        assertEq(pgm.serialize(data), pgm.serialize(data, QSF_DATA_ONLY));
+        assertEq(Serializable::serialize(data), pgm.serialize(data, QSF_DATA_ONLY));
+        list<auto> value = (data, {"r": new Recorder(1)});
+        assertRejected(sub () { pgm.serialize(value, QSF_DATA_ONLY); }, "Recorder");
+        assertRejected(auto sub () { return pgm.serializeToData(value, QSF_DATA_ONLY); }, "Recorder");
+        assertEq(0, Recorder::calls);
+    }
+
+    staticVarTest() {
+        Recorder::calls = 0;
+        StaticRecorderHolder holder();
+        int flags = QSF_DATA_ONLY | QSF_INCLUDE_STATIC_CLASS_VARS;
+        assertRejected(sub () { Serializable::serialize((1, holder), flags); }, "StaticRecorderHolder");
+        assertEq(0, Recorder::calls);
+        # without QSF_DATA_ONLY the static variable's recorder is serialized
+        hash<SerializationInfo> info = Serializable::serializeToData((1, holder), QSF_INCLUDE_STATIC_CLASS_VARS);
+        assertEq(1, Recorder::calls);
+        assertTrue(info.hasKey("_sdata"));
+    }
+
+    otherErrorsTest() {
+        code c = sub () {};
+        assertThrows("SERIALIZATION-ERROR", "Cannot serialize type 'closure'",
+            sub () { Serializable::serialize((1, c), QSF_DATA_ONLY); });
+        assertThrows("SERIALIZATION-ERROR", "Cannot serialize type 'closure'",
+            sub () { Serializable::serialize((1, c)); });
+        # the first error that the traversal meets is raised
+        Recorder::calls = 0;
+        assertRejected(sub () { Serializable::serialize((new Recorder(1), c), QSF_DATA_ONLY); }, "Recorder");
+        assertThrows("SERIALIZATION-ERROR", "Cannot serialize type 'closure'",
+            sub () { Serializable::serialize((c, new Recorder(1)), QSF_DATA_ONLY); });
+        assertEq(0, Recorder::calls);
+    }
+
+    streamTest() {
+        Recorder::calls = 0;
+        list<auto!> value = map ("n": $1, "s": strmul("x", 100)), xrange(1000);
+        value += new Recorder(1);
+        RecordingOutputStream stream();
+        assertRejected(sub () { Serializable::serialize(value, stream, QSF_DATA_ONLY); }, "Recorder");
+        assertEq(0, stream.writes);
+        assertEq(0, stream.bytes);
+        assertEq(0, Recorder::calls);
+
+        # as for any other serialization error
+        code c = sub () {};
+        assertThrows("SERIALIZATION-ERROR", sub () { Serializable::serialize((value[0], c), stream); });
+        assertEq(0, stream.writes);
+
+        # a value without objects is written
+        pop value;
+        Serializable::serialize(value, stream, QSF_DATA_ONLY);
+        assertGt(0, stream.writes);
+        assertEq(Serializable::serialize(value).size(), stream.bytes);
+    }
+
+    withoutFlagTest() {
+        Recorder::calls = 0;
+        list<auto> value = (1, {"r": new Recorder(1)}, new RecorderHolder(2));
+        hash<SerializationInfo> info = Serializable::serializeToData(value);
+        assertEq(2, Recorder::calls);
+        # the data represents objects
+        assertEq(3, (select info._index.values(), $1.hasKey("_class")).size());
+        list<auto> restored = Serializable::deserialize(info);
+        assertEq(1, restored[1].r.id);
+        assertEq(2, restored[2].inner.id);
+
+        Recorder::calls = 0;
+        Serializable::serialize(value);
+        assertEq(2, Recorder::calls);
+        Recorder::calls = 0;
+        Serializable::serialize(value, new RecordingOutputStream());
+        assertEq(2, Recorder::calls);
+    }
+}

@@ -145,7 +145,11 @@ static bool claimConstant(const QoreValue& expr) {
     if ((type == NT_INT || type == NT_FLOAT) && expr.hasNode()) {
         return true;
     }
-    return (type == NT_STRING || type == NT_DATE || type == NT_LIST || type == NT_HASH)
+    // qcc lowers an ambient date through the constant pool even though its zone prevents parse-time folding.
+    if (type == NT_DATE) {
+        return !expr.needsEval();
+    }
+    return (type == NT_STRING || type == NT_LIST || type == NT_HASH)
         && expr.isValue();
 }
 

@@ -1,0 +1,239 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires HttpServer
+
+%exec-class GlobalControllerCodeSafetyTest
+
+#! getGlobalAsyncIoController() hands its private wrapper only to a tenant-isolated caller (issue #8147)
+/** Code that is sandboxed or acts for sandboxed code gets a new wrapper of the process-wide controller from
+    getGlobalAsyncIoController(); the wrapper is transferred to the caller only if the owner rules apply to it (a
+    sandbox at the enforcement level of tenant isolation governs it).  Trusted code that a sandbox governs only for
+    code safety keeps the wrapper without a transfer, which would be refused for it, so that it can run an HTTP
+    server; one tenant does not own the wrapper of another, and unrestricted code gets the process-wide wrapper
+*/
+class GlobalControllerCodeSafetyTest inherits QUnit::Test {
+    public {
+        #! the code of the sandboxed Programs
+        const ProgramSource = "%modern
+%requires AsyncSocketIo
+%requires HttpServer
+
+class Handler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, \"served\");
+    }
+}
+
+our *HttpServer server;
+
+string sub try_it(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# what the caller's code gets from getGlobalAsyncIoController() and what it may do with it
+hash<auto> sub probe(AsyncSocketIoController host_ctrl) {
+    hash<auto> rv = {};
+    AsyncSocketIoController c1;
+    rv.get = try_it(sub () { c1 = getGlobalAsyncIoController(); });
+    if (!c1) {
+        return rv;
+    }
+    AsyncSocketIoController c2 = getGlobalAsyncIoController();
+    rv += {
+        \"private\": c1 != host_ctrl,
+        \"distinct\": c1 != c2,
+        \"tenant_isolated\": SandboxManager::isTenantIsolated(),
+        \"owned\": SandboxManager::isObjectOwnedByCaller(c1),
+        \"host_owned\": SandboxManager::isObjectOwnedByCaller(host_ctrl),
+        \"delete\": try_it(sub () { delete c2; }),
+        \"deleted\": !exists c2,
+    };
+    return rv;
+}
+
+# the wrapper that the caller's code gets, for another tenant
+AsyncSocketIoController sub get_wrapper() {
+    return getGlobalAsyncIoController();
+}
+
+# what the caller's code may do with another caller's wrapper
+hash<auto> sub foreign(AsyncSocketIoController other) {
+    return {
+        \"owned\": SandboxManager::isObjectOwnedByCaller(other),
+        \"delete\": try_it(sub () { delete other; }),
+    };
+}
+
+# starts an HTTP server with a listener and returns its port
+int sub start() {
+    server = new HttpServer(<HttpServerOptionInfo>{});
+    Handler h();
+    server.setHandler(\"h\", \"\", NOTHING, h);
+    server.setDefaultHandler(\"h\", h);
+    int port = server.addListener(<HttpListenerOptionInfo>{\"node\": \"127.0.0.1\", \"service\": 0}).port;
+    server.waitForAsyncIo();
+    return port;
+}
+
+sub stop() {
+    if (server) {
+        server.stop();
+        delete server;
+    }
+}
+";
+    }
+
+    constructor() : Test("getGlobalAsyncIoController() transfers its private wrapper only to tenants", "1.0",
+            \ARGV) {
+        addTestCase("trusted code under code safety gets a private wrapper without a transfer",
+            \codeSafetyTest());
+        addTestCase("trusted code under code safety runs an HTTP listener", \codeSafetyListenerTest());
+        addTestCase("restricted code under code safety gets a private wrapper without a transfer",
+            \restrictedCodeSafetyTest());
+        addTestCase("a tenant gets a private wrapper that it owns", \tenantTest());
+        addTestCase("a tenant runs an HTTP listener", \tenantListenerTest());
+        addTestCase("a tenant does not own the wrapper of another caller", \crossTenantTest());
+        addTestCase("unrestricted code gets the process-wide wrapper", \unrestrictedTest());
+        set_return_value(main());
+    }
+
+    codeSafetyTest() {
+        Program p = getProgram(True, NOTHING, QSEL_CODE_SAFETY);
+        assertEq({
+            "get": "ok",
+            # not the process-wide wrapper, and a new one with each call
+            "private": True,
+            "distinct": True,
+            # the owner rules do not apply: the code owns every object, as trusted code does
+            "tenant_isolated": False,
+            "owned": True,
+            "host_owned": True,
+            "delete": "ok",
+            "deleted": True,
+        }, p.callFunction("probe", getGlobalAsyncIoController()));
+    }
+
+    restrictedCodeSafetyTest() {
+        # a sandbox at the code-safety level that does not allow uncontrolled APIs: the owner rules do not apply either
+        Program p = getProgram(False, NOTHING, QSEL_CODE_SAFETY);
+        assertEq({
+            "get": "ok",
+            "private": True,
+            "distinct": True,
+            "tenant_isolated": False,
+            "owned": True,
+            "host_owned": True,
+            "delete": "ok",
+            "deleted": True,
+        }, p.callFunction("probe", getGlobalAsyncIoController()));
+    }
+
+    codeSafetyListenerTest() {
+        listenerTest(getProgram(True, NOTHING, QSEL_CODE_SAFETY));
+    }
+
+    tenantTest() {
+        Program p = getProgram(False, "tenant-a");
+        assertEq({
+            "get": "ok",
+            "private": True,
+            "distinct": True,
+            # the owner rules apply: the wrapper was transferred, the process-wide one is not the tenant's
+            "tenant_isolated": True,
+            "owned": True,
+            "host_owned": False,
+            "delete": "ok",
+            "deleted": True,
+        }, p.callFunction("probe", getGlobalAsyncIoController()));
+    }
+
+    tenantListenerTest() {
+        listenerTest(getProgram(False, "tenant-a"));
+    }
+
+    crossTenantTest() {
+        Program a = getProgram(False, "tenant-a");
+        Program b = getProgram(False, "tenant-b");
+        Program cs = getProgram(True, NOTHING, QSEL_CODE_SAFETY);
+        AsyncSocketIoController wa = a.callFunction("get_wrapper");
+        AsyncSocketIoController wcs = cs.callFunction("get_wrapper");
+        # a tenant owns its own wrapper only
+        assertEq({"owned": True, "delete": "ok"}, a.callFunction("foreign", a.callFunction("get_wrapper")));
+        # another tenant owns neither the first tenant's wrapper nor the one of the code-safety caller, which was not
+        # transferred to any sandbox
+        hash<auto> denied = {"owned": False, "delete": "SANDBOX-OBJECT-ACCESS-ERROR"};
+        assertEq(denied, b.callFunction("foreign", wa));
+        assertEq(denied, b.callFunction("foreign", wcs));
+        # nor the process-wide wrapper, which is shared: restricted code cannot delete it
+        assertEq({"owned": False, "delete": "SHARED-OBJECT-ERROR"},
+            b.callFunction("foreign", getGlobalAsyncIoController()));
+        # the wrappers still exist
+        assertTrue(exists wa);
+        assertTrue(exists wcs);
+    }
+
+    unrestrictedTest() {
+        AsyncSocketIoController g = getGlobalAsyncIoController();
+        assertTrue(g == getGlobalAsyncIoController(), "the same process-wide wrapper with each call");
+        assertFalse(SandboxManager::isTenantIsolated());
+        # a Program without a sandbox gets the same wrapper
+        Program p(PO_NEW_STYLE);
+        p.parse(ProgramSource, "unrestricted");
+        hash<auto> r = p.callFunction("probe", g);
+        assertEq("ok", r.get);
+        assertFalse(r."private");
+        assertFalse(r.distinct);
+        assertFalse(r.tenant_isolated);
+        assertTrue(r.owned);
+    }
+
+    #! starts an HTTP server in the Program, sends it a request and stops it
+    private listenerTest(Program p) {
+        on_exit p.callFunction("stop");
+        int port = p.callFunction("start");
+        assertGt(0, port);
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": 10s});
+        assertEq("served", hc.get("/"));
+        hc.disconnect();
+    }
+
+    #! returns a Program that a sandbox governs
+    /** @param trusted if the sandbox allows uncontrolled APIs, as the sandbox of a trusted host Program does
+        @param domain the isolation domain (the tenant) of the sandbox
+        @param level the enforcement level of the sandbox; the default is tenant isolation
+    */
+    private Program getProgram(bool trusted, *string domain, *int level) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(ProgramSource, domain ?? "trusted");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        if (exists level) {
+            sm.setEnforcementLevel(level);
+        }
+        assertEq(level ?? QSEL_TENANT_ISOLATION, sm.getEnforcementLevel());
+        p.setSandboxManager(sm);
+        return p;
+    }
+}

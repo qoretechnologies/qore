@@ -414,9 +414,157 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         return result;
     }
 
+    #! Converts a list of record hashes that may have different fields to a hash-of-lists block
+    /** Every field of any record is a column of the block, in the order in which the records first give them, and
+        every column has one value for each record: a field that a record does not have is @ref nothing in that
+        record's row.  Each value is one cell of its column, a list value as well.
+
+        Use recordsToHashList() where records with different fields are an error.
+
+        @param records the record hashes
+
+        @return the hash-of-lists block of the records; an empty hash if there are no records or if no record has a
+        field, as a hash of lists with no columns cannot give the number of its records: such records are kept as a
+        list of empty hashes (see hasOnlyEmptyRecords() and @ref dataprovider_bulk_empty_records)
+
+        @throw PROCESSOR-SHAPE-ERROR a value is not a hash
+
+        @since %DataProvider 3.13
+    */
+    static hash<auto> alignedRecordsToHashList(list<auto> records) {
+        hash<auto> result = {};
+        for (int row = 0; row < records.size(); ++row) {
+            if (records[row].typeCode() != NT_HASH) {
+                throw "PROCESSOR-SHAPE-ERROR", sprintf("record %d/%d is type %y; expected a hash",
+                    row + 1, records.size(), records[row].fullType());
+            }
+            hash<auto> rec = records[row];
+            # a field the records before this one did not have has no value in their rows
+            foreach string key in (keys rec) {
+                if (!result.hasKey(key)) {
+                    result{key} = AbstractDataProcessor::nothingColumn(row);
+                }
+            }
+            # push, not +=: each value is one cell, and a field this record does not have has no value in its row
+            foreach string key in (keys result) {
+                push result{key}, rec{key};
+            }
+        }
+        return result;
+    }
+
+    #! Returns True if the value is a list of records that all have no fields
+    /** A hash of lists with no columns cannot give the number of its records, so a block of records that all have no
+        fields is a @ref DataProviderShape::RowRecords "RowRecords" list of empty hashes, which keeps one value for
+        each record; see @ref dataprovider_bulk_empty_records
+
+        @param data the value to test
+
+        @return True if \a data is a list of one or more hashes that have no fields
+
+        @since %DataProvider 3.13
+    */
+    static bool hasOnlyEmptyRecords(auto data) {
+        if (data.typeCode() != NT_LIST || !data) {
+            return False;
+        }
+        foreach auto rec in (data) {
+            if (rec.typeCode() != NT_HASH || rec) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Appends a hash-of-lists block to another, giving the fields that only one of them has no value in the rows of the other
+    /** Every column of the result has one value for each record of both blocks.  A scalar value of a block is the
+        value of the field in each of its records, and a block with no list or buffer column is one record.
+
+        @param target the block to append to
+        @param block the block to append
+
+        @return the records of \a target followed by the records of \a block; \a target if \a block has no records,
+        and \a block if \a target has none
+
+        @throw PROCESSOR-SHAPE-ERROR a block has columns of different lengths or is not a hash
+
+        @since %DataProvider 3.13
+    */
+    static *hash<auto> appendHashListBlock(*hash<auto> target, *hash<auto> block) {
+        if (!block) {
+            return target;
+        }
+        if (!target) {
+            return block;
+        }
+        int target_rows = AbstractDataProcessor::hashListBlockRows(target);
+        int block_rows = AbstractDataProcessor::hashListBlockRows(block);
+        hash<auto> result = {};
+        foreach hash<auto> column in (target.pairIterator()) {
+            result{column.key} = AbstractDataProcessor::blockColumn(column.value, target_rows);
+        }
+        foreach string key in (keys block) {
+            if (!result.hasKey(key)) {
+                result{key} = AbstractDataProcessor::nothingColumn(target_rows);
+            }
+        }
+        foreach string key in (keys result) {
+            list<auto> values = block.hasKey(key)
+                ? AbstractDataProcessor::blockColumn(block{key}, block_rows)
+                : AbstractDataProcessor::nothingColumn(block_rows);
+            result{key} += values;
+        }
+        return result;
+    }
+
+    #! Returns a column of rows with no value
+    private static list<auto> nothingColumn(int rows) {
+        list<auto> column = ();
+        for (int row = 0; row < rows; ++row) {
+            push column, NOTHING;
+        }
+        return column;
+    }
+
+    #! Returns the record count of a hash-of-lists block; a block with no list or buffer column is one record
+    private static int hashListBlockRows(hash<auto> block) {
+        foreach auto value in (block.iterator()) {
+            int type = value.typeCode();
+            if (type == NT_LIST || type == NT_BUFFER) {
+                return AbstractDataProcessor::validateColumnBlockRecordCount(block,
+                    AbstractDataProcessor::shapeName(DataProviderShape::HashOfLists));
+            }
+        }
+        return 1;
+    }
+
+    #! Returns the values of a column of a hash-of-lists block as a list with one value per row
+    private static list<auto> blockColumn(auto value, int rows) {
+        switch (value.typeCode()) {
+            case NT_LIST: {
+                list<auto> column = ();
+                column += value;
+                return column;
+            }
+            case NT_BUFFER: {
+                list<auto> column = ();
+                column += value.toList();
+                return column;
+            }
+        }
+        # a scalar value is the value of each record
+        list<auto> column = ();
+        for (int row = 0; row < rows; ++row) {
+            push column, value;
+        }
+        return column;
+    }
+
     #! Validates a shaped record block and returns its logical record count
     /** Columnar blocks must have equal-length list or buffer columns. Scalar values in a
         @ref DataProviderShape::HashOfLists "HashOfLists" block are broadcasts and do not determine the row count.
+        A @ref DataProviderShape::RowRecords "RowRecords" list of record hashes is one record for each hash; the
+        records may have different fields, as records given one at a time may.
 
         @param data the shaped record block
         @param shape the shape of \a data
@@ -442,7 +590,8 @@ public class AbstractDataProcessor inherits Qore::Serializable {
                     AbstractDataProcessor::shapeName(shape));
             case DataProviderShape::RowRecords:
                 if (AbstractDataProcessor::isRecordList(data)) {
-                    AbstractDataProcessor::validateRecordList(data);
+                    # a list of record hashes; the records may have different fields, as records given one at a
+                    # time may (qore#7933)
                     return data.size();
                 }
                 return 1;
@@ -1005,7 +1154,8 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         }
         if (from_shape == DataProviderShape::RowRecords && to_shape == DataProviderShape::HashOfLists) {
             list<auto> records = AbstractDataProcessor::isRecordList(data) ? data : (data,);
-            return (AbstractDataProcessor::recordsToHashList(records),);
+            # records may have different fields; every column has one value for each record (qore#7933)
+            return (AbstractDataProcessor::alignedRecordsToHashList(records),);
         }
         if (from_shape == DataProviderShape::HashOfLists && to_shape == DataProviderShape::DataFrameBlock) {
             return (AbstractDataProcessor::getDataFrameClass().newObject(data),);
@@ -1111,8 +1261,9 @@ public class AbstractDataProcessor inherits Qore::Serializable {
             map enqueue($1), records;
             return;
         }
-        AbstractDataProcessor::emitHashListResultShape(AbstractDataProcessor::recordsToHashList(records), to_shape,
-            enqueue);
+        # records may have different fields; every column has one value for each record (qore#7933)
+        AbstractDataProcessor::emitHashListResultShape(AbstractDataProcessor::alignedRecordsToHashList(records),
+            to_shape, enqueue);
     }
 
     #! Returns the expected type of data to be submitted, if available
@@ -1333,7 +1484,8 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         }
         # if the result is not a hash, wrap it in a hash-of-lists
         if (result.typeCode() == NT_LIST) {
-            return AbstractDataProcessor::recordsToHashList(result);
+            # records may have different fields; every column has one value for each record (qore#7933)
+            return AbstractDataProcessor::alignedRecordsToHashList(result);
         }
         return {"value": (result,)};
     }

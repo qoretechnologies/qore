@@ -80,7 +80,16 @@ public class MongoAtlasVectorStore inherits AbstractVectorStore {
         Mutex init_mutex();
     }
 
+    #! Creates the vector store from its configuration
+    /** @throw PERMISSION-DENIED a server URL is given and the calling code is restricted from the network (see
+        @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
+    */
     constructor(hash<VectorStoreConfig> config) {
+        # the server is the creator's input; the client is created when the store is first used, with the module's
+        # access (qore#6943)
+        if (config.url) {
+            check_creator_domain_access(DOM_NETWORK, "connecting to the MongoDB server of the configuration");
+        }
         self.config = config;
         if (!config.collection.val()) {
             throw "VECTOR-STORE-CONFIG-ERROR",

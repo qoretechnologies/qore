@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - sandbox network policy on sockets, interrupts of threads and async I/O timers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -144,7 +143,8 @@ auto sub call(Program g) {
         # another reference to the object, which stays after it is deleted
         Program kept = deleted;
         delete deleted;
-        assertThrows("OBJECT-ALREADY-DELETED", \SandboxManager::callGoverned(), (sub () {}, kept),
+        # a deleted object is no value for the Program parameter (qore#7779)
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \SandboxManager::callGoverned(), (sub () {}, kept),
             "a deleted Program");
     }
 
@@ -180,8 +180,8 @@ auto sub call(Program g) {
         int governed_timer = SandboxManager::callGoverned(int sub () {
             return AsyncIoController::addTimerDelay(1h, sub () {});
         }, governed);
-        # the timer belongs to the governed Program's application, which cancels it as its own (that another
-        # application cannot cancel it depends on the ownership checks of the cancellation, issue #7010)
+        on_exit AsyncIoController::cancelTimer(governed_timer);
+        assertFalse(other.callFunction("cancel", governed_timer), "another Program cannot cancel the governed timer");
         assertTrue(governed.callFunction("cancel", governed_timer), "the governed Program cancels it");
     }
 

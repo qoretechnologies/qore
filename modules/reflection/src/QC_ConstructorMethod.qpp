@@ -59,7 +59,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue ConstructorMethod_call_VV_impl(L
     }
 
     // the constructor variant selected for the arguments must be allowed by the caller and the class's Program
-    QoreReflectionCallCheckHelper call_check(caller, m->pgm);
+    QoreReflectionCallCheckHelper call_check(caller, m->pgm, cls);
     if constexpr (Lexical) return qore_lexical_reflection_construct(policy, *cls, nullptr, args, nullptr, xsink);
     else return cls->execConstructor(args, xsink);
 }
@@ -95,7 +95,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue ConstructorMethod_callArgs_C15_s
     }
 
     // the constructor variant selected for the arguments must be allowed by the caller and the class's Program
-    QoreReflectionCallCheckHelper call_check(caller, m->pgm);
+    QoreReflectionCallCheckHelper call_check(caller, m->pgm, cls);
     if constexpr (Lexical) return qore_lexical_reflection_construct(policy, *cls, nullptr, argv, nullptr, xsink);
     else return cls->execConstructor(argv, xsink);
 }

@@ -97,6 +97,17 @@ bool HttpWebSocketPollOperationPriv::goalReached() const {
     return ws_state == WsState::CLOSED || ws_state == WsState::ERROR;
 }
 
+int64 HttpWebSocketPollOperationPriv::measureDelivered(int64 delivered) const {
+#ifdef DEBUG
+    // tests simulate a peer that takes the data steadily, seen in steps, in the time that the window charges: in
+    // every measurement, or the real peer's progress would set the window's count and step above the simulated ones
+    if (int64 sim = qore_dbg_ws_simulated_send_progress(send_rate.getWaitedMs()); sim >= 0) {
+        return sim;
+    }
+#endif
+    return delivered;
+}
+
 int HttpWebSocketPollOperationPriv::checkSendProgress(ExceptionSink* xsink) {
     bool rate = send_rate.enabled();
     if (send_op_start_ms <= 0 || (send_timeout_ms <= 0 && !rate)) {
@@ -107,13 +118,8 @@ int HttpWebSocketPollOperationPriv::checkSendProgress(ExceptionSink* xsink) {
     send_rate_sample_ms = now_ms;
     int64 op_bytes = static_cast<int64>(send_op->getBytesSent());
     // progress is what the peer acknowledged: a write only shows room in the local send buffer
-    int64 progress = send_bytes_done + op_bytes - qore_socket_object_private(sock).getUnacknowledgedSendBytes();
-#ifdef DEBUG
-    // tests simulate a peer that takes the data steadily, seen in steps, on the clock of the checks
-    if (int64 sim = qore_dbg_ws_simulated_send_progress(now_ms); sim >= 0) {
-        progress = sim;
-    }
-#endif
+    int64 progress = measureDelivered(send_bytes_done + op_bytes
+        - qore_socket_object_private(sock).getUnacknowledgedSendBytes());
     if (progress > send_delivered_last) {
         send_delivered_last = progress;
         send_op_start_ms = now_ms;
@@ -161,14 +167,16 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
 
     int poll_events = 0;
 
-    // --- Phase 1: Drive active send operation ---
-    if (send_op) {
-        int send_events = qore_socket_poll_events_ops::continuePollEvents(send_op, xsink);
+    // the readiness that the active send operation waits for
+    int send_wait = 0;
+    // drives the active send operation; returns -1 if the operation has failed (the exception is raised)
+    auto drive_send = [&](bool check_progress) -> int {
+        send_wait = qore_socket_poll_events_ops::continuePollEvents(send_op, xsink);
         if (*xsink) {
             setError(xsink);
-            return nullptr;
+            return -1;
         }
-        if (!send_events) {
+        if (!send_wait) {
             // Send complete or failed
             if (send_op->goalReached()) {
                 releaseSendOp(xsink);
@@ -177,22 +185,26 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
                     xsink->raiseException("SOCKET-TIMEOUT", "the peer took less than the minimum rate of %" PRId64
                         " bytes/s", send_rate.getMinRate());
                     setError(xsink);
-                    return nullptr;
+                    return -1;
                 }
             } else {
                 // Send failed
                 releaseSendOp(xsink);
                 setError(xsink);
-                return nullptr;
+                return -1;
             }
-        } else {
-            // TLS can require the opposite direction to finish this operation.
-            poll_events |= send_events;
+        } else if (check_progress) {
             // checked after the attempt to send, so that a late wakeup is not charged to a peer that has made room
             if (checkSendProgress(xsink)) {
-                return nullptr;
+                return -1;
             }
         }
+        return 0;
+    };
+
+    // --- Phase 1: Drive active send operation ---
+    if (send_op && drive_send(true)) {
+        return nullptr;
     }
 
     // --- Phase 2: Drive active recv operation ---
@@ -275,6 +287,18 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
             }
         }
     }
+
+    // --- Phase 2c: Send again after the read ---
+    // a TLS write waits for readability without writing (SOCK_POLLIN) while the read of a partly received TLS record
+    // must be retried first; the receive above can have completed the record, and the peer may send nothing more
+    // before it gets the message, so the send is driven again now that the read has run (TLS can require the
+    // opposite direction to finish this operation: then it waits again; its progress was checked above; qore#8065)
+    // a receive that failed can have closed the socket: the next pass ends the connection as lost then
+    if (send_wait == SOCK_POLLIN && send_op && !goalReached() && sock->isOpen() && drive_send(false)) {
+        return nullptr;
+    }
+    // TLS can require the opposite direction to finish the send operation
+    poll_events |= send_wait;
 
     // --- Phase 3: Start recv if no active recv ---
     // Skip in CLOSING state (FIN would cause SSL errors on the closing
@@ -565,7 +589,7 @@ void HttpWebSocketPollOperationPriv::processDecodedFrames(ExceptionSink* xsink) 
         }
 
         // Check frame size limit
-        if (frame.payload && frame.payload->size() > max_frame_size) {
+        if (frame.opcode < WSOP_CLOSE && frame.payload && frame.payload->size() > max_frame_size) {
             if (frame.payload) {
                 frame.payload->deref(xsink);
             }
@@ -1050,7 +1074,8 @@ void HttpWebSocketPollOperationPriv::releaseSendOp(ExceptionSink* xsink) {
             int64 now_ms = monotonicMs();
             if (send_op_waited || now_ms - send_rate_sample_ms >= SendRateSampleMs) {
                 send_rate_sample_ms = now_ms;
-                int64 delivered = send_bytes_done - qore_socket_object_private(sock).getUnacknowledgedSendBytes();
+                int64 delivered = measureDelivered(send_bytes_done
+                    - qore_socket_object_private(sock).getUnacknowledgedSendBytes());
                 // a wait that used up the credit between two checks is decided here, so that no verdict is left
                 // for a later send
                 send_rate_below = send_rate.update(delivered > 0 ? delivered : 0, false, now_ms);

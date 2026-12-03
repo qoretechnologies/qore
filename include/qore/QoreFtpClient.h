@@ -266,6 +266,15 @@ public:
     */
     DLLEXPORT QoreStringNode* list(const char* path, bool long_list, ExceptionSink* xsink);
 
+    //! Returns the server's advertised feature names and parameters (RFC 2389).
+    DLLEXPORT QoreHashNode* getFeatures(ExceptionSink* xsink);
+
+    //! Returns machine-readable entries for the given directory (RFC 3659).
+    DLLEXPORT QoreListNode* mlsd(const char* path, ExceptionSink* xsink);
+
+    //! Returns the machine-readable descriptions of the given path (RFC 3659).
+    DLLEXPORT QoreListNode* mlst(const char* path, ExceptionSink* xsink);
+
     //! deletes the given file on the remote server
     /** the connection must be already established before this function is called or an error will be raised.
 

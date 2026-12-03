@@ -1,0 +1,547 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires FsUtil
+%requires ConnectionProvider
+%requires CreatorClassOptionFixture
+
+%exec-class CreatorClassOptionsTest
+
+#! A connection records whether its creator may load classes, and whether a class option is its creator's (qore#5742)
+/** A module whose connection options name classes that a foreign runtime loads refuses such options to code
+    restricted from the UNCONTROLLED_API functional domain, unless they are the options that a creator that may load
+    classes gave the connection: AbstractConnection::isCreatorClassOption() and AbstractConnection::isCreatorClassUrl()
+    answer that.  The code restricted here is restricted by parse options (PO_NO_UNCONTROLLED_APIS and PO_LOCKDOWN) or
+    by a sandbox that does not trust it with uncontrolled APIs; code restricted from other domains only, and a sandbox
+    that trusts its code with uncontrolled APIs, may load classes.  Each case runs in each execution mode.
+*/
+class CreatorClassOptionsTest inherits QUnit::Test {
+    public {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the code that may not load classes
+        const Restricted = ("po-uapi", "po-lockdown", "sandbox");
+
+        #! the code that is restricted otherwise, and may load classes
+        const Unrestricted = ("po-fs-net", "sandbox-trusting");
+
+        #! the class options of the host's connection
+        const HostOpts = {
+            "driver_class": "org.example.host.Driver",
+            "classes": ("org.example.host.A", "org.example.host.B"),
+            "other": "x",
+        };
+
+        #! the URL of the host's connection, with properties that can name classes
+        const HostUrl = "classoptfixture://host/db?socketFactory=org.example.host.Factory";
+
+        #! the class that restricted code tries to give
+        const OwnClass = "org.example.own.Driver";
+
+        #! the code of the borrower: each function returns the answer of the module's check, or the error
+        const Code = "%modern
+%requires CreatorClassOptionFixture
+
+string sub why(hash<ExceptionInfo> ex) {
+    return ex.err + \": \" + ex.desc;
+}
+
+auto sub is_creator(CreatorClassOptionConnection c, string opt, auto value) {
+    try {
+        return CreatorClassOptionConnection::isCreatorClass(c, opt, value);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+
+auto sub is_creator_url(CreatorClassOptionConnection c, auto url) {
+    try {
+        return CreatorClassOptionConnection::isCreatorUrl(c, url);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+
+# the options of a connection that the borrower was lent, as they are
+auto sub lent(CreatorClassOptionConnection c, string opt) {
+    return is_creator(c, opt, c.opts{opt});
+}
+
+auto sub lent_url(CreatorClassOptionConnection c) {
+    return is_creator_url(c, c.url);
+}
+
+# a connection that the borrower creates with each constructor
+auto sub own_args(hash<auto> opts) {
+    try {
+        CreatorClassOptionConnection c(\"own\", \"classoptfixture://own\", opts);
+        return is_creator(c, \"driver_class\", opts.driver_class);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+
+auto sub own_config(hash<auto> opts) {
+    try {
+        CreatorClassOptionConnection c({
+            \"name\": \"own\",
+            \"url\": \"classoptfixture://own\",
+            \"opts\": opts,
+        });
+        return is_creator(c, \"driver_class\", opts.driver_class);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+
+auto sub own_url(string url) {
+    try {
+        CreatorClassOptionConnection c(\"own\", url);
+        return is_creator_url(c, url);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+
+# changes an option of a lent connection
+auto sub changed(CreatorClassOptionConnection c, string opt, auto value) {
+    c.opts{opt} = value;
+    return is_creator(c, opt, value);
+}
+
+# changes the URL of a lent connection
+auto sub changed_url(CreatorClassOptionConnection c, string url) {
+    c.url = url;
+    c.real_url = url;
+    return is_creator_url(c, url);
+}
+
+auto sub copy_unchanged(CreatorClassOptionConnection c, string opt) {
+    CreatorClassOptionConnection cp = c.copy();
+    return is_creator(cp, opt, cp.opts{opt});
+}
+
+auto sub copy_changed(CreatorClassOptionConnection c, string opt, auto value) {
+    CreatorClassOptionConnection cp = c.copy();
+    cp.opts{opt} = value;
+    return is_creator(cp, opt, value);
+}
+
+# changes a lent connection and calls a public method of its class that takes the snapshot again
+hash<auto> sub retake(CreatorClassOptionConnection c, string value) {
+    string old = c.opts.driver_class;
+    c.opts.driver_class = value;
+    *string err;
+    try {
+        c.retakeSnapshot();
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    c.opts.driver_class = old;
+    return {
+        \"err\": err,
+        \"new\": is_creator(c, \"driver_class\", value),
+        \"old\": is_creator(c, \"driver_class\", old),
+    };
+}
+
+# deserializes a connection that the host serialized
+auto sub deserialize(data serialized, string value) {
+    try {
+        CreatorClassOptionConnection c = Serializable::deserialize(serialized);
+        return is_creator(c, \"driver_class\", value);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+
+# calls the host's code
+auto sub call_host(code c) {
+    return c();
+}
+
+# gives the host's code a callback of its own that creates a connection
+auto sub callback_host(code host, string value) {
+    return host(CreatorClassOptionConnection sub () {
+        return new CreatorClassOptionConnection(\"cb\", \"classoptfixture://cb\",
+            {\"driver_class\": value});
+    });
+}
+";
+
+        #! the code of the borrower that declares a connection class of its own; a class that sandboxed code declares
+        #! cannot use the private declarations of a class of trusted code at all if a sandbox that does not trust it
+        #! governs it, so such a borrower has none
+        const SubclassCode = "# a connection class of the borrower
+class OwnConnection inherits CreatorClassOptionConnection {
+    constructor(hash<auto> opts) : CreatorClassOptionConnection(\"own-sub\",
+            \"classoptfixture://own\", opts) {
+    }
+
+    resnap() {
+        takeLentTargetSnapshot();
+    }
+
+    static resnapOther(CreatorClassOptionConnection other) {
+        other.takeLentTargetSnapshot();
+    }
+}
+
+# a connection of a class of the borrower, which takes the snapshot again itself
+auto sub subclass(hash<auto> opts) {
+    try {
+        OwnConnection c(opts);
+        c.resnap();
+        return is_creator(c, \"driver_class\", opts.driver_class);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+
+# changes a lent connection and has a class of the borrower take its snapshot again
+hash<auto> sub resnap_other(CreatorClassOptionConnection c, string value) {
+    string old = c.opts.driver_class;
+    c.opts.driver_class = value;
+    *string err;
+    try {
+        OwnConnection::resnapOther(c);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    return {
+        \"err\": err,
+        \"new\": is_creator(c, \"driver_class\", value),
+        \"old\": is_creator(c, \"driver_class\", old),
+    };
+}
+
+";
+
+        #! the code of a borrower restricted from the FILESYSTEM domain that changes the target of a lent file connection
+        const RetargetCode = "%modern
+%requires ConnectionProvider
+
+class OwnFsConnection inherits FilesystemConnection {
+    constructor() : FilesystemConnection(\"own\", \"own\", \"file:///\") {
+    }
+
+    static resnapOther(FilesystemConnection other) {
+        other.takeLentTargetSnapshot();
+    }
+}
+
+*string sub err(code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+hash<auto> sub retarget(FilesystemConnection c, string url) {
+    c.url = url;
+    c.urlh.path = parse_url(url).path;
+    return {
+        \"before\": err(sub () { c.get(); }),
+        \"resnap\": err(sub () { OwnFsConnection::resnapOther(c); }),
+        \"after\": err(sub () { c.get(); }),
+    };
+}
+";
+    }
+
+    constructor() : QUnit::Test("CreatorClassOptions", "1.0") {
+        addTestCase("the host's own connections", \hostTest());
+        addTestCase("a connection that the host lends", \lentTest());
+        addTestCase("a connection that the calling code creates", \ownTest());
+        addTestCase("a changed option or URL of a lent connection", \changedTest());
+        addTestCase("a copy of a lent connection", \copyTest());
+        addTestCase("a connection class of the calling code", \subclassTest());
+        addTestCase("a snapshot taken again", \resnapshotTest());
+        addTestCase("a lent connection's target is kept from a class of the calling code", \retargetTest());
+        addTestCase("a deserialized connection", \deserializeTest());
+        addTestCase("the host's code that the calling code calls", \hostCodeTest());
+        set_return_value(main());
+    }
+
+    #! a connection that the host creates
+    private CreatorClassOptionConnection hostConn() {
+        return new CreatorClassOptionConnection("host", HostUrl, HostOpts);
+    }
+
+    hostTest() {
+        list<CreatorClassOptionConnection> conns = (
+            hostConn(),
+            new CreatorClassOptionConnection({"name": "host-config", "url": HostUrl, "opts": HostOpts}),
+        );
+        foreach CreatorClassOptionConnection c in (conns) {
+            assertTrue(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", HostOpts.driver_class));
+            assertTrue(CreatorClassOptionConnection::isCreatorClass(c, "classes", HostOpts.classes));
+            assertTrue(CreatorClassOptionConnection::isCreatorUrl(c, HostUrl));
+            # another value, another option, an option that the creator did not set, no value
+            assertFalse(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", OwnClass));
+            assertFalse(CreatorClassOptionConnection::isCreatorClass(c, "other", HostOpts.driver_class));
+            assertFalse(CreatorClassOptionConnection::isCreatorClass(c, "classes", HostOpts.classes[0]));
+            assertFalse(CreatorClassOptionConnection::isCreatorClass(c, "classes", HostOpts.classes + "x"));
+            assertFalse(CreatorClassOptionConnection::isCreatorClass(c, "missing", NOTHING));
+            assertFalse(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", NOTHING));
+            assertFalse(CreatorClassOptionConnection::isCreatorUrl(c, "classoptfixture://host/db"));
+            assertFalse(CreatorClassOptionConnection::isCreatorUrl(c, NOTHING));
+            # no conversion: a value of another type is not the creator's
+            assertFalse(CreatorClassOptionConnection::isCreatorClass(c, "classes", HostOpts.classes.join(",")));
+            assertFalse(CreatorClassOptionConnection::isCreatorUrl(c, binary(HostUrl)));
+        }
+        CreatorClassOptionConnection c = hostConn();
+        # the host's changed option is not the creator's either: the snapshot is the creator's record
+        c.opts.driver_class = OwnClass;
+        assertFalse(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", OwnClass));
+        assertTrue(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", HostOpts.driver_class));
+        # the host's code takes the snapshot again: it records the members as they are, which is why a connection
+        # class takes it only in its constructor
+        c.retakeSnapshot();
+        assertTrue(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", OwnClass));
+        assertFalse(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", HostOpts.driver_class));
+    }
+
+    lentTest() {
+        foreach string mode in (keys Modes) {
+            foreach string kind in (Restricted + Unrestricted) {
+                Program p = getProgram(kind, mode);
+                string label = sprintf("%s %s", mode, kind);
+                CreatorClassOptionConnection c = hostConn();
+                assertEq(True, p.callFunction("lent", c, "driver_class"), label);
+                assertEq(True, p.callFunction("lent", c, "classes"), label);
+                assertEq(True, p.callFunction("lent_url", c), label);
+                # the option that the creator did not set is not the creator's
+                assertEq(False, p.callFunction("is_creator", c, "missing", "org.example.X"), label);
+            }
+        }
+    }
+
+    ownTest() {
+        foreach string mode in (keys Modes) {
+            foreach string kind in (Restricted + Unrestricted) {
+                Program p = getProgram(kind, mode);
+                string label = sprintf("%s %s", mode, kind);
+                bool may = inlist(kind, Unrestricted);
+                # the same values as the host's: the creator is the calling code
+                assertEq(may, p.callFunction("own_args", HostOpts), label + " args");
+                assertEq(may, p.callFunction("own_config", HostOpts), label + " config");
+                assertEq(may, p.callFunction("own_args", {"driver_class": OwnClass}), label + " args own");
+                assertEq(may, p.callFunction("own_url", HostUrl), label + " url");
+            }
+        }
+    }
+
+    changedTest() {
+        foreach string mode in (keys Modes) {
+            foreach string kind in (Restricted + Unrestricted) {
+                Program p = getProgram(kind, mode);
+                string label = sprintf("%s %s", mode, kind);
+                CreatorClassOptionConnection c = hostConn();
+                assertEq(False, p.callFunction("changed", c, "driver_class", OwnClass), label);
+                assertEq(False, p.callFunction("changed", c, "classes", ("org.example.own.A",)), label);
+                # an option that the creator did not set
+                assertEq(False, p.callFunction("changed", c, "missing", OwnClass), label);
+                assertEq(False, p.callFunction("changed_url", c, "classoptfixture://own?socketFactory=x"), label);
+                # a changed connection still has the creator's record, which only the creator's values match
+                assertTrue(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", HostOpts.driver_class));
+                assertTrue(CreatorClassOptionConnection::isCreatorUrl(c, HostUrl));
+                # changing the option back to the creator's value is harmless
+                assertEq(True, p.callFunction("changed", c, "driver_class", HostOpts.driver_class), label);
+            }
+        }
+    }
+
+    copyTest() {
+        foreach string mode in (keys Modes) {
+            foreach string kind in (Restricted + Unrestricted) {
+                Program p = getProgram(kind, mode);
+                string label = sprintf("%s %s", mode, kind);
+                CreatorClassOptionConnection c = hostConn();
+                assertEq(True, p.callFunction("copy_unchanged", c, "driver_class"), label);
+                assertEq(False, p.callFunction("copy_changed", c, "driver_class", OwnClass), label);
+                assertEq(False, p.callFunction("copy_changed", c, "classes", ("org.example.own.A",)), label);
+            }
+        }
+        # a copy that the host makes
+        CreatorClassOptionConnection c = hostConn().copy();
+        assertTrue(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", HostOpts.driver_class));
+    }
+
+    subclassTest() {
+        foreach string mode in (keys Modes) {
+            foreach string kind in (Restricted + Unrestricted) {
+                string label = sprintf("%s %s", mode, kind);
+                if (kind == "sandbox") {
+                    # a class of code that a sandbox does not trust cannot take the snapshot (see SubclassCode)
+                    *hash<ExceptionInfo> err;
+                    try {
+                        getProgram(kind, mode, True);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex;
+                    }
+                    assertEq("PARSE-EXCEPTION", err.err, label);
+                    assertRegex("cannot use the private declarations of a class declared by trusted code", err.desc,
+                        label);
+                    continue;
+                }
+                Program p = getProgram(kind, mode);
+                assertEq(inlist(kind, Unrestricted), p.callFunction("subclass", HostOpts), label);
+            }
+        }
+    }
+
+    resnapshotTest() {
+        foreach string mode in (keys Modes) {
+            foreach string kind in (Restricted + Unrestricted) {
+                Program p = getProgram(kind, mode);
+                string label = sprintf("%s %s", mode, kind);
+                # a public method of the connection's class that takes the snapshot again after the construction, which
+                # a connection class must not have: code that may not load classes, or that is restricted from a
+                # domain that the host was not restricted from (also in a method of the lent object), cannot take it,
+                # and the snapshot is unchanged
+                hash<auto> rv = p.callFunction("retake", hostConn(), OwnClass);
+                checkRetake(kind == "sandbox-trusting", rv, label + " retake");
+
+                # a class of the calling code that takes the snapshot of a lent connection: code restricted from a
+                # domain that the host was not restricted from cannot take it either, so it cannot change the target
+                # that the connection is confined to for it
+                if (kind == "sandbox") {
+                    continue;
+                }
+                rv = p.callFunction("resnap_other", hostConn(), OwnClass);
+                # the class of code that a sandbox governs, or of code that its parse options restrict from a lent
+                # domain (the file system, the network or external information: qore#8280), cannot call a non-public
+                # method of a lent object at all; code restricted otherwise reaches the connection's own check
+                checkRetake(False, rv, label + " resnap",
+                    kind == "po-uapi" ? "PERMISSION-DENIED" : "SANDBOX-OBJECT-ACCESS-ERROR");
+            }
+        }
+    }
+
+    retargetTest() {
+        TmpDir tmp();
+        string dir = tmp.path;
+        foreach string mode in (keys Modes) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.setExecMode(Modes{mode});
+            p.parse(RetargetCode, "retarget-" + mode);
+            FilesystemConnection conn("host-fs", "host file connection", "file://" + dir);
+            # code restricted from the FILESYSTEM domain uses the connection only with its creator's directory
+            hash<auto> rv = p.callFunction("retarget", conn, "file:///tmp");
+            assertEq("PERMISSION-DENIED", rv.before, mode);
+            # a class of its own cannot take the snapshot of the lent connection with another directory: code
+            # restricted from the FILESYSTEM domain cannot call a non-public method of a lent object (qore#8280)
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.resnap, mode);
+            assertEq("PERMISSION-DENIED", rv.after, mode);
+        }
+    }
+
+    #! checks the result of a snapshot that the calling code took again of a host connection with its own value
+    /** @param taken if the snapshot is expected to be taken
+        @param rv the result of the borrower's function
+        @param label the label of the assertions
+        @param err the error expected if it is not taken
+    */
+    private checkRetake(bool taken, hash<auto> rv, string label, string err = "PERMISSION-DENIED") {
+        if (taken) {
+            assertEq(NOTHING, rv.err, label);
+            assertEq(True, rv.new, label + " new");
+            assertEq(False, rv.old, label + " old");
+        } else {
+            # refused before anything was changed: the creator's record and trust are unchanged
+            assertEq(err, rv.err, label);
+            assertEq(False, rv.new, label + " new");
+            assertEq(True, rv.old, label + " old");
+        }
+    }
+
+    deserializeTest() {
+        data serialized = Serializable::serialize(hostConn());
+        # the host deserializes the connection: it is the creator
+        CreatorClassOptionConnection c = Serializable::deserialize(serialized);
+        assertTrue(CreatorClassOptionConnection::isCreatorClass(c, "driver_class", HostOpts.driver_class));
+        assertTrue(CreatorClassOptionConnection::isCreatorUrl(c, HostUrl));
+        foreach string mode in (keys Modes) {
+            foreach string kind in (Restricted + Unrestricted) {
+                Program p = getProgram(kind, mode);
+                string label = sprintf("%s %s", mode, kind);
+                auto rv = p.callFunction("deserialize", serialized, HostOpts.driver_class);
+                if (inlist(kind, Unrestricted)) {
+                    assertEq(True, rv, label);
+                } else if (kind == "sandbox") {
+                    # sandboxed code may not deserialize the connection at all
+                    assertRegex("^DESERIALIZATION-ERROR: sandboxed code cannot deserialize", rv, label);
+                } else {
+                    assertEq(False, rv, label);
+                }
+            }
+        }
+    }
+
+    hostCodeTest() {
+        foreach string mode in (keys Modes) {
+            foreach string kind in (Restricted + Unrestricted) {
+                Program p = getProgram(kind, mode);
+                string label = sprintf("%s %s", mode, kind);
+                # the host's own code that code restricted by parse options calls answers for itself: it is the
+                # creator; a sandbox that does not trust the calling code also governs the host's code that it calls
+                auto rv = p.callFunction("call_host", bool sub () {
+                    CreatorClassOptionConnection c = hostConn();
+                    return CreatorClassOptionConnection::isCreatorClass(c, "driver_class", HostOpts.driver_class);
+                });
+                assertEq(kind != "sandbox", rv, label + " host");
+                # a callback of the calling code that the host's code calls is the calling code's
+                rv = p.callFunction("callback_host", bool sub (code cb) {
+                    CreatorClassOptionConnection c = cb();
+                    return CreatorClassOptionConnection::isCreatorClass(c, "driver_class", OwnClass);
+                }, OwnClass);
+                assertEq(inlist(kind, Unrestricted), rv, label + " callback");
+            }
+        }
+    }
+
+    #! returns a Program of the given kind that runs in the given execution mode
+    /** @param kind the kind of the Program
+        @param mode the execution mode
+        @param subclass if the Program declares its own connection class (SubclassCode); by default, if it is not
+        sandboxed
+    */
+    private Program getProgram(string kind, string mode, *bool subclass) {
+        Program p;
+        switch (kind) {
+            case "po-uapi":
+                p = new Program(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+                break;
+            case "po-lockdown":
+                # all of PO_LOCKDOWN but PO_NO_MODULES, so that the Program can load the fixture's module, which the
+                # host loaded
+                p = new Program(PO_NEW_STYLE | (PO_LOCKDOWN & ~PO_NO_MODULES));
+                break;
+            case "po-fs-net":
+                p = new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK);
+                break;
+            case "sandbox":
+            case "sandbox-trusting": {
+                SandboxManager sm();
+                if (kind == "sandbox-trusting") {
+                    sm.setUncontrolledApiPolicy(True);
+                }
+                p = new Program(PO_NEW_STYLE);
+                p.setSandboxManager(sm);
+                break;
+            }
+        }
+        p.setExecMode(Modes{mode});
+        p.parse(Code + ((subclass ?? kind != "sandbox") ? SubclassCode : ""), "caller-" + kind);
+        return p;
+    }
+}

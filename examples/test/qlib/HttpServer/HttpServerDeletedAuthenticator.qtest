@@ -1,0 +1,253 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestHandler
+%requires WebSocketHandler
+%requires ServerSentEventHandler
+%requires GraphQLHandler
+%requires JsonRpcHandler
+
+%exec-class HttpServerDeletedAuthenticatorTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! the body of the server's response to a request whose authentication raised an exception
+const AuthError = "Server Authentication Error";
+
+#! the credentials that the test authenticator accepts
+const GoodCredentials = "Basic " + make_base64_string("alice:pw");
+
+#! an authenticator that accepts only the test's credentials
+class TestAuthenticator inherits AbstractAuthenticator {
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    authenticate(reference<hash<auto>> cx, string user, string pass = "") {
+        if (user != "alice" || pass != "pw") {
+            throw "AUTHENTICATION-ERROR", "invalid credentials";
+        }
+        cx.user = user;
+    }
+
+    authenticateByIP(reference<hash<auto>> cx, string ip, reference<bool> authenticated) {
+        authenticated = False;
+    }
+}
+
+#! records each request that it serves
+class ServingHandler inherits AbstractHttpRequestHandler {
+    public {
+        int served = 0;
+    }
+
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++served;
+        return <HttpResponseInfo>{"code": 200, "body": sprintf("served user=%y", cx.user)};
+    }
+}
+
+#! A handler that was given an authenticator whose object was deleted fails closed: the request gets the response of
+#! an authenticator that raises an exception, and is never served without authentication (qore#7903)
+class HttpServerDeletedAuthenticatorTest inherits QUnit::Test {
+    public {
+        #! the tenant's handlers, whose code is restricted
+        const TenantSource = "%modern
+%requires HttpServer
+%requires HttpServerUtil
+our hash<string, int> calls;
+# accepts every request in its own authenticateRequest(), without the authenticator of the base class
+class AcceptingHandler inherits AbstractHttpRequestHandler {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        ++calls.authenticate;
+    }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++calls.request;
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
+    }
+}
+# authenticates with the authenticator of the base class
+class BaseAuthHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++calls.request;
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
+    }
+}
+AbstractHttpRequestHandler sub get_handler(string name) {
+    return name == \"accepting\" ? new AcceptingHandler() : new BaseAuthHandler();
+}
+hash<string, int> sub get_calls() {
+    return remove calls ?? {};
+}
+";
+    }
+
+    constructor() : QUnit::Test("HTTP server: a handler whose authenticator was deleted", "1.0", \ARGV) {
+        addTestCase("the authentication of the handler raises an exception", \directTest());
+        addTestCase("a handler without an authenticator is served", \noAuthTest());
+        addTestCase("a handler with an authenticator authenticates its requests", \liveAuthTest());
+        addTestCase("a handler whose authenticator was deleted fails closed", \deletedAuthTest());
+        addTestCase("an authenticator deleted after it authenticated requests", \deletedAfterUseTest());
+        foreach hash<auto> i in (getFamilies().pairIterator()) {
+            string name = i.key;
+            code factory = i.value;
+            addTestCase(name + " fails closed", sub () { familyTest(name, factory); });
+        }
+        addTestCase("a handler of restricted code whose trusted authenticator was deleted", \restrictedTest());
+        set_return_value(main());
+    }
+
+    #! sends a GET request with the given credentials to a server with the handler; returns the status code and
+    #! the body
+    private list<auto> send(AbstractHttpRequestHandler handler, *string authorization) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("h", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        Socket c();
+        c.connect("127.0.0.1:" + port, HangGuard);
+        on_exit c.close();
+        c.send(sprintf("GET /x HTTP/1.1\r\nHost: localhost\r\n%s\r\n",
+            authorization ? sprintf("Authorization: %s\r\n", authorization) : ""));
+        hash<auto> h = c.readHTTPHeader(HangGuard);
+        *string body = h."content-length".toInt() ? c.recv(h."content-length".toInt(), HangGuard) : NOTHING;
+        return (h.status_code, body);
+    }
+
+    #! returns a handler that holds a deleted authenticator
+    private ServingHandler getDeletedAuthHandler() {
+        TestAuthenticator a();
+        ServingHandler h(a);
+        delete a;
+        return h;
+    }
+
+    directTest() {
+        ServingHandler h = getDeletedAuthHandler();
+        assertTrue(exists h.auth, "the handler's member holds the deleted object");
+        assertFalse(boolean(h.auth), "the deleted object is falsy");
+        hash<auto> cx = {"handler_name": "h"};
+        assertThrows("HTTP-AUTHENTICATOR-DELETED", \h.authenticateRequest(), (new TestListener(), {}, \cx));
+        assertNothing(cx.user);
+    }
+
+    noAuthTest() {
+        ServingHandler h();
+        list<auto> r = send(h);
+        assertEq(200, r[0], "no authentication is required");
+        assertEq("served user=null", r[1]);
+        assertEq(1, h.served);
+    }
+
+    liveAuthTest() {
+        ServingHandler h(new TestAuthenticator());
+        list<auto> r = send(h, GoodCredentials);
+        assertEq(200, r[0], "valid credentials");
+        assertEq("served user=\"alice\"", r[1]);
+        r = send(h, "Basic " + make_base64_string("alice:wrong"));
+        assertEq(401, r[0], "invalid credentials");
+        r = send(h);
+        assertEq(401, r[0], "no credentials");
+        assertEq(1, h.served, "only the authenticated request is served");
+    }
+
+    deletedAuthTest() {
+        ServingHandler h = getDeletedAuthHandler();
+        list<auto> r = send(h, GoodCredentials);
+        assertEq(501, r[0], "with credentials");
+        assertEq(AuthError, r[1], "the response of an authenticator that raises an exception");
+        r = send(h);
+        assertEq(501, r[0], "without credentials");
+        assertEq(AuthError, r[1], "the response of an authenticator that raises an exception");
+        assertEq(0, h.served, "no request is served");
+    }
+
+    deletedAfterUseTest() {
+        TestAuthenticator a();
+        ServingHandler h(a);
+        assertEq(200, send(h, GoodCredentials)[0], "the authenticator authenticates the request");
+        assertEq(200, send(h, GoodCredentials)[0], "again");
+        delete a;
+        assertEq(501, send(h, GoodCredentials)[0], "with credentials after the deletion");
+        assertEq(501, send(h)[0], "without credentials after the deletion");
+        assertEq(2, h.served, "no request is served after the deletion");
+    }
+
+    #! returns a factory of a handler of each family, given its authenticator
+    private hash<string, code> getFamilies() {
+        return {
+            "RestHandler": AbstractHttpRequestHandler sub (*AbstractAuthenticator a) {
+                return new RestHandler(a);
+            },
+            "WebSocketHandler": AbstractHttpRequestHandler sub (*AbstractAuthenticator a) {
+                return new WebSocketHandler(a);
+            },
+            "ServerSentEventHandler": AbstractHttpRequestHandler sub (*AbstractAuthenticator a) {
+                return new ServerSentEventHandler(a);
+            },
+            "GraphQLHandler": AbstractHttpRequestHandler sub (*AbstractAuthenticator a) {
+                return new GraphQLHandler("type Query { x: Int }",
+                    {"Query": {"x": int sub (auto p, hash<auto> args, auto c) { return 1; }}}, a);
+            },
+            "JsonRpcHandler": AbstractHttpRequestHandler sub (*AbstractAuthenticator a) {
+                return new JsonRpcHandler(a ?? new PermissiveAuthenticator());
+            },
+        };
+    }
+
+    #! a handler of the family serves its request without an authenticator and with a live one, and fails closed with
+    #! a deleted one
+    private familyTest(string name, code factory) {
+        # the status of a request that the handler serves
+        int served = send(factory(), GoodCredentials)[0];
+        assertTrue(served != 501, name + ": served without an authenticator");
+        assertEq(served, send(factory(new TestAuthenticator()), GoodCredentials)[0],
+            name + ": served with a live authenticator");
+        assertEq(401, send(factory(new TestAuthenticator()))[0], name + ": no credentials");
+        TestAuthenticator a();
+        AbstractHttpRequestHandler h = factory(a);
+        delete a;
+        assertEq((501, AuthError), send(h, GoodCredentials), name + ": deleted authenticator with credentials");
+        assertEq(501, send(h)[0], name + ": deleted authenticator without credentials");
+    }
+
+    restrictedTest() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+        foreach string name in ("accepting", "base") {
+            AbstractHttpRequestHandler h = p.callFunction("get_handler", name);
+            TestAuthenticator a();
+            h.auth = a;
+            assertEq(200, send(h, GoodCredentials)[0], name + ": the trusted authenticator authenticates the request");
+            assertEq(401, send(h)[0], name + ": no credentials");
+            p.callFunction("get_calls");
+            delete a;
+            assertEq((501, AuthError), send(h, GoodCredentials), name + ": deleted authenticator");
+            assertEq(501, send(h)[0], name + ": deleted authenticator without credentials");
+            assertEq({}, p.callFunction("get_calls"), name + ": the handler's code gets no request");
+        }
+    }
+}
+
+#! a listener for the direct calls of the handler's authentication
+class TestListener inherits HttpListenerInterface {
+    nothing addUserThreadContext(hash<auto> uctx) {}
+    auto removeUserThreadContext(*string k) {}
+    nothing log(string fmt, ...) {}
+    nothing logError(string fmt, ...) {}
+}

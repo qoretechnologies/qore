@@ -136,6 +136,7 @@ static QoreValue member_read_probe(const QoreMethod&, const void*, QoreObject*, 
 
 static void cppapiuser_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     init_cppapiuser_functions(CppApiTestNs);
+    init_cppapiuser_callctx_functions(CppApiTestNs);
     CppApiTestNs.addSystemClass(initProgramContextProbeClass(CppApiTestNs));
     CppApiTestNs.addSystemClass(initSerializationIndexProbeClass(CppApiTestNs));
     CppApiTestNs.addSystemClass(initExceptionResultProbeClass(CppApiTestNs));
@@ -171,11 +172,12 @@ static void cppapiuser_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, Ex
 }
 
 static void cppapiuser_module_delete() {
+    cppapiuser_callctx_module_delete();
 }
 
 // the class of the objects that the commands "pending-error" and "pending-const" create in the Program that the
 // command runs in, as module-python creates the objects of the Python classes of the Program (qore#6752): a builtin
-// class of that Program (its source Program), with a C++ destructor and a C++ method
+// class created for that Program and added to its namespace, with a C++ destructor and a C++ method
 static const char* PENDING_PROBE_NS = "CppApiPendingProbe";
 static const char* PENDING_PROBE_CLASS = "PendingProbe";
 
@@ -207,7 +209,8 @@ static QoreClass* pending_probe_get_class() {
         return qc;
     }
     std::string path = ns->getPath();
-    // the Program is the source Program of the class, as for the classes that module-python creates
+    // the class is created for the Program, as module-jni creates its classes; addSystemClass() clears its source
+    // Program and releases the dependency reference that the class takes on it (qore#7890)
     qc = new QoreBuiltinClass(pgm, PENDING_PROBE_CLASS, path.c_str());
     qc->addConstructor(nullptr, pending_probe_constructor);
     qc->setDestructor(pending_probe_destructor);

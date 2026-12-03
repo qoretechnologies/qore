@@ -3,9 +3,10 @@
 # run_tests.sh passes this file to every valgrind that a test starts (VALGRIND_OPTS); give it to a manual run with
 # --suppressions=examples/test/valgrind.supp.  An entry suppresses a report in a library that Qore uses, which is not
 # an error of Qore, and names the exact frames of the report, never a whole library: a report of Qore's own code is
-# never suppressed (see examples/test/qore/misc/valgrind-suppressions.qtest, which checks that a read of a value that
+# never suppressed (see examples/test/qore/misc/ValgrindSuppressions.qc, which checks that a read of a value that
 # was never written and a use-after-free in Qore's code, and a value that was never written that Qore's code passes to
 # an LLVM call, are still reported).
+# examples/test/cmake/test_valgrind_suppression_symbols.py checks the libqore fun: frames against the debug build.
 #
 # LLVM 21 (libLLVM.so.21.1, Ubuntu's build, arm64), with valgrind 3.22.0 (also with --expensive-definedness-checks=yes):
 # every optimized JIT compile reports "Conditional jump or move depends on uninitialised value(s)" in the two frames
@@ -18,7 +19,7 @@
 #     in https://bugs.kde.org/show_bug.cgi?id=485276)
 #   - emitPatchableFunctionEntries(): the uninitialised value is a local variable of the function itself
 # The JIT runs in tests that check other code under valgrind whenever a Program compiles code (ex: tiered execution),
-# so that such a test failed with these reports (enum-decl-copy-outlives-original.qtest).
+# so that such a test failed with these reports (EnumDeclCopyOutlivesOriginal-<n>.qtest).
 {
    llvm21-passbuilder-pgoopt-arm64-ccmp
    Memcheck:Cond
@@ -44,7 +45,7 @@
 # way, but memcheck makes its result undefined when its condition is.  The JIT on amd64 has no such report.  Qore's
 # JIT emits this shape when emitWeakSharedTest() (lib/QoreIRToLLVM.cpp) masks the pointer of a value that
 # emitHelperRef() selected (the weak share check of a store, qore#7342), ex: "int s; for (...) { s += i * 2; }"
-# (examples/test/ir/jit-teardown-at-exit/JitTeardownAtExit.qr; valgrind-suppressions.qtest compiles such code).
+# (examples/test/ir/jit-teardown-at-exit/JitTeardownAtExit.qr; ValgrindSuppressions.qc compiles such code).
 # examples/test/valgrind-repro/llvm21-instcombine-csel/ reproduces it with no Qore code and the same libLLVM frames:
 # run.sh runs LLVM's own opt on f.ll (a select feeding an "and") and instcombine_select_and.cpp, a program that makes
 # only the calls of optimizeModule() (lib/QoreJIT.cpp) on the same function.  Remove the entry when LLVM is fixed
@@ -54,8 +55,11 @@
 # the same stack in a background and a synchronous compile (QORE_JIT_SYNC_COMPILE=1; both run on the JIT's compile
 # thread): the five frames of libLLVM by their object, as they have no names, and the named frames down to Qore's code,
 # eleven frames, within valgrind's default --num-callers of 12 (the frames of the static optimizeModule() are those of
-# a debug build, which the CI test jobs test).  LLVM's own opt reports the same frame of InstCombine, with the same
-# origin, on the code of a Qore module compiled by qcc (the batch entry: qore#7765, seen on aarch64 only).
+# a debug build, which the CI test jobs test).  The last frame is the mangled name of QoreJIT::compileFunctionInternal()
+# or QoreJIT::compileFunctionBatchInternal(), which contains their parameters: a change of their parameters is made here
+# too (the bool* that the JIT split added, qore#6379, made these entries match nothing: qore#8148).  LLVM's own opt
+# reports the same frame of InstCombine, with the same origin, on the code of a Qore module compiled by qcc (the batch
+# entry: qore#7765, seen on aarch64 only).
 {
    llvm21-instcombine-select-binop-arm64-csel
    Memcheck:Cond
@@ -69,7 +73,7 @@
    fun:_ZN4llvm27ModuleToFunctionPassAdaptor3runERNS_6ModuleERNS_15AnalysisManagerIS1_JEEE
    fun:_ZN4llvm11PassManagerINS_6ModuleENS_15AnalysisManagerIS1_JEEEJEE3runERS1_RS3_
    fun:_ZL14optimizeModuleRN4llvm6ModuleEiPKSt6atomicIbE
-   fun:_ZN7QoreJIT23compileFunctionInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvPKS8_
+   fun:_ZN7QoreJIT23compileFunctionInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvPKS8_Pb
 }
 {
    llvm21-instcombine-select-binop-arm64-csel-batch
@@ -84,5 +88,40 @@
    fun:_ZN4llvm27ModuleToFunctionPassAdaptor3runERNS_6ModuleERNS_15AnalysisManagerIS1_JEEE
    fun:_ZN4llvm11PassManagerINS_6ModuleENS_15AnalysisManagerIS1_JEEEJEE3runERS1_RS3_
    fun:_ZL14optimizeModuleRN4llvm6ModuleEiPKSt6atomicIbE
-   fun:_ZN7QoreJIT28compileFunctionBatchInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvRKSt6vectorINS_11BatchCalleeESaISC_EEPS0_
+   fun:_ZN7QoreJIT28compileFunctionBatchInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvRKSt6vectorINS_11BatchCalleeESaISC_EEPS0_Pb
 }
+#
+# KNOWN VALGRIND FALSE POSITIVE THAT IS NOT SUPPRESSED HERE (qore#8308): invalid reads and writes in the frame of
+# AsyncIoControllerPriv::processCommands() of a restarted async I/O thread
+#
+# Signature: the report is "Invalid read of size 8" or "Invalid write of size 8" (in the first frames of the thread: a
+# 20 to 270 contexts, all in one thread of one run), "Address 0x... is on thread N's stack, in
+# frame #0, created by AsyncIoControllerPriv::processCommands()", and the bottom of the stack is ioThread() <-
+# ioThreadEntry() <- run()/q_run_thread() <- start_thread().  The first report is at the entry of processCommands() (its
+# prologue); frame #0 of the later reports varies (the PollInfo copy constructor, memmove, std::vector and
+# std::string members): all of them lie in a window of about 1.2 KB, the frame of processCommands() itself (0x548 bytes
+# in a debug build), and no frame above or below it is reported.  It is seen under valgrind 3.26.0 (glibc, x86_64) in
+# examples/test/qore/classes/AsyncIoController/asyncio_unit_tests.qtest, in about one run in five to fifteen (runs of
+# the debug build); it is not seen without valgrind.
+#
+# Why it is a false positive (the evidence of a reproduced run fits this and nothing in Qore; a standalone program that
+# reproduces it was not found): valgrind keeps a registry of thread stacks.  For each thread it guesses the stack's
+# range from the address-space segment around the thread's initial SP, and from 3.26 it also clamps the range to the
+# segment of each SP it sees (the "stacks" lines of valgrind -d -d: "segment for SP ... changed stack start limit").
+# Qore calls no VALGRIND_STACK_REGISTER/DEREGISTER, so the ranges are all valgrind's own.  When a thread's stack is
+# mapped directly below the stack of a live thread, the live thread's registered range starts inside the new thread's
+# stack (here 0x19AE8000, the page below which the new stack's frame lies); the new thread's initial SP is inside
+# that range, its first frame crosses the range's start, and valgrind takes the SP move for a switch to another
+# stack and does not mark the new frame addressable (the stack of a thread that ended is not addressable): exactly the
+# frame that crosses the boundary is reported, with an SP move of only 0x548 bytes.  Whether the stacks overlap
+# depends on where the kernel and glibc place the new stack, which is why it is intermittent.
+#
+# What does not help: --max-stackframe (30 runs with 8192: reproduced in run 14, the same report; the registry
+# decides a stack switch before any frame-size threshold).  A suppression is not added: the frames that the reports
+# share are processCommands() and its callees, so a suppression would hide every real invalid access in the async
+# I/O controller's main loop.
+#
+# What to do when a gate shows it: check the signature above (a thread of AsyncIoControllerPriv::ioThread(), frame #0
+# created by processCommands(), addresses within one 1.2 KB window, no report outside it) and rerun the test; a report
+# from any other frame or address is a real error.  Evidence (the stack registrations of a reproduced run, the A bits
+# at the stop with vgdb) is in qore#8308.  Upstream valgrind report: see qore#8308 for the link.

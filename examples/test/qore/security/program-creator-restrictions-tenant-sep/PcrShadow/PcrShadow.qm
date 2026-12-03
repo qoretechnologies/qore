@@ -1,0 +1,15 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a separated module of restricted code in program-creator-restrictions-directive.qtest (PcrDirectiveChild.q), named
+# after the library module PcrShadow, which a parse directive of the restricted code requests by its path
+
+%modern
+
+module PcrShadow {
+    version = "1.0";
+    desc = "a separated module of restricted code named PcrShadow";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}

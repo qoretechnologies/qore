@@ -75,8 +75,13 @@ public class FixedLengthFileWriter inherits FixedLengthUtil::FixedLengthAbstract
         @param file_name the output file path
         @param specs Fixed-length line specification; see @ref fixedlengthspec for more information
         @param opts Global options; see @ref fixedlengthglobals for valid values
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
-    constructor(string file_name, hash<auto> specs, *hash<auto> opts)
+    constructor(string file_name, hash<auto> specs, *hash<auto> opts) [dom=FILESYSTEM]
         : FixedLengthUtil::FixedLengthAbstractWriter(specs, opts)  {
         file = file_name;
         m_file.open2(file_name, O_WRONLY | O_CREAT | m_opts.file_flags, NOTHING, opts.encoding);

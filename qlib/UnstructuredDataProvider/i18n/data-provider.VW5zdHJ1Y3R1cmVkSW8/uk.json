@@ -12,8 +12,8 @@
           "message": "Поділ документів і робочі процеси приймання даних Unstructured.io"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.desc": {
-          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
-          "message": "Надає доступ до [Unstructured.io](https://unstructured.io) — сервісу, який перетворює документи на дані, придатні для застосунків зі штучним інтелектом.\n\n- **Поділ документів** — розбиття PDF, файлів Office, HTML, зображень і листів на типізоване дерево елементів (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), за потреби з OCR, визначенням структури таблиць і поділом на фрагменти, придатні для пошуку\n- **Побудова конвеєрів приймання даних** — з'єднання вихідної системи з векторним сховищем через робочий процес, його запуск за розкладом або на вимогу та відстеження кожного запуску\n- **Реагування на завершені запуски** — генерування події після завершення запуску робочого процесу, щоб оброблені документи підхоплювалися одразу після надходження\n\nДля шляху приймання даних RAG через `RagPipeline` використовуйте бекенд `UnstructuredChunker`."
+          "source": "Provides access to [Unstructured.io](https://unstructured.io), which turns documents into data an AI application can use.\n\n- **Partition documents** — break PDFs, Office files, HTML, images and emails into a typed element tree (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), with optional OCR, table-structure inference and retrieval-sized chunking\n- **Extract structured data** — read the fields that a JSON Schema describes out of invoices, contracts and forms, with citations of where each value was found\n- **Build ingestion pipelines** — connect a source system to a vector store through a workflow, run it on a schedule or on demand, and follow each run\n- **React to finished runs** — fire an event when a workflow run completes, so processed documents are picked up as soon as they land\n\nUse the `UnstructuredChunker` backend for the RAG ingestion path through `RagPipeline`.",
+          "message": "Надає доступ до [Unstructured.io](https://unstructured.io) — сервісу, який перетворює документи на дані, придатні для застосунків зі штучним інтелектом.\n\n- **Поділ документів** — розбиття PDF, файлів Office, HTML, зображень і листів на типізоване дерево елементів (`Title` / `NarrativeText` / `ListItem` / `Table` / ...), за потреби з OCR, визначенням структури таблиць і поділом на фрагменти, придатні для пошуку\n- **Видобування структурованих даних** — зчитування полів, описаних JSON Schema, з рахунків, договорів і форм, з посиланнями на місце, де знайдено кожне значення\n- **Побудова конвеєрів приймання даних** — з'єднання вихідної системи з векторним сховищем через робочий процес, його запуск за розкладом або на вимогу та відстеження кожного запуску\n- **Реагування на завершені запуски** — генерування події після завершення запуску робочого процесу, щоб оброблені документи підхоплювалися одразу після надходження\n\nДля шляху приймання даних RAG через `RagPipeline` використовуйте бекенд `UnstructuredChunker`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bWFrZS1hcGktY2FsbA.display_name": {
           "source": "Make an API call",
@@ -1170,6 +1170,142 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.desc": {
           "source": "When `True`, `Table` elements are returned whole instead of being chunked.",
           "message": "Якщо `True`, елементи `Table` повертаються цілими замість поділу на фрагменти."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.display_name": {
+          "source": "Extract structured data",
+          "message": "Видобути структуровані дані"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.short_desc": {
+          "source": "Extract data that matches a JSON Schema from a document",
+          "message": "Видобути з документа дані, що відповідають JSON Schema"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.desc": {
+          "source": "Reads a document with [Unstructured.io](https://unstructured.io) and returns the data that a JSON Schema describes — the fields of an invoice, a contract or a form — as a single record, with citations that say where in the document each value was found.\n\n**Typical uses**:\n- Turning invoices, receipts and purchase orders into records an integration can post\n- Pulling the parties, dates and amounts out of contracts\n- Reading forms and scans, including images, into typed fields\n\nGive the document as `file_data` or by `file_path`, or extract from a completed parse with `parse_id`.  A long extraction continues on Unstructured's side; the action waits for it for up to `max_wait` seconds.",
+          "message": "Зчитує документ за допомогою [Unstructured.io](https://unstructured.io) і повертає дані, які описує JSON Schema, — поля рахунку, договору чи форми — як один запис, з посиланнями, що вказують, де в документі знайдено кожне значення.\n\n**Типові застосування**:\n- Перетворення рахунків, квитанцій і замовлень на записи, які інтеграція може провести\n- Отримання сторін, дат і сум із договорів\n- Зчитування форм і сканів, зокрема зображень, у типізовані поля\n\nПередайте документ як `file_data` або через `file_path`, або видобудьте дані із завершеного розбору за допомогою `parse_id`.  Тривале видобування продовжується на боці Unstructured; дія очікує на нього до `max_wait` секунд."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.display_name": {
+          "source": "Schema",
+          "message": "Схема"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.short_desc": {
+          "source": "JSON Schema of the data to extract",
+          "message": "JSON Schema даних для видобування"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.c2NoZW1h.desc": {
+          "source": "The JSON Schema that describes the data to extract, given as an object or as a JSON string.\n\nIts root is an object whose `properties` name the fields to extract, for example:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured requires every property of every object and allows no others, so a value that the document does not hold should be allowed to be `null`.",
+          "message": "JSON Schema, що описує дані для видобування, у вигляді об'єкта або рядка JSON.\n\nЙого коренем є об'єкт, чиї `properties` називають поля для видобування, наприклад:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured вимагає кожну властивість кожного об'єкта й не допускає інших, тому значення, якого немає в документі, має могти бути `null`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.display_name": {
+          "source": "File data",
+          "message": "Дані файлу"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.short_desc": {
+          "source": "Content of the document to extract data from",
+          "message": "Вміст документа, з якого видобуваються дані"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9kYXRh.desc": {
+          "source": "Content of the document to extract data from: a PDF, DOCX or PPTX document, or a BMP, HEIC, JPEG, PNG or TIFF image of up to 100 MB.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "Вміст документа, з якого видобуваються дані: документ PDF, DOCX або PPTX чи зображення BMP, HEIC, JPEG, PNG або TIFF розміром до 100 МБ.\n\nУкажіть рівно одне з `file_data`, `file_path` і `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.display_name": {
+          "source": "File path",
+          "message": "Шлях до файлу"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.short_desc": {
+          "source": "Local path of the document to extract data from",
+          "message": "Локальний шлях до документа, з якого видобуваються дані"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZV9wYXRo.desc": {
+          "source": "Local path of the document to read and extract data from.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.  Code that may not use the file system cannot give a path.",
+          "message": "Локальний шлях до документа, який зчитується і з якого видобуваються дані.\n\nУкажіть рівно одне з `file_data`, `file_path` і `parse_id`.  Код, якому заборонено використовувати файлову систему, не може вказати шлях."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.display_name": {
+          "source": "File name",
+          "message": "Ім'я файлу"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.short_desc": {
+          "source": "Name of the document, whose extension gives its type",
+          "message": "Ім'я документа, розширення якого визначає його тип"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.ZmlsZW5hbWU.desc": {
+          "source": "Name of the document; Unstructured tells the document's type from its extension.  Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP and TIFF content is recognized.",
+          "message": "Ім'я документа; Unstructured визначає тип документа за його розширенням.  Типово — базове ім'я `file_path`; для `file_data` без імені розпізнається вміст PDF, PNG, JPEG, BMP і TIFF."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.display_name": {
+          "source": "Prompt",
+          "message": "Промпт"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.short_desc": {
+          "source": "Instructions for the extraction",
+          "message": "Інструкції для видобування"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvbXB0.desc": {
+          "source": "Instructions that guide the extraction, for example how to treat values that the document gives in more than one place.",
+          "message": "Інструкції, що спрямовують видобування, наприклад як обробляти значення, які документ наводить у кількох місцях."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.display_name": {
+          "source": "Parse ID",
+          "message": "ID розбору"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.short_desc": {
+          "source": "ID of a completed parse to extract data from",
+          "message": "ID завершеного розбору, з якого видобуваються дані"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cGFyc2VfaWQ.desc": {
+          "source": "ID of a completed Unstructured parse to extract data from, instead of a document.\n\nGive exactly one of `file_data`, `file_path` and `parse_id`.",
+          "message": "ID завершеного розбору Unstructured, з якого видобуваються дані замість документа.\n\nУкажіть рівно одне з `file_data`, `file_path` і `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.display_name": {
+          "source": "Profile",
+          "message": "Профіль"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.short_desc": {
+          "source": "Extraction profile",
+          "message": "Профіль видобування"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.desc": {
+          "source": "The extraction profile; `balanced` is the default.  Not used with `parse_id`.",
+          "message": "Профіль видобування; типово `balanced`.  Не використовується з `parse_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.display_name": {
+          "source": "Balanced",
+          "message": "Збалансований"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.short_desc": {
+          "source": "Balance speed, cost and accuracy",
+          "message": "Баланс швидкості, вартості й точності"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.display_name": {
+          "source": "Best",
+          "message": "Найкращий"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.short_desc": {
+          "source": "Favor accuracy",
+          "message": "Перевага точності"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.display_name": {
+          "source": "Maximum wait",
+          "message": "Максимальне очікування"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.short_desc": {
+          "source": "Maximum time to wait for the result, in seconds",
+          "message": "Максимальний час очікування результату в секундах"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.bWF4X3dhaXQ.desc": {
+          "source": "The maximum time to wait for the result, in seconds.\n\nAn extraction that takes longer continues on Unstructured's side, and the action fails with an error that gives the job's ID and location.",
+          "message": "Максимальний час очікування результату в секундах.\n\nВидобування, яке триває довше, продовжується на боці Unstructured, а дія завершується помилкою, що вказує ID і розташування завдання."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Інтервал опитування"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Time between checks of a running extraction, in seconds",
+          "message": "Час між перевірками видобування, що триває, у секундах"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The time between checks of an extraction that Unstructured continues in the background, in seconds.",
+          "message": "Час між перевірками видобування, яке Unstructured продовжує у фоновому режимі, у секундах."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.bGlzdC13b3JrZmxvd3M.display_name": {
           "source": "List workflows",

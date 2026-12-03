@@ -1,0 +1,534 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - concurrent renames and exclusive creation of files and directories with the atomic no-replace rename of the system
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# move_path(), copy_path(), copy_file() and copy_tree() without overwrite never replace a target, also one that is
+# created concurrently: of the threads that move or copy different sources to the same absent target at the same
+# time, exactly one succeeds and the others raise PATH-EXISTS-ERROR (qore#8069).  With overwrite, the functions
+# replace the target as before.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class NoReplaceConcurrentTest
+
+class NoReplaceConcurrentTest inherits QUnit::Test {
+    private {
+        #! the test directory
+        string dir;
+
+        #! the number of threads that move or copy to one target
+        const Threads = 12;
+
+        #! the number of rounds
+        const Rounds = 10;
+    }
+
+    constructor() : QUnit::Test("FsUtil no-replace concurrency", "1.0", \ARGV) {
+        addTestCase("concurrent move_path() of files to an absent target", \moveFilesTest());
+        addTestCase("concurrent move_path() of directories to an absent target", \moveDirsTest());
+        addTestCase("concurrent move_path() into a target directory", \moveIntoDirTest());
+        addTestCase("concurrent copy_path() of files to an absent target", \copyFilesTest());
+        addTestCase("concurrent copy_path() of directories to an absent target", \copyDirsTest());
+        addTestCase("concurrent copy_path() of symbolic links to an absent target", \copyLinksTest());
+        addTestCase("copy without overwrite leaves no temporary file", \copyCleanupTest());
+        addTestCase("copy without overwrite keeps the mode", \copyModeTest());
+        addTestCase("merge_path() without overwrite keeps the files of the target", \mergeKeepsTest());
+        addTestCase("move_path() and copy_path() with overwrite replace the target", \overwriteTest());
+        addTestCase("concurrent move_path() with overwrite all succeed", \overwriteConcurrentTest());
+        addTestCase("a failed copy keeps a file created at the target in between", \copyFailureKeepsReplacementTest());
+        addTestCase("a copy keeps a target created while it writes", \copyConcurrentTargetTest());
+        addTestCase("create_file_no_replace()", \createFileNoReplaceTest());
+        addTestCase("code restricted from process control cannot set the test hook", \restrictedHookTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("qore-fsutil-no-replace-");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    moveFilesTest() {
+        for (int round = 0; round < Rounds; ++round) {
+            string base = mkbase("mf", round);
+            string target = base + DirSep + "target.pdf";
+            list<string> sources = map base + DirSep + "src-" + $1 + ".pdf", xrange(Threads);
+            list<string> contents = map sprintf("delivery %d of round %d %s", $1, round, get_random_string(64)),
+                xrange(Threads);
+            foreach string src in (sources) {
+                writeFile(src, contents[$#]);
+            }
+            list<string> results = contend("move_path", sources, target, False);
+            int winner = checkOneWinner(results, "move round " + round);
+            assertEq(contents[winner], readFile(target), "the target is the winner's file exactly");
+            foreach string src in (sources) {
+                if ($# == winner) {
+                    assertFalse(exists hlstat(src), "the winner's source is moved");
+                } else {
+                    assertEq(contents[$#], readFile(src), "a loser's source is left as it was");
+                }
+            }
+        }
+    }
+
+    #! a directory that a source finds at the target is moved into, as documented: nothing is replaced or lost
+    moveDirsTest() {
+        for (int round = 0; round < Rounds; ++round) {
+            string base = mkbase("md", round);
+            string target = base + DirSep + "target";
+            list<string> sources = map base + DirSep + "src-" + $1, xrange(Threads);
+            foreach string src in (sources) {
+                mkdir(src);
+                writeFile(src + DirSep + "f", "dir " + $#);
+            }
+            list<string> results = contend("move_path", sources, target, False);
+            checkDirsKept(results, sources, target, True, "move dir round " + round);
+        }
+    }
+
+    moveIntoDirTest() {
+        # the target is an existing directory: each file is moved to the same name in it
+        for (int round = 0; round < Rounds; ++round) {
+            string base = mkbase("mi", round);
+            string target_dir = base + DirSep + "archive";
+            mkdir(target_dir);
+            list<string> sources;
+            foreach int i in (xrange(Threads)) {
+                string sdir = base + DirSep + "in-" + i;
+                mkdir(sdir);
+                sources += sdir + DirSep + "invoice.pdf";
+                writeFile(sources[i], "invoice " + i);
+            }
+            list<string> results = contend("move_path", sources, target_dir, False);
+            int winner = checkOneWinner(results, "move into dir round " + round);
+            assertEq("invoice " + winner, readFile(target_dir + DirSep + "invoice.pdf"));
+            assertEq(("invoice.pdf",), listNames(target_dir));
+        }
+    }
+
+    copyFilesTest() {
+        for (int round = 0; round < Rounds; ++round) {
+            string base = mkbase("cf", round);
+            string target = base + DirSep + "target.pdf";
+            list<string> sources = map base + DirSep + "src-" + $1 + ".pdf", xrange(Threads);
+            list<string> contents = map sprintf("copy %d of round %d %s", $1, round, strmul("x", 4096 * ($1 + 1))),
+                xrange(Threads);
+            foreach string src in (sources) {
+                writeFile(src, contents[$#]);
+            }
+            list<string> results = contend("copy_path", sources, target, False);
+            int winner = checkOneWinner(results, "copy round " + round);
+            assertEq(contents[winner], readFile(target), "the target is the winner's copy exactly");
+            foreach string src in (sources) {
+                assertEq(contents[$#], readFile(src), "every source is left as it was");
+            }
+            # no temporary file is left
+            assertEq(sort(map basename($1), sources + target), sort(listNames(base)), "no temporary file is left");
+        }
+    }
+
+    #! a directory that a source finds at the target is copied into, as documented: nothing is replaced or lost
+    copyDirsTest() {
+        for (int round = 0; round < Rounds; ++round) {
+            string base = mkbase("cd", round);
+            string target = base + DirSep + "target";
+            list<string> sources = map base + DirSep + "src-" + $1, xrange(Threads);
+            foreach string src in (sources) {
+                mkdir(src);
+                writeFile(src + DirSep + "f", "dir " + $#);
+            }
+            list<string> results = contend("copy_path", sources, target, False);
+            checkDirsKept(results, sources, target, False, "copy dir round " + round);
+        }
+    }
+
+    #! Checks the concurrent moves or copies of directories to one absent target
+    /** Exactly one source becomes the target; a source that found the target directory already there is moved or
+        copied into it under its own name, and one that lost the race to create it raises PATH-EXISTS-ERROR; the
+        file of every source is either where its operation put it or still in the source
+    */
+    private checkDirsKept(list<string> results, list<string> sources, string target, bool move, string label) {
+        assertEq((), (select results, $1 != "ok" && $1 != "PATH-EXISTS-ERROR"), label + ": no other error");
+        # the file at the top of the target is exactly one source's file
+        string top = readFile(target + DirSep + "f");
+        int owner = -1;
+        for (int i = 0; i < sources.size(); ++i) {
+            if (top == "dir " + i) {
+                owner = i;
+            }
+        }
+        assertNeq(-1, owner, label + ": the target is one source's directory");
+        assertEq("ok", results[owner], label + ": the owner of the target succeeded");
+        foreach string src in (sources) {
+            int i = $#;
+            string nested = target + DirSep + basename(src) + DirSep + "f";
+            if (i == owner) {
+                assertFalse(is_file(nested), label + ": the owner is not nested");
+            } else if (results[i] == "ok") {
+                assertEq("dir " + i, readFile(nested), label + ": a later source is put into the target");
+            } else {
+                assertFalse(exists hlstat(target + DirSep + basename(src)), label + ": nothing of a loser is copied");
+            }
+            if (!move || results[i] != "ok") {
+                assertEq("dir " + i, readFile(src + DirSep + "f"), label + ": the source is kept");
+            } else {
+                assertFalse(exists hlstat(src), label + ": a moved source is gone");
+            }
+        }
+    }
+
+    copyLinksTest() {
+        if (!Option::HAVE_UNIX_FILEMGT) {
+            testSkip("no symbolic links");
+        }
+        for (int round = 0; round < Rounds; ++round) {
+            string base = mkbase("cl", round);
+            string target = base + DirSep + "target";
+            list<string> sources = map base + DirSep + "link-" + $1, xrange(Threads);
+            foreach string src in (sources) {
+                symlink("dest-" + $#, src);
+            }
+            list<string> results = contend("copy_path", sources, target, False);
+            int winner = checkOneWinner(results, "copy link round " + round);
+            assertEq("dest-" + winner, readlink(target), "the target is the winner's link");
+        }
+    }
+
+    copyCleanupTest() {
+        string base = mkbase("cc", 0);
+        string src = base + DirSep + "src";
+        string dst = base + DirSep + "dst";
+        writeFile(src, "new");
+        writeFile(dst, "kept");
+        assertThrows("PATH-EXISTS-ERROR", \copy_path(), (src, dst));
+        assertThrows("PATH-EXISTS-ERROR", \copy_file(), (src, dst));
+        assertEq("kept", readFile(dst));
+        assertEq(("dst", "src"), sort(listNames(base)), "no temporary file is left");
+
+        if (Option::HAVE_UNIX_FILEMGT) {
+            # a dangling symbolic link at the target is followed as before: the file is created exclusively where it
+            # leads (through a chain of links, with a relative target)
+            string dangling = base + DirSep + "dangling";
+            string dangling2 = base + DirSep + "dangling2";
+            string link_target = base + DirSep + "link-target";
+            symlink("dangling2", dangling);
+            symlink(link_target, dangling2);
+            assertEq(dangling, copy_file(src, dangling));
+            assertEq("new", readFile(link_target), "the file is created where the links lead");
+            assertEq("SYMBOLIC-LINK", hlstat(dangling).type, "the link is kept");
+            # now the link leads to an existing file, which is not replaced
+            writeFile(src, "newer");
+            assertThrows("PATH-EXISTS-ERROR", \copy_file(), (src, dangling));
+            assertEq("new", readFile(link_target));
+            writeFile(src, "new");
+            # move_path() does not replace a dangling link at the target
+            string dangling3 = base + DirSep + "dangling3";
+            symlink(base + DirSep + "nowhere", dangling3);
+            string msrc = base + DirSep + "msrc";
+            writeFile(msrc, "m");
+            assertThrows("PATH-EXISTS-ERROR", \move_path(), (msrc, dangling3));
+            assertEq("SYMBOLIC-LINK", hlstat(dangling3).type);
+            assertEq("m", readFile(msrc));
+            foreach string p in ((dangling, dangling2, dangling3, link_target, msrc)) {
+                unlink(p);
+            }
+        }
+
+        # a source that cannot be read: no file is created
+        string missing_dir_dst = base + DirSep + "no-such-dir" + DirSep + "dst";
+        assertThrows("FILE-OPEN2-ERROR", \copy_file(), (src, missing_dir_dst));
+        assertFalse(exists hlstat(missing_dir_dst));
+        if (getuid()) {
+            string unreadable = base + DirSep + "unreadable";
+            writeFile(unreadable, "secret");
+            chmod(unreadable, 0);
+            on_exit chmod(unreadable, 0600);
+            assertThrows("FILE-OPEN2-ERROR", \copy_file(), (unreadable, base + DirSep + "copy"));
+            assertEq(("dst", "src", "unreadable"), sort(listNames(base)), "no temporary file is left");
+        }
+    }
+
+    copyModeTest() {
+        string base = mkbase("cm", 0);
+        string src = base + DirSep + "src";
+        writeFile(src, "mode");
+        chmod(src, 0640);
+        string dst = copy_file(src, base + DirSep + "dst");
+        assertEq(0640, hstat(dst).mode & 0777);
+        assertEq("mode", readFile(dst));
+        chmod(src, 0755);
+        dst = copy_path(src, base + DirSep + "dst2");
+        assertEq(0755, hstat(dst).mode & 0777);
+    }
+
+    mergeKeepsTest() {
+        string base = mkbase("mk", 0);
+        string src = base + DirSep + "src";
+        string dst = base + DirSep + "dst";
+        mkdir(src);
+        mkdir(dst);
+        writeFile(src + DirSep + "a", "new a");
+        writeFile(src + DirSep + "b", "new b");
+        writeFile(dst + DirSep + "a", "old a");
+        merge_path(src, dst);
+        assertEq("old a", readFile(dst + DirSep + "a"), "an existing file is kept");
+        assertEq("new b", readFile(dst + DirSep + "b"), "a missing file is copied");
+        assertEq(("a", "b"), sort(listNames(dst)), "no temporary file is left");
+    }
+
+    overwriteTest() {
+        string base = mkbase("ow", 0);
+        string src = base + DirSep + "src";
+        string dst = base + DirSep + "dst";
+        writeFile(src, "new");
+        writeFile(dst, "old");
+        assertEq(dst, copy_path(src, dst, False, True));
+        assertEq("new", readFile(dst), "copy_path() with overwrite replaces the target");
+        writeFile(dst, "old");
+        assertEq(dst, move_path(src, dst, True));
+        assertEq("new", readFile(dst), "move_path() with overwrite replaces the target");
+        assertFalse(exists hlstat(src));
+
+        # with overwrite, a directory at the target is replaced by a directory
+        string sdir = base + DirSep + "sdir";
+        string ddir = base + DirSep + "ddir";
+        mkdir(sdir);
+        mkdir(ddir);
+        writeFile(sdir + DirSep + "s", "s");
+        writeFile(ddir + DirSep + "d", "d");
+        assertEq(ddir, move_path(sdir, ddir, True));
+        assertEq(("s",), listNames(ddir));
+    }
+
+    overwriteConcurrentTest() {
+        string base = mkbase("oc", 0);
+        string target = base + DirSep + "target";
+        list<string> sources = map base + DirSep + "src-" + $1, xrange(Threads);
+        list<string> contents = map "overwrite " + $1, xrange(Threads);
+        foreach string src in (sources) {
+            writeFile(src, contents[$#]);
+        }
+        list<string> results = contend("move_path", sources, target, True);
+        assertEq((map "ok", xrange(Threads)), results, "every move with overwrite succeeds");
+        assertTrue(inlist(readFile(target), contents), "the target is one of the sources");
+        foreach string src in (sources) {
+            assertFalse(exists hlstat(src), "every source is moved");
+        }
+    }
+
+    #! Moves or copies the sources to the target in a thread each, all started together; returns their results
+    private list<string> contend(string func, list<string> sources, string target, bool overwrite) {
+        Counter ready(sources.size());
+        Counter go(1);
+        Queue q();
+        foreach string src in (sources) {
+            background runOne(func, $#, src, target, overwrite, ready, go, q);
+        }
+        # every thread is ready before any operation starts
+        ready.waitForZero();
+        go.dec();
+        list<string> results = map "", sources;
+        for (int k = 0; k < sources.size(); ++k) {
+            list<auto> r = q.get();
+            results[r[0]] = r[1];
+        }
+        return results;
+    }
+
+    private runOne(string func, int i, string src, string target, bool overwrite, Counter ready, Counter go,
+            Queue q) {
+        string result;
+        try {
+            ready.dec();
+            go.waitForZero();
+            if (func == "move_path") {
+                move_path(src, target, overwrite);
+            } else {
+                copy_path(src, target, False, overwrite);
+            }
+            result = "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+        q.push((i, result));
+    }
+
+    #! Checks that exactly one operation succeeded and the others raised PATH-EXISTS-ERROR; returns the winner
+    private int checkOneWinner(list<string> results, string label) {
+        assertEq(1, (select results, $1 == "ok").size(), label + ": exactly one succeeds: " + sprintf("%y", results));
+        assertEq(Threads - 1, (select results, $1 == "PATH-EXISTS-ERROR").size(),
+            label + ": the others raise PATH-EXISTS-ERROR: " + sprintf("%y", results));
+        foreach string r in (results) {
+            if (r == "ok") {
+                return $#;
+            }
+        }
+        return -1;
+    }
+
+    # a copy that fails after it created its file removes only its own file, never a file that another process
+    # created at the target path in between (qore#8069): the test hook runs after the copy created its file and before
+    # it writes it; it moves the file at the target path away, if there is one, creates another file there, and
+    # raises an exception, which makes the copy fail
+    copyFailureKeepsReplacementTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        foreach string func in ("copy_file", "copy_path") {
+            string base = mkbase("cf-" + func, 0);
+            string src = base + DirSep + "src";
+            string dst = base + DirSep + "dst";
+            writeFile(src, "ours");
+            *bool target_existed;
+            setCreateHook(sub (string path) {
+                assertEq(dst, path, func + ": the hook gets the target path");
+                target_existed = path_exists(path);
+                if (target_existed) {
+                    rename(path, base + DirSep + "moved");
+                }
+                writeFile(path, "theirs");
+                throw "TEST-WRITE-FAILURE", "the write of the copy fails";
+            });
+            on_exit setCreateHook();
+            assertThrows("TEST-WRITE-FAILURE", \call_function_args(), ("FsUtil::" + func, (src, dst)), func);
+            assertEq("theirs", readFile(dst), func + ": the file created at the target path in between is kept");
+            assertFalse(target_existed, func + ": the target path is not created before the copy is complete");
+            assertEq(("dst", "src"), sort(listNames(base)), func + ": the copy's own file is removed");
+        }
+    }
+
+    # a copy whose target is created by another process while it writes fails with PATH-EXISTS-ERROR and keeps that
+    # file (qore#8069)
+    copyConcurrentTargetTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        foreach string func in ("copy_file", "copy_path") {
+            string base = mkbase("ct-" + func, 0);
+            string src = base + DirSep + "src";
+            string dst = base + DirSep + "dst";
+            writeFile(src, "ours");
+            chmod(src, 0640);
+            setCreateHook(sub (string path) {
+                if (path_exists(path)) {
+                    rename(path, base + DirSep + "moved");
+                }
+                writeFile(path, "theirs");
+            });
+            on_exit setCreateHook();
+            assertThrows("PATH-EXISTS-ERROR", \call_function_args(), ("FsUtil::" + func, (src, dst)), func);
+            assertEq("theirs", readFile(dst), func + ": the file created at the target path in between is kept");
+            assertEq(("dst", "src"), sort(listNames(base)), func + ": the copy's own file is removed");
+        }
+        # without the hook, the copy is published with the source's mode
+        string base = mkbase("ct-mode", 0);
+        string src = base + DirSep + "src";
+        writeFile(src, "ours");
+        chmod(src, 0604);
+        string dst = copy_file(src, base + DirSep + "dst");
+        assertEq("ours", readFile(dst));
+        assertEq(0604, hstat(dst).mode & 0777);
+        assertEq(("dst", "src"), sort(listNames(base)), "no temporary file is left");
+    }
+
+    # create_file_no_replace() publishes a complete file and never replaces or removes a file at the target path
+    createFileNoReplaceTest() {
+        string base = mkbase("cfnr", 0);
+        string path = base + DirSep + "f";
+        create_file_no_replace(path, sub (File f) { f.write("data"); }, 0640, True);
+        assertEq("data", readFile(path));
+        assertEq(0640, hstat(path).mode & 0777);
+        assertThrows("PATH-EXISTS-ERROR", \create_file_no_replace(), (path, sub (File f) { f.write("other"); }));
+        assertEq("data", readFile(path), "an existing file is not replaced");
+        # an exception of the writer is raised again, and nothing is left
+        string p2 = base + DirSep + "g";
+        assertThrows("WRITER-ERROR", \create_file_no_replace(), (p2, sub (File f) {
+            f.write("partial");
+            throw "WRITER-ERROR";
+        }));
+        assertEq(("f",), listNames(base), "the temporary file of a failed write is removed");
+        # a dangling symbolic link at the target is an existing target
+        if (Option::HAVE_UNIX_FILEMGT) {
+            string link = base + DirSep + "link";
+            symlink(base + DirSep + "nowhere", link);
+            assertThrows("PATH-EXISTS-ERROR", \create_file_no_replace(), (link, sub (File f) { f.write("x"); }));
+            assertEq("SYMBOLIC-LINK", hlstat(link).type);
+            assertFalse(path_exists(base + DirSep + "nowhere"));
+            assertEq(("f", "link"), sort(listNames(base)));
+        }
+        # a missing directory
+        assertThrows("FILE-OPEN2-ERROR", \create_file_no_replace(), (base + DirSep + "none" + DirSep + "f",
+            sub (File f) { f.write("x"); }));
+    }
+
+    # code restricted from process control can use FsUtil but cannot set its test hook: the hook's functional domain
+    # refuses it, when the code is parsed and when it calls the hook through call_function() (qore#8069)
+    restrictedHookTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        string base = mkbase("rh", 0);
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL);
+        p.parse("%requires FsUtil
+string sub copy(string src, string dst) { return copy_file(src, dst); }
+string sub set_hook() {
+    try {
+        call_function(\"FsUtil::dbg_set_create_no_replace_hook\", sub (string path) {});
+        return \"set\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "restricted-hook");
+        writeFile(base + DirSep + "src", "data");
+        assertEq(base + DirSep + "dst", p.callFunction("copy", base + DirSep + "src", base + DirSep + "dst"),
+            "restricted code uses FsUtil");
+        assertEq("data", readFile(base + DirSep + "dst"));
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("set_hook"), "the hook is refused at run time");
+        Program p2(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        assertThrows("PARSE-EXCEPTION", \p2.parse(), ("%requires FsUtil
+FsUtil::dbg_set_create_no_replace_hook();
+", "restricted-hook-parse"), "the hook is refused when restricted code is parsed");
+        # nothing was set: a copy runs without a hook
+        assertEq(base + DirSep + "dst2", copy_file(base + DirSep + "src", base + DirSep + "dst2"));
+        assertEq("data", readFile(base + DirSep + "dst2"));
+    }
+
+    # sets or removes the test hook of FsUtil (a debug build of the library only)
+    private static setCreateHook(*code<nothing(string)> hook) {
+        call_function("FsUtil::dbg_set_create_no_replace_hook", hook);
+    }
+
+    private string mkbase(string name, int round) {
+        string base = dir + DirSep + name + "-" + round;
+        mkdir(base);
+        return base;
+    }
+
+    private static list<string> listNames(string path) {
+        Dir d();
+        d.chdir(path);
+        return d.listNames() ?? ();
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+        f.close();
+    }
+
+    private static string readFile(string path) {
+        return ReadOnlyFile::readTextFile(path);
+    }
+}

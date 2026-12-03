@@ -16,7 +16,7 @@
           "message": "La version d’API par défaut à utiliser"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {

@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - generic no-narrow checks run in children with explicit modes and qcc
-# test-platform: macos - JIT/AOT nullable generic type substitution
 
 %modern
 %no-child-restrictions

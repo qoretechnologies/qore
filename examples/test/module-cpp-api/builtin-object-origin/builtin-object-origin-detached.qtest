@@ -1,0 +1,327 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BuiltinObjectOriginDetachedTest
+
+#! host code that restricted code imports: whether the code that calls it is restricted from external information
+bool sub host_fn() {
+    return SandboxManager::isCallerRestricted(DOM_EXTERNAL_INFO);
+}
+
+#! the value that the host keeps for a tenant
+our auto kept;
+
+#! the host keeps a value that a tenant gives it
+sub keep(auto v) {
+    kept = v;
+}
+
+#! the host gives a tenant the value that it keeps
+auto sub kept_value() {
+    return kept;
+}
+
+#! library code: the host creates an object of a builtin class for its caller
+Mutex sub host_mutex() {
+    return new Mutex();
+}
+
+#! library code: the host creates an object of a builtin class of a binary module for its caller
+object sub host_probe() {
+    return new ProgramContextProbe();
+}
+
+#! the factories of the restricted Program: closures of its code
+our hash<auto> restricted_factories;
+
+#! the host gives a tenant a factory of the restricted Program
+code sub restricted_factory(string name) {
+    return restricted_factories{name};
+}
+
+#! The restrictions that an object of a builtin class records, in SandboxManager::callDetached() (issues #7039, #7745)
+/** Code that a trusted (governed) sandbox manager governs has library code create objects in
+    SandboxManager::callDetached(), which leaves the manager out of what they record, unless the creating code has
+    restrictions of its own: then the object records its provenance as outside of the detached call (restricted
+    provenance is never left out).  The creator restrictions that an object of a builtin class records (issue #7039)
+    are such restrictions: an object that restricted code creates in a detached call keeps them and the manager, and
+    one that unrestricted library code creates records neither, while its owner is still the sandbox that governed the
+    creation.  (An object that the governed code itself creates in a detached call records no provenance either,
+    but its class's code is its sandboxed Program's, which keeps governing it: its manager's interrupt reaches it, and
+    its registration is refused.)
+*/
+class BuiltinObjectOriginDetachedTest inherits QUnit::Test {
+    private {
+        #! the restricted Program (no external information), which the trusted tenant's detached calls call
+        Program restricted;
+    }
+
+    #! the code of the restricted Program
+    const RestrictedSource = "%new-style
+# a class that inherits a builtin class: its inherited builtin methods run where the creating code is not on the stack
+class RProbe inherits Qore::CppApiTest::ProgramContextProbe {
+    # a user method runs with the restricted Program on the stack, which decides for it
+    bool m() {
+        return host_fn();
+    }
+}
+hash<auto> sub factories() {
+    return {
+        'probe': sub () { return new Qore::CppApiTest::ProgramContextProbe(); },
+        'mutex': sub () { return new Mutex(); },
+        'sub': sub () { return new RProbe(); },
+    };
+}
+";
+
+    #! the code of the tenant
+    const TenantSource = "%new-style
+class TProbe inherits Qore::CppApiTest::ProgramContextProbe {
+}
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+# creates an object with \\a make, in a detached call if \\a detached is True
+object sub create(code make, bool detached) {
+    return detached ? SandboxManager::callDetached(make) : make();
+}
+
+object sub probe(bool detached) {
+    return create(sub () { return new Qore::CppApiTest::ProgramContextProbe(); }, detached);
+}
+
+object sub mutex(bool detached) {
+    return create(sub () { return new Mutex(); }, detached);
+}
+
+object sub own_sub(bool detached) {
+    return create(sub () { return new TProbe(); }, detached);
+}
+
+object sub restricted_made(string name, bool detached) {
+    return create(restricted_factory(name), detached);
+}
+
+# an object that library code (the host) creates
+object sub host_made(string what, bool detached) {
+    return create(what == 'mutex' ? \\host_mutex() : \\host_probe(), detached);
+}
+
+# whether the process-wide registration of the value is allowed: a value that records a sandbox or restrictions is not
+bool sub registration_allowed(auto v) {
+    return SandboxManager::isProcessWideRegistrationAllowedFor(v);
+}
+
+# a closure that captures the value
+code sub capture(auto v) {
+    return sub () { return v; };
+}
+
+# registers the object that the restricted Program's factory makes in the process-wide application registry
+string sub register_restricted(string key, string name, bool detached) {
+    return run(sub () { set_app_registry(key, restricted_made(name, detached)); return 'registered'; });
+}
+
+# registers a closure that captures it
+string sub register_restricted_closure(string key, string name, bool detached) {
+    return run(sub () {
+        set_app_registry(key, detached ? SandboxManager::callDetached(sub () {
+            return capture(restricted_factory(name)());
+        }) : capture(restricted_made(name, False)));
+        return 'registered';
+    });
+}
+
+string sub keep_detached_mutex() {
+    return run(sub () { keep(mutex(True)); return 'kept'; });
+}
+
+string sub delete_kept() {
+    return run(sub () { object o = kept_value(); delete o; return 'deleted'; });
+}
+";
+
+    constructor() : Test("BuiltinObjectOriginDetached", "1.0", \ARGV) {
+        addTestCase("an object of a builtin class that restricted code creates in a detached call",
+            \restrictedCreatorTest());
+        addTestCase("an object of a builtin class that unrestricted code creates in a detached call",
+            \unrestrictedCreatorTest());
+        addTestCase("the manager that an object of a builtin class records", \interruptTest());
+        addTestCase("the owner of an object of a builtin class created in a detached call", \ownerTest());
+        addTestCase("a class that inherits a builtin class", \subclassTest());
+        addTestCase("the registration of an object of a restricted class that inherits a builtin class",
+            \subclassRegistrationTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        restricted = new Program(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        restricted.importFunction("host_fn");
+        restricted.parse(RestrictedSource, "restricted");
+        restricted_factories = restricted.callFunction("factories");
+    }
+
+    globalTearDown() {
+        remove restricted_factories;
+        remove kept;
+    }
+
+    #! returns a trusted manager (one that allows uncontrolled APIs, which SandboxManager::callDetached() requires)
+    private static SandboxManager manager(*bool tenant_isolation) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        if (tenant_isolation) {
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        }
+        return sm;
+    }
+
+    #! returns a new tenant Program governed by \a sm
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in ("keep", "kept_value", "restricted_factory", "host_mutex", "host_probe") {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    restrictedCreatorTest() {
+        SandboxManager sm = manager();
+        Program t = tenant(sm);
+        foreach bool detached in (False, True) {
+            string desc = detached ? "in a detached call" : "outside of a detached call";
+            object o = t.callFunction("restricted_made", "probe", detached);
+            # trusted code that calls a method of the object acts with the creator's restrictions
+            assertTrue(o.callerRestrictsDomain(DOM_EXTERNAL_INFO), "trusted code: " + desc);
+            assertTrue(SandboxManager::callWithSystemPolicy(bool sub () {
+                return o.callerRestrictsDomain(DOM_EXTERNAL_INFO);
+            }), "trusted code under a host grant: " + desc);
+            assertFalse(o.callerRestrictsDomain(DOM_NETWORK), "a domain that the creator is not restricted from: "
+                + desc);
+            assertEq(PO_NO_EXTERNAL_INFO, cpp_api_callable_origin_restrictions(o) & PO_NO_EXTERNAL_INFO,
+                "the recorded restrictions: " + desc);
+            # an object that records restrictions: its process-wide registration is refused
+            assertFalse(t.callFunction("registration_allowed", t.callFunction("restricted_made", "mutex", detached)),
+                "the registration: " + desc);
+        }
+    }
+
+    unrestrictedCreatorTest() {
+        SandboxManager sm = manager();
+        Program t = tenant(sm);
+        # outside of a detached call, the object records the manager: its process-wide registration is refused
+        assertFalse(t.callFunction("registration_allowed", t.callFunction("host_made", "mutex", False)),
+            "outside of a detached call");
+        # in a detached call, it records neither the manager nor restrictions
+        assertTrue(t.callFunction("registration_allowed", t.callFunction("host_made", "mutex", True)),
+            "in a detached call");
+        object probe = t.callFunction("host_made", "probe", True);
+        assertEq(0, cpp_api_callable_origin_restrictions(probe), "no restrictions in a detached call");
+        assertFalse(probe.callerRestrictsDomain(DOM_EXTERNAL_INFO), "trusted code");
+        # the governed code's own creation in a detached call: refused, as an object of a sandboxed Program (D1)
+        assertFalse(t.callFunction("registration_allowed", t.callFunction("mutex", True)),
+            "the governed code's own creation in a detached call");
+    }
+
+    #! the interrupt of the manager reaches the later users of an object that records it: one created outside of a
+    #! detached call, or by restricted code in one; not one that unrestricted library code created in one
+    interruptTest() {
+        SandboxManager sm = manager();
+        Program t = tenant(sm);
+        Mutex plain = t.callFunction("host_made", "mutex", False);
+        Mutex detached = t.callFunction("host_made", "mutex", True);
+        Mutex restricted_plain = t.callFunction("restricted_made", "mutex", False);
+        Mutex restricted_detached = t.callFunction("restricted_made", "mutex", True);
+        sm.requestInterrupt();
+        on_exit sm.clearInterrupt();
+        assertThrows("PROGRAM-INTERRUPTED", \plain.lock(), (), "outside of a detached call");
+        detached.lock();
+        detached.unlock();
+        assertThrows("PROGRAM-INTERRUPTED", \restricted_plain.lock(), (),
+            "restricted code outside of a detached call");
+        assertThrows("PROGRAM-INTERRUPTED", \restricted_detached.lock(), (), "restricted code in a detached call");
+    }
+
+    #! the owner of an object that the governed code creates in a detached call is the sandbox that governs it, as
+    #! outside of a detached call (issue #6842: a sandbox owns the object if sandboxed code executes the expression that
+    #! creates it)
+    ownerTest() {
+        SandboxManager sm = manager(True);
+        Program t = tenant(sm);
+        assertEq("\"kept\"", t.callFunction("keep_detached_mutex"));
+        assertEq("Mutex", kept.className());
+        # another tenant at tenant isolation cannot delete it
+        SandboxManager other_sm = manager(True);
+        Program other = tenant(other_sm);
+        assertEq("error: SANDBOX-OBJECT-ACCESS-ERROR", other.callFunction("delete_kept"), "another tenant");
+        # its owner can
+        assertEq("\"deleted\"", t.callFunction("delete_kept"), "the owner");
+        remove kept;
+    }
+
+    #! an object of a class of the restricted Program that inherits a builtin class records the creator's
+    #! restrictions for its inherited builtin methods only (its builtin origin), and may record no provenance: the
+    #! process-wide registration checks still refuse it, and a closure that captures it, in and outside of a detached
+    #! call (issue #7745); its builtin origin does not depend on the detached capture, which leaves it as it is
+    subclassRegistrationTest() {
+        SandboxManager sm = manager();
+        Program t = tenant(sm);
+        foreach bool detached in (False, True) {
+            string desc = detached ? "in a detached call" : "outside of a detached call";
+            object o = t.callFunction("restricted_made", "sub", detached);
+            assertEq("RProbe", o.className());
+            assertFalse(t.callFunction("registration_allowed", o), "the object: " + desc);
+            assertFalse(t.callFunction("registration_allowed", t.callFunction("capture", o)), "a closure: " + desc);
+            string key = sprintf("q7039-detached-%d", getpid());
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", t.callFunction("register_restricted", key, "sub", detached),
+                "the registration of the object: " + desc);
+            assertNothing(get_app_registry(key), "nothing registered: " + desc);
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", t.callFunction("register_restricted_closure", key, "sub",
+                detached), "the registration of a closure: " + desc);
+            assertNothing(get_app_registry(key), "nothing registered for a closure: " + desc);
+        }
+    }
+
+    subclassTest() {
+        SandboxManager sm = manager();
+        Program t = tenant(sm);
+        # a class of the restricted Program: the creator's restrictions apply to the inherited builtin methods only,
+        # also in a detached call
+        foreach bool detached in (False, True) {
+            string desc = detached ? "in a detached call" : "outside of a detached call";
+            object o = t.callFunction("restricted_made", "sub", detached);
+            assertEq("RProbe", o.className());
+            assertTrue(o.callerRestrictsDomain(DOM_EXTERNAL_INFO), "an inherited builtin method: " + desc);
+            assertFalse(o.callerRestrictsDomain(DOM_NETWORK), "a domain that the creator is not restricted from: "
+                + desc);
+            assertFalse(o.m(), "a user method: " + desc);
+        }
+        # a class of the unrestricted tenant: no restrictions
+        foreach bool detached in (False, True) {
+            object o = t.callFunction("own_sub", detached);
+            assertEq("TProbe", o.className());
+            assertFalse(o.callerRestrictsDomain(DOM_EXTERNAL_INFO), "the tenant's own class: "
+                + (detached ? "in a detached call" : "outside of a detached call"));
+        }
+    }
+}

@@ -72,8 +72,13 @@ public class FixedLengthFileIterator inherits FixedLengthUtil::FixedLengthAbstra
         @param path File path to read
         @param spec Fixed-length line specification; see @ref fixedlengthspec for more information
         @param opts Global options; see @ref fixedlengthglobals for more information
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
-    constructor(string path, hash<auto> spec, *hash<auto> opts)
+    constructor(string path, hash<auto> spec, *hash<auto> opts) [dom=FILESYSTEM]
         : FixedLengthAbstractIterator(new InputStreamLineIterator(new FileInputStream(path), opts.encoding, opts.eol,
             True, DefaultStreamBufferSize, opts.encoding_errors),
             spec, opts) {

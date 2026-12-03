@@ -33,6 +33,31 @@
 
 #define _QORE_QORECLASS_H
 
+class BinaryNode;
+class DateTimeNode;
+class QoreNumberNode;
+
+class QoreProgram;
+class QoreNamespace;
+class QoreHashNode;
+class QoreListNode;
+class QoreString;
+class QoreStringNode;
+class QoreValue;
+class QoreTypeInfo;
+class ExceptionSink;
+class RuntimeConfig;
+class QoreObject;
+class AbstractPrivateData;
+class TypedHashDecl;
+class QoreExternalProgramLocation;
+class QoreExternalMemberBase;
+class QoreExternalConstant;
+
+#include <qore/common.h>
+#include <qore/Restrictions.h>
+#include <qore/QoreLib.h>
+
 #include <cstdarg>
 #include <memory>
 #include <string>
@@ -751,6 +776,13 @@ public:
     //! sets the final flag of the class
     DLLEXPORT void setFinal();
 
+    //! sets the deprecated flag of the class
+    /** A reference to a deprecated class in parsed code raises a \c deprecated parse warning
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void setDeprecated();
+
     //! returns true if the member is private
     /**
         @param str the member name to check
@@ -772,6 +804,9 @@ public:
         @param xsink Qore-language exception information is added here
 
         @return the object created
+
+        @note a call of a constructor of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
+        any of the constructor variants has a functional domain, as a direct call is
     */
     DLLEXPORT QoreObject* execConstructor(const QoreListNode* args, ExceptionSink* xsink) const;
 
@@ -784,6 +819,9 @@ public:
         @return the object created
 
         @since %Qore 3.0
+
+        @note a call of a constructor of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
+        any of the constructor variants has a functional domain, as a direct call is
     */
     DLLEXPORT QoreObject* execConstructor(const QoreListNode* args, const QoreTypeInfo* object_type_info,
         ExceptionSink* xsink) const;
@@ -801,13 +839,23 @@ public:
         @param xsink Qore-language exception information is added here
 
         @since %Qore 0.9.5
+
+        @note a call of a constructor of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
+        any of the constructor variants has a functional domain, as a direct call is
     */
     DLLEXPORT QoreObject* execConstructor(const QoreClass& obj_cls, const QoreListNode* args, bool allow_abstract,
         ExceptionSink* xsink) const;
 
     //! creates a new object and executes the constructor on it and returns the new object
     /** if a Qore-language exception occurs, 0 is returned.
-        @param mv the constructor variant to use; must belong to a constructor method of the current class
+
+        The variant is decided as if the call selected it for the arguments: its functional domains are checked
+        against the options of the Program that the method call enters (the Program of the class, if it is not the
+        current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
+        method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed.
+
+        @param mv the constructor variant to use; must belong to a constructor method of the current class; if nullptr,
+        the call selects the variant for the arguments, as execConstructor() does
         @param args the arguments for the method
         @param xsink Qore-language exception information is added here
 
@@ -913,6 +961,11 @@ public:
     */
     DLLEXPORT bool isFinal() const;
 
+    //! returns true if the class is deprecated
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT bool isDeprecated() const;
+
     //! returns true if the class has been injected as a dependency injection
     /** @since %Qore 0.9
     */
@@ -974,7 +1027,7 @@ public:
         it, and retaining it would make every method call on the class switch the runtime Program context into
         that unrelated Program.  A module that deliberately binds a builtin class to a Program must therefore
         assign it after this call - which is what QoreBuiltinClass(QoreProgram*, const char*, const char*,
-        int64) does.
+        int64) does.  The reference that the class holds on the Program that it clears is released (qore#7890).
     */
     DLLEXPORT void setSystem();
 
@@ -1044,14 +1097,14 @@ public:
         @return 0 for success, -1 if the class has been added to a namespace or \a domains has other bits (nothing is
         changed)
 
-        @since %Qore 3.0 (module API 2.3)
+        @since %Qore 3.0 (module API 2.4)
     */
     DLLEXPORT int setEnforcedDomains(int64 domains);
 
     //! Returns the restriction classes that the runtime of the class's uncontrolled-API builtins enforces (qore#7832)
     /** @see setEnforcedDomains()
 
-        @since %Qore 3.0 (module API 2.3)
+        @since %Qore 3.0 (module API 2.4)
     */
     DLLEXPORT int64 getEnforcedDomains() const;
 
@@ -1813,7 +1866,9 @@ public:
         on the Program (see QoreProgram::depRef()) that it releases when the class is destroyed: a class that is not
         added to a namespace of the Program is held only by its objects, which can outlive the Program, and a call of
         a method of the class after the Program has been deleted raises a \c PROGRAM-ERROR exception, as it does for
-        a class that the Program declared (qore#7797)
+        a class that the Program declared (qore#7797).  QoreNamespace::addSystemClass() clears the source Program of
+        the class and releases the dependency reference with it (qore#7890): a class in a namespace of the Program is
+        released with the Program's namespace
 
         @since %Qore 1.0
     */

@@ -49,42 +49,60 @@ public:
     }
 
     //! Compute fill values from training data
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    /** a successful fit also sets the field names to @p names when it is not null; a failed fit leaves the
+        previous fit
+    */
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Replace NaN values with fitted fill values
     DLLLOCAL MatrixXd transform(const MatrixXd& data, ExceptionSink* xsink) const;
 
-    //! Fit and transform in one step
-    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink);
+    //! transform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL MatrixXd transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
 
-    //! Whether the imputer has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
+    //! Fit and transform in one step
+    /** a successful call also sets the field names to @p names when it is not null; a failed call leaves the
+        previous fit
+    */
+    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
+
+    //! fitTransform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL MatrixXd fitTransformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
 
     DLLLOCAL std::string getAlgorithmName() const override { return "Imputer"; }
 
     //! Get imputer info
     DLLLOCAL QoreHashNode* getInfo(ExceptionSink* xsink) const;
 
-    //! Store field names
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
     //! Transform a single row (no lock, no fitted check)
     DLLLOCAL RowVectorXd transformRow(const RowVectorXd& row, ExceptionSink* xsink) const;
 
     //! Getters
-    DLLLOCAL int getNumFeatures() const { return n_features; }
+    DLLLOCAL int getNumFeatures() const {
+        MLStateLock lk(mtx);
+        return n_features;
+    }
     DLLLOCAL const std::string& getStrategy() const { return strategy; }
 
     //! Get fill values as a Qore list
     DLLLOCAL QoreListNode* getFillValuesList(ExceptionSink* xsink) const;
 
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreImputer* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     std::string strategy;       // "mean", "median", "most_frequent", "constant"
@@ -96,13 +114,14 @@ private:
 
     std::vector<std::string> field_names;
 
-    mutable std::mutex mtx;
-
     //! Compute the median of non-NaN values in a column
     DLLLOCAL static double computeMedian(const MatrixXd& data, Eigen::Index col);
 
     //! Compute the most frequent value of non-NaN values in a column
     DLLLOCAL static double computeMostFrequent(const MatrixXd& data, Eigen::Index col);
+
+    //! Compute the fill value of each column of @p data with the strategy of the imputer
+    DLLLOCAL void computeFillValues(const MatrixXd& data, VectorXd& values) const;
 };
 
 #endif // _QORE_MODULE_ML_QC_IMPUTER_H

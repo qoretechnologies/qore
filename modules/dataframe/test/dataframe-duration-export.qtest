@@ -35,8 +35,8 @@ class DataFrameDurationExportTest inherits QUnit::Test {
         }
         # the first and last microseconds that fit in an int64 of nanoseconds, and the ones just outside them
         foreach date d in ((1677-09-21T00:12:43.145225Z, 1677-09-21T00:12:43.999999Z, 2262-04-11T23:47:16.854775Z)) {
-            date exported = DataFrame::DataFrame::fromArrowIpc(timestampFrame((d,)).toArrowIpc()).getColumn("v")[0];
-            assertTrue(exported == d, sprintf("%y: %y", d, exported));
+            date round_trip = DataFrame::DataFrame::fromArrowIpc(timestampFrame((d,)).toArrowIpc()).getColumn("v")[0];
+            assertTrue(round_trip == d, sprintf("%y: %y", d, round_trip));
         }
         foreach date d in ((1677-09-21T00:12:43.145224Z, 2262-04-11T23:47:16.854776Z)) {
             DataFrame::DataFrame df = timestampFrame((d,));

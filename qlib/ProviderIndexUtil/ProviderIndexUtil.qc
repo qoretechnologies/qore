@@ -4995,8 +4995,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set an index test hook from a context with restricted process control";
         }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
+        # test hooks are for trusted test code only: also not for the code of a Program that sandboxed code created,
+        # which no sandbox governs, nor for code that acts for sandboxed code (qore#7939)
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
             throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the index test hooks";
         }
         index_file_open_test_hook = hook;

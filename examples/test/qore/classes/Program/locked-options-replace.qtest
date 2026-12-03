@@ -70,7 +70,9 @@ class LockedOptionsReplaceTest inherits QUnit::Test {
     createdLocked() {
         Program pgm(PO_NO_NETWORK | PO_NO_FILESYSTEM);
         checkLocked(pgm, "created locked");
-        assertThrows("OPTIONS-LOCKED", "enable-debug", \pgm.setParseOptions(), PO_ENABLE_DEBUG);
+        # the options of the 64-bit set are named by their constants, as the next refusal is (the directive name
+        # "enable-debug" was given only while PO_ENABLE_DEBUG had no name in the parse option maps, qore#7878)
+        assertThrows("OPTIONS-LOCKED", "PO_ENABLE_DEBUG", \pgm.setParseOptions(), PO_ENABLE_DEBUG);
         # disableParseOptions() is refused as well
         assertThrows("OPTIONS-LOCKED", "PO_NO_FILESYSTEM", \pgm.disableParseOptions(), PO_NO_FILESYSTEM);
         assertTrue(pgm.getFullParseOptions().hasAll(PO_NO_FILESYSTEM), "created locked: the restriction is kept");

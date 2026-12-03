@@ -49,6 +49,7 @@ DLLLOCAL TypedHashDecl* init_hashdecl_ColumnStats(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_CsvOptions(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_ParquetReadOptions(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_ParquetWriteOptions(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_ArrowMemoryPoolInfo(QoreNamespace& ns);
 
 // Global hashdecl pointers (referenced via extern in QPP files)
 const TypedHashDecl* hashdeclDataFrameShape;
@@ -56,6 +57,7 @@ const TypedHashDecl* hashdeclColumnStats;
 const TypedHashDecl* hashdeclCsvOptions;
 const TypedHashDecl* hashdeclParquetReadOptions;
 const TypedHashDecl* hashdeclParquetWriteOptions;
+const TypedHashDecl* hashdeclArrowMemoryPoolInfo;
 
 static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     // the hash tables of the module that are keyed by values use the keyed hash of the process; its key is created
@@ -76,6 +78,7 @@ static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsi
     hashdeclCsvOptions = init_hashdecl_CsvOptions(DFNS);
     hashdeclParquetReadOptions = init_hashdecl_ParquetReadOptions(DFNS);
     hashdeclParquetWriteOptions = init_hashdecl_ParquetWriteOptions(DFNS);
+    hashdeclArrowMemoryPoolInfo = init_hashdecl_ArrowMemoryPoolInfo(DFNS);
 
     // Phase 3: Add classes with methods
     DFNS.addSystemClass(initDataFrameClass(DFNS));

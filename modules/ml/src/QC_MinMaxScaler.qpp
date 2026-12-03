@@ -35,6 +35,10 @@ extern const TypedHashDecl* hashdeclMinMaxScalerInfo;
     typically [0, 1]. This is useful for algorithms that expect bounded input
     (e.g., neural networks, distance-based algorithms).
 
+    A fit ignores the values of the data that are not a number (\c NaN) when it finds the minimum and maximum of
+    each feature; a feature that has only such values has a range that is not a number, and it transforms to values
+    that are not a number.
+
     @par Example:
     @code{.py}
 MinMaxScaler scaler({"feature_min": 0.0, "feature_max": 1.0});
@@ -95,8 +99,8 @@ nothing MinMaxScaler::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    scaler->setFieldNames(field_names);
-    scaler->fit(matrix, xsink);
+    // the field names are set with the rest of a successful fit
+    scaler->fit(matrix, xsink, &field_names);
 }
 
 //! Fits the scaler on a numeric matrix
@@ -121,24 +125,19 @@ nothing MinMaxScaler::fitMatrix(list<list<float>> matrix) {
     @throw HASH-KEY-ERROR if a field name of a restored model has a NUL character, so it cannot be a key of the result
 */
 hash<auto> MinMaxScaler::transform(hash<auto> record) {
-    const std::vector<std::string>& field_names = scaler->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
-            "scaler was fitted with fitMatrix(); use transformMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that transforms it, under one lock, and the
+    // result is keyed by the same names (qore#7895)
+    QoreMLModel::StateLock lk(*scaler);
+    RowVectorXd point;
+    std::vector<std::string> field_names;
+    if (scaler->getRecordRow(lk, record, point, "ML-MIN-MAX-SCALER-ERROR",
+            "scaler was fitted with fitMatrix(); use transformMatrix() or fit() with hash records", xsink,
+            &field_names)) {
         return QoreValue();
     }
-    // the result is a hash keyed by the field names, and a field name with a NUL character cannot be a key
-    if (mlCheckFieldKeys(field_names, xsink)) {
-        return QoreValue();
-    }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    // Use matrix API for thread safety (holds the lock internally)
     MatrixXd mat(1, point.size());
     mat.row(0) = point;
-    MatrixXd result_mat = scaler->transform(mat, xsink);
+    MatrixXd result_mat = scaler->transformLocked(lk, mat, xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -213,24 +212,19 @@ list<auto> MinMaxScaler::transformMatrixColumns(list<list<float>> matrix) [flags
     @throw HASH-KEY-ERROR if a field name of a restored model has a NUL character, so it cannot be a key of the result
 */
 hash<auto> MinMaxScaler::inverseTransform(hash<auto> record) {
-    const std::vector<std::string>& field_names = scaler->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-MIN-MAX-SCALER-ERROR",
-            "scaler was fitted with fitMatrix(); use inverseTransformMatrix()");
+    // the record is mapped with the field names of the fit that transforms it, under one lock, and the
+    // result is keyed by the same names (qore#7895)
+    QoreMLModel::StateLock lk(*scaler);
+    RowVectorXd point;
+    std::vector<std::string> field_names;
+    if (scaler->getRecordRow(lk, record, point, "ML-MIN-MAX-SCALER-ERROR",
+            "scaler was fitted with fitMatrix(); use inverseTransformMatrix()", xsink,
+            &field_names)) {
         return QoreValue();
     }
-    // the result is a hash keyed by the field names, and a field name with a NUL character cannot be a key
-    if (mlCheckFieldKeys(field_names, xsink)) {
-        return QoreValue();
-    }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    // Use matrix API for thread safety (holds the lock internally)
     MatrixXd mat(1, point.size());
     mat.row(0) = point;
-    MatrixXd result_mat = scaler->inverseTransform(mat, xsink);
+    MatrixXd result_mat = scaler->inverseTransformLocked(lk, mat, xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -281,8 +275,8 @@ list<hash<auto>> MinMaxScaler::fitTransform(list<auto> data) {
     if (*xsink) {
         return QoreValue();
     }
-    scaler->setFieldNames(field_names);
-    MatrixXd result = scaler->fitTransform(matrix, xsink);
+    // the field names are set with the rest of a successful fit
+    MatrixXd result = scaler->fitTransform(matrix, xsink, &field_names);
     if (*xsink) {
         return QoreValue();
     }

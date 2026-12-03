@@ -45,6 +45,9 @@ module Util {
     url     = "http://qore.org";
     license = "MIT";
     init    = sub () { init(); };
+    # the functional domains of the module's own code; its public members that would hand one of them to a caller
+    # restricted from it declare it or check the calling code (qore#6954)
+    domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,EMBEDDED_LOGIC,REFLECTION";
 }
 
 /** @mainpage Util Module
@@ -110,6 +113,39 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - added @ref Util::check_caller_domain_access() "check_caller_domain_access()" and
+      @ref Util::check_creator_domain_access() "check_creator_domain_access()", which refuse an operation of any
+      functional domain that library code performs for a caller restricted from it (see @ref sandbox_caller_domains;
+      <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
+    - the module declares the functional domains of its own code (\c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO,
+      \c EMBEDDED_LOGIC and \c REFLECTION), so a %Program restricted from them can load it first, and its members do
+      not hand them to restricted callers: @ref Util::get_free_port() "get_free_port()",
+      @ref Util::get_file_from_ftp() "get_file_from_ftp()", @ref Util::get_file_from_sftp() "get_file_from_sftp()" and
+      @ref Util::get_file_from_http() "get_file_from_http()" are in the \c NETWORK functional domain;
+      @ref Util::get_local_file() "get_local_file()", the \c file URLs of
+      @ref Util::get_file_from_url() "get_file_from_url()", the key file options of
+      @ref Util::get_file_from_sftp() "get_file_from_sftp()" and @ref Util::tmp_location() "tmp_location()" (unless
+      the host set a temporary directory for the caller's %Program) raise \c PERMISSION-DENIED for a caller
+      restricted from the file system, and \c %EVAL= in
+      @ref Util::parse_to_qore_value() "parse_to_qore_value()" for a caller restricted from embedded logic;
+      @ref Util::normalize_dir() "normalize_dir()" and @ref Util::get_relative_path() "get_relative_path()" use no
+      working directory for code restricted from the file system
+      (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+    - @ref Util::serialize_to_string() "serialize_to_string()" quotes every string and hash key that
+      @ref Util::parse_to_qore_value() "parse_to_qore_value()" would not read back as it is (brackets, separators,
+      quotes, placeholders, \c %EVAL= and \c %STR=, surrounding whitespace, text read as another type), so that it is
+      never evaluated, read from a file or converted, and raises \c SERIALIZATION-ERROR for one with both quote
+      characters (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+    - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads a quoted empty string at the start of the text
+      (ex: <tt>""</tt>, <tt>("",)</tt>) as an empty string instead of no value
+      (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+    - @ref Util::serialize_to_string() "serialize_to_string()" writes a trailing comma for a one-element list so that
+      @ref Util::parse_to_qore_value() "parse_to_qore_value()" preserves the list
+      (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)
+    - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads lists of lists: a list in parentheses that is the
+      first element of a list is an element of it (<tt>((1,2),(3,4))</tt> raised \c RUNTIME-TYPE-ERROR,
+      <tt>((1,2),)</tt> gave <tt>(1, 2)</tt> and <tt>(1,2),3</tt> gave <tt>(1, 2, 3)</tt>)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7897">issue 7897</a>)
     - @ref Util::tmp_location() "tmp_location()" returns the temporary directory that the host set for the calling
       code's %Program with @ref Qore::Program::setTempDir() "Program::setTempDir()", if any (see
       @ref sandbox_temp_dir)
@@ -667,8 +703,14 @@ string path = normalize_dir(path);
 
     @note The current working directory is information about the host, which code restricted from external
     information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", see
-    @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()") may not
-    read: if \a cwd is not given for such code, a relative path is not prefixed with it; the result is the
+    @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()") or from
+    the file system (@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", see
+    @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"; getcwd() is in both
+    functional domains) may not read; it is withheld also when library code normalizes a path for such code (no qlib
+    call site does so through a capability created with
+    @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", inside which the
+    caller does not count; qore#6954): if \a cwd is not given for such code, a relative path is not prefixed with
+    it; the result is the
     normalized relative path (\c "." and repeated separators removed, \c ".." resolved where it can be, leading
     \c ".." segments kept, otherwise starting with \c "./", \c "." for an empty path), which names the same file
     for the file system functions; a relative \a cwd that such code gives is joined with the path in the same way
@@ -713,7 +755,7 @@ public string sub normalize_dir_unix(string path, *string cwd) {
             return Util::normalize_relative_path(path, "/");
         }
         # a relative working directory given by such a caller: the result stays relative (qore#7586)
-        if (cwd.val() && !absolute_path_unix(cwd) && !SandboxManager::callerMayReadExternalInfo()) {
+        if (cwd.val() && !absolute_path_unix(cwd) && Util::cwd_withheld()) {
             return Util::normalize_relative_path(cwd + "/" + path, "/");
         }
         path = cwd + "/" + path;
@@ -776,7 +818,7 @@ public string sub normalize_dir_windows(string path, *string cwd) {
             return Util::normalize_relative_path(path, "\\");
         }
         # a relative working directory given by such a caller: the result stays relative (qore#7586)
-        if (cwd.val() && !absolute_path_windows(cwd) && !SandboxManager::callerMayReadExternalInfo()) {
+        if (cwd.val() && !absolute_path_windows(cwd) && Util::cwd_withheld()) {
             return Util::normalize_relative_path(cwd + "\\" + path, "\\");
         }
         path = cwd + "\\" + path;
@@ -812,12 +854,19 @@ public string sub normalize_dir_windows(string path, *string cwd) {
     return path ? path : "\\";
 }
 
+#! returns True if the calling code may not get the current working directory (see default_cwd())
+bool sub cwd_withheld() {
+    return !SandboxManager::callerMayReadExternalInfo() || SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+}
+
 #! returns the current working directory for the path functions, or @ref nothing if the calling code may not read it
-/** The current working directory is external information (getcwd()): code restricted from external information
-    does not get it through the path functions either (qore#7586); an empty string if it cannot be determined
+/** The current working directory is external information about the file system (getcwd(), which is in the
+    @ref Qore::DOM_FILESYSTEM "FILESYSTEM" and @ref Qore::DOM_EXTERNAL_INFO "EXTERNAL_INFO" functional domains):
+    code restricted from either does not get it through the path functions either (qore#7586, qore#6954); an empty
+    string if it cannot be determined
 */
 *string sub default_cwd() {
-    if (!SandboxManager::callerMayReadExternalInfo()) {
+    if (Util::cwd_withheld()) {
         return;
     }
     return getcwd() ?? "";
@@ -888,7 +937,8 @@ string path = get_relative_path("/var/tmp", path);
     @return a path as a relative path from another directory
 
     @throw INVALID-FUNCTION-ACCESS \a cwd is not given, the calling code may not read external information
-    (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"; the current working directory is information about the
+    (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") or use the file system
+    (@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM"; the current working directory is information about the
     host), and the result would depend on the current working directory: one of \a basedir and \a path is an
     absolute path and the other a relative one, or the result of two relative paths would name the current working
     directory or one of its parents (see @ref sandbox_ambient_host_data)
@@ -940,8 +990,8 @@ public string sub get_relative_path(string basedir, string path, *string cwd) {
 #! not read (qore#7586)
 sub throw_cwd_dependent(string basedir, string path) {
     throw "INVALID-FUNCTION-ACCESS", sprintf("get_relative_path(): the relative path from %y to %y depends on the "
-        "current working directory, which the calling code may not read (PO_NO_EXTERNAL_INFO); give the current "
-        "working directory explicitly", basedir, path);
+        "current working directory, which the calling code may not read (PO_NO_EXTERNAL_INFO or "
+        "PO_NO_FILESYSTEM); give the current working directory explicitly", basedir, path);
 }
 
 #! returns a path as a relative path from another directory, with the given working directory
@@ -1078,7 +1128,9 @@ list<hash> sub scan_exp(string arg) {
     *string placeholder;
 
     int len = arg.size();
-    string str;
+    # the text of the current token: empty, not NOTHING, so that a quoted empty string at the start of the text is an
+    # empty string (qore#6954)
+    string str = "";
 
     for (int i = 0; i < len; ++i) {
         int b = arg.getByte(i);
@@ -1217,6 +1269,14 @@ list<hash> sub scan_exp(string arg) {
 
 # private, non-exported function: tries to evaluate the argument as a Qore expression/value
 hash<auto> sub eval_text(string arg, bool err = False) {
+    # the expression is the caller's input: code restricted from embedded logic may not have it evaluated, whatever
+    # the restrictions of the Program it would run in (qore#6954); EMBEDDED_LOGIC is never lent to a borrower, so a
+    # string that a lent object parses in a method for such code is refused as well; raised outside of the try block
+    # so that it is never taken for a failed evaluation
+    if (SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC)) {
+        throw "PERMISSION-DENIED", "%EVAL= cannot be used: the calling code is restricted from the EMBEDDED_LOGIC "
+            "functional domain";
+    }
     # try to evaluate as a Qore expression
     string str = sprintf("auto sub get() { return %s; }", arg);
     # use a sandboxed Program object
@@ -1366,6 +1426,11 @@ auto sub process_placeholder(string type, string value) {
     |a %Qore expression|the value evaluated
     |a quoted string|a @ref string "string"
 
+    Parentheses around a single value only group it: <tt>(1)</tt> is \c 1 and <tt>(1,2)</tt> and <tt>((1,2))</tt> are
+    the list <tt>(1, 2)</tt>; a comma makes a list, also with one element: <tt>(1,)</tt> is <tt>(1,)</tt>.  A list in
+    parentheses is an element of a list: <tt>((1,2),(3,4))</tt> is a list of two lists and <tt>((1,2),)</tt> a list of
+    one list; <tt>()</tt> and <tt>{}</tt> are an empty list and an empty hash.
+
     @par Examples:
     @verbatim
 prompt% qore -l Util -X 'parse_to_qore_value("(a=(b=(c=x, 2, 3)))")'
@@ -1383,8 +1448,16 @@ b : list: (3 elements)
     @return the Qore value corresponding to the input string
 
     @throw PARSE-ERROR cannot parse the string given
+    @throw EVAL-ERROR an expression given with \c %EVAL= cannot be parsed or raised an exception
+    @throw PERMISSION-DENIED the string has an expression with \c %EVAL=, and the calling code is restricted from the
+    @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain (see
+    @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"; also in a method of an
+    object that the host lent to such code, as the domain is never lent); a string parsed when an object is created
+    is judged by the code that creates it
 
     @see serialize_to_string() as a related serialization function
+
+    @since Util 3.0 a list in parentheses that is the first element of a list is an element of it (issue #7897)
 */
 public auto sub parse_to_qore_value(string arg) {
     # see if there is aprocessing cmd
@@ -1404,6 +1477,9 @@ public auto sub parse_to_qore_value(string arg) {
 
     bool do_break;
     bool in_hash;
+    # true if the value is a list in parentheses that is the first value: it is the first element of a list if a comma
+    # follows (issue #7897)
+    bool first_paren_list;
 
     # process values after an "=" sign
     code do_eq = sub (reference<int> i, string key) {
@@ -1451,6 +1527,7 @@ public auto sub parse_to_qore_value(string arg) {
         switch (v.typeCode()) {
             case NT_NOTHING: {
                 v = val;
+                first_paren_list = in_parens && val.typeCode() == NT_LIST;
                 break;
             }
             case NT_LIST: {
@@ -1495,7 +1572,8 @@ public auto sub parse_to_qore_value(string arg) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
                         EtMap{pt}, l[i-1].val);
                 }
-                if (!exists h.val) {
+                # empty brackets are an empty hash, as after "=" (issue #7897)
+                if (h.val.empty()) {
                     do_val({});
                 } else {
                     do_val(parse_to_qore_value(h.val));
@@ -1508,8 +1586,9 @@ public auto sub parse_to_qore_value(string arg) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
                         EtMap{pt}, l[i-1].val);
                 }
-                if (!exists h.val) {
-                    do_val(());
+                # empty parentheses are an empty list, as after "=" (issue #7897)
+                if (h.val.empty()) {
+                    do_val((), True);
                 } else {
                     do_val(parse_to_qore_value(h.val), True);
                 }
@@ -1537,7 +1616,13 @@ public auto sub parse_to_qore_value(string arg) {
                     list<auto> tmp;
                     tmp += v;
                     v = tmp;
+                } else if (first_paren_list) {
+                    # a list in parentheses before the first comma is the first element of the list (issue #7897)
+                    list<auto> tmp = ();
+                    push tmp, v;
+                    v = tmp;
                 }
+                first_paren_list = False;
                 break;
             }
             case ET_Eq: {
@@ -1613,6 +1698,8 @@ string sub parse_to_qore_value_with_yaml_error(string arg, *hash<ExceptionInfo> 
     @return the Qore value corresponding to the input string
 
     @throw PARSE-ERROR cannot parse the string given
+    @throw PERMISSION-DENIED the string has an expression with \c %EVAL=, and the calling code is restricted from the
+    @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain (see parse_to_qore_value())
 
     @see parse_to_qore_value()
 
@@ -1634,6 +1721,10 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
     try {
         return parse_to_qore_value(arg);
     } catch (hash<ExceptionInfo> qore_ex) {
+        # a refused %EVAL= expression is not a value for the YAML parser (qore#6954)
+        if (qore_ex.err == "PERMISSION-DENIED") {
+            rethrow;
+        }
         *hash<ExceptionInfo> yaml_ex;
         try {
             return parse_yaml(arg);
@@ -1647,15 +1738,24 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
 #! Serializes the given value to a string that can be deserialized with parse_to_qore_value()
 /** @param val the value to serialize to a string
 
-    @return the string value reprepsenting the argument; note that this value can be passed to
-    @ref parse_to_qore_value() as an argument to be deserialized
+    @return the serialized value. A one-element list includes a trailing comma (for example, <tt>(1,)</tt>) so
+    @ref parse_to_qore_value() preserves the list.
 
     @note
     - This API is meant for serialization of simple types to readable strings only; for proper serialization, see
         @ref Qore::Serializable
     - Only \c string, \c int, \c float, \c bool, \c date (absolute), \c list, and \c hash values are supported
+    - A string (the value, a list element or a hash value) or a hash key that parse_to_qore_value() would not read back
+      as it is, is written in quotes, so that it is read back as it is at every level and never evaluated as an
+      expression, read from a file or a URL, or converted: a string or a key that is empty, that has leading or
+      trailing whitespace, or that has one of the characters <tt>, = ( ) { } [ ] " '</tt> or a placeholder
+      (<tt>$&lt;</tt>, <tt>$</tt><i>type</i><tt>&lt;</tt>); a string that starts with \c %EVAL= or \c %STR=, or
+      that would be read as another type (ex: \c "123", \c "true", \c "2026-01-01"); a key that is \c %EVAL or
+      \c %STR (read with the \c = after it as such a prefix); double quotes are used, or single quotes if the text
+      has a double quote; other strings and keys are written as they are
 
-    @throw SERIALIZATION-ERROR cannot serialize data type
+    @throw SERIALIZATION-ERROR cannot serialize data type; a string or a hash key that must be quoted has both a
+    double and a single quote
 
     @see
     - parse_to_qore_value()
@@ -1666,7 +1766,8 @@ public auto sub parse_to_qore_value_with_yaml(string arg) {
 public string sub serialize_to_string(auto val) {
     switch (val.typeCode()) {
         case NT_STRING:
-            return val;
+            # a string that parse_to_qore_value() would not read back as it is is quoted (qore#6954)
+            return Util::serialize_string_intern(val, False);
         case NT_INT:
             return sprintf("%d", val);
         case NT_FLOAT:
@@ -1676,14 +1777,72 @@ public string sub serialize_to_string(auto val) {
         case NT_DATE:
             return val.format("IF");
         case NT_LIST:
+            if (val.size() == 1) {
+                return "(" + serialize_to_string(val[0]) + ",)";
+            }
             return "(" + (foldl $1 + "," + $2, (map serialize_to_string($1), val)) + ")";
         case NT_HASH:
             return "{" + (
                 foldl $1 + "," + $2,
-                    (map sprintf("%s=%s", $1.key, serialize_to_string($1.value)), val.pairIterator())
+                    (map sprintf("%s=%s", Util::serialize_string_intern($1.key, True),
+                        serialize_to_string($1.value)), val.pairIterator())
             ) + "}";
     }
     throw "SERIALIZATION-ERROR", sprintf("cannot serialize values of type %y", val.type());
+}
+
+#! returns a string or a hash key as serialize_to_string() writes it: quoted if parse_to_qore_value() would not read it
+#! back as it is (qore#6954)
+/** A quoted string is read as it is at every level (scan_exp()); double quotes are used, or single quotes if the text
+    has a double quote
+
+    @throw SERIALIZATION-ERROR the text must be quoted and has both quote characters
+*/
+string sub serialize_string_intern(string str, bool key) {
+    if (!Util::serialize_needs_quotes(str, key)) {
+        return str;
+    }
+    if (str.find("\"") == -1) {
+        return "\"" + str + "\"";
+    }
+    if (str.find("'") == -1) {
+        return "'" + str + "'";
+    }
+    throw "SERIALIZATION-ERROR", sprintf("%s %y must be quoted to be read back as it is, but it has both quote "
+        "characters", key ? "the hash key" : "the string", str);
+}
+
+#! returns True if parse_to_qore_value() would not read the string or hash key back as it is when it is not quoted
+/** The forms that scan_exp() and parse_to_qore_value() read specially: an empty text (no token); leading or
+    trailing whitespace (raw tokens are trimmed); the separators and brackets <tt>, = ( ) { } [ ]</tt>, whose
+    contents are parsed again; the quote characters; a placeholder (<tt>$</tt><i>type</i><tt>&lt;</tt>, outside of
+    quotes), which reads a file or a URL or decodes its text; for a string, the prefixes \c %EVAL= and \c %STR=
+    and any text that parse_to_basic_value() reads as another type (a number, a boolean or a date); for a key, the
+    keys \c %EVAL and \c %STR, which are read with the \c = after them as such a prefix (a key is never converted)
+*/
+bool sub serialize_needs_quotes(string str, bool key) {
+    if (str.empty() || str =~ /[,=(){}\[\]"']/ || str =~ /\$[A-Za-z0-9]*</) {
+        return True;
+    }
+    {
+        string trimmed = str;
+        trim trimmed;
+        if (trimmed != str) {
+            return True;
+        }
+    }
+    if (key) {
+        return str == "%EVAL" || str == "%STR";
+    }
+    if (str =~ /^%(STR|EVAL)=/) {
+        return True;
+    }
+    try {
+        return Util::parse_to_basic_value(str) !== str;
+    } catch (hash<ExceptionInfo> ex) {
+        # a text that cannot be read as it is (ex: an invalid date)
+        return True;
+    }
 }
 
 #! parses a URI path for arguments and a method; where the method is the part of the path before the first \c "?" character, and arguments are after
@@ -1807,12 +1966,13 @@ int port = get_free_port();
       a connection fails, hold the port with a UDP socket connected to another local socket while it is used: a
       connected UDP socket receives only its peer's datagrams, so the system refuses the client's, whereas a bound
       socket that is not connected receives them and the client waits for its timeout.
-    - Requires network access; this function cannot be called in a @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK"
-      @ref Qore::Program "Program".
+    - The function is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain (it binds a socket and resolves
+      \a iface): code restricted from the network (@ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") cannot call it, directly
+      or through other code (see @ref sandbox_caller_domains)
 
     @since Util 3.0
 */
-public int sub get_free_port(string iface = "localhost") {
+public int sub get_free_port(string iface = "localhost") [dom=NETWORK] {
     Socket sock();
     # close the socket before returning so that the port is free for the caller to use
     on_exit sock.close();
@@ -2089,18 +2249,33 @@ unlink(testfile);
     For code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", see
     @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), the
     environment is empty, as it is in that code itself: the variables are not read, and \c "/tmp" (UNIX) or
-    \c "c:\temp" (Windows) is always used; this also holds for the temporary files and directories that library code
-    creates for such code (ex: FsUtil::TmpDir), which such code can place elsewhere by giving their directory
-    explicitly (see @ref sandbox_ambient_host_data)
+    \c "c:\temp" (Windows) is always used and returned unresolved, as it is: its symbolic links are not resolved
+    (ex: \c "/tmp" on macOS, a link to \c "/private/tmp"), so that the result names no other path of the host and is
+    the same absolute path whatever the current directory is; this also holds for the temporary files and
+    directories that library code creates for such code (ex: FsUtil::TmpDir), which such code can place elsewhere by
+    giving their directory explicitly (see @ref sandbox_ambient_host_data)
 
     @throw TMP-ERROR unable to find the location of the temporary directory; temporary directory is not writable;
     the temporary directory of the calling code's %Program is not writable for it
+    @note A temporary directory that the host set for the %Program of the calling code
+    (@ref Qore::Program::setTempDir() "Program::setTempDir()") is given to it also when it is restricted from the
+    file system: the host chose it for that %Program, so it is not information about the host, and it is returned as
+    it was set, without resolving its path (see @ref sandbox_temp_dir)
+
+    @throw PERMISSION-DENIED the host set no temporary directory for the %Program of the calling code, and the
+    calling code is restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see
+    @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"): the function would probe
+    a directory of the environment or the platform and resolve its path in the file system for the caller
+    (qore#6954); library code that creates temporary files for such a caller deliberately does so through a
+    capability of its own (see @ref Qore::SandboxManager::createSystemPolicyCall()
+    "SandboxManager::createSystemPolicyCall()")
 
     @since Util 1.2
 */
 public string sub tmp_location() {
     # the directory that the host chose for the caller's Program, as it was set: no other directory is used if it
-    # cannot be used, and no path of the host behind it is resolved (qore#7656)
+    # cannot be used, and no path of the host behind it is resolved (qore#7656); the host gave it to the caller's
+    # Program, so it is given also to a caller restricted from the file system
     *string pgm_dir = SandboxManager::callerTempDir();
     if (pgm_dir) {
         if (!is_writable(pgm_dir)) {
@@ -2109,16 +2284,36 @@ public string sub tmp_location() {
         return pgm_dir;
     }
 
-    # TODO: add support for other platforms
-    # the environment of the host only for a caller that could read it itself (qore#7586)
-    *string dir = SandboxManager::callerMayReadExternalInfo()
-        ? (ENV.TMPDIR ?* ENV.TMP ?* ENV.TEMP ?* ENV.TEMPDIR)
-        : NOTHING;
-    if (!dir)
-        dir = PlatformOS == "Windows" ? "c:\\temp" : "/tmp";
+    # any other directory is taken from the environment or the platform default, then probed (is_writable()) and
+    # resolved (realpath()) for the caller (qore#6954)
+    if (SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
+        throw "PERMISSION-DENIED", "tmp_location() cannot be used: the calling code is restricted from the "
+            "FILESYSTEM functional domain, and the host set no temporary directory for its Program";
+    }
 
-    if (!is_writable(dir))
+    # TODO: add support for other platforms
+    string default_dir = PlatformOS == "Windows" ? "c:\\temp" : "/tmp";
+
+    # the environment of the host only for a caller that could read it itself (qore#7586)
+    if (!SandboxManager::callerMayReadExternalInfo()) {
+        # the platform default, as it is: its canonical form would name other paths of the host, and it would be
+        # given to such code in the form of realpath() for it, which is relative to the current directory when it
+        # shares more leading directories with it (ex: "/tmp" -> "/private/tmp" on macOS)
+        if (!is_writable(default_dir)) {
+            throw "TMP-ERROR", sprintf("unable to find the location of the temporary directory; %y is not writable",
+                default_dir);
+        }
+        return default_dir;
+    }
+
+    *string dir = ENV.TMPDIR ?* ENV.TMP ?* ENV.TEMP ?* ENV.TEMPDIR;
+    if (!dir) {
+        dir = default_dir;
+    }
+
+    if (!is_writable(dir)) {
         throw "TMP-ERROR", sprintf("unable to find the location of the temporary directory; %y is not writable", dir);
+    }
 
     return realpath(dir);
 }
@@ -2630,16 +2825,30 @@ public hashdecl UrlRetrievalOptions {
 #! Retrieves file data from an SFTP URL and a path
 /** @param url the SFTP URL
     @param path the path to the file on the SFTP server
-    @param options connection options
+    @param options connection options; the key files of
+    @ref Util::UrlRetrievalOptions::ssh2_private_key "ssh2_private_key" and
+    @ref Util::UrlRetrievalOptions::ssh2_public_key "ssh2_public_key" are local files that the caller names
 
     @throw GET-FILE-FROM-URL-ERROR empty path string
+    @throw PERMISSION-DENIED the @ref Util::UrlRetrievalOptions::ssh2_private_key "ssh2_private_key" option (with
+    which the keys are read) is given and the calling code is restricted from the @ref Qore::DOM_FILESYSTEM
+    "FILESYSTEM" functional domain (see check_caller_file_access())
+
+    @note The function is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network
+    (@ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") cannot call it, directly or through other code (see
+    @ref sandbox_caller_domains)
 
     @since Util 1.5
 */
-public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOptions> options) {
+public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
     string file = basename(path);
     if (!file) {
         throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_safe_url(url));
+    }
+    # the key files are read from the local file system for the caller, when the private key is given, as below
+    # (qore#6954)
+    if (options.ssh2_private_key) {
+        check_caller_file_access("the ssh2_private_key and ssh2_public_key options");
     }
     # dynamically load the ssh2 module
     try {
@@ -2666,9 +2875,13 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
 
     @throw GET-FILE-FROM-URL-ERROR empty path string
 
+    @note The function is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network
+    (@ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") cannot call it, directly or through other code (see
+    @ref sandbox_caller_domains)
+
     @since Util 1.5
 */
-public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOptions> options) {
+public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
     string file = basename(path);
     if (!file) {
         throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_safe_url(url));
@@ -2817,13 +3030,17 @@ const HttpRetrievalMaxRedirects = 5;
     @throw HTTP-CLIENT-REDIRECT-ERROR a redirect cannot be followed (no or more than one \c Location value, or
     a location with no or an invalid host or with an unsupported scheme)
 
-    @note connection and transport errors are raised by
-    @ref httpclientiointro "HttpClientIo" (ex: \c HTTPCLIENT-CONNECT-ERROR,
-    \c HTTPCLIENT-TIMEOUT)
+    @note
+    - connection and transport errors are raised by
+      @ref httpclientiointro "HttpClientIo" (ex: \c HTTPCLIENT-CONNECT-ERROR,
+      \c HTTPCLIENT-TIMEOUT)
+    - The function is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network
+      (@ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") cannot call it, directly or through other code (see
+      @ref sandbox_caller_domains)
 
     @since Util 1.5
 */
-public data sub get_file_from_http(string url, *string path, *hash<UrlRetrievalOptions> options) {
+public data sub get_file_from_http(string url, *string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
     hash<UrlInfo> url_info = parse_url(url);
     string target;
     if (path.val() && path =~ /^\//) {
@@ -2876,9 +3093,14 @@ public data sub get_file_from_http(string url, *string path, *hash<UrlRetrievalO
 /** @param path the path to the file data on the local filesystem
     @param options connection options
 
+    @throw PERMISSION-DENIED the calling code is restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM"
+    functional domain: the path is the caller's input, judged as by check_caller_file_access() (in a method of an
+    object that the host lent, the code that the object was lent to counts)
+
     @since Util 1.5
 */
 public data sub get_local_file(string path, *hash<UrlRetrievalOptions> options) {
+    check_caller_file_access("the path given to get_local_file()");
     return options.as_binary ? File::readBinaryFile(path) : File::readTextFile(path);
 }
 
@@ -2887,6 +3109,19 @@ public data sub get_local_file(string path, *hash<UrlRetrievalOptions> options) 
     @param options retrieval options
 
     @throw GET-FILE-FROM-URL-ERROR unknown or unsupported scheme in URL or other error retrieving the file
+    @throw PERMISSION-DENIED a \c file URL is given and the calling code is restricted from the
+    @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain; the URL is the caller's input, judged as by
+    check_caller_file_access(); also raised by get_file_from_sftp() for its key file options
+
+    @note
+    - The network schemes are retrieved with get_file_from_http(), get_file_from_ftp() and get_file_from_sftp(),
+      which are in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network gets
+      \c INVALID-FUNCTION-ACCESS for them (see @ref sandbox_caller_domains)
+    - The calling code is judged as by @ref Qore::SandboxManager::isLentToRestricted()
+      "SandboxManager::isLentToRestricted()": in a method of an object that the host lent to restricted code (see
+      @ref sandbox_lent_objects), the code that the object was lent to (the borrower) counts, also for a URL or a
+      path that the object's creator configured; library code that retrieves a path that its creator gave for a
+      restricted borrower checks it with check_creator_file_access() when the object is created and reads it itself
 
     @since Util 1.5
 */
@@ -2895,6 +3130,9 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
 
     switch (url_info.protocol ?? "file") {
         case "file": {
+            # the path is the caller's input: checked before it is built from the URL, the environment and the
+            # default path (qore#6954)
+            check_caller_file_access("the file URL given to get_file_from_url()");
             string path;
             if (url_info.host)
                 path = url_info.host;
@@ -3063,6 +3301,87 @@ public sub check_creator_file_access(string what) {
     if (SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
         throw "PERMISSION-DENIED", sprintf("%s cannot be used: the calling code is restricted from the FILESYSTEM "
             "functional domain", what);
+    }
+}
+
+# the names of the functional domains of a mask that the code is restricted from, for the errors of
+# check_caller_domain_access() (lent: True) and check_creator_domain_access()
+string sub util_restricted_domain_names(int domain, bool lent) {
+    hash<string, int> names = {
+        "FILESYSTEM": DOM_FILESYSTEM,
+        "NETWORK": DOM_NETWORK,
+        "EXTERNAL_INFO": DOM_EXTERNAL_INFO,
+        "EXTERNAL_PROCESS": DOM_EXTERNAL_PROCESS,
+        "DATABASE": DOM_DATABASE,
+        "PROCESS_CONTROL": DOM_PROCESS_CONTROL,
+        "THREAD_CONTROL": DOM_THREAD_CONTROL,
+        "THREAD_CLASS": DOM_THREAD_CLASS,
+        "THREAD_INFO": DOM_THREAD_INFO,
+        "GUI": DOM_GUI,
+        "TERMINAL_IO": DOM_TERMINAL_IO,
+        "LOCALE_CONTROL": DOM_LOCALE_CONTROL,
+        "MODULE": DOM_MODULE,
+        "DEBUGGER": DOM_DEBUGGER,
+        "INJECTION": DOM_INJECTION,
+        "EMBEDDED_LOGIC": DOM_EMBEDDED_LOGIC,
+        "REFLECTION": DOM_REFLECTION,
+        "UNCONTROLLED_API": DOM_UNCONTROLLED_API,
+    };
+    list<string> rv = map $1.key, names.pairIterator(), (domain & $1.value) && (lent
+        ? SandboxManager::isLentToRestricted($1.value) : SandboxManager::isCallerRestricted($1.value));
+    return rv ? rv.join(" and ") : sprintf("%d", domain);
+}
+
+#! Refuses an operation of a functional domain that library code performs for a caller restricted from the domain
+/** Library code runs with its own %Program's options, so a builtin operation of a functional domain (starting a
+    process, connecting to a host) that it performs for its caller is not refused for a caller restricted from that
+    domain by its parse options (see @ref sandbox_caller_domains).  Library code calls this function before such an
+    operation that it performs with an argument that its caller gives (a program to run, a host to connect to), as
+    check_caller_file_access() does for the file system.
+
+    The calling code is judged as by @ref Qore::SandboxManager::isLentToRestricted()
+    "SandboxManager::isLentToRestricted()": in a method of an object that the host lent to restricted code, the code
+    that the object was lent to counts, as the argument is that code's input.
+
+    @param domain the functional domain (ex: @ref Qore::DOM_EXTERNAL_PROCESS "DOM_EXTERNAL_PROCESS")
+    @param what a description of the operation for the error message, ex: <tt>"running the python program"</tt>
+
+    @throw PERMISSION-DENIED the calling code (or, in a lent object's method, the code that the object was lent to) is
+    restricted from the functional domain
+
+    @par Example:
+    @code{.py}
+# the program is the caller's input: quoted for the shell (a fixed command or an argument list is safer)
+check_caller_domain_access(DOM_EXTERNAL_PROCESS, sprintf("running the program %y", program));
+string out = backquote(sprintf("'%s' --version", replace(program, "'", "'\\''")));
+    @endcode
+
+    @since %Util 3.0
+*/
+public sub check_caller_domain_access(int domain, string what) {
+    if (SandboxManager::isLentToRestricted(domain)) {
+        throw "PERMISSION-DENIED", sprintf("%s cannot be performed: the calling code is restricted from the %s "
+            "functional domain", what, util_restricted_domain_names(domain, True));
+    }
+}
+
+#! Refuses an operation of a functional domain that the code that creates an object is restricted from
+/** As check_creator_file_access() for any functional domain: library code that creates an object that will perform
+    an operation of the domain with the creator's options (for example a client that connects to the host that its
+    creator gives) calls this function in the constructor; an object that a method of an object that the host lent
+    creates is created with the access that the host lent.
+
+    @param domain the functional domain (ex: @ref Qore::DOM_NETWORK "DOM_NETWORK")
+    @param what a description of the operation for the error message, ex: <tt>"connecting to the host"</tt>
+
+    @throw PERMISSION-DENIED the calling code is restricted from the functional domain
+
+    @since %Util 3.0
+*/
+public sub check_creator_domain_access(int domain, string what) {
+    if (SandboxManager::isCallerRestricted(domain)) {
+        throw "PERMISSION-DENIED", sprintf("%s cannot be performed: the calling code is restricted from the %s "
+            "functional domain", what, util_restricted_domain_names(domain, False));
     }
 }
 

@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+
+# the "restrictedbuiltinprobe" test module (module-cpp-api/restricted-builtin-class/restrictedbuiltinprobe-module.cpp)
+# is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class CallReferenceDeletedOwnerTest
+
+#! A call through a call reference to a method of an object is decided as a direct call through the object (qore#8098)
+/** Once the %Program that owns the class of an object has been deleted, a direct call of a method through the object
+    is refused with \c PROGRAM-ERROR.  A call through a call reference to a method of the object is refused in the same
+    way, for a builtin class that the %Program owns through its namespace (added at run time, as the classes of language
+    bridge modules are; the "restrictedbuiltinprobe" test module), for a user class and for a user class that inherits
+    the builtin class: for a reference created before or after the %Program was deleted, in the calling code, with
+    <tt>getCallReference()</tt> or in the owner's code, for every kind of method of the class, and whether the
+    reference is called directly, with named arguments, as a hash member or by builtin code, before its arguments are
+    evaluated.  The controls: the references while the owner exists, those to a class of another %Program that still
+    exists, and a reference that the owner's own code calls while the owner is being deleted.  The checks are in
+    call-reference-deleted-owner/call-reference-deleted-owner-worker.q, which is run in each execution mode.
+*/
+class CallReferenceDeletedOwnerTest inherits QUnit::Test {
+    public {
+        #! the methods of the builtin class
+        const Methods = ("touch", "fsTouch", "plainTouch", "staticTouch", "staticFsTouch", "staticPlainTouch");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string worker = get_script_dir() + DirSep + "call-reference-deleted-owner" + DirSep
+            + "call-reference-deleted-owner-worker.q";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("CallReferenceDeletedOwnerTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    #! returns the cases of the worker, in the order it runs them
+    private static list<string> cases() {
+        list<string> rv;
+        foreach string n in ("restricted", "unrestricted") {
+            foreach string m in (Methods) {
+                rv += (n + "-live-ref-" + m, n + "-live-get-ref-" + m);
+            }
+            rv += (n + "-live-owner-ref", n + "-live-named-ref", n + "-live-user-ref", n + "-live-user-plain-ref");
+            foreach string m in (Methods) {
+                rv += (n + "-direct-" + m, n + "-ref-before-" + m, n + "-get-ref-before-" + m, n + "-ref-after-" + m);
+            }
+            rv += (n + "-get-ref-after", n + "-owner-ref", n + "-owner-static-ref",
+                n + "-owner-runtime-static-ref-staticFsTouch", n + "-owner-runtime-static-ref-staticPlainTouch",
+                n + "-named-ref-before", n + "-named-ref-after", n + "-ref-args-not-evaluated", n + "-hash-member-ref",
+                n + "-user-ref-before", n + "-user-plain-ref-before", n + "-user-static-ref-before",
+                n + "-user-plain-ref-after");
+        }
+        list<string> sub_refs = ("inherited", "inherited-static", "own");
+        rv += map "subclass-live-ref-" + $1, sub_refs;
+        rv += "subclass-direct";
+        rv += map "subclass-ref-before-" + $1, sub_refs;
+        rv += "subclass-ref-after";
+        rv += "teardown-owner-ref";
+        rv += ("scope-direct", "scope-ref-after");
+        rv += map "other-live-ref-" + $1, Methods;
+        return rv;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected output of the worker
+    private static string expected() {
+        return (map $1 + "=ok\n", cases()).join("");
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # the worker's own code runs with the execution mode, and the Programs that it creates with its argument
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker) + " " + mode), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered"), ExecModeHarness::IRTierName);
+    }
+}

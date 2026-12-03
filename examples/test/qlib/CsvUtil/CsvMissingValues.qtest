@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# A line with no value for a numeric or date field, as a line with fewer values than the fields has for the fields
+# after its last value, or an empty value (qore#7935): a numeric field that is not optional raises a field error that
+# names the field and the line, an optional field has no value, and a date field that is not optional is
+# 1970-01-01Z, as for an empty value; the same with a number format, a mask and in the CSV data provider.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires CsvUtil
+
+%exec-class CsvMissingValuesTest
+
+public class CsvMissingValuesTest inherits QUnit::Test {
+    public {
+        #! the value of line 2 of each type
+        const Values = {
+            "int": ("7", 7),
+            "float": ("1.5", 1.5),
+            "number": ("2.5", 2.5n),
+            "date": ("2026-11-28", 2026-11-28),
+        };
+
+        #! the numeric types
+        const NumericTypes = ("int", "float", "number");
+    }
+
+    constructor() : Test("CsvMissingValuesTest", "1.0") {
+        addTestCase("a missing value of a required numeric field", \missingRequiredTest());
+        addTestCase("an empty value of a required numeric field", \emptyRequiredTest());
+        addTestCase("missing and empty values of optional fields", \optionalTest());
+        addTestCase("missing and empty values of a required date field", \dateTest());
+        addTestCase("a number format and a mask", \formatMaskTest());
+        addTestCase("an invalid value names its field and line", \invalidValueTest());
+        addTestCase("the CSV data provider", \dataProviderTest());
+        set_return_value(main());
+    }
+
+    #! Returns the records of the iterator
+    private static list<hash<auto>> read(AbstractCsvIterator i) {
+        list<hash<auto>> rv = ();
+        while (i.next()) {
+            push rv, i.getValue();
+        }
+        return rv;
+    }
+
+    #! Returns CSV data with a header line, a line with a value for "v" and the given third line
+    private static string data(string type, string line3) {
+        return "id,v\n1," + Values{type}[0] + "\n" + line3 + "\n";
+    }
+
+    missingRequiredTest() {
+        foreach string type in (NumericTypes) {
+            # line 3 has no value for "v"
+            CsvDataIterator i(data(type, "2"), {"header_names": True, "fields": {"id": "int", "v": type}});
+            assertTrue(i.next(), type);
+            assertEq({"id": 1, "v": Values{type}[1]}, i.getValue(), type);
+            assertTrue(i.next(), type);
+            assertThrows("FIELD-VALUE-ERROR", sprintf("field \"v\" of type \"%s\" on line 3: no %s value", type,
+                type), \i.getValue(), NOTHING, type);
+        }
+    }
+
+    emptyRequiredTest() {
+        foreach string type in (NumericTypes) {
+            CsvDataIterator i(data(type, "2,"), {"header_names": True, "fields": {"id": "int", "v": type}});
+            assertTrue(i.next(), type);
+            assertTrue(i.next(), type);
+            assertThrows("FIELD-VALUE-ERROR", sprintf("field \"v\" of type \"%s\" on line 3: no %s value", type,
+                type), \i.getValue(), NOTHING, type);
+        }
+    }
+
+    optionalTest() {
+        foreach string type in (NumericTypes + "date") {
+            foreach string line3 in (("2", "2,")) {
+                string label = sprintf("%s, line 3: %y", type, line3);
+                CsvDataIterator i(data(type, line3), {"header_names": True, "fields": {"id": "int", "v": "*" + type}});
+                assertEq(({"id": 1, "v": Values{type}[1]}, {"id": 2, "v": NOTHING}), read(i), label);
+            }
+        }
+    }
+
+    dateTest() {
+        # an empty date that is not optional is 1970-01-01Z, a missing one as well
+        foreach string line3 in (("2", "2,")) {
+            CsvDataIterator i(data("date", line3), {"header_names": True, "fields": {"id": "int", "v": "date"}});
+            assertEq(({"id": 1, "v": 2026-11-28}, {"id": 2, "v": 1970-01-01Z}), read(i), sprintf("%y", line3));
+        }
+    }
+
+    formatMaskTest() {
+        foreach string type in (NumericTypes) {
+            # a number format
+            CsvDataIterator i("id;v\n1;1.234\n2\n", {"separator": ";", "header_names": True,
+                "fields": {"id": "int", "v": {"type": type, "format": ".,"}}});
+            assertTrue(i.next(), type);
+            assertTrue(i.next(), type);
+            assertThrows("FIELD-VALUE-ERROR", sprintf("field \"v\" of type \"%s\" on line 3: no %s value", type,
+                type), \i.getValue(), NOTHING, type + " with a format");
+            # optional with a number format
+            i = new CsvDataIterator("id;v\n1;1.234\n2\n", {"separator": ";", "header_names": True,
+                "fields": {"id": "int", "v": {"type": "*" + type, "format": ".,"}}});
+            list<hash<auto>> recs = read(i);
+            assertEq(2, recs.size(), type + " optional with a format");
+            assertNothing(recs[1].v, type + " optional with a format");
+            # a mask
+            i = new CsvDataIterator("id;v\n1;12\n2\n", {"separator": ";", "header_names": True,
+                "fields": {"id": "int", "v": {"type": type, "mask": "# ##0"}}});
+            assertTrue(i.next(), type);
+            assertTrue(i.next(), type);
+            assertThrows("FIELD-VALUE-ERROR", sprintf("field \"v\" of type \"%s\" on line 3: no %s value", type,
+                type), \i.getValue(), NOTHING, type + " with a mask");
+        }
+    }
+
+    invalidValueTest() {
+        CsvDataIterator i("id,v\n1,x\n", {"header_names": True, "fields": {"id": "int", "v": "float"}});
+        assertTrue(i.next());
+        assertThrows("FIELD-VALUE-ERROR", "field \"v\" of type \"float\" on line 2: invalid float value: \"x\"",
+            \i.getValue());
+    }
+
+    dataProviderTest() {
+        CsvReadDataProvider prov({"data": "line_no,amount\n1,765.5\n2,35.5\n3\n", "header_names": True,
+            "fields": {"line_no": "int", "amount": "float"}});
+        assertThrows("FIELD-VALUE-ERROR", "field \"amount\" of type \"float\" on line 4: no float value",
+            sub () { map $1, prov.searchRecords(); });
+        prov = new CsvReadDataProvider({"data": "line_no,amount\n1,765.5\n2,35.5\n3\n", "header_names": True,
+            "fields": {"line_no": "int", "amount": "*float"}});
+        assertEq({"line_no": (1, 2, 3), "amount": (765.5, 35.5, NOTHING)}, prov.searchRecordsBulk(10).getValue());
+    }
+}

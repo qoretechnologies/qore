@@ -42,6 +42,7 @@
 #include "qore/QoreThreadLock.h"
 
 #include "qore/intern/SSLSocketHelper.h"
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/CompressionTransforms.h"
@@ -224,13 +225,13 @@ DLLLOCAL int qore_socket_object_wait_stream_flushed(QoreSocketObject* s, bool ht
 */
 DLLLOCAL QoreSandboxManager* qore_socket_ref_policy_sandbox_manager();
 #ifdef DEBUG
-//! Makes the policy lookup of the thread find no policy while it exists (dbg_socket_drop_network_policy(), #6913)
-class QoreSocketDbgDropPolicyHelper {
+//! Makes the policy lookups of the thread find no policy while it exists (dbg_sandbox_drop_policy(), #6913, #6942)
+class QoreSandboxDbgDropPolicyHelper {
 public:
-    DLLLOCAL QoreSocketDbgDropPolicyHelper();
-    DLLLOCAL ~QoreSocketDbgDropPolicyHelper();
-    QoreSocketDbgDropPolicyHelper(const QoreSocketDbgDropPolicyHelper&) = delete;
-    QoreSocketDbgDropPolicyHelper& operator=(const QoreSocketDbgDropPolicyHelper&) = delete;
+    DLLLOCAL QoreSandboxDbgDropPolicyHelper();
+    DLLLOCAL ~QoreSandboxDbgDropPolicyHelper();
+    QoreSandboxDbgDropPolicyHelper(const QoreSandboxDbgDropPolicyHelper&) = delete;
+    QoreSandboxDbgDropPolicyHelper& operator=(const QoreSandboxDbgDropPolicyHelper&) = delete;
 private:
     bool old;
 };
@@ -1468,6 +1469,43 @@ private:
 };
 #endif
 
+//! Holds a counted reference to a qore_socket_private and an in-flight SSLSocketHelper
+//! until the TLS handshake completes; clears (or closes, for layered TLS) the matching
+//! pending session on failure, abandonment, or constructor exception unwind (qore#8305).
+class PendingSslHandshake {
+public:
+    DLLLOCAL PendingSslHandshake(qore_socket_private* sock, bool close_on_clear = false);
+    DLLLOCAL ~PendingSslHandshake();
+
+    PendingSslHandshake(const PendingSslHandshake&) = delete;
+    PendingSslHandshake& operator=(const PendingSslHandshake&) = delete;
+
+    DLLLOCAL qore_socket_private* getSocket() const {
+        return sock;
+    }
+
+    DLLLOCAL SSLSocketHelper* getSsl() const {
+        return ssl;
+    }
+
+    //! Takes ownership of an already-counted SSLSocketHelper reference for the pending handshake
+    DLLLOCAL void arm(SSLSocketHelper* s) {
+        assert(!ssl);
+        ssl = s;
+    }
+
+    //! Clears (or closes, for layered TLS) the matching SSLSocketHelper on the socket and drops the ref
+    DLLLOCAL void clear();
+
+    //! Releases the handshake's own reference once the handshake has succeeded
+    DLLLOCAL void release();
+
+private:
+    qore_socket_private* sock;
+    SSLSocketHelper* ssl = nullptr;
+    bool close_on_clear;
+};
+
 class SocketConnectSslPollState : public AbstractPollState {
 public:
     /** @param use_alpn false for a connection to an HTTPS proxy, which must not negotiate the protocols meant for
@@ -1475,6 +1513,8 @@ public:
     */
     DLLLOCAL SocketConnectSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
             QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr, bool use_alpn = true);
+
+    DLLLOCAL virtual ~SocketConnectSslPollState();
 
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
@@ -1485,7 +1525,7 @@ public:
     DLLLOCAL virtual int continuePoll(ExceptionSink* xsink);
 
 private:
-    qore_socket_private* sock;
+    PendingSslHandshake pending_ssl;
 
     // returns 0 = connected, 1 = try again, -1 = error
     DLLLOCAL int checkConnection(ExceptionSink* xsink);
@@ -1502,6 +1542,8 @@ public:
     DLLLOCAL SocketConnectLayeredSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
             QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr);
 
+    DLLLOCAL virtual ~SocketConnectLayeredSslPollState();
+
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
         - SOCK_POLLOUT = wait for write and call this again
@@ -1511,7 +1553,7 @@ public:
     DLLLOCAL virtual int continuePoll(ExceptionSink* xsink);
 
 private:
-    qore_socket_private* sock;
+    PendingSslHandshake pending_ssl;
 };
 
 class SocketAcceptPollState : public AbstractPollState {
@@ -1542,6 +1584,8 @@ public:
     DLLLOCAL SocketAcceptSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
             QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr);
 
+    DLLLOCAL virtual ~SocketAcceptSslPollState();
+
     /** returns:
         - SOCK_POLLIN = wait for read and call this again
         - SOCK_POLLOUT = wait for write and call this again
@@ -1551,7 +1595,7 @@ public:
    DLLLOCAL virtual int continuePoll(ExceptionSink* xsink);
 
 private:
-    qore_socket_private* sock;
+    PendingSslHandshake pending_ssl;
 };
 
 class SocketShutdownSslPollState : public AbstractPollState {
@@ -2130,6 +2174,15 @@ struct qore_socket_private : public QoreReferenceCounter {
     */
     DLLLOCAL SslRef getSsl();
 
+    //! Clears the socket's TLS state if it is still \a expected_ssl (used when a TLS handshake fails or is aborted
+    //! before completing, qore#8305)
+    DLLLOCAL void clearSsl(SSLSocketHelper* expected_ssl);
+
+    //! Closes the socket and clears its TLS state if it is still \a expected_ssl (used when a layered TLS-over-TLS
+    //! handshake fails or is aborted, since the underlying descriptor carries an outer TLS proxy session and cannot
+    //! carry raw application I/O, qore#8305)
+    DLLLOCAL void closeIfMatchingSsl(SSLSocketHelper* expected_ssl);
+
     //! A descriptor of the socket, shared by the socket with the I/O calls that use it
     /** When the socket is closed while an I/O call uses its descriptor, the descriptor is shut down, which makes the
         call fail, but it is closed only when the last call using it ends: the system gives the lowest free descriptor
@@ -2322,6 +2375,11 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! drain of the staged ciphertext then fails as when the peer reset the connection; one-shot, set with
     //! dbg_force_staged_write_failure()
     std::atomic<bool> dbg_force_staged_write_failure{false};
+
+    //! Debug-only: every TLS write waits for the socket to be readable without writing (\c SOCK_POLLIN), as while the
+    //! read of a partly received TLS record must be retried first, until a TLS read returns data; set with
+    //! dbg_tls_write_waits_read() (qore#8065)
+    std::atomic<bool> dbg_tls_write_waits_read{false};
 
     //! Debug-only: prepares an abortive close if one was requested; returns true if so (close_m held)
     DLLLOCAL bool dbgAbortiveCloseLocked() {
@@ -2758,8 +2816,9 @@ public:
     }
 
     //! Maximum request body size for HTTP/2 streams (0 = unlimited)
-    /** Propagated to Http2Session when created; DATA frame accumulation exceeding
-        this limit causes the stream to be reset with REFUSED_STREAM.
+    /** Propagated to Http2Session when created; the rest of a request body that exceeds this limit is discarded,
+        and the request is answered with an error; the data of an extended CONNECT tunnel that exceeds it resets the
+        tunnel with ENHANCE_YOUR_CALM.
 
         The limit of the socket's HTTP/2 session always has the effect of this value: setting it also sets the
         limit of an existing session, and a new session gets it when it is positive; the session's default of 0 and
@@ -4087,7 +4146,7 @@ public:
     }
 
     DLLLOCAL QoreHashNode* getEvent(int event, int source = QORE_SOURCE_SOCKET) const {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         if (event_arg) {
             h->setKeyValue("arg", event_arg.refSelf(), nullptr);
         }
@@ -4096,7 +4155,7 @@ public:
         h->setKeyValue("source", source, nullptr);
         h->setKeyValue("id", (int64)this, nullptr);
 
-        return h;
+        return h.release();
     }
 
     DLLLOCAL void cleanupQueues(ExceptionSink* xsink) {
@@ -4915,8 +4974,26 @@ public:
         return 0;
     }
 
-    DLLLOCAL int getSocketSockAddr(ExceptionSink* xsink, struct sockaddr_storage& addr, socklen_t& len) const {
+    //! Returns the effective \c IPV6_V6ONLY option of the socket: 1 if set, 0 if not, -1 if it cannot be read
+    DLLLOCAL int getV6Only() const {
+        int v6only = 0;
+        socklen_t vlen = sizeof(v6only);
+        if (getsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, (GETSOCKOPT_ARG_4)&v6only, &vlen)) {
+            return -1;
+        }
+        return v6only ? 1 : 0;
+    }
+
+    //! Gets the local address of the socket
+    /** @param v6only if not null, set to the effective \c IPV6_V6ONLY option (0 or 1) when the address reported is
+        an IPv6 address, otherwise to -1
+    */
+    DLLLOCAL int getSocketSockAddr(ExceptionSink* xsink, struct sockaddr_storage& addr, socklen_t& len,
+            int* v6only = nullptr) const {
         assert(xsink);
+        if (v6only) {
+            *v6only = -1;
+        }
         if (sock == QORE_INVALID_SOCKET) {
             se_not_open("Socket", "getSocketInfo", xsink);
             return -1;
@@ -4938,6 +5015,9 @@ public:
         if (reportsIpv4MappedAsIpv4()) {
             unmapIpv4MappedAddr(addr, len);
         }
+        if (v6only && addr.ss_family == AF_INET6) {
+            *v6only = getV6Only();
+        }
         return 0;
     }
 
@@ -4955,10 +5035,11 @@ public:
     DLLLOCAL QoreHashNode* getSocketInfo(ExceptionSink* xsink, bool host_lookup = true) const {
         struct sockaddr_storage addr;
         socklen_t len;
-        if (getSocketSockAddr(xsink, addr, len)) {
+        int v6only;
+        if (getSocketSockAddr(xsink, addr, len, &v6only)) {
             return 0;
         }
-        return getAddrInfo(addr, len, host_lookup);
+        return getAddrInfo(addr, len, host_lookup, socketname, v6only);
     }
 
     DLLLOCAL QoreHashNode* getAddrInfo(const struct sockaddr_storage& addr, socklen_t len,
@@ -4967,18 +5048,22 @@ public:
     }
 
     DLLLOCAL static QoreHashNode* getAddrInfo(const struct sockaddr_storage& addr, socklen_t len, bool host_lookup,
-            const std::string& socketname) {
+            const std::string& socketname, int v6only = -1) {
         const char* hostname = nullptr;
         char host[INET6_ADDRSTRLEN];
         if ((addr.ss_family == AF_INET || addr.ss_family == AF_INET6) && host_lookup
                 && inet_ntop(addr.ss_family, qore_get_in_addr((struct sockaddr*)&addr), host, sizeof(host))) {
             hostname = host;
         }
-        return makeAddrInfo(addr, len, socketname, hostname);
+        return makeAddrInfo(addr, len, socketname, hostname, v6only);
     }
 
+    //! Makes a socket information hash
+    /** @param v6only the effective \c IPV6_V6ONLY option of an IPv6 socket (0 or 1), reported as the \c v6only key;
+        -1 to leave the key out (non-IPv6 addresses and peer addresses)
+    */
     DLLLOCAL static QoreHashNode* makeAddrInfo(const struct sockaddr_storage& addr, socklen_t len,
-            const std::string& socketname, const char* hostname = nullptr) {
+            const std::string& socketname, const char* hostname = nullptr, int v6only = -1) {
         QoreHashNode* h = new QoreHashNode(autoTypeInfo);
 
         if (addr.ss_family == AF_INET || addr.ss_family == AF_INET6) {
@@ -5006,6 +5091,9 @@ public:
             }
 
             h->setKeyValue("port", tport, 0);
+            if (addr.ss_family == AF_INET6 && v6only >= 0) {
+                h->setKeyValue("v6only", static_cast<bool>(v6only), 0);
+            }
         }
 #ifndef _Q_WINDOWS
         else if (addr.ss_family == AF_UNIX) {
@@ -5795,7 +5883,7 @@ public:
             case NT_NOTHING:
                 break;
             case NT_HASH: {
-                hdr = rv.release().get<QoreHashNode>();
+                hdr = rv.releaseAs<QoreHashNode>();
                 break;
             }
             default:
@@ -6422,6 +6510,7 @@ public:
         //printd(5, "qore_socket_private::setSslVerifyMode() this: %p mode: %d\n", this, mode);
         ssl_verify_mode = mode;
         if (SslRef s = getSsl()) {
+            QoreOpenSSLErrorScope err_scope;
             s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
         }
     }
@@ -6429,6 +6518,7 @@ public:
     DLLLOCAL void acceptAllCertificates(bool accept_all = true) {
         ssl_accept_all_certs = accept_all;
         if (SslRef s = getSsl()) {
+            QoreOpenSSLErrorScope err_scope;
             s->setVerifyMode(ssl_verify_mode, ssl_accept_all_certs, client_target);
         }
     }
@@ -6474,6 +6564,8 @@ DLLLOCAL QoreObject* qore_socket_dbg_new_controller_pollable(QoreSocket* s);
     registered (see SocketConnectInetHappyEyeballsPollState::continuePoll())
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_connect_no_immediate_check;
+//! Debug-only: if true, an IPv6 socket bound by bindINET() gets IPV6_V6ONLY=1 before the bind (qore#7951)
+DLLLOCAL extern std::atomic<bool> qore_dbg_socket_force_v6only;
 
 //! Debug builds: if true, a TCP connect attempt that connect() left in progress is checked only once it is writable
 /** For the C++ unit tests of the attempts whose result the check right after connect() finds, which on macOS a
@@ -6549,6 +6641,23 @@ DLLLOCAL extern std::atomic<void (*)()> qore_dbg_connect_before_connected;
 /** For the C++ unit tests of a close of the socket by another thread at that point (qore#7003)
 */
 DLLLOCAL extern std::atomic<void (*)()> qore_dbg_connect_after_connected;
+
+//! Debug builds: the counts of the attempts of happy-eyeballs connects, by address family (index 0: IPv4, 1: IPv6)
+/** For the tests that make a connect race two address families (qore#7054): they show that the race ran, with the
+    attempt of one family started while the attempt of the other was still in progress and given up in progress when
+    the other one won.  Process-wide; read and reset with the dbg_happy_eyeballs_counters*() functions.
+*/
+struct QoreDbgHappyEyeballsCounters {
+    //! the attempts started (connect() called)
+    std::atomic<int64_t> started[2] = {};
+    //! the attempts started while another attempt of the same connect was in progress
+    std::atomic<int64_t> started_while_racing[2] = {};
+    //! the attempts that were still in progress when another attempt won
+    std::atomic<int64_t> lost_in_progress[2] = {};
+    //! the attempts that were still in progress when the connect ended without a winner (closed, canceled, failed)
+    std::atomic<int64_t> ended_in_progress[2] = {};
+};
+DLLLOCAL extern QoreDbgHappyEyeballsCounters qore_dbg_he_counters;
 
 #ifndef _Q_WINDOWS
 //! Debug builds: if not 0, the connect checked fails with this error after its pending error was read as 0

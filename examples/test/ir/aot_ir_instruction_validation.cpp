@@ -28,7 +28,8 @@ static bool check(QoreProgram* pgm, const char* label, O opcode, uint8_t group,
         const Payload* unwind = nullptr, const std::function<bool(const QoreIRFunction&)>* inspect = nullptr,
         const Payload* exit_restores = nullptr,
         QoreIRExceptionExitRestore expected_restore = QoreIRExceptionExitRestore::None,
-        const Payload* tables = nullptr) {
+        const Payload* tables = nullptr, const Payload* exit_releases = nullptr,
+        const std::vector<uint32_t>& defines = {}, const Payload* cleanup_releases = nullptr) {
     QoreAOTBinaryWriter writer;
     writer.feature_flags = features | (wide ? QORE_AOT_FEAT_WIDE_IR_OPERANDS : 0);
     uint32_t section = writer.beginSection(QoreAOTSectionType::TOPLEVEL);
@@ -60,6 +61,11 @@ static bool check(QoreProgram* pgm, const char* label, O opcode, uint8_t group,
     // return ends the block
     std::vector<uint32_t> defined;
     if (!tag_only) {
+        // the values that the instruction reads from fields of its own (the iterable of an IteratorCreate), and its
+        // operands
+        for (uint32_t id : defines) {
+            defined.push_back(id);
+        }
         for (uint32_t id : operands) {
             if (id && id <= 32 && id != result_id && std::find(defined.begin(), defined.end(), id) == defined.end()) {
                 defined.push_back(id);
@@ -156,6 +162,24 @@ static bool check(QoreProgram* pgm, const char* label, O opcode, uint8_t group,
     if (!tables && version >= QORE_AOT_EXIT_RESTORE_VERSION) {
         if (exit_restores) {
             (*exit_restores)(writer);
+        } else {
+            writer.writeU32(0);
+        }
+    }
+    // the exit releases of the iterators (QORE_AOT_EXIT_RELEASE_VALUES_VERSION, qore#7930): none, unless the case
+    // gives them
+    if (!tables && version >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION) {
+        if (exit_releases) {
+            (*exit_releases)(writer);
+        } else {
+            writer.writeU32(0);
+        }
+    }
+    // the exception cleanup releases (QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION, qore#7975): none, unless the case
+    // gives them
+    if (!tables && version >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION) {
+        if (cleanup_releases) {
+            (*cleanup_releases)(writer);
         } else {
             writer.writeU32(0);
         }
@@ -314,6 +338,12 @@ static Payload background_helper(uint16_t version, int32_t callee, uint32_t para
         if (version >= QORE_AOT_EXIT_RESTORE_VERSION) {
             w.writeU32(0); // exit restorations (qore#7379)
         }
+        if (version >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION) {
+            w.writeU32(0); // exit releases (qore#7930)
+        }
+        if (version >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION) {
+            w.writeU32(0); // exception cleanup releases (qore#7975)
+        }
         w.writeU16(0); // local unwind locations
     };
 }
@@ -378,6 +408,13 @@ int main() {
     run("next implicit element set", O::PopImplicitElement, G::Base, {1, 2}, empty,
         "closes an entry of the implicit elements that is not the innermost one open on every path to it");
     run("implicit element with three operands", O::PopImplicitElement, G::Base, {1, 2, 3}, empty, arity);
+    // the set of a list as the implicit arguments, and of the two values of a fold's argument list (qore#5809): both
+    // are read; the verifier refuses a list that the function did not create, and takes the two values of a fold as
+    // they are; a third operand is refused when it is read
+    run("implicit argument list set", O::SetImplicitArgv, G::Base, {1}, empty,
+        "SetImplicitArgv changes a container that is not created by an instruction that creates its type");
+    run("implicit fold arguments set", O::SetImplicitArgv, G::Base, {1, 2}, empty);
+    run("implicit arguments with three operands", O::SetImplicitArgv, G::Base, {1, 2, 3}, empty, arity);
     // the exit restorations of the instructions (qore#7379): (block, instruction, kind) entries; the instruction under
     // test is the second of the block, after the constant of its operand
     auto exitRestore = [](uint16_t inst, uint32_t kind) -> Payload {
@@ -452,6 +489,10 @@ int main() {
                 "truncated IR function while reading the exit restoration table count: need 4 byte(s), have 0"},
             {"exit restoration table with an entry beyond the data", {0, 0, 1}, false,
                 "truncated IR function while reading the exit restoration table entries: need 8 byte(s), have 0"},
+            {"exit release table without its count", {0, 0, 0}, false,
+                "truncated IR function while reading the exit release table count: need 4 byte(s), have 0"},
+            {"exit release table with an entry beyond the data", {0, 0, 0, 1}, false,
+                "truncated IR function while reading the exit release table entry: need 6 byte(s), have 0"},
         };
         for (const TruncatedCase& c : cases) {
             Payload tables = [&c](QoreAOTBinaryWriter& w) {
@@ -468,10 +509,291 @@ int main() {
             ++count;
         }
     }
+    // the exit releases of a fold's iterator (qore#7930): (block, instruction, value count, values, temporary count,
+    // temporaries) entries, for an iterator that the exit restoration table makes one that the frame's exit releases
+    // before the handlers; the iterator is the second instruction of the block, after the constant of its iterable;
+    // the temporaries of the fold's expression follow the values (qore#7976)
+    {
+        auto iterable = [](QoreAOTBinaryWriter& w) { w.writeU32(1); };
+        auto releases = [](std::vector<std::tuple<uint16_t, std::vector<uint32_t>, std::vector<uint32_t>>> entries)
+                -> Payload {
+            return [entries](QoreAOTBinaryWriter& w) {
+                w.writeU32(static_cast<uint32_t>(entries.size()));
+                for (const auto& [inst, ids, temps] : entries) {
+                    w.writeU16(0);
+                    w.writeU16(inst);
+                    w.writeU16(static_cast<uint16_t>(ids.size()));
+                    for (uint32_t id : ids) {
+                        w.writeU32(id);
+                    }
+                    w.writeU16(static_cast<uint16_t>(temps.size()));
+                    for (uint32_t id : temps) {
+                        w.writeU32(id);
+                    }
+                }
+            };
+        };
+        Payload before = exitRestore(1, static_cast<uint32_t>(QoreIRExceptionExitRestore::BeforeHandlers));
+        Payload none = [](QoreAOTBinaryWriter& w) { w.writeU32(0); };
+        // the values and the temporaries that were read
+        auto read_lists = [](std::vector<uint32_t> values, std::vector<uint32_t> temps)
+                -> std::function<bool(const QoreIRFunction&)> {
+            return [values, temps](const QoreIRFunction& func) {
+                const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(
+                    func.blocks.front()->instructions[1].get());
+                auto same = [](const std::vector<QoreIRValue>& got, const std::vector<uint32_t>& exp) {
+                    return std::equal(got.begin(), got.end(), exp.begin(), exp.end(),
+                        [](const QoreIRValue& v, uint32_t id) { return v.id == id; });
+                };
+                bool ok = create && same(create->exit_release_values, values)
+                    && same(create->exit_release_temps, temps);
+                if (!ok) {
+                    fprintf(stderr, "exit releases: the values or the temporaries of the iterator were not read\n");
+                }
+                return ok;
+            };
+        };
+        std::function<bool(const QoreIRFunction&)> read_values = read_lists({3, 1}, {});
+        std::function<bool(const QoreIRFunction&)> read_temps = read_lists({3}, {1});
+        std::function<bool(const QoreIRFunction&)> read_only_temps = read_lists({}, {1});
+        // an invalid value separates the temp scopes of the temporaries
+        std::function<bool(const QoreIRFunction&)> read_scopes = read_lists({1}, {3, 0, 1});
+        struct ExitReleaseCase {
+            const char* label;
+            const Payload* restores;
+            Payload releases;
+            const char* error;
+            const std::function<bool(const QoreIRFunction&)>* inspect = nullptr;
+        };
+        const ExitReleaseCase cases[] = {
+            {"fold iterator exit releases", &before, releases({{1, {3, 1}, {}}}), nullptr, &read_values},
+            {"fold iterator exit releases with temporaries", &before, releases({{1, {3}, {1}}}), nullptr,
+                &read_temps},
+            {"fold iterator exit releases of temporaries only", &before, releases({{1, {}, {1}}}), nullptr,
+                &read_only_temps},
+            {"exit releases of a constant", &before, releases({{0, {3}, {}}}),
+                "an entry of the exit release table is not an iterator that the frame's exit releases"},
+            {"exit releases of an iterator that the exit does not release", &none, releases({{1, {3}, {}}}),
+                "an entry of the exit release table is not an iterator that the frame's exit releases"},
+            {"exit releases beyond the block", &before, releases({{9, {3}, {}}}),
+                "an entry of the exit release table is beyond the instructions of the function"},
+            {"exit releases in a block that the function does not have", &before, [](QoreAOTBinaryWriter& w) {
+                    w.writeU32(1);
+                    w.writeU16(5);
+                    w.writeU16(1);
+                    w.writeU16(1);
+                    w.writeU32(3);
+                    w.writeU16(0);
+                }, "an entry of the exit release table is beyond the instructions of the function"},
+            {"more exit releases than instructions", &before, [](QoreAOTBinaryWriter& w) {
+                    w.writeU32(99);
+                }, "the exit release table has more entries than the function has instructions"},
+            {"exit releases without values", &before, releases({{1, {}, {}}}),
+                "the exit release table gives an iterator with no values"},
+            {"exit releases given twice", &before, releases({{1, {3}, {}}, {1, {1}, {}}}),
+                "the exit release table gives an iterator twice"},
+            {"exit release of no value", &before, releases({{1, {0}, {}}}), "an exit-released value id 0"},
+            {"exit release beyond the frame", &before, releases({{1, {40}, {}}}),
+                "an exit-released value id 40 beyond"},
+            {"fold iterator exit releases with temp scopes", &before, releases({{1, {1}, {3, 0, 1}}}), nullptr,
+                &read_scopes},
+            {"exit release of a temporary beyond the frame", &before, releases({{1, {3}, {40}}}),
+                "an exit-released temporary value id 40 beyond"},
+            {"exit release values cut short", &before, [](QoreAOTBinaryWriter& w) {
+                    w.writeU32(1);
+                    w.writeU16(0);
+                    w.writeU16(1);
+                    w.writeU16(2);
+                // what follows: the count of the exception cleanup releases (qore#7975) and the unwind locations
+                }, "truncated IR function while reading the exit release table values: need 10 byte(s), have 6"},
+            {"exit release temporaries cut short", &before, [](QoreAOTBinaryWriter& w) {
+                    w.writeU32(1);
+                    w.writeU16(0);
+                    w.writeU16(1);
+                    w.writeU16(1);
+                    w.writeU32(3);
+                    w.writeU16(3);
+                    w.writeU32(1);
+                // the 4 bytes of the one temporary given and the 6 that follow (see above)
+                }, "truncated IR function while reading the exit release table temporaries: need 12 byte(s), have 10"},
+        };
+        for (const ExitReleaseCase& c : cases) {
+            ok = check(pgm, c.label, O::IteratorCreate, static_cast<uint8_t>(G::IteratorCreate), {}, iterable,
+                c.error, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr, nullptr,
+                c.error ? nullptr : c.inspect,
+                c.restores, c.restores == &before ? QoreIRExceptionExitRestore::BeforeHandlers
+                    : QoreIRExceptionExitRestore::None, nullptr, &c.releases, {1}) && ok;
+            ++count;
+        }
+        // the reverse iterator of a foldr is an iterator-create instruction, whose iterable is its operand and whose
+        // iterable member is invalid (id 0), with the exit releases of a fold (QORE_AOT_FOLDR_EXIT_RELEASE_VERSION,
+        // qore#8076); the reader takes it only in the IteratorCreate group
+        auto no_iterable = [](QoreAOTBinaryWriter& w) { w.writeU32(0); };
+        std::function<bool(const QoreIRFunction&)> read_reverse = [&read_values](const QoreIRFunction& func) {
+            const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(
+                func.blocks.front()->instructions[1].get());
+            if (!create || create->opcode != O::IteratorCreateReverse || create->iterable.isValid()
+                    || create->operands.size() != 1 || create->operands[0].id != 1) {
+                fprintf(stderr, "foldr iterator: not read as an iterator-create instruction with its operand\n");
+                return false;
+            }
+            return read_values(func);
+        };
+        const ExitReleaseCase reverse_cases[] = {
+            {"foldr iterator exit releases", &before, releases({{1, {3, 1}, {}}}), nullptr, &read_reverse},
+            {"foldr iterator exit releases of an iterator that the exit does not release", &none,
+                releases({{1, {3}, {}}}),
+                "an entry of the exit release table is not an iterator that the frame's exit releases"},
+        };
+        for (const ExitReleaseCase& c : reverse_cases) {
+            ok = check(pgm, c.label, O::IteratorCreateReverse, static_cast<uint8_t>(G::IteratorCreate), {1},
+                no_iterable, c.error, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr, nullptr,
+                c.error ? nullptr : c.inspect,
+                c.restores, c.restores == &before ? QoreIRExceptionExitRestore::BeforeHandlers
+                    : QoreIRExceptionExitRestore::None, nullptr, &c.releases) && ok;
+            ++count;
+        }
+        // the Base group of the format before it is refused, with or without exit releases
+        ok = check(pgm, "foldr iterator in the Base group", O::IteratorCreateReverse, static_cast<uint8_t>(G::Base),
+            {1}, empty, pairing) && ok;
+        ++count;
+        ok = check(pgm, "foldr iterator in the Base group with exit releases", O::IteratorCreateReverse,
+            static_cast<uint8_t>(G::Base), {1}, empty, pairing, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr,
+            nullptr, nullptr, &before, QoreIRExceptionExitRestore::BeforeHandlers, nullptr, &reverse_cases[0].releases)
+            && ok;
+        ++count;
+    }
+    // the exit releases of a fold's iterator written by qore_aot_write_ir_catch_tables() are read back by
+    // qore_aot_read_ir_catch_tables() (qore#7930), with the temporaries of its expression (qore#7976); the writer
+    // refuses exit releases for an iterator that the frame's exit does not release before the handlers, which the
+    // reader refuses
+    {
+        QoreIRFunction func("exit-release-round-trip");
+        QoreIRBasicBlock* entry = func.createBlock("entry");
+        auto* iterable = entry->appendInstruction<QoreIRInstruction>(O::ConstNothing);
+        iterable->result = QoreIRValue(1);
+        auto* create = entry->appendInstruction<QoreIRIteratorCreateInstruction>(QoreIRValue(1));
+        create->result = QoreIRValue(3);
+        create->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+        create->exit_release_values = {QoreIRValue(3), QoreIRValue(1)};
+        // the temporaries of the fold's expression, an invalid value between their temp scopes (qore#7976)
+        create->exit_release_temps = {QoreIRValue(1), QoreIRValue(0), QoreIRValue(3)};
+        entry->appendInstruction<QoreIRReturnInstruction>();
+        auto round_trip = [&](bool& written) -> bool {
+            QoreAOTBinaryWriter writer;
+            uint32_t section = writer.beginSection(QoreAOTSectionType::TOPLEVEL);
+            written = qore_aot_write_ir_catch_tables(writer, func);
+            if (!written) {
+                return false;
+            }
+            writer.endSection(section);
+            QoreAOTBinaryHeader header{};
+            header.magic = QORE_AOT_BINARY_MAGIC;
+            header.version = QORE_AOT_BINARY_VERSION;
+            std::vector<uint8_t> data;
+            QoreAOTBinaryReader reader;
+            std::string error;
+            if (!writer.finalize(header, data) || !reader.open(data.data(), data.size(), error)) {
+                fprintf(stderr, "exit release round trip: cannot make the payload: %s\n", error.c_str());
+                return false;
+            }
+            const auto* sh = reader.findSection(QoreAOTSectionType::TOPLEVEL);
+            if (!sh) {
+                return false;
+            }
+            const uint8_t* ptr = reader.getSectionData(*sh);
+            const uint8_t* end = ptr + sh->size;
+            // the reader sets what the tables give
+            create->restore_on_exception_exit = QoreIRExceptionExitRestore::None;
+            create->exit_release_values.clear();
+            create->exit_release_temps.clear();
+            if (!qore_aot_read_ir_catch_tables(ptr, end, func, error) || ptr != end) {
+                fprintf(stderr, "exit release round trip: cannot read the tables back: %s\n", error.c_str());
+                return false;
+            }
+            return create->restore_on_exception_exit == QoreIRExceptionExitRestore::BeforeHandlers
+                && create->exit_release_values.size() == 2 && create->exit_release_values[0].id == 3
+                && create->exit_release_values[1].id == 1 && create->exit_release_temps.size() == 3
+                && create->exit_release_temps[0].id == 1 && !create->exit_release_temps[1].id
+                && create->exit_release_temps[2].id == 3;
+        };
+        bool written = false;
+        if (!round_trip(written)) {
+            fprintf(stderr, "exit release round trip: the exit releases were not read back as they were written\n");
+            ok = false;
+        }
+        ++count;
+        create->restore_on_exception_exit = QoreIRExceptionExitRestore::None;
+        create->exit_release_values = {QoreIRValue(3)};
+        create->exit_release_temps = {QoreIRValue(1)};
+        if (round_trip(written) || written) {
+            fprintf(stderr, "exit release writer: exit releases for an iterator that the exit does not release were "
+                "written\n");
+            ok = false;
+        }
+        ++count;
+    }
     // the typed ReleaseOwnedTemp of a replaced pending return in debug IR: type object and one operand (qore#7022)
     const auto typed = [](const char* type) -> Payload {
         return [type](QoreAOTBinaryWriter& w) { w.writeStringRef(type); };
     };
+    // the releases of the exception cleanup of a functional operator (qore#7975): (block, instruction, 1) entries for
+    // a ReleaseOwnedTemp, which the reader marks as such (QoreIRInstruction::exception_cleanup_release); the release
+    // is the second instruction of the block, after the constant of its operand, and the ReturnNothing the third
+    {
+        auto entries = [](std::vector<std::pair<uint16_t, uint32_t>> list) -> Payload {
+            return [list](QoreAOTBinaryWriter& w) {
+                w.writeU32(static_cast<uint32_t>(list.size()));
+                for (const auto& [inst, value] : list) {
+                    w.writeU16(0);
+                    w.writeU16(inst);
+                    w.writeU32(value);
+                }
+            };
+        };
+        auto marked = [](bool expected) -> std::function<bool(const QoreIRFunction&)> {
+            return [expected](const QoreIRFunction& func) {
+                const QoreIRInstruction* inst = func.blocks.front()->instructions[1].get();
+                bool ok = inst->opcode == O::ReleaseOwnedTemp && inst->exception_cleanup_release == expected;
+                if (!ok) {
+                    fprintf(stderr, "exception cleanup releases: the release is %s\n",
+                        inst->opcode != O::ReleaseOwnedTemp ? "not the instruction checked"
+                            : (expected ? "not marked" : "marked"));
+                }
+                return ok;
+            };
+        };
+        const std::function<bool(const QoreIRFunction&)> is_marked = marked(true);
+        const std::function<bool(const QoreIRFunction&)> not_marked = marked(false);
+        const char* not_release = "an entry of the exception cleanup release table is not a release of a temporary";
+        struct CleanupReleaseCase {
+            const char* label;
+            Payload releases;
+            const char* error;
+            const std::function<bool(const QoreIRFunction&)>* inspect;
+        };
+        const CleanupReleaseCase cases[] = {
+            {"exception cleanup release", entries({{1, 1}}), nullptr, &is_marked},
+            {"no exception cleanup release", entries({}), nullptr, &not_marked},
+            {"exception cleanup release of the constant", entries({{0, 1}}), not_release, nullptr},
+            {"exception cleanup release of the return", entries({{2, 1}}), not_release, nullptr},
+            {"exception cleanup release with another value", entries({{1, 2}}), not_release, nullptr},
+            {"exception cleanup release beyond the block", entries({{9, 1}}),
+                "an entry of the exception cleanup release table is beyond the instructions of the function", nullptr},
+            {"exception cleanup release given twice", entries({{1, 1}, {1, 1}}),
+                "the exception cleanup release table gives an instruction twice", nullptr},
+            {"exception cleanup releases cut short", [](QoreAOTBinaryWriter& w) {
+                    w.writeU32(1);
+                    w.writeU16(0);
+                }, "while reading the exception cleanup release table entries", nullptr},
+        };
+        for (const CleanupReleaseCase& c : cases) {
+            ok = check(pgm, c.label, O::ReleaseOwnedTemp, static_cast<uint8_t>(G::TypedBase), {1}, typed("object"),
+                c.error, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr, nullptr, c.inspect, nullptr,
+                QoreIRExceptionExitRestore::None, nullptr, nullptr, {}, &c.releases) && ok;
+            ++count;
+        }
+    }
     const char* typed_release = "a typed ReleaseOwnedTemp requires object and one operand";
     run("typed ReleaseOwnedTemp", O::ReleaseOwnedTemp, G::TypedBase, {1}, typed("object"));
     run("typed ReleaseOwnedTemp of another type", O::ReleaseOwnedTemp, G::TypedBase, {1}, typed("int"),
@@ -745,8 +1067,15 @@ int main() {
             "invalid background helper callee -3");
     }
     // the v52 refusal, the three implicit element cases, the eight exit restoration cases and the six truncated tables
-    // of v53 (qore#7379), and the typed ReleaseOwnedTemp checks (qore#7022)
-    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 200
+    // of v53 (qore#7379), the typed ReleaseOwnedTemp checks (qore#7022), the three implicit argument cases
+    // (qore#5809), the eleven exit release cases, the two truncated exit release tables and the writer's round trip
+    // and refusal of v55 (qore#7930), with the five cases of the temporaries of a fold's expression (qore#7976), and
+    // the eight exception cleanup release cases of v55 (qore#7975), and the four cases of the reverse iterator of a
+    // foldr in the IteratorCreate group (qore#8076)
+    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION ? 235
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 231
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 223
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 203
         : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 182 : 172);
     if (count != expected_count) {
         fprintf(stderr, "ran %u of %u expected checks for AOT format %u\n", count, expected_count,

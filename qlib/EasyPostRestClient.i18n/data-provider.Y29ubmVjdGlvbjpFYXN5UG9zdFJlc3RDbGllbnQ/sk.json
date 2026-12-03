@@ -24,7 +24,7 @@
           "message": "Váš kľúč API EasyPost. Testovacie kľúče majú predponu `EZTK...` a vrátia len náhodné údaje o štítkoch/sledovaní; produkčné kľúče majú predponu `EZAK...` a účtujú poplatky z peňaženky za skutočné doručenia. Získajte kľúč na https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

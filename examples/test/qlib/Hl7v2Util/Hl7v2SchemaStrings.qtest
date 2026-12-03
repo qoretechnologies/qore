@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires Hl7v2Util
+
+%exec-class Hl7v2SchemaStringsTest
+
+#! Tests that the strings of a schema survive Hl7v2SchemaValueSerializer::serializeSchema() and
+#! Hl7v2SchemaRegistry::loadFile() whatever their characters (issue #6705)
+public class Hl7v2SchemaStringsTest inherits QUnit::Test {
+    public {
+        #! texts with the characters that the serializer escapes, and others
+        const Texts = {
+            "quote": "a\"b",
+            "single quote": "a'b",
+            "both quotes": "\"a'b\"",
+            "backslash": "a\\b",
+            "trailing backslash": "a\\",
+            "backslash and quote": "a\\\"b",
+            "escape-like text": "a\\nb\\x22c\\\\d\\x",
+            "newline": "a\nb",
+            "carriage return": "a\rb",
+            "tab": "a\tb",
+            "control characters": "a\x01b\x1bc\x7fd\x1f",
+            "non-ASCII": "Grüße – é€😀",
+            "mixed": "\"Zürich\"\r\n\t\\😀 '€' (a=b, {c})",
+            "separators": "(a,b)={c=d},$<x>",
+            "leading and trailing space": "  a  ",
+        };
+    }
+
+    constructor() : Test("Hl7v2SchemaStringsTest", "1.0") {
+        addTestCase("serialized values", \serializedValuesTest());
+        addTestCase("schema file", \schemaFileTest());
+        addTestCase("files without escapes", \compatibilityTest());
+        set_return_value(main());
+    }
+
+    #! a schema with the given text in its descriptions and names
+    private Hl7v2Schema makeSchema(string text) {
+        return new Hl7v2Schema({
+            "version": "2.5.1",
+            "meta": {
+                "source": "source " + text,
+                "generated_from": text,
+                "generator": "generator " + text,
+                "license": text + " license",
+                "note": text,
+            },
+            "segments": {
+                "ZPN": {
+                    "tag": "ZPN",
+                    "name": text,
+                    "desc": "segment " + text,
+                    "fields": (
+                        {"position": 1, "name": text, "datatype": "ST", "desc": "field " + text},
+                        {"position": 2, "name": "second " + text, "datatype": "ST", "max_length": 4},
+                    ),
+                },
+                "ZPO": {
+                    "tag": "ZPO",
+                    "name": "other " + text,
+                    "fields": (
+                        {"position": 1, "name": text + " other", "datatype": "ST"},
+                    ),
+                },
+            },
+        });
+    }
+
+    private serializedValuesTest() {
+        foreach hash<auto> i in (Texts.pairIterator()) {
+            # in values and in hash keys, in lists and in hashes
+            hash<auto> h = {
+                "value": i.value,
+                i.value: "key",
+                "list": (i.value, "x" + i.value),
+                # a list with one element stays a list
+                "one": (i.value,),
+                "one hash": ({i.value: 1},),
+                "hash": {i.value: i.value},
+            };
+            string serialized = Hl7v2SchemaValueSerializer::serialize(h);
+            assertEq(h, Hl7v2SchemaValueSerializer::deserialize(serialized), i.key);
+            # the text is a valid value for Util::parse_to_qore_value(): it has no double quote in a string
+            assertEq(Type::Hash, Util::parse_to_qore_value(serialized).type(), i.key);
+        }
+        # a NUL character in a value (a hash key cannot have one)
+        assertEq({"v": "a\x00b"}, Hl7v2SchemaValueSerializer::deserialize(
+            Hl7v2SchemaValueSerializer::serialize({"v": "a\x00b"})));
+    }
+
+    private schemaFileTest() {
+        TmpDir dir();
+        foreach hash<auto> i in (Texts.pairIterator()) {
+            Hl7v2Schema schema = makeSchema(i.value);
+            string path = sprintf("%s%sschema-%d.qv", dir.path, DirSep, $#);
+            {
+                File f();
+                f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(Hl7v2SchemaValueSerializer::serializeSchema(schema));
+            }
+            Hl7v2Schema loaded = Hl7v2SchemaRegistry::loadFile(path, True);
+            assertEq(i.value, loaded.meta.note, i.key);
+            assertEq(i.value, loaded.getSegmentDef("ZPN").name, i.key);
+            assertEq("segment " + i.value, loaded.getSegmentDef("ZPN").desc, i.key);
+            assertEq(i.value, loaded.getSegmentDef("ZPN").fields[0].name, i.key);
+            assertEq("field " + i.value, loaded.getSegmentDef("ZPN").fields[0].desc, i.key);
+            assertEq(i.value + " other", loaded.getSegmentDef("ZPO").fields[0].name, i.key);
+            assertEq(schema.toHash(), loaded.toHash(), i.key);
+        }
+    }
+
+    #! files that have no special characters are written and read as before
+    private compatibilityTest() {
+        Hl7v2Schema schema = makeSchema("plain text é€😀");
+        string serialized = Hl7v2SchemaValueSerializer::serializeSchema(schema);
+        assertEq(-1, serialized.find("\\"));
+        assertRegex("\"name\"=\"plain text é€😀\"", serialized);
+        assertEq(schema.toHash(), new Hl7v2Schema(cast<hash>(Util::parse_to_qore_value(serialized))).toHash());
+
+        # the fixture schema loads as before
+        Hl7v2Schema fixture = Hl7v2SchemaRegistry::loadFile(get_script_dir() + DirSep + "fixtures" + DirSep
+            + "v251-schema.qv", True);
+        assertEq("Event Type", fixture.getSegmentDef("EVN").name);
+        assertEq("Recorded Date/Time", fixture.getSegmentDef("EVN").fields[1].name);
+        assertEq(fixture.toHash(), new Hl7v2Schema(cast<hash>(Hl7v2SchemaValueSerializer::deserialize(
+            Hl7v2SchemaValueSerializer::serializeSchema(fixture)))).toHash());
+
+        # a backslash written by the serializer before the double quote was written as \x22
+        assertEq({"k": "a\\b\nc"}, Hl7v2SchemaValueSerializer::deserialize("{\"k\"=\"a\\\\b\\nc\"}"));
+    }
+}

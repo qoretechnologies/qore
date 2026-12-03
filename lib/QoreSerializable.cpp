@@ -241,11 +241,13 @@ const qore_class_private* qore_serialization_caller_class() {
 bool qore_serialization_calling_code_trusted() {
     // the code that invokes the builtin, also through a call reference or a closure that other code created: not the
     // code of a restricted Program (the code of a trusted, governed, sandbox is trusted; qore#7737)
-    {
-        QoreProgram* invoking_pgm = qore_builtin_caller_program();
-        if (invoking_pgm && qore_program_is_restricted(invoking_pgm)) {
-            return false;
-        }
+    // (each Program that takes part in the builtin call: a builtin that another builtin called in another Program,
+    // through Program::callFunction() or call_function() through it, records that Program, which is not the code that
+    // made the call, so the Programs of the builtins that called it and of the code that called them count as well;
+    // a builtin call whose calling code is not known is not trusted, qore#7907; code that is not a builtin's caller is
+    // judged below)
+    if (qore_innermost_frame_is_builtin() && qore_builtin_call_has_restricted_program()) {
+        return false;
     }
     const qore_class_private* class_ctx = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
         : runtime_get_class();
@@ -275,26 +277,42 @@ bool qore_serializable_receiver_function(const QoreFunction* func) {
     return !strcmp(name, "serialize") || !strcmp(name, "serializeToData");
 }
 
-bool QoreSerializationCaller::restricts(const qore_class_private& decl, bool internal) {
-    if (unrestricted) {
-        return false;
-    }
+bool QoreSerializationCaller::restricts(const qore_class_private& decl, bool internal, const QoreObject* obj) {
+    // a trusted API gives all state, except the lent state below, as code restricted from a lent domain only is not
+    // sandboxed and so can call the trusted APIs
+    if (!unrestricted) {
 #ifdef DEBUG
-    assertFrame();
+        assertFrame();
 #endif
-    if (!class_ctx_known) {
-        class_ctx = qore_serialization_caller_class();
-        class_ctx_known = true;
+        if (!class_ctx_known) {
+            class_ctx = qore_serialization_caller_class();
+            class_ctx_known = true;
+        }
+        // the code of a class that trusted code declared, for the declarations that it has private access to: all of
+        // its own, and the private declarations of its parent and child classes, not those of other classes of an
+        // object's hierarchy (such as a sibling base class); for an object with lent state, not the code of a class
+        // that code restricted from a domain that the object is lent for declared, unless the object is of that
+        // class (the owner rule of its members, qore#8007)
+        if (class_ctx && (decl.isClassContext(class_ctx)
+            || (!internal && decl.runtimeCheckPrivateClassAccess(class_ctx)))) {
+            return obj && qore_object_private::get(*obj)->lentStateDenied(*class_ctx);
+        }
+        // any other code: withheld if restricted code is in the chain of callers (qore#7737)
+        if (chainSandboxed()) {
+            return true;
+        }
     }
-    // the code of a class that trusted code declared, for the declarations that it has private access to: all of its
-    // own, and the private declarations of its parent and child classes, not those of other classes of an object's
-    // hierarchy (such as a sibling base class)
-    if (class_ctx && (decl.isClassContext(class_ctx)
-        || (!internal && decl.runtimeCheckPrivateClassAccess(class_ctx)))) {
-        return false;
+    // and the lent state of an object (an object that trusted code lent, qore#7052, what its methods create and copies
+    // of them) from code restricted from a domain that it is lent for, also by parse options only: the object's state
+    // holds what the host lent it, such as its credentials (qore#7983)
+    return obj && qore_object_private::get(*obj)->lent_state && lentRestricted();
+}
+
+bool QoreSerializationCaller::lentRestricted() {
+    if (lent_restricted < 0) {
+        lent_restricted = qore_caller_restricts_lent_domain() ? 1 : 0;
     }
-    // any other code: withheld if restricted code is in the chain of callers (qore#7737)
-    return chainSandboxed();
+    return lent_restricted;
 }
 
 void QoreSerializationCaller::decideReceiverCaller() {
@@ -324,12 +342,20 @@ void QoreSerializationCaller::assertFrame() const {
 }
 #endif
 
-bool QoreSerializationCaller::withholds(const qore_class_private& decl, bool internal) {
-    return decl.sandboxSerializationProtected() && restricts(decl, internal);
+bool QoreSerializationCaller::withholds(const qore_class_private& decl, bool internal, const QoreObject* obj) {
+    return decl.sandboxSerializationProtected() && restricts(decl, internal, obj);
 }
 
-void QoreSerializable::raiseWithheldError(const QoreClass& cls, const char* kind, const char* name,
+void QoreSerializable::raiseWithheldError(const QoreClass& cls, const char* kind, const char* name, bool lent,
         ExceptionSink* xsink) {
+    if (lent) {
+        xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize non-public %s '%s::%s' of an object that "
+            "trusted code lent: class '%s' was declared by trusted code and does not inherit 'SandboxSerializable', "
+            "so its non-public state is not serialized for code restricted from a functional domain that the object "
+            "is lent for (file system, network, external information); a trusted host serializes it with "
+            "Program::serialize() or Program::serializeToData()", kind, cls.getName(), name, cls.getName());
+        return;
+    }
     xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize non-public %s '%s::%s': class '%s' was declared by "
         "trusted code and does not inherit 'SandboxSerializable', so its non-public state is not serialized for "
         "sandboxed code or for code that sandboxed code calls; a trusted host serializes it with "
@@ -363,8 +389,8 @@ int QoreInternalSerializationContext::serializeStaticVars(const QoreClass& cls, 
         }
         // a non-public static variable of a class that trusted code declared that is withheld from the calling code
         // (qore#7146)
-        if (m.getAccess() != Public && caller.withholds(*qc, m.getAccess() == Internal)) {
-            QoreSerializable::raiseWithheldError(cls, "static var", mi.getName(), xsink);
+        if (m.getAccess() != Public && caller.withholds(*qc, m.getAccess() == Internal, nullptr)) {
+            QoreSerializable::raiseWithheldError(cls, "static var", mi.getName(), false, xsink);
             return -1;
         }
         if (!h) {
@@ -608,6 +634,7 @@ QoreHashNode* QoreSerializable::serializeReceiverToData(const QoreObject& self, 
     // call writes to) sees the frame unmarked for the rest of the call, so that it counts for that code, as for the
     // static form (qore#7146)
     context.caller.chainSandboxed();
+    context.caller.lentRestricted();
     context.caller.decideReceiverCaller();
     qore_clear_serializing_receiver_frame(&self);
     return serializeToDataIntern(&self, context, xsink);
@@ -654,6 +681,14 @@ QoreHashNode* QoreSerializable::serializeToDataIntern(const QoreValue val, QoreI
 
 imap_t::iterator QoreSerializable::serializeObjectToIndex(const QoreObject& obj,
         QoreInternalSerializationContext& context, ExceptionSink* xsink) {
+    // with QSF_DATA_ONLY, an object is rejected before any code of its class runs and before it is indexed
+    // (qore#7973); every path to an object (values, weak references, serialization contexts) comes here first
+    if (context.flags & QSF_DATA_ONLY) [[unlikely]] {
+        xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize an object of class '%s' with "
+            "QSF_DATA_ONLY: the flag serializes only data and rejects objects", obj.getClassName());
+        return context.imap.end();
+    }
+
     // see if object is in index
     QoreString str;
     qore_get_ptr_hash(str, &obj);
@@ -788,7 +823,7 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
             // for code that may not read the non-public members of the object as a whole (qore#7033): the automatic
             // members are serialized then, with the rule of each
             const QoreMethod* serializeMembers = !non_public
-                || (protect && context.caller.restricts(*current_priv, true))
+                || (protect && context.caller.restricts(*current_priv, true, &self))
                 ? nullptr : current_cls.findLocalMethod("serializeMembers");
 
             // iterate all nornal members in the class
@@ -813,8 +848,8 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
 
                 // a non-public member that is withheld from the calling code (qore#7146)
                 if (protect && m.getAccess() != Public
-                    && context.caller.restricts(*current_priv, m.getAccess() == Internal)) {
-                    raiseWithheldError(current_cls, "member", mname, xsink);
+                    && context.caller.restricts(*current_priv, m.getAccess() == Internal, &self)) {
+                    raiseWithheldError(current_cls, "member", mname, !context.caller.chainSandboxed(), xsink);
                     return context.imap.end();
                 }
                 // a non-public member of an object whose non-public members the calling code may not read as a
@@ -1181,7 +1216,7 @@ int QoreSerializable::checkProgramDeserializeClass(QoreInternalDeserializationCo
 }
 
 int QoreSerializable::checkDeserializationRefused(QoreInternalDeserializationContext& context, const QoreClass& cls,
-        ExceptionSink* xsink) {
+        const QoreObject* obj, ExceptionSink* xsink) {
     QoreClassHierarchyIterator ci(cls);
     while (ci.next()) {
         if (ci.isVirtual()) {
@@ -1197,7 +1232,15 @@ int QoreSerializable::checkDeserializationRefused(QoreInternalDeserializationCon
             if (m.getAccess() == Public || m.isTransient()) {
                 continue;
             }
-            if (context.caller.restricts(*qc, m.getAccess() == Internal)) {
+            if (context.caller.restricts(*qc, m.getAccess() == Internal, obj)) {
+                if (!context.caller.chainSandboxed()) {
+                    // an object that trusted code lends, created in a method of a lent object (qore#7983)
+                    xsink->raiseException("DESERIALIZATION-ERROR", "code restricted from a functional domain that a "
+                        "lent object is lent for cannot deserialize an object of class '%s' that trusted code lends: "
+                        "class '%s' was declared by trusted code, does not inherit 'SandboxSerializable' and has "
+                        "non-public members", cls.getName(), ci.get().getName());
+                    return -1;
+                }
                 xsink->raiseException("DESERIALIZATION-ERROR", "sandboxed code cannot deserialize an object of "
                     "class '%s': class '%s' was declared by trusted code, does not inherit 'SandboxSerializable' and "
                     "has non-public members", cls.getName(), ci.get().getName());
@@ -1278,7 +1321,7 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 // code that does not get the state of a class cannot create an object of a class whose hierarchy has
                 // non-public state that the class declares, without the object's constructor (qore#7146)
                 if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
-                    && checkDeserializationRefused(context, *cls, xsink)) {
+                    && checkDeserializationRefused(context, *cls, nullptr, xsink)) {
                     return QoreValue();
                 }
                 // for Program::deserialize(): a name that names a class of the caller with protected state must not
@@ -1291,6 +1334,14 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 // Program only for a class without one
                 QoreProgram* obj_pgm = cls->getProgram();
                 QoreObject* obj = new QoreObject(cls, obj_pgm ? obj_pgm : pgm);
+                // an object with lent state, as a method of a lent object creates it, is refused as well to code
+                // restricted from a domain that it is lent for (qore#7983)
+                if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
+                    && qore_object_private::get(*obj)->lent_state
+                    && checkDeserializationRefused(context, *cls, obj, xsink)) {
+                    obj->deref(xsink);
+                    return QoreValue();
+                }
                 v = oh->getKeyValue("_object_type");
                 if (v) {
                     if (v.getType() != NT_STRING) {
@@ -1464,11 +1515,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     const QoreMethod* deserializeMembers = mcls.findLocalMethod("deserializeMembers");
                     // the method of a class that trusted code declared is not called for code that does not get its
                     // state, as it can set any state from the data (qore#7146)
-                    if (deserializeMembers && context.caller.withholds(*mcls_priv, true)) {
-                        xsink->raiseException("DESERIALIZATION-ERROR", "sandboxed code cannot deserialize an "
-                            "object of class '%s': class '%s' was declared by trusted code, does not inherit "
-                            "'SandboxSerializable' and has a deserializeMembers() method", cls.getName(),
-                            mcls.getName());
+                    if (deserializeMembers && context.caller.withholds(*mcls_priv, true, obj)) {
+                        xsink->raiseException("DESERIALIZATION-ERROR", "%s cannot deserialize an object of class "
+                            "'%s': class '%s' was declared by trusted code, does not inherit 'SandboxSerializable' and "
+                            "has a deserializeMembers() method", context.caller.chainSandboxed() ? "sandboxed code"
+                            : "code restricted from a functional domain that a lent object is lent for",
+                            cls.getName(), mcls.getName());
                         return QoreValue();
                     }
 
@@ -1485,11 +1537,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                             bool internal = false;
                             const qore_class_private* decl = mcls_priv->sandboxSerialProtectedDecl(cmhi.getKey(),
                                 internal);
-                            if (decl && context.caller.restricts(*decl, internal)) {
-                                xsink->raiseException("DESERIALIZATION-ERROR", "sandboxed code cannot set "
-                                    "non-public member '%s' of class '%s' by deserialization: it was declared by "
-                                    "trusted code that does not inherit 'SandboxSerializable'", cmhi.getKey(),
-                                    mcls.getName());
+                            if (decl && context.caller.restricts(*decl, internal, obj)) {
+                                xsink->raiseException("DESERIALIZATION-ERROR", "%s cannot set non-public member '%s' "
+                                    "of class '%s' by deserialization: it was declared by trusted code that does not "
+                                    "inherit 'SandboxSerializable'", context.caller.chainSandboxed() ? "sandboxed code"
+                                    : "code restricted from a functional domain that a lent object is lent for",
+                                    cmhi.getKey(), mcls.getName());
                                 return QoreValue();
                             }
                             ValueHolder vh(deserializeData(cmhi.get(), context, xsink), xsink);
@@ -1642,7 +1695,7 @@ int QoreSerializable::deserializeStaticClassVars(ExceptionSink* xsink, const Qor
             // sandboxed code cannot set the non-public static variables of a class that trusted code declared
             // (qore#7146)
             if (m->getAccess() != Public
-                && context.caller.withholds(*qore_class_private::get(*cls), m->getAccess() == Internal)) {
+                && context.caller.withholds(*qore_class_private::get(*cls), m->getAccess() == Internal, nullptr)) {
                 xsink->raiseException("DESERIALIZATION-ERROR", "sandboxed code cannot set non-public static var "
                     "'%s::%s': the class was declared by trusted code and does not inherit 'SandboxSerializable'",
                     cname, ci.getKey());

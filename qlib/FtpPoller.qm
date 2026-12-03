@@ -165,16 +165,48 @@ poller.waitStop();
     An @ref FtpPoller::FtpPoller "FtpPoller" handles errors while polling as follows:
     - an FTP error while files are listed or transferred, or while a new connection given with
       @ref FtpPoller::FtpPoller::updateOptions() "FtpPoller::updateOptions()" is set up, is logged, and the poll is
-      retried after the \c "error_delay" option's delay
+      retried after the \c "error_delay" option's delay, unless it is an error of one entry (below)
     - an error raised while a polled file is handled, by
       @ref FtpPoller::FtpPoller::singleFileEvent() "FtpPoller::singleFileEvent()" or by an observer of an
       @ref FtpPoller::FtpPollerDataProvider "FtpPollerDataProvider" that refuses or fails to handle the file event, is
       logged, the remote file is kept, and the poll is retried after the \c "error_delay" option's delay, so the
       file is handled again; the files of the poll after it are handled only in a later poll, so a file that is
       refused every time is retried on every poll and blocks the files after it in the order of the poll
+    - an error of one entry of a polled directory, where the connection can still be used, is logged, and the
+      entry is skipped in the poll, which goes on with the other entries: a server that answers \c MDTM or
+      \c SIZE with \c 550 for an entry that the listing gives as a regular file, or that refuses or fails the
+      transfer (\c RETR) of a file, in passive or active mode; the entry is tried again in the next poll (see
+      @ref ftppollerentries); such a file is in the list given to
+      @ref FtpPoller::FtpPoller::fileEvent() "FtpPoller::fileEvent()", which is called before the transfers
     - an error after a file was handled, in
       @ref FtpPoller::FtpPoller::postSingleFileEvent() "FtpPoller::postSingleFileEvent()" or while the remote file is
       deleted or moved, stops polling, as continuing could handle the file more than once
+
+    Each of these errors is given:
+    - to the \c "log_error" callback of an @ref FtpPoller::FtpPoller "FtpPoller", or to its \c "log_info" callback if
+      \c "log_error" is not set; a data provider logs it at error level with its logger
+      (@ref Logger::LoggerWrapper::setLogger() "setLogger()")
+    - as the last error of the poller, also when no logger or log callback is set:
+      @ref FtpPoller::FtpPoller::getLastError() "FtpPoller::getLastError()" and
+      @ref FtpPoller::FtpPollerDataProviderBase::getLastError() "FtpPollerDataProviderBase::getLastError()" return
+      it as an @ref FtpPoller::FtpPollerErrorInfo "FtpPollerErrorInfo" hash, whose \c count key counts the errors
+      that the poller has handled
+
+    @section ftppollerentries Files and Other Entries of a Polled Directory
+
+    Only regular files are polled. When the server advertises \c MLST, the poller reads names and entry types with
+    @ref Qore::FtpClient::mlsd() "FtpClient::mlsd()". Otherwise names come from \c NLST and types from \c LIST
+    where its format is recognized (the Unix <tt>ls -l</tt> and the DOS formats; see
+    @ref FtpPoller::FtpPoller::parseListLine() "FtpPoller::parseListLine()"):
+    - a directory or a special file (a device, a pipe or a socket) is skipped by name and never retrieved
+    - a regular file is polled with its modification time (\c MDTM) and its size (\c SIZE); if the server answers
+      either with \c 550, the file is skipped in the poll as an error of the entry (see @ref ftppollererrors)
+    - a symbolic link, an entry whose line of the listing is not recognized, and every entry if the server refuses
+      \c LIST or its listing has no recognized format, is taken to be no regular file if the server answers
+      \c MDTM or \c SIZE for it with \c 550, as servers do for a directory (RFC 3659); a server that gives the
+      modification time and size of a directory too can only be told from a file by its listing, and the transfer of
+      such a directory fails as an error of the entry, which is skipped; such a directory that the server gives a
+      size of 0 for is not transferred with the \c "local_dir" option, so it is given as an empty file
 
     @section ftpollersandbox FtpPoller Module in Sandboxed Programs
 
@@ -191,6 +223,23 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_2 Version 2.2
+    - the constructors of @ref FtpPoller::FtpPoller "FtpPoller" are in the @ref Qore::DOM_NETWORK "NETWORK"
+      functional domain: code restricted from the network cannot create a poller, also through a data provider
+      (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
+    - uses the machine-readable type of each @ref ftppollerentries "directory entry" when the server advertises MLST
+    - a subdirectory of a polled directory is skipped by its type in the server's listing, not polled as a file on a
+      server that gives the modification time of a directory, and an entry that cannot be retrieved is skipped with
+      an error instead of failing the poll, which delayed every file of the directory by the \c "error_delay"
+      option's delay on every poll (see @ref ftppollerentries;
+      <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
+    - added @ref FtpPoller::FtpPoller::getLastError() "FtpPoller::getLastError()" and
+      @ref FtpPoller::FtpPollerDataProviderBase::getLastError() "FtpPollerDataProviderBase::getLastError()", which
+      give the errors of a poller also when no logger is set (see @ref ftppollererrors;
+      <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
+    - the \c "sort_type" and \c "sort_order" options of the constructors order the files of each poll, and so do the
+      \c "sort_type" and \c "sort_desc" options of the data providers; they were ignored, and a value that is not
+      valid now raises \c FTPPOLLER-CONSTRUCTOR-ARG-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
     - the \c local_dir option is refused to a creator restricted from the file system (\c PERMISSION-DENIED)
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
     - added @ref FtpPoller::FtpPoller::setFatal() "FtpPoller::setFatal()" and
@@ -274,6 +323,44 @@ class FtpPollerThreadRef {
     }
 }
 
+#! An error that an @ref FtpPoller::FtpPoller "FtpPoller" handled (see @ref FtpPoller::FtpPoller::getLastError())
+/** @since FtpPoller 2.2
+*/
+public hashdecl FtpPollerErrorInfo {
+    #! The type of the error
+    /** One of:
+        - @ref FtpPoller::FtpPoller::ErrorPoll "ErrorPoll": the poll failed, and is retried after \c retry_delay
+        - @ref FtpPoller::FtpPoller::ErrorEvent "ErrorEvent": an event handler refused or failed to handle a file,
+          which is kept; the poll is retried after \c retry_delay
+        - @ref FtpPoller::FtpPoller::ErrorEntry "ErrorEntry": the entry \c name of a polled directory was skipped in
+          the poll, which went on with the other entries
+        - @ref FtpPoller::FtpPoller::ErrorFatal "ErrorFatal": an error after a file event was handled, which stopped
+          polling
+    */
+    string type;
+
+    #! The error code (ex: the \c err key of the exception)
+    string err;
+
+    #! The description of the error
+    string desc;
+
+    #! The entry that was skipped, for an error of the type \c "entry"
+    /** The name of the entry in its directory for an answer to \c MDTM or \c SIZE, and its remote path (the
+        \c "filepath" of its file event) for a transfer that failed
+    */
+    *string name;
+
+    #! The delay in seconds before the poll is retried, for an error of the type \c "poll" or \c "event"
+    *int retry_delay;
+
+    #! When the poller handled the error
+    date time;
+
+    #! The number of errors that the poller has handled, this one included
+    int count;
+}
+
 #! FtpPoller client class implementation
 /** See the @ref constructor options for information on how to configure this object; note that either
     - \c delete_remote_file or
@@ -324,12 +411,30 @@ public class FtpPoller {
         const OptionalKeys = (
             "path", "user", "pass", "regex_mask", "minage", "log_error", "log_info", "log_detail", "log_debug",
             "local_dir", "delete_remote_file", "move_remote_file",
-            "sleep",
+            "sleep", "sort_type", "sort_order",
             "start_thread",
         );
 
         #! all keys
         const AllKeys = RequiredKeysWithHost + keys Defaults + OptionalKeys;
+
+        #! The type of an entry of a directory listing: a regular file (see parseListLine())
+        const EntryFile = "file";
+        #! The type of an entry of a directory listing: a directory (see parseListLine())
+        const EntryDirectory = "directory";
+        #! The type of an entry of a directory listing: a symbolic link (see parseListLine())
+        const EntryLink = "link";
+        #! The type of an entry of a directory listing: another type, like a device or a pipe (see parseListLine())
+        const EntryOther = "other";
+
+        #! The type of an error that fails a poll, which is retried after the \c "error_delay" option's delay
+        const ErrorPoll = "poll";
+        #! The type of an error of an event handler; the file is kept, and the poll is retried after the delay
+        const ErrorEvent = "event";
+        #! The type of an error of an entry of a polled directory, which is skipped in the poll
+        const ErrorEntry = "entry";
+        #! The type of an error after a file event was handled, which stops polling
+        const ErrorFatal = "fatal";
     }
 
     private {
@@ -374,6 +479,12 @@ public class FtpPoller {
 
         #! Atomic transfer flag for use with \c local_dir
         bool atomic_transfer;
+
+        #! The sort of the files of each poll: @ref SortNone, @ref SortName or @ref SortDate (issue #7888)
+        int sort_type = SortNone;
+
+        #! The order of a sort: @ref OrderAsc or @ref OrderDesc (issue #7888)
+        int sort_order = OrderAsc;
 
         #! Delete file on remote FTP server after processing?
         /** This cannot be True while move_remote_file is set
@@ -455,6 +566,14 @@ public class FtpPoller {
         Qore::Thread::Mutex new_ftp_m();
     }
 
+    private:internal {
+        #! The error that the poller handled last (see getLastError())
+        *hash<FtpPollerErrorInfo> last_error;
+
+        #! The number of errors that the poller has handled
+        int error_count = 0;
+    }
+
     #! creates the FtpPoller object from the @ref Qore::FtpClient "FtpClient" argument and configuration hash argument passed
     /** @param n_ftp the new @ref Qore::FtpClient "FtpClient" object
         @param nconf a hash with the following optional keys:
@@ -491,6 +610,11 @@ public class FtpPoller {
           the supplied callable while it sleeps, so a closure that
           refers to the poller (one created in a method of a subclass, for example) keeps the poller alive after its
           owner drops its last reference
+        - \c sort_order: the order of a sort: @ref FtpPoller::OrderAsc "OrderAsc" (the default) or
+          @ref FtpPoller::OrderDesc "OrderDesc"
+        - \c sort_type: the sort of the files of each poll, in which they are given to the event methods:
+          @ref FtpPoller::SortNone "SortNone" (the default: the order of the server's listing),
+          @ref FtpPoller::SortName "SortName" or @ref FtpPoller::SortDate "SortDate" (by last modification time)
         - \c start_thread: a @ref closure "closure" or @ref call_reference "call reference" for
           starting threads; must return the integer thread ID; if not set, the \c start_thread capability that a host
           sets for the code that creates the object is used (@ref Qore::Thread::ThreadCapabilityScope
@@ -508,8 +632,12 @@ public class FtpPoller {
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc); timeout
         establishing socket connection
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
+
+        @note In the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network cannot
+            call it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(Qore::FtpClient n_ftp, hash<auto> nconf) {
+    constructor(Qore::FtpClient n_ftp, hash<auto> nconf) [dom=NETWORK] {
         # create hash of keys with only valid options in argument hash
         hash<auto> conf += Defaults + nconf{AllKeys};
         # without the option, the capability of the code that the host runs, if any (qorus#867)
@@ -554,6 +682,8 @@ public class FtpPoller {
                 conf -= "mask";
             }
         }
+
+        checkSortOptions(conf);
 
         # set options
         self += conf;
@@ -613,6 +743,11 @@ public class FtpPoller {
           the supplied callable while it sleeps, so a closure that
           refers to the poller (one created in a method of a subclass, for example) keeps the poller alive after its
           owner drops its last reference
+        - \c sort_order: the order of a sort: @ref FtpPoller::OrderAsc "OrderAsc" (the default) or
+          @ref FtpPoller::OrderDesc "OrderDesc"
+        - \c sort_type: the sort of the files of each poll, in which they are given to the event methods:
+          @ref FtpPoller::SortNone "SortNone" (the default: the order of the server's listing),
+          @ref FtpPoller::SortName "SortName" or @ref FtpPoller::SortDate "SortDate" (by last modification time)
         - \c tempfile_template: (used when \c local_dir and \c atomic_transfer are set) the temporary filename prefix
           to use when transferring files to the local directory specified by \c local_dir; use \c "%s" as the
           placeholder for the target filename
@@ -622,8 +757,12 @@ public class FtpPoller {
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc)
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
+
+        @note In the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network cannot
+            call it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(hash<auto> nconf) {
+    constructor(hash<auto> nconf) [dom=NETWORK] {
         # create hash of keys with only valid options in argument hash
         hash<auto> conf += Defaults + nconf{AllKeys};
         # without the option, the capability of the code that the host runs, if any (qorus#867)
@@ -683,6 +822,8 @@ public class FtpPoller {
                 conf -= "mask";
             }
         }
+
+        checkSortOptions(conf);
 
         # set options
         self += conf;
@@ -774,6 +915,22 @@ public class FtpPoller {
         # remove any trailing "/", except from the root directory
         dir =~ s/(.)\/+$/$1/;
         return dir;
+    }
+
+    #! Checks the sort options of a constructor
+    /** @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR an invalid \c sort_type or \c sort_order value
+    */
+    private static checkSortOptions(hash<auto> conf) {
+        if (exists conf.sort_type && (conf.sort_type.typeCode() != NT_INT || (conf.sort_type != SortNone
+                && conf.sort_type != SortName && conf.sort_type != SortDate))) {
+            throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", sprintf("invalid sort_type %y; expecting SortNone (%d), "
+                "SortName (%d) or SortDate (%d)", conf.sort_type, SortNone, SortName, SortDate);
+        }
+        if (exists conf.sort_order && (conf.sort_order.typeCode() != NT_INT || (conf.sort_order != OrderAsc
+                && conf.sort_order != OrderDesc))) {
+            throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", sprintf("invalid sort_order %y; expecting OrderAsc (%d) or "
+                "OrderDesc (%d)", conf.sort_order, OrderAsc, OrderDesc);
+        }
     }
 
     #! sets up the poller with an FTP connection
@@ -900,13 +1057,17 @@ public class FtpPoller {
     }
 
     #! returns a list of regular file hashes matching any file name mask set for the object
-    /**
+    /** The entries and their types come from \c MLSD when available. Otherwise names come from \c NLST and types from the long listing
+        of the directory (\c LIST) where its format is recognized (see parseListLine()), and only a regular file is
+        polled: a directory, a special file or an entry that the server does not give the modification time or the
+        size of is skipped by name (see @ref ftppollerentries)
+
         @param subdir the directory to check
         @param sort the sort option for the list returned
         @param order the ordering of sorted data returned
 
         @return a list of regular file hashes with the following keys in each list element:
-        - \c name: the name of the file, link, or directory
+        - \c name: the name of the file
         - \c size: the size of the file in bytes
         - \c mtime: the last modified date/time of the file
     */
@@ -916,26 +1077,51 @@ public class FtpPoller {
             ftp.cwd(subdir);
         }
         list<string> fl;
-        {
+        hash<string, string> types = {};
+        bool machine_listing = exists ftp.getFeatures().MLST;
+        if (machine_listing) {
+            foreach hash<FtpEntryInfo> entry in (ftp.mlsd()) {
+                fl += entry.name;
+                if (*string type = entry.facts.type) {
+                    switch (type.lwr()) {
+                        case "file": types{entry.name} = EntryFile; break;
+                        case "dir":
+                        case "cdir":
+                        case "pdir": types{entry.name} = EntryDirectory; break;
+                        case /^os\.unix=s(?:ym)?link(?::|$)/: types{entry.name} = EntryLink; break;
+                        default: types{entry.name} = EntryOther;
+                    }
+                }
+            }
+        } else {
             *string nlst = ftp.nlst();
             if (!exists nlst) {
-                throw "FTP-ERROR", sprintf("no data returned from NLST command");
+                throw "FTP-ERROR", "no data returned from NLST command";
             }
             fl = nlst.split("\r\n");
         }
 
-        # remove all files that don't fit the mask
         if (mask) {
-            # apply regex filter to file list
             fl = map $1, fl, regex($1, mask, reopts);
+        }
+
+        if (!machine_listing && fl) {
+            types = getEntryTypes();
         }
 
         # now get a list of info about file sizes and last modified timestamps
         list<hash<FtpPollerFileEventInfo>> l = ();
         foreach string fn in (fl) {
+            *string type = types{fn};
+            if (type == EntryDirectory || type == EntryOther) {
+                logDebug("%y: skipped: the listing gives a %s, not a regular file", fn, type);
+                continue;
+            }
             hash<FtpResponseInfo> mh = ftp.sendControlMessage("MDTM", fn);
-            # assume we have a directory if we get a 550 response to the MDTM command
+            # a server answers MDTM for a regular file only (RFC 3659 section 3), so a 550 is taken to mean an entry
+            # that is not one, like a directory, when the listing does not give the type of the entry
             if (mh.code == 550) {
+                skipEntry(fn, type, "MDTM", mh);
                 continue;
             }
             if ((mh.code / 100) != 2) {
@@ -953,6 +1139,10 @@ public class FtpPoller {
             }
 
             mh = ftp.sendControlMessage("SIZE", fn);
+            if (mh.code == 550) {
+                skipEntry(fn, type, "SIZE", mh);
+                continue;
+            }
             if ((mh.code / 100) != 2) {
                 throw "FTP-ERROR", sprintf("SIZE %s failure; got from server: %d %y ", fn, mh.code, mh.msg);
             }
@@ -995,6 +1185,126 @@ public class FtpPoller {
 
         logDetail("%s: polled %d matching file%s", url, l.size(), l.size() == 1 ? "" : "s");
         return l;
+    }
+
+    #! Returns the error that the poller handled last, or @ref nothing if it has handled none
+    /** Every error that the poller handles itself is given here, whether or not a logger or log callback is set: an
+        error that fails a poll (retried after the \c "error_delay" option's delay), an error of an event handler,
+        an error that stops polling, and an entry of a polled directory that is skipped because of an error (see
+        @ref ftppollererrors)
+
+        @return the error that the poller handled last, or @ref nothing if it has handled none
+
+        @since FtpPoller 2.2
+    */
+    *hash<FtpPollerErrorInfo> getLastError() {
+        return last_error;
+    }
+
+    #! Parses a line of the long listing of a directory (the answer to \c LIST)
+    /** The listing has no standard format (RFC 959); two formats are recognized:
+        - the Unix <tt>ls -l</tt> format, whose first character gives the type of the entry (ex:
+          <tt>drwxr-xr-x 2 user group 4096 Nov 29 12:00 name</tt>); the target of a link
+          (<tt>name -> target</tt>) is not part of its name
+        - the DOS (IIS) format (ex: <tt>11-29-26 12:00PM &lt;DIR&gt; name</tt>)
+
+        @param line a line of the listing
+
+        @return a hash with the keys \c "name" (the name of the entry) and \c "type" (@ref EntryFile,
+        @ref EntryDirectory, @ref EntryLink or @ref EntryOther), or @ref nothing if the format of the line is not
+        recognized (ex: the \c "total" line of a Unix listing)
+
+        @since FtpPoller 2.2
+    */
+    static *hash<string, string> parseListLine(string line) {
+        line =~ s/\r$//;
+        # type and permissions, links, owner and group (any number of fields), size (or the device numbers of a
+        # device), the date (month, day, and time or year), the name
+        *list<auto> m = line =~ x/^([-dlbcps])[-rwxsStTlL]{9}\S*\s+\d+\s+(?:.*?\s)?(?:\d+,\s*)?\d+\s+[A-Za-z]{3}\s+\d{1,2}\s+(?:\d{1,2}:\d{2}|\d{4})\s(.+)$/;
+        if (m) {
+            string name = m[1];
+            string type;
+            switch (m[0]) {
+                case "-": type = EntryFile; break;
+                case "d": type = EntryDirectory; break;
+                case "l": {
+                    type = EntryLink;
+                    name =~ s/ -> .*$//;
+                    break;
+                }
+                default: type = EntryOther; break;
+            }
+            return {"name": name, "type": type};
+        }
+        m = line =~ x/^\d{1,2}-\d{1,2}-\d{2,4}\s+\d{1,2}:\d{2}(?:[AaPp][Mm])?\s+(<DIR>|\d+)\s+(.+)$/;
+        if (m) {
+            return {"name": m[1], "type": m[0] == "<DIR>" ? EntryDirectory : EntryFile};
+        }
+    }
+
+    #! Returns the types of the entries of the current directory from its long listing (\c LIST)
+    /** @return a hash of entry names to their types; an entry whose line of the listing is not recognized (see
+        parseListLine()) has no type, and if the server refuses \c LIST, no entry has one
+    */
+    private:internal hash<string, string> getEntryTypes() {
+        *string listing;
+        try {
+            listing = ftp.list();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server's answer to LIST (ex: a 4xx, or in active mode (PORT) any error reply, which raises
+            # FTP-DATA-ERROR); an error of the connection fails the poll
+            if ((ex.err != "FTP-LIST-ERROR" && ex.err != "FTP-DATA-ERROR") || !ftp.isConnected()) {
+                rethrow;
+            }
+            logDebug("%s: the server refused LIST (%s: %s); entry types are taken from MDTM", url, ex.err, ex.desc);
+            return {};
+        }
+        # a server that refuses LIST with a 5xx gives no listing
+        if (!listing.val()) {
+            return {};
+        }
+        hash<string, string> rv = {};
+        foreach string line in (listing.split("\n")) {
+            *hash<string, string> h = FtpPoller::parseListLine(line);
+            if (h) {
+                rv{h.name} = h.type;
+            }
+        }
+        if (!rv) {
+            logDebug("%s: the format of the LIST answer is not recognized; entry types are taken from MDTM", url);
+        }
+        return rv;
+    }
+
+    #! Skips an entry of a polled directory that the server does not give the modification time or the size of
+    /** An entry that the listing gives as a regular file is skipped with an error; an entry of another or an unknown
+        type is taken to be no regular file
+    */
+    private:internal skipEntry(string fn, *string type, string cmd, hash<FtpResponseInfo> mh) {
+        if (type == EntryFile) {
+            entryError(fn, "FTP-ERROR", sprintf("%s failure; got from server: %d %y", cmd, mh.code, mh.msg));
+        } else {
+            logDebug("%y: skipped: not a regular file (%s: %d %y)", fn, cmd, mh.code, mh.msg);
+        }
+    }
+
+    #! Handles an error of one entry of a polled directory, which is skipped in this poll
+    private:internal entryError(string name, string err, string desc) {
+        logError("%y: skipped in this poll: %s: %s", name, err, desc);
+        recordError(ErrorEntry, err, desc, name);
+    }
+
+    #! Records an error that the poller handled (see getLastError())
+    private:internal recordError(string type, string err, string desc, *string name, *int retry_delay) {
+        last_error = <FtpPollerErrorInfo>{
+            "type": type,
+            "err": err,
+            "desc": desc,
+            "name": name,
+            "retry_delay": retry_delay,
+            "time": now_us(),
+            "count": ++error_count,
+        };
     }
 
     #! starts polling in the background; returns the thread ID of the polling thread
@@ -1115,7 +1425,7 @@ public class FtpPoller {
             logInfo("polling %y", pwd);
 
             subdir =~ s/\/+$//;
-            list<hash<FtpPollerFileEventInfo>> files = getFiles(pwd);
+            list<hash<FtpPollerFileEventInfo>> files = getFiles(pwd, sort_type, sort_order);
 
             if (files) {
                 logDetail("got new files in %y: %y", pwd, files);
@@ -1126,14 +1436,25 @@ public class FtpPoller {
                         # remote paths use "/" on every platform
                         event.filepath = subdir == "." ? event.name
                             : (pwd + (pwd =~ /\/$/ ? "" : "/") + event.name);
-                        if (local_dir) {
-                            if (atomic_transfer) {
-                                event = retrieveTempFile(event);
+                        try {
+                            if (local_dir) {
+                                if (atomic_transfer) {
+                                    event = retrieveTempFile(event);
+                                } else {
+                                    event = retrieveFile(event);
+                                }
                             } else {
-                                event = retrieveFile(event);
+                                event = getRemoteFileData(event);
                             }
-                        } else {
-                            event = getRemoteFileData(event);
+                        } catch (hash<ExceptionInfo> ex) {
+                            # the server refused or failed the transfer of this file (ex: a 550 to RETR, which raises
+                            # FTP-DATA-ERROR in active mode (PORT)) and the connection can still be used: the file is
+                            # skipped in this poll (issue #7995); an error of the connection fails the poll
+                            if ((ex.err != "FTP-GET-ERROR" && ex.err != "FTP-DATA-ERROR") || !ftp.isConnected()) {
+                                rethrow;
+                            }
+                            entryError(event.filepath, ex.err, ex.desc);
+                            continue;
                         }
                         get_files = False;
 
@@ -1377,18 +1698,17 @@ public class FtpPoller {
             return poll_interval;
         } catch (hash<ExceptionInfo> ex) {
             if (get_files) {
-                logError("FTP error in %y: %s: %s; waiting %ds for next try", path, ex.err, ex.desc, error_delay);
+                pollError(ex);
                 return error_delay;
             }
             if (in_event) {
                 # the event handler refused or failed to handle the file, which is left in place
                 in_event = False;
-                logError("event handler error in %y: %s: %s; the remote file is kept; waiting %ds for next try",
-                    path, ex.err, ex.desc, error_delay);
+                eventError(ex);
                 return error_delay;
             }
             # error thrown in "post transfer" code
-            logError("error in post transfer code; polling terminated: %s: %s", ex.err, ex.desc);
+            fatalError(ex);
             rethrow;
         }
     }
@@ -1429,10 +1749,29 @@ public class FtpPoller {
     */
     private *int sleepError(hash<ExceptionInfo> ex) {
         if (get_files) {
-            logError("FTP error in %y: %s: %s; waiting %ds for next try", path, ex.err, ex.desc, error_delay);
+            pollError(ex);
             return error_delay;
         }
+        fatalError(ex);
+    }
+
+    #! Handles an error that fails a poll, which is retried after the error delay
+    private:internal pollError(hash<ExceptionInfo> ex) {
+        logError("FTP error in %y: %s: %s; waiting %ds for next try", path, ex.err, ex.desc, error_delay);
+        recordError(ErrorPoll, ex.err, ex.desc, NOTHING, error_delay);
+    }
+
+    #! Handles an error of the event handler of a file, which is kept; the poll is retried after the error delay
+    private:internal eventError(hash<ExceptionInfo> ex) {
+        logError("event handler error in %y: %s: %s; the remote file is kept; waiting %ds for next try", path,
+            ex.err, ex.desc, error_delay);
+        recordError(ErrorEvent, ex.err, ex.desc, NOTHING, error_delay);
+    }
+
+    #! Handles an error after a file event was handled, which stops polling
+    private:internal fatalError(hash<ExceptionInfo> ex) {
         logError("error in post transfer code; polling terminated: %s: %s", ex.err, ex.desc);
+        recordError(ErrorFatal, ex.err, ex.desc);
     }
 
     #! sleeps for the given number of seconds in the polling thread, holding no reference to the poller
@@ -1469,18 +1808,16 @@ public class FtpPoller {
                 ftpSleep(poll_interval);
             } catch (hash<ExceptionInfo> ex) {
                 if (get_files) {
-                    logError("FTP error in %y: %s: %s; waiting %ds for next try", path, ex.err, ex.desc,
-                        error_delay);
+                    pollError(ex);
                     ftpSleep(error_delay);
                 } else if (in_event) {
                     # the event handler refused or failed to handle the file, which is left in place
                     in_event = False;
-                    logError("event handler error in %y: %s: %s; the remote file is kept; waiting %ds for next try",
-                        path, ex.err, ex.desc, error_delay);
+                    eventError(ex);
                     ftpSleep(error_delay);
                 } else {
                     # error thrown in "post transfer" code
-                    logError("error in post transfer code; polling terminated: %s: %s", ex.err, ex.desc);
+                    fatalError(ex);
                     rethrow;
                 }
             }
@@ -1491,6 +1828,9 @@ public class FtpPoller {
 
     #! called for each poll with a list of all files matched before transfer
     /** if this method returns False or @ref nothing, then the singleFileEvent method is not called
+
+        A file of the list whose transfer fails as an error of the entry is skipped (see @ref ftppollererrors), and
+        no single file event is given for it
     */
     *bool fileEvent(list<hash<FtpPollerFileEventInfo>> l) {
         return True;
@@ -1800,6 +2140,16 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Returns the data provider description
     *string getDesc() {
         return "Provides an event-based FTP polling source";
+    }
+
+    #! Returns the error that the poller of the data provider handled last, or @ref nothing if it has handled none
+    /** The errors are also logged at error level with the logger of the data provider (see
+        @ref Logger::LoggerWrapper::setLogger() "setLogger()"), if one is set; see @ref ftppollererrors
+
+        @since FtpPoller 2.2
+    */
+    *hash<FtpPollerErrorInfo> getLastError() {
+        return poller.getLastError();
     }
 
     #! Update any connection used by the data provider

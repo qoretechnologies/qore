@@ -415,7 +415,7 @@ QoreHashNode* Http3ServerPollOperationPriv::handleReading(ExceptionSink* xsink) 
     if (output->getType() == NT_HASH) {
         empty_read_count = 0;
         request_pending = true;
-        cached_request = output.release().get<QoreHashNode>();
+        cached_request = output.releaseAs<QoreHashNode>();
         h3_state.store(H3State::REQUEST_READY, std::memory_order_release);
         if (poll_info) {
             poll_info->deref(xsink);
@@ -501,7 +501,7 @@ QoreHashNode* Http3ServerPollOperationPriv::handleDraining(ExceptionSink* xsink)
     // Check if any final requests arrived before GOAWAY was processed
     ValueHolder output(read_op->getOutput(), xsink);
     if (output->getType() == NT_HASH) {
-        cached_request = output.release().get<QoreHashNode>();
+        cached_request = output.releaseAs<QoreHashNode>();
         request_pending = true;
         h3_state.store(H3State::REQUEST_READY, std::memory_order_release);
         if (poll_info) {
@@ -1163,7 +1163,7 @@ static QoreHashNode* takeAllResponseSendCallbacks(QoreObject* self, Http3ServerP
     }
     self->setMemberValue("response_send_callbacks", QC_HTTP3SERVERPOLLOPERATION, new QoreHashNode(codeTypeInfo),
         xsink);
-    return *xsink ? nullptr : existing.release().get<QoreHashNode>();
+    return *xsink ? nullptr : existing.releaseAs<QoreHashNode>();
 }
 
 /** @endcond */
@@ -1204,6 +1204,13 @@ qclass Http3ServerPollOperation [
     ns=Qore;
     vparent=SocketPollOperationBase<*hash<auto>>
 ];
+
+//! The default time that a graceful shutdown waits for the in-flight requests of the sessions to complete
+/** It is the default of the \c drain_timeout argument of @ref constructor()
+
+    @since %Qore 3.0
+*/
+const Http3ServerPollOperation::DefaultDrainTimeout = 5s;
 
 //! Creates the HTTP/3 server poll operation
 /** @param socket the UDP socket bound and ready for QUIC connections
@@ -1364,7 +1371,17 @@ nothing Http3ServerPollOperation::startSendResponse(int status_code, *hash<auto>
 }
 
 //! Starts sending a streaming HTTP/3 response
-/** @param status_code the HTTP status code
+/** While the bounds of the connection are set (see @ref setStreamSendBound()), the response is bounded by the
+    connection's minimum rate while it waits for the client, as with
+    @ref Qore::Socket::startPollQuicSendStreamingResponse() "Socket::startPollQuicSendStreamingResponse()": when the
+    connection is found below it, the stream is cancelled, and the operation records a \c STREAM-SEND-TIMEOUT error
+    (see @ref getError()).  The response's progress (the data that the client acknowledges, or that is read from the
+    InputStream) then also renews the timeout of this operation in an I/O controller while it sends the response, so
+    that the timeout bounds the time without progress instead of the time of the whole response: a client that
+    progresses slowly is not cut off by it, while one that takes nothing at all still is.  Without the bounds, the
+    response is not bounded by a rate, and the operation's timeout covers the whole response.
+
+    @param status_code the HTTP status code
     @param headers response headers
     @param body InputStream providing the response body
     @param chunk_size optional chunk size for reading from the InputStream
@@ -1385,7 +1402,10 @@ nothing Http3ServerPollOperation::startSendStreamingResponse(int status_code,
     that acknowledges nothing of a body for \a stall_timeout, are ended with \c RESET_STREAM, and the event is logged.
     They apply to the response bodies, buffered or sent from an InputStream, of the connections that the operation has
     accepted and accepts later, until the bounds of a connection are set with
-    @ref Qore::Socket::setQuicInputStreamSendBound() "Socket::setQuicInputStreamSendBound()".
+    @ref Qore::Socket::setQuicInputStreamSendBound() "Socket::setQuicInputStreamSendBound()".  The minimum rate also
+    applies to the responses that @ref startSendStreamingResponse() sends while they wait for the client, and while
+    the bounds are set, the progress of such a response renews the operation's timeout in an I/O controller, which
+    then bounds the time without progress instead of the time of the whole response.
 
     @note Call it before the operation is submitted to an I/O controller, like the options of the constructor: the
     I/O thread that runs the operation does not synchronize with it
@@ -1445,9 +1465,14 @@ nothing Http3ServerPollOperation::abort() {
     // QoreObject member destruction, which can run after the owning program is
     // torn down (derefing freed class/closure data → SIGSEGV).  priv->abort()
     // has already cleared the non-owning C++ map under op_lock.
-    AutoLocker ml(priv->stream_member_lock);
-    self->setMemberValue("persistent_session_queue_objs", QC_HTTP3SERVERPOLLOPERATION,
-        new QoreHashNode(objectTypeInfo), xsink);
+    // the refs are dropped also if the abort of an inner operation raised an exception, which is reported
+    ExceptionSink member_xsink;
+    {
+        AutoLocker ml(priv->stream_member_lock);
+        self->setMemberValue("persistent_session_queue_objs", QC_HTTP3SERVERPOLLOPERATION,
+            new QoreHashNode(objectTypeInfo), &member_xsink);
+    }
+    xsink->assimilate(member_xsink);
 }
 
 //! Stages a certificate / private key swap to be applied on the I/O thread
@@ -1565,6 +1590,16 @@ nothing Http3ServerPollOperation::onComplete(hash<SocketPollResultInfo> result) 
         call_args->push(self->objectRefSelf(), xsink);
         ctrl_obj->evalMethod("handleQuicAcceptResult", *call_args, xsink);
     }
+}
+
+//! Sets the incoming WebSocket message size limit for one registered CONNECT stream before accepting it
+/** @param session_id the QUIC session ID
+    @param stream_id the HTTP/3 stream ID
+    @param size the limit in bytes (0 uses the 16 MiB default)
+*/
+nothing Http3ServerPollOperation::setStreamWebSocketMessageLimit(int session_id, int stream_id, int size)
+        [flags=NAMED_ARGS] {
+    priv->setStreamWebSocketMessageLimit(session_id, stream_id, size > 0 ? size : 0);
 }
 
 //! Registers a Queue for stream data delivery

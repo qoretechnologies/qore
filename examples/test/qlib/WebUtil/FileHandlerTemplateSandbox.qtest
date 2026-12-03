@@ -1,0 +1,1420 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the sandbox filesystem and network checks of template code, symbolic links under the file root and the file root confinement of file reads
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebUtil
+%requires FsUtil
+%requires QUnit
+
+%exec-class FileHandlerTemplateSandboxTest
+
+#! reads a file; imported into template Programs to check that the template sandbox governs host code it calls
+string sub read_file_for_template(string path) {
+    return ReadOnlyFile::readTextFile(path);
+}
+
+#! connects to a local port; imported into template Programs like read_file_for_template()
+string sub connect_for_template(int port) {
+    Socket s();
+    s.connect("127.0.0.1:" + port);
+    s.close();
+    return "CONNECTED";
+}
+
+#! a file handler whose file times and template data can be set by the test
+class TestFileHandler inherits FileHandler {
+    public {
+        #! the modification time reported for every file, if set
+        *date mtime_override;
+
+        #! the data returned by getTemplateData()
+        *hash<auto> template_data;
+
+        #! True once getTemplateData() was called
+        bool data_called = False;
+
+        #! called with the path of a static file before it is opened
+        *code headers_hook;
+
+        #! called with the request context before the request is served
+        *code cx_hook;
+
+        #! called with the real path of a file in restricted mode after it was resolved and before its status is read
+        *code real_path_hook;
+
+        #! called with the suffix of an ETag (the encoding of a pre-compressed variant) before it is generated
+        *code etag_hook;
+    }
+
+    private *hash<StatInfo> getRealPathStatus(string real_path) {
+        if (real_path_hook) {
+            real_path_hook(real_path);
+        }
+        return FileHandler::getRealPathStatus(real_path);
+    }
+
+    private string generateETag(hash<StatInfo> stat_hash, *string suffix) {
+        if (etag_hook) {
+            etag_hook(suffix);
+        }
+        return FileHandler::generateETag(stat_hash, suffix);
+    }
+
+    constructor(string root, string url_root, *hash<auto> opt) : FileHandler(root, url_root, opt) {
+    }
+
+    private hash<auto> getResponseHeadersForFile(string path, hash<auto> cx, hash<auto> request_hdr) {
+        if (headers_hook) {
+            headers_hook(path);
+        }
+        return FileHandler::getResponseHeadersForFile(path, cx, request_hdr);
+    }
+
+    private *hash<HttpResponseInfo> handleRequestImpl(reference<hash<auto>> cx, hash<auto> hdr, *data body) {
+        if (cx_hook) {
+            cx_hook(\cx);
+        }
+    }
+
+    private *hash<StatInfo> statPath(hash<auto> cx, hash<auto> hdr, reference<string> path) {
+        *hash<StatInfo> result = FileHandler::statPath(cx, hdr, \path);
+        if (result && mtime_override) {
+            result.mtime = mtime_override;
+        }
+        return result;
+    }
+
+    private *hash<auto> getTemplateData(hash<auto> cx) {
+        data_called = True;
+        return template_data;
+    }
+}
+
+class FileHandlerTemplateSandboxTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        HttpServer server;
+        HTTPClient client;
+        #! a listening socket for the network checks
+        Socket listener;
+        int listen_port;
+        #! a file outside every file root
+        string secret_path;
+        #! the sequence for handler names
+        int seq = 0;
+
+        const Secret = "SECRET-7857";
+        const Credential = "Basic dXNlcjpwYXNzNzg1Nw==";
+        const CookieValue = "sid=COOKIE7857";
+    }
+
+    constructor() : Test("FileHandlerTemplateSandboxTest", "1.0", \ARGV) {
+        addTestCase("process APIs", \processTest());
+        addTestCase("filesystem APIs", \filesystemTest());
+        addTestCase("external information APIs", \externalInfoTest());
+        addTestCase("uncontrolled APIs", \uncontrolledApiTest());
+        addTestCase("module loading", \moduleTest());
+        addTestCase("new Program objects", \programTest());
+        addTestCase("global variables", \globalVarTest());
+        addTestCase("sandbox governs imported host code: filesystem", \runtimeFilesystemTest());
+        addTestCase("sandbox governs imported host code: network", \runtimeNetworkTest());
+        addTestCase("narrow request context", \contextTest());
+        addTestCase("context fields", \contextFieldsTest());
+        addTestCase("setup code cannot replace the sandbox", \setupReplacesSandboxTest());
+        addTestCase("setup code cannot remove restrictions", \setupRemovesRestrictionsTest());
+        addTestCase("recompiled templates stay restricted", \recompileTest());
+        addTestCase("template data", \templateDataTest());
+        addTestCase("template data with objects is refused", \templateDataObjectTest());
+        addTestCase("template source in errors", \errorSourceTest());
+        addTestCase("failed setup is not cached", \notCachedTest());
+        addTestCase("directory listing", \dirListingTest());
+        addTestCase("positive rendering", \positiveTest());
+        addTestCase("option validation", \optionTest());
+        addTestCase("symbolic links leading outside of the root", \symlinkTest());
+        addTestCase("paths changed after the check", \raceTest());
+        addTestCase("wall time limit", \wallTimeTest());
+        addTestCase("request header allowlist", \headerAllowlistTest());
+        addTestCase("added request header fields", \templateHeadersTest());
+        addTestCase("setup code cannot loosen the sandbox in place", \setupLoosensSandboxTest());
+        addTestCase("setup code sees the sandbox", \setupSeesSandboxTest());
+        addTestCase("the sandbox is set again after the setup", \sandboxSetAgainTest());
+        addTestCase("a file removed after it was found", \removedFileTest());
+        addTestCase("templates are found by their real path", \templateByRealPathTest());
+        addTestCase("a link to a FIFO outside of the root", \fifoTest());
+        addTestCase("files with more than one link", \hardLinkTest());
+        addTestCase("options that give more freedom are removed", \positiveOptionsTest());
+        addTestCase("streamed files with more than one link", \streamLinkTest());
+        addTestCase("a pre-compressed variant that is a link", \precompressedLinkTest());
+        addTestCase("paths leading outside are answered as missing files", \outsideAsMissingTest());
+        addTestCase("a file replaced by a link after the checks", \swappedLinkTest());
+        addTestCase("a file replaced by a FIFO after the checks", \swappedFifoTest());
+        addTestCase("an index that leads outside of the root", \outsideIndexTest());
+        addTestCase("a file replaced by a link after its real path was resolved", \realPathSwapTest());
+        addTestCase("a pre-compressed variant replaced by a link before it is opened", \variantOpenSwapTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("webutil-template-sandbox-");
+        secret_path = tmp.path + DirSep + "secret.txt";
+        writeFile(secret_path, Secret);
+
+        listener = new Socket();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        listen_port = listener.getSocketInfo().port;
+
+        server = new HttpServer(<HttpServerOptionInfo>{"debug": True});
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        client = new HTTPClient({"url": "http://127.0.0.1:" + port, "error_passthru": True, "timeout": 20s});
+    }
+
+    globalTearDown() {
+        if (client) {
+            client.disconnect();
+        }
+        if (server) {
+            server.stop();
+            delete server;
+        }
+        if (listener) {
+            listener.close();
+        }
+        # removes the directory
+        delete tmp;
+    }
+
+    #! returns a sandbox manager that denies all filesystem and network access
+    private static SandboxManager getSandbox(int wall_time_ms = 60000) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        sm.setWallTimeLimit(wall_time_ms);
+        sm.setMemoryLimit(256 * 1024 * 1024);
+        return sm;
+    }
+
+    private writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+        f.close();
+    }
+
+    #! creates a handler with a file root of its own and binds it to the server; returns the handler and its URL
+    private hash<auto> addHandler(*hash<auto> opt, bool restricted) {
+        string name = sprintf("h%03d", ++seq);
+        string root = tmp.path + DirSep + name;
+        mkdir(root);
+        # a hash whose values have one type is typed for it: copy the options into a hash that takes any value
+        hash<auto> o();
+        foreach hash<auto> i in (opt.pairIterator()) {
+            o{i.key} = i.value;
+        }
+        if (!restricted) {
+            remove o.template_sandbox;
+            remove o.template_headers;
+        } else if (!o.template_sandbox) {
+            o.template_sandbox = getSandbox();
+        }
+        o.error_level = o.error_level ?? 1;
+        TestFileHandler fh(root, name, o);
+        server.setHandler(name, name, MimeTypeHtml, fh);
+        return {
+            "handler": fh,
+            "root": root,
+            "url": "/" + name,
+        };
+    }
+
+    private hash<auto> request(string path, *hash<auto> headers) {
+        hash<auto> info;
+        hash<auto> rv = client.send(NOTHING, "GET", path, {"Accept-Encoding": "identity"} + headers, NOTHING, \info);
+        return {
+            "code": info."response-headers".status_code,
+            "body": rv.body.typeCode() == NT_BINARY ? rv.body.toString() : (rv.body ?? ""),
+        };
+    }
+
+    #! renders the template in a handler without and in one with the template_sandbox option
+    private hash<auto> renderPair(string template, *hash<auto> opt, *hash<auto> headers) {
+        hash<auto> rv;
+        foreach bool restricted in ((False, True)) {
+            hash<auto> h = addHandler(opt, restricted);
+            writeFile(h.root + DirSep + "t.qhtml", template);
+            rv{restricted ? "restricted" : "trusted"} = request(h.url + "/t.qhtml", headers);
+        }
+        return rv;
+    }
+
+    private assertContains(string text, string body, string name) {
+        assertTrue(body.find(text) >= 0, sprintf("%s: %y in %y", name, text, body));
+    }
+
+    private assertNotContains(string text, string body, string name) {
+        assertTrue(body.find(text) == -1, sprintf("%s: %y not in %y", name, text, body));
+    }
+
+    #! checks that the template works without the option and is refused with it
+    /** @param template the template source
+        @param expected text that the template renders without the option
+        @param error_re a regular expression for the error that the template gets with the option
+    */
+    private checkRefused(string template, string expected, string error_re, *hash<auto> opt, *hash<auto> headers) {
+        hash<auto> rv = renderPair(template, opt, headers);
+        assertEq(200, rv.trusted.code, "trusted: " + rv.trusted.body);
+        assertContains(expected, rv.trusted.body, "trusted body");
+        assertEq(500, rv.restricted.code, "restricted: " + rv.restricted.body);
+        assertRegex(error_re, rv.restricted.body, "restricted error");
+        assertNotContains(expected, rv.restricted.body, "restricted body");
+    }
+
+    processTest() {
+        checkRefused("<p>{{ backquote(\"echo PROC-RAN-7857\") }}</p>", "PROC-RAN-7857", "EXTERNAL_PROCESS");
+    }
+
+    filesystemTest() {
+        checkRefused(sprintf("<p>{{ ReadOnlyFile::readTextFile(%y) }}</p>", secret_path), Secret,
+            "TEMPLATE-ERROR");
+    }
+
+    externalInfoTest() {
+        checkRefused("<p>[{{ gethostname() }}]</p>", "[" + gethostname() + "]", "EXTERNAL_INFO");
+    }
+
+    uncontrolledApiTest() {
+        checkRefused("<p>{{ SandboxManager::callWithSystemPolicy(string sub () { return \"UNC-RAN-7857\"; }) }}</p>",
+            "UNC-RAN-7857", "TEMPLATE-ERROR");
+    }
+
+    moduleTest() {
+        checkRefused("{%\n%requires Util\n%}<p>MODULE-LOADED-7857</p>", "MODULE-LOADED-7857", "PO_NO_MODULES");
+    }
+
+    programTest() {
+        checkRefused("{% my Program $p(); %}<p>PROGRAM-CREATED-7857</p>", "PROGRAM-CREATED-7857", "TEMPLATE-ERROR");
+    }
+
+    globalVarTest() {
+        checkRefused("{% our string $g7857 = \"GLOBAL-7857\"; %}<p>{{ $g7857 }}</p>", "GLOBAL-7857",
+            "TEMPLATE-ERROR");
+    }
+
+    runtimeFilesystemTest() {
+        hash<auto> opt = {
+            "psetup": sub (Program p) { p.importFunction("read_file_for_template"); },
+        };
+        checkRefused(sprintf("<p>{{ read_file_for_template(%y) }}</p>", secret_path), Secret,
+            "FILESYSTEM-ACCESS-DENIED", opt);
+    }
+
+    runtimeNetworkTest() {
+        hash<auto> opt = {
+            "psetup": sub (Program p) { p.importFunction("connect_for_template"); },
+        };
+        checkRefused(sprintf("<p>{{ connect_for_template(%d) }}</p>", listen_port), "CONNECTED",
+            "NETWORK-ACCESS-DENIED", opt);
+    }
+
+    contextTest() {
+        # a dump of the whole context
+        hash<auto> headers = {
+            "Authorization": Credential,
+            "Cookie": CookieValue,
+            "X-Test": "x7857",
+        };
+        hash<auto> rv = renderPair("<p>{{ sprintf(\"%y\", $ctx) }}</p>", {"template_headers": ("x-test",)},
+            headers);
+        assertEq(200, rv.trusted.code, rv.trusted.body);
+        assertEq(200, rv.restricted.code, rv.restricted.body);
+        # the trusted context has the credentials and the objects of the server
+        assertContains(Credential, rv.trusted.body, "trusted credential");
+        assertContains("COOKIE7857", rv.trusted.body, "trusted cookie");
+        assertContains("Logger", rv.trusted.body, "trusted logger");
+        # the restricted context has neither
+        assertNotContains(Credential, rv.restricted.body, "restricted credential");
+        assertNotContains("COOKIE7857", rv.restricted.body, "restricted cookie");
+        assertNotContains("Logger", rv.restricted.body, "restricted logger");
+        assertNotContains("object<", rv.restricted.body, "restricted objects");
+        assertContains("x7857", rv.restricted.body, "restricted header");
+
+        # the objects of the request context cannot be reached
+        rv = renderPair("{% $ctx.logger.setLevel(\"ALL\"); %}<p>LOGGER-CHANGED-7857</p>");
+        assertEq(200, rv.trusted.code, rv.trusted.body);
+        assertRegex("LOGGER-CHANGED-7857", rv.trusted.body);
+        assertEq(500, rv.restricted.code, rv.restricted.body);
+        assertNRegex("LOGGER-CHANGED-7857", rv.restricted.body);
+    }
+
+    contextFieldsTest() {
+        # without setup code, and with setup code, which makes the template one whose code the request filter of
+        # trusted-mode templates applies to (see FileTemplate::runsRestrictedCode()): a restricted template gets
+        # its TemplateRequestInfo hash in both cases
+        foreach *code psetup in ((NOTHING, sub (Program p) {})) {
+            string mode = psetup ? "with setup code" : "without setup code";
+            # values of different types, so that the hash is not typed for one of them
+            hash<auto> opt = {"template_headers": ("x-test",), "psetup": psetup};
+            hash<auto> h = addHandler(opt, True);
+            writeFile(h.root + DirSep + "f.qhtml", "{{ $ctx.method }}|{{ $ctx.resource_path }}|{{ $ctx.url_root }}|"
+                "{{ $ctx.params.a }}|{{ $ctx.headers.\"x-test\" }}|{{ $ctx.headers.authorization ?? \"none\" }}|"
+                "{{ $ctx.headers.cookie ?? \"none\" }}|{{ $ctx.headers.\"proxy-authorization\" ?? \"none\" }}|"
+                "{{ $ctx.user ?? \"nouser\" }}|{{ $ctx.ssl ? \"https\" : \"http\" }}|{{ $ctx.path }}");
+            hash<auto> rv = request(h.url + "/f.qhtml?a=1", {
+                "Authorization": Credential,
+                "Cookie": CookieValue,
+                "Proxy-Authorization": Credential,
+                "X-Test": "x7857",
+            });
+            assertEq(200, rv.code, mode + ": " + rv.body);
+            assertEq(sprintf("GET|f.qhtml|%s|1|x7857|none|none|none|nouser|http|%s/f.qhtml?a=1", h.url.substr(1),
+                h.url.substr(1)), rv.body, mode);
+        }
+    }
+
+    setupReplacesSandboxTest() {
+        hash<auto> opt = {
+            "psetup": sub (Program p) {
+                SandboxManager other();
+                other.setFilesystemDefaultPolicy(True);
+                other.setNetworkDefaultPolicy(True);
+                p.setSandboxManager(other);
+            },
+        };
+        checkRefused("<p>SETUP-OK-7857</p>", "SETUP-OK-7857", "TEMPLATE-SANDBOX-ERROR", opt);
+    }
+
+    setupRemovesRestrictionsTest() {
+        hash<auto> opt = {
+            "psetup": sub (Program p) { p.disableParseOptions(PO_NO_FILESYSTEM); },
+        };
+        checkRefused("<p>SETUP-OK-7857</p>", "SETUP-OK-7857", "OPTIONS-LOCKED", opt);
+    }
+
+    recompileTest() {
+        foreach bool restricted in ((False, True)) {
+            hash<auto> h = addHandler(NOTHING, restricted);
+            TestFileHandler fh = h.handler;
+            string path = h.root + DirSep + "r.qhtml";
+            date base = now_us();
+            fh.mtime_override = base;
+            writeFile(path, "<p>VERSION-1</p>");
+            hash<auto> rv = request(h.url + "/r.qhtml");
+            assertEq(200, rv.code, rv.body);
+            assertEq("<p>VERSION-1</p>", rv.body);
+
+            # a newer version that uses a process API
+            fh.mtime_override = base + 1D;
+            writeFile(path, "<p>{{ backquote(\"echo PROC-RAN-7857\") }}</p>");
+            rv = request(h.url + "/r.qhtml");
+            if (restricted) {
+                assertEq(500, rv.code, rv.body);
+                assertRegex("EXTERNAL_PROCESS", rv.body);
+                # the failed version is set up again for the next request, and the old one is not served
+                rv = request(h.url + "/r.qhtml");
+                assertEq(500, rv.code, rv.body);
+                assertNRegex("VERSION-1", rv.body);
+            } else {
+                assertEq(200, rv.code, rv.body);
+                assertRegex("PROC-RAN-7857", rv.body);
+            }
+
+            # a newer valid version
+            fh.mtime_override = base + 2D;
+            writeFile(path, "<p>VERSION-3</p>");
+            rv = request(h.url + "/r.qhtml");
+            assertEq(200, rv.code, rv.body);
+            assertEq("<p>VERSION-3</p>", rv.body);
+        }
+    }
+
+    templateDataTest() {
+        hash<auto> h = addHandler(NOTHING, True);
+        TestFileHandler fh = h.handler;
+        fh.template_data = {
+            "name": "N7857",
+            "items": (1, 2, 3),
+            "nested": {"when": 2026-11-27, "bin": <0102>, "num": 1.5n},
+        };
+        writeFile(h.root + DirSep + "d.qhtml", "{% foreach my int $i in ($ctx.data.items) { %}{{ $i }},{% } %}"
+            "{{ $ctx.data.name }}|{{ $ctx.data.nested.when.format(\"YYYY\") }}");
+        hash<auto> rv = request(h.url + "/d.qhtml");
+        assertEq(200, rv.code, rv.body);
+        assertEq("1,2,3,N7857|2026", rv.body);
+        assertTrue(fh.data_called);
+
+        # without the option, getTemplateData() is not called
+        h = addHandler(NOTHING, False);
+        fh = h.handler;
+        writeFile(h.root + DirSep + "d.qhtml", "<p>TRUSTED-7857</p>");
+        rv = request(h.url + "/d.qhtml");
+        assertEq(200, rv.code, rv.body);
+        assertFalse(fh.data_called);
+    }
+
+    templateDataObjectTest() {
+        list<hash<auto>> cases = (
+            {"obj": new Mutex()},
+            {"list": (1, "x", new Mutex())},
+            {"nested": {"deep": {"obj": new Mutex()}}},
+            {"closure": sub () {}},
+            {"callref": \gethostname()},
+        );
+        foreach hash<auto> data in (cases) {
+            foreach bool restricted in ((False, True)) {
+                hash<auto> h = addHandler(NOTHING, restricted);
+                TestFileHandler fh = h.handler;
+                fh.template_data = data;
+                writeFile(h.root + DirSep + "o.qhtml", "<p>DATA-OK-7857</p>");
+                hash<auto> rv = request(h.url + "/o.qhtml");
+                if (restricted) {
+                    assertEq(500, rv.code, rv.body);
+                    assertRegex("TEMPLATE-SANDBOX-ERROR", rv.body);
+                    assertRegex("getTemplateData", rv.body);
+                    assertNRegex("DATA-OK-7857", rv.body);
+                } else {
+                    assertEq(200, rv.code, rv.body);
+                    assertRegex("DATA-OK-7857", rv.body);
+                }
+            }
+        }
+    }
+
+    errorSourceTest() {
+        # the generated source of the template has this local variable
+        string marker = "rv_TEMPLATE_str";
+        string template = "<p>{{ 1 + }}</p>";
+        foreach int level in ((1, 2)) {
+            hash<auto> rv = renderPair(template, {"error_level": level});
+            assertEq(500, rv.trusted.code, rv.trusted.body);
+            assertEq(500, rv.restricted.code, rv.restricted.body);
+            assertRegex("TEMPLATE-ERROR", rv.trusted.body);
+            assertRegex("TEMPLATE-ERROR", rv.restricted.body);
+            assertRegex(marker, rv.trusted.body, "trusted level " + level);
+            if (level == 1) {
+                assertNRegex(marker, rv.restricted.body, "restricted level 1");
+            } else {
+                assertRegex(marker, rv.restricted.body, "restricted level 2");
+            }
+        }
+        # level 0 gives no details in either mode
+        hash<auto> rv = renderPair(template, {"error_level": 0});
+        assertNRegex(marker, rv.trusted.body);
+        assertNRegex(marker, rv.restricted.body);
+    }
+
+    notCachedTest() {
+        foreach bool restricted in ((False, True)) {
+            # a setup that fails the first time
+            bool fail = True;
+            hash<auto> opt = {
+                "psetup": sub (Program p) {
+                    if (fail) {
+                        throw "SETUP-FAILURE-7857", "the setup failed";
+                    }
+                },
+            };
+            hash<auto> h = addHandler(opt, restricted);
+            TestFileHandler fh = h.handler;
+            # the file time does not change
+            fh.mtime_override = now_us();
+            writeFile(h.root + DirSep + "c.qhtml", "<p>CACHE-OK-7857</p>");
+            hash<auto> rv = request(h.url + "/c.qhtml");
+            assertEq(500, rv.code, rv.body);
+            assertRegex("SETUP-FAILURE-7857", rv.body);
+            fail = False;
+            rv = request(h.url + "/c.qhtml");
+            assertEq(200, rv.code, rv.body);
+            assertEq("<p>CACHE-OK-7857</p>", rv.body);
+
+            # a template that cannot be compiled is compiled again from the same file
+            writeFile(h.root + DirSep + "e.qhtml", "<p>{{ 1 + }}</p>");
+            rv = request(h.url + "/e.qhtml");
+            assertEq(500, rv.code, rv.body);
+            writeFile(h.root + DirSep + "e.qhtml", "<p>FIXED-7857</p>");
+            rv = request(h.url + "/e.qhtml");
+            assertEq(200, rv.code, rv.body);
+            assertEq("<p>FIXED-7857</p>", rv.body);
+        }
+    }
+
+    dirListingTest() {
+        hash<string, string> bodies;
+        foreach bool restricted in ((False, True)) {
+            hash<auto> h = addHandler(NOTHING, restricted);
+            string dir = h.root + DirSep + "sub";
+            mkdir(dir);
+            mkdir(dir + DirSep + "inner");
+            writeFile(dir + DirSep + "a.txt", "abc");
+            hash<auto> rv = request(h.url + "/sub/");
+            assertEq(200, rv.code, rv.body);
+            assertRegex("Index of /sub", rv.body);
+            assertContains(sprintf("href=\"%s/sub/inner\">inner<", h.url), rv.body, "dir link");
+            assertContains(sprintf("href=\"%s/sub/a.txt\">a.txt<", h.url), rv.body, "file link");
+            assertContains(sprintf("href=\"%s/\">Parent Directory<", h.url), rv.body, "parent link");
+            assertContains("<td align=\"right\">3</td>", rv.body, "size");
+            bodies{restricted ? "restricted" : "trusted"} = replace(rv.body, h.url, "URL");
+
+            # the directory of the URL root has no parent in the handler
+            rv = request(h.url + "/");
+            assertEq(200, rv.code, rv.body);
+            assertContains(sprintf("href=\"%s/sub\">sub<", h.url), rv.body, "root dir link");
+            assertNotContains("Parent Directory", rv.body, "root parent link");
+        }
+        assertEq(bodies.trusted, bodies.restricted);
+    }
+
+    positiveTest() {
+        string template = "{% my list<string> $l = (\"a\", \"b\"); %}<ul>{% foreach my string $s in ($l) { %}"
+            "<li>{{ $s.upr() }}</li>{% } %}</ul>{{ sprintf(\"%d\", 6 * 7) }}{{ $ctx.resource_path }}";
+        hash<auto> rv = renderPair(template);
+        assertEq(200, rv.trusted.code, rv.trusted.body);
+        assertEq(200, rv.restricted.code, rv.restricted.body);
+        assertEq("<ul><li>A</li><li>B</li></ul>42t.qhtml", rv.restricted.body);
+        assertEq(rv.trusted.body, rv.restricted.body);
+
+        # the handler reports the mode
+        hash<auto> h = addHandler(NOTHING, True);
+        assertTrue(cast<TestFileHandler>(h.handler).isRestricted());
+        h = addHandler(NOTHING, False);
+        assertFalse(cast<TestFileHandler>(h.handler).isRestricted());
+    }
+
+    optionTest() {
+        assertThrows("FILE-HANDLER-OPTION-ERROR", sub () { new FileHandler(tmp.path, "/",
+            {"template_sandbox": "not a sandbox"}); });
+        assertThrows("FILE-HANDLER-OPTION-ERROR", sub () { new FileHandler(tmp.path, "/",
+            {"template_sandbox": new Mutex()}); });
+        assertThrows("FILE-HANDLER-OPTION-ERROR", sub () { new FileHandler(tmp.path, "/",
+            {"template_sandbox": getSandbox(), "template_headers": "x-test"}); });
+        assertThrows("FILE-HANDLER-OPTION-ERROR", sub () { new FileHandler(tmp.path, "/",
+            {"template_sandbox": getSandbox(), "template_headers": ("x-test", 1)}); });
+        assertThrows("FILE-HANDLER-OPTION-ERROR", sub () { new FileHandler(tmp.path + DirSep + "missing-root", "/",
+            {"template_sandbox": getSandbox()}); });
+    }
+
+    #! creates a symbolic link, replacing any file of the same name
+    private makeLink(string target, string link) {
+        if (is_link(link) || is_file(link)) {
+            unlink(link);
+        }
+        symlink(target, link);
+    }
+
+    symlinkTest() {
+        # files and a directory outside of every file root
+        string outside_static = tmp.path + DirSep + "outside-static.txt";
+        string outside_template = tmp.path + DirSep + "outside-template.qhtml";
+        string outside_dir = tmp.path + DirSep + "outside-dir";
+        writeFile(outside_static, "OUTSIDE-STATIC-7857");
+        writeFile(outside_template, "<p>OUTSIDE-TEMPLATE-7857</p>");
+        if (!is_dir(outside_dir)) {
+            mkdir(outside_dir);
+        }
+        writeFile(outside_dir + DirSep + "f.txt", "OUTSIDE-DIR-7857");
+        writeFile(outside_dir + DirSep + "d.qhtml", "<p>OUTSIDE-DIR-TEMPLATE-7857</p>");
+        # a gzip variant outside of the root
+        File gz();
+        gz.open2(tmp.path + DirSep + "outside-page.txt.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        gz.write(gzip(strmul("OUTSIDE-GZIP-7857 ", 200)));
+        gz.close();
+
+        foreach bool restricted in ((False, True)) {
+            hash<auto> h = addHandler(NOTHING, restricted);
+            # the files are older than the pre-compressed variant
+            cast<TestFileHandler>(h.handler).mtime_override = 2020-01-01T00:00:00Z;
+            string root = h.root;
+            writeFile(root + DirSep + "inside.txt", "INSIDE-STATIC-7857");
+            writeFile(root + DirSep + "inside.qhtml", "<p>INSIDE-TEMPLATE-7857</p>");
+            writeFile(root + DirSep + "page.txt", strmul("INSIDE-PAGE-7857 ", 200));
+            makeLink(outside_static, root + DirSep + "out.txt");
+            makeLink(outside_template, root + DirSep + "out.qhtml");
+            makeLink(outside_dir, root + DirSep + "outdir");
+            makeLink(tmp.path + DirSep + "outside-page.txt.gz", root + DirSep + "page.txt.gz");
+            # links inside the root
+            makeLink(root + DirSep + "inside.txt", root + DirSep + "in.txt");
+            makeLink("inside.qhtml", root + DirSep + "in.qhtml");
+            mkdir(root + DirSep + "sub");
+            writeFile(root + DirSep + "sub" + DirSep + "s.txt", "INSIDE-SUB-7857");
+            makeLink(root + DirSep + "sub", root + DirSep + "sublink");
+
+            string mode = restricted ? "restricted" : "trusted";
+            hash<string, string> outside = {
+                "/out.txt": "OUTSIDE-STATIC-7857",
+                "/out.qhtml": "OUTSIDE-TEMPLATE-7857",
+                "/outdir/f.txt": "OUTSIDE-DIR-7857",
+                "/outdir/d.qhtml": "OUTSIDE-DIR-TEMPLATE-7857",
+            };
+            foreach hash<auto> i in (outside.pairIterator()) {
+                hash<auto> rv = request(h.url + i.key);
+                if (restricted) {
+                    assertEq(404, rv.code, mode + " " + i.key + ": " + rv.body);
+                    assertNotContains(i.value, rv.body, mode + " " + i.key);
+                    assertNotContains(tmp.path, rv.body, mode + " " + i.key + " path");
+                } else {
+                    assertEq(200, rv.code, mode + " " + i.key + ": " + rv.body);
+                    assertContains(i.value, rv.body, mode + " " + i.key);
+                }
+            }
+            # the directory outside of the root is not listed
+            hash<auto> rv = request(h.url + "/outdir/");
+            if (restricted) {
+                assertEq(404, rv.code, mode + " outdir: " + rv.body);
+                assertNotContains("f.txt", rv.body, mode + " outdir listing");
+            } else {
+                assertEq(200, rv.code, mode + " outdir: " + rv.body);
+                assertContains("f.txt", rv.body, mode + " outdir listing");
+            }
+            # a pre-compressed variant outside of the root is not served
+            rv = request(h.url + "/page.txt", {"Accept-Encoding": "gzip"});
+            assertEq(200, rv.code, mode + " page.txt");
+            assertEq(strmul(restricted ? "INSIDE-PAGE-7857 " : "OUTSIDE-GZIP-7857 ", 200), rv.body,
+                mode + " page.txt");
+
+            # links inside the root are followed
+            hash<string, string> inside = {
+                "/inside.txt": "INSIDE-STATIC-7857",
+                "/in.txt": "INSIDE-STATIC-7857",
+                "/in.qhtml": "INSIDE-TEMPLATE-7857",
+                "/sublink/s.txt": "INSIDE-SUB-7857",
+            };
+            foreach hash<auto> i in (inside.pairIterator()) {
+                rv = request(h.url + i.key);
+                assertEq(200, rv.code, mode + " " + i.key + ": " + rv.body);
+                assertContains(i.value, rv.body, mode + " " + i.key);
+            }
+            # a range of a file through a link inside the root
+            rv = request(h.url + "/in.txt", {"Range": "bytes=0-5"});
+            assertEq(206, rv.code, mode + " range");
+            assertEq("INSIDE", rv.body, mode + " range");
+            rv = request(h.url + "/sublink/");
+            assertEq(200, rv.code, mode + " sublink listing");
+            assertContains("s.txt", rv.body, mode + " sublink listing");
+
+            # the listing of the root shows the links leading outside only outside of restricted mode
+            rv = request(h.url + "/");
+            assertEq(200, rv.code, mode + " root listing");
+            assertContains(">in.txt<", rv.body, mode + " root listing");
+            if (restricted) {
+                assertNotContains(">out.txt<", rv.body, mode + " root listing");
+                assertNotContains(">outdir<", rv.body, mode + " root listing");
+            } else {
+                assertContains(">out.txt<", rv.body, mode + " root listing");
+                assertContains(">outdir<", rv.body, mode + " root listing");
+            }
+        }
+    }
+
+    raceTest() {
+        string outside_static = tmp.path + DirSep + "race-outside.txt";
+        string outside_template = tmp.path + DirSep + "race-outside.qhtml";
+        writeFile(outside_static, "RACE-OUTSIDE-STATIC-7857");
+        writeFile(outside_template, "<p>RACE-OUTSIDE-TEMPLATE-7857</p>");
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            # the template file is replaced by a link leading outside after it was checked and before it is read
+            string tpath;
+            hash<auto> opt = {
+                "psetup": sub (Program p) {
+                    if (tpath) {
+                        makeLink(outside_template, tpath);
+                    }
+                },
+            };
+            hash<auto> h = addHandler(opt, restricted);
+            tpath = h.root + DirSep + "race.qhtml";
+            writeFile(tpath, "<p>RACE-INSIDE-TEMPLATE-7857</p>");
+            hash<auto> rv = request(h.url + "/race.qhtml");
+            if (restricted) {
+                assertEq(500, rv.code, mode + " template: " + rv.body);
+                assertContains("TEMPLATE-FILE-ERROR", rv.body, mode + " template");
+                assertNotContains("RACE-OUTSIDE-TEMPLATE-7857", rv.body, mode + " template");
+                assertNotContains(tmp.path, rv.body, mode + " template path");
+            } else {
+                assertEq(200, rv.code, mode + " template: " + rv.body);
+                assertContains("RACE-OUTSIDE-TEMPLATE-7857", rv.body, mode + " template");
+            }
+
+            # a static file is replaced by a link leading outside after it was checked and before it is opened
+            TestFileHandler fh = h.handler;
+            fh.headers_hook = sub (string path) {
+                makeLink(outside_static, path);
+            };
+            writeFile(h.root + DirSep + "race.txt", "RACE-INSIDE-STATIC-7857X");
+            rv = request(h.url + "/race.txt");
+            if (restricted) {
+                assertEq(404, rv.code, mode + " static: " + rv.body);
+                assertNotContains("RACE-OUTSIDE-STATIC-7857", rv.body, mode + " static");
+            } else {
+                assertEq(200, rv.code, mode + " static: " + rv.body);
+                assertEq("RACE-OUTSIDE-STATIC-7857", rv.body, mode + " static");
+            }
+            fh.headers_hook = NOTHING;
+        }
+    }
+
+    wallTimeTest() {
+        # an endless template ends with the wall time limit of the sandbox
+        hash<auto> h = addHandler({"template_sandbox": getSandbox(300)}, True);
+        writeFile(h.root + DirSep + "loop.qhtml", "{% while (True) {} %}<p>NEVER-7857</p>");
+        hash<auto> rv = request(h.url + "/loop.qhtml");
+        assertEq(500, rv.code, rv.body);
+        assertContains("SANDBOX-TIMEOUT", rv.body, "timeout");
+        assertNotContains("NEVER-7857", rv.body, "timeout");
+
+        # a manager without a wall time limit or without a memory limit is refused; the same manager with both is
+        # accepted
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setMemoryLimit(256 * 1024 * 1024);
+        assertThrows("FILE-HANDLER-OPTION-ERROR", "wall time limit", sub () { new FileHandler(tmp.path, "/",
+            {"template_sandbox": sm}); });
+        SandboxManager nomem();
+        nomem.setFilesystemDefaultPolicy(False);
+        nomem.setWallTimeLimit(1000);
+        assertThrows("FILE-HANDLER-OPTION-ERROR", "memory limit", sub () { new FileHandler(tmp.path, "/",
+            {"template_sandbox": nomem}); });
+        sm.setWallTimeLimit(1000);
+        FileHandler fh(tmp.path, "/", {"template_sandbox": sm});
+        assertTrue(fh.isRestricted());
+        nomem.setMemoryLimit(256 * 1024 * 1024);
+        fh = new FileHandler(tmp.path, "/", {"template_sandbox": nomem});
+        assertTrue(fh.isRestricted());
+    }
+
+    #! renders a dump of the template headers in a restricted handler with the given options
+    private string dumpHeaders(*hash<auto> opt, *code cx_hook, *softlist<string> credential_headers) {
+        hash<auto> h = addHandler(opt, True);
+        TestFileHandler fh = h.handler;
+        fh.cx_hook = cx_hook;
+        if (credential_headers) {
+            # the handler's opt-in to credential fields (no authenticator of the platform)
+            fh.setRequestCredentialHeaders(credential_headers);
+        }
+        writeFile(h.root + DirSep + "h.qhtml", "<p>{{ sprintf(\"%y\", $ctx.headers) }}</p>");
+        hash<auto> rv = request(h.url + "/h.qhtml", {
+            "X-Api-Key": "KEY7857",
+            "AUTHORIZATION": Credential,
+            "CoOkIe": CookieValue,
+            "X-Custom-7857": "CUSTOM7857",
+            "User-Agent": "UA7857",
+            "Accept-Language": "cs-7857",
+            "Referer": "https://example.com/page?token=REF7857",
+        });
+        assertEq(200, rv.code, rv.body);
+        return rv.body;
+    }
+
+    headerAllowlistTest() {
+        # the trusted context has every field
+        hash<auto> rv = renderPair("<p>{{ sprintf(\"%y\", $ctx.hdr) }}</p>", NOTHING, {
+            "X-Api-Key": "KEY7857",
+            "AUTHORIZATION": Credential,
+            "CoOkIe": CookieValue,
+        });
+        assertEq(200, rv.trusted.code, rv.trusted.body);
+        assertContains("KEY7857", rv.trusted.body, "trusted api key");
+        assertContains(Credential, rv.trusted.body, "trusted credential");
+        assertContains("COOKIE7857", rv.trusted.body, "trusted cookie");
+
+        string body = dumpHeaders();
+        assertNotContains("KEY7857", body, "api key");
+        assertNotContains(Credential, body, "credential");
+        assertNotContains("COOKIE7857", body, "cookie");
+        assertNotContains("CUSTOM7857", body, "custom");
+        # the referer can carry tokens
+        assertNotContains("REF7857", body, "referer");
+        assertContains("UA7857", body, "user agent");
+        assertContains("cs-7857", body, "accept language");
+
+        # field names given with other cases in the request hash are compared in lower case
+        body = dumpHeaders(NOTHING, sub (reference<hash<auto>> cx) {
+            cx.hdr.headers."X-API-KEY" = "UPPER-KEY7857";
+            cx.hdr.headers."User-Agent" = "MIXED-UA7857";
+        });
+        assertNotContains("UPPER-KEY7857", body, "upper-case api key");
+        assertContains("MIXED-UA7857", body, "mixed-case user agent");
+        assertContains("user-agent: ", body, "lower-case name");
+    }
+
+    templateHeadersTest() {
+        string body = dumpHeaders({"template_headers": ("X-Custom-7857",)});
+        assertContains("CUSTOM7857", body, "added field");
+        assertContains("x-custom-7857: ", body, "added field name");
+        assertNotContains("KEY7857", body, "api key");
+        assertNotContains(Credential, body, "credential");
+
+        # a credential field is given only if it is added explicitly
+        # a credential field that the request filter withholds is not given even if it is named in the option
+        body = dumpHeaders({"template_headers": ("Authorization", "x-api-key", "cookie")});
+        assertNotContains(Credential, body, "credential named in template_headers");
+        assertNotContains("COOKIE7857", body, "cookie named in template_headers");
+        assertContains("KEY7857", body, "added api key");
+
+        # the handler's opt-in to the Authorization field (setRequestCredentialHeaders()) is honoured, also without
+        # the option; the cookie is never given
+        body = dumpHeaders(NOTHING, NOTHING, "authorization");
+        assertContains(Credential, body, "opted-in credential");
+        assertNotContains("COOKIE7857", body, "cookie with opt-in");
+        assertNotContains("KEY7857", body, "api key with opt-in");
+
+        # the referer is given only if it is added
+        body = dumpHeaders({"template_headers": ("Referer",)});
+        assertContains("REF7857", body, "added referer");
+    }
+
+    setupLoosensSandboxTest() {
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            SandboxManager sm = getSandbox();
+            bool loosen = False;
+            hash<auto> opt = {
+                "psetup": sub (Program p) {
+                    # loosens the manager itself
+                    if (loosen) {
+                        sm.setFilesystemDefaultPolicy(True);
+                    }
+                },
+                # the trusted handler gets no manager (see addHandler())
+                "template_sandbox": sm,
+            };
+            hash<auto> h = addHandler(opt, restricted);
+            foreach string name in (("a", "b", "c")) {
+                writeFile(h.root + DirSep + name + ".qhtml", sprintf("<p>LOOSE-OK-%s-7857</p>", name));
+            }
+            # a template compiled before the manager is loosened
+            hash<auto> rv = request(h.url + "/a.qhtml");
+            assertEq(200, rv.code, mode + " a: " + rv.body);
+
+            # the setup of the next template loosens the manager
+            loosen = True;
+            rv = request(h.url + "/b.qhtml");
+            loosen = False;
+            if (restricted) {
+                assertEq(500, rv.code, mode + " b: " + rv.body);
+                assertContains("TEMPLATE-SANDBOX-ERROR", rv.body, mode + " b");
+                assertNotContains("LOOSE-OK-b-7857", rv.body, mode + " b");
+            } else {
+                assertEq(200, rv.code, mode + " b: " + rv.body);
+            }
+
+            # the next setup does not loosen the manager, but the manager is not the one that was accepted
+            rv = request(h.url + "/c.qhtml");
+            # the template compiled earlier is refused when it is rendered
+            hash<auto> rv_a = request(h.url + "/a.qhtml");
+            if (restricted) {
+                assertEq(500, rv.code, mode + " c: " + rv.body);
+                assertContains("TEMPLATE-SANDBOX-ERROR", rv.body, mode + " c");
+                assertNotContains("LOOSE-OK-c-7857", rv.body, mode + " c");
+                assertEq(500, rv_a.code, mode + " a again: " + rv_a.body);
+                assertContains("TEMPLATE-SANDBOX-ERROR", rv_a.body, mode + " a again");
+                assertNotContains("LOOSE-OK-a-7857", rv_a.body, mode + " a again");
+            } else {
+                assertEq(200, rv.code, mode + " c: " + rv.body);
+                assertEq(200, rv_a.code, mode + " a again: " + rv_a.body);
+            }
+        }
+    }
+
+    #! creates a hard link with the ln command; Qore has no function for it
+    private makeHardLink(string target, string link) {
+        int rc = system(sprintf("ln '%s' '%s'", target, link));
+        if (rc) {
+            throw "TEST-ERROR", sprintf("ln %y %y: exit code %d", target, link, rc);
+        }
+    }
+
+    templateByRealPathTest() {
+        string source = "<p>{{ 6 * 7 }}-TPL-7857</p>";
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            writeFile(h.root + DirSep + "tpl.qhtml", source);
+            writeFile(h.root + DirSep + "UP.QHTML", source);
+            # a link whose name has another extension; also what a name in another case gives on a file system
+            # that ignores case
+            makeLink("tpl.qhtml", h.root + DirSep + "x.txt");
+            foreach string path in (("/x.txt", "/UP.QHTML")) {
+                hash<auto> rv = request(h.url + path);
+                assertEq(200, rv.code, mode + " " + path + ": " + rv.body);
+                if (restricted) {
+                    # the template is rendered, its source is never served
+                    assertEq("<p>42-TPL-7857</p>", rv.body, mode + " " + path);
+                } else {
+                    assertEq(source, rv.body, mode + " " + path);
+                }
+            }
+            # in restricted mode, a request for the template by a name in another case never gives its source: it is
+            # not found on a file system that respects case, and rendered on one that ignores it
+            if (restricted) {
+                hash<auto> rv = request(h.url + "/TPL.QHTML");
+                assertNotContains("{{", rv.body, mode + " /TPL.QHTML");
+            }
+        }
+    }
+
+    fifoTest() {
+        string fifo = tmp.path + DirSep + "outside.fifo";
+        if (!is_pipe(fifo)) {
+            mkfifo(fifo);
+        }
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            makeLink(fifo, h.root + DirSep + "fifo");
+            hash<auto> rv = request(h.url + "/fifo");
+            # outside of restricted mode, the target is not a regular file; in restricted mode, it is not found
+            assertEq(restricted ? 404 : 400, rv.code, mode + ": " + rv.body);
+        }
+    }
+
+    hardLinkTest() {
+        string outside_static = tmp.path + DirSep + "hard-outside.txt";
+        string outside_template = tmp.path + DirSep + "hard-outside.qhtml";
+        writeFile(outside_static, "HARD-OUTSIDE-7857");
+        writeFile(outside_template, "<p>HARD-OUTSIDE-TEMPLATE-7857</p>");
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            makeHardLink(outside_static, h.root + DirSep + "hard.txt");
+            makeHardLink(outside_template, h.root + DirSep + "hard.qhtml");
+            # a file of the root with a second link in the root
+            writeFile(h.root + DirSep + "twice.txt", "TWICE-7857");
+            makeHardLink(h.root + DirSep + "twice.txt", h.root + DirSep + "twice2.txt");
+            writeFile(h.root + DirSep + "once.txt", "ONCE-7857");
+            hash<string, string> files = {
+                "/hard.txt": "HARD-OUTSIDE-7857",
+                "/hard.qhtml": "HARD-OUTSIDE-TEMPLATE-7857",
+                "/twice.txt": "TWICE-7857",
+            };
+            foreach hash<auto> i in (files.pairIterator()) {
+                hash<auto> rv = request(h.url + i.key);
+                if (restricted) {
+                    assertEq(404, rv.code, mode + " " + i.key + ": " + rv.body);
+                    assertNotContains(i.value, rv.body, mode + " " + i.key);
+                } else {
+                    assertEq(200, rv.code, mode + " " + i.key + ": " + rv.body);
+                    assertContains(i.value, rv.body, mode + " " + i.key);
+                }
+            }
+            hash<auto> rv = request(h.url + "/once.txt");
+            assertEq(200, rv.code, mode + " once: " + rv.body);
+            assertEq("ONCE-7857", rv.body, mode + " once");
+            # the file is given a second link after it was checked and before it is opened
+            TestFileHandler fh = h.handler;
+            fh.headers_hook = sub (string path) {
+                makeHardLink(path, path + ".second");
+            };
+            writeFile(h.root + DirSep + "late.txt", strmul("LATE-7857 ", 200));
+            rv = request(h.url + "/late.txt", {"Range": "bytes=0-3"});
+            fh.headers_hook = NOTHING;
+            if (restricted) {
+                assertEq(404, rv.code, mode + " late: " + rv.body);
+            } else {
+                assertEq(206, rv.code, mode + " late: " + rv.body);
+                assertEq("LATE", rv.body, mode + " late");
+            }
+        }
+    }
+
+    setupSeesSandboxTest() {
+        foreach bool restricted in ((False, True)) {
+            hash<auto> seen;
+            hash<auto> opt = {
+                "psetup": sub (Program p) {
+                    seen = {
+                        "sandbox": exists p.getSandboxManager(),
+                        "restricted": (p.getParseOptions() & StaticTextTemplateBase::RestrictedTemplateParseOptions)
+                            == StaticTextTemplateBase::RestrictedTemplateParseOptions,
+                    };
+                },
+            };
+            hash<auto> h = addHandler(opt, restricted);
+            writeFile(h.root + DirSep + "s.qhtml", "<p>SEEN-7857</p>");
+            hash<auto> rv = request(h.url + "/s.qhtml");
+            assertEq(200, rv.code, rv.body);
+            # the setup code gets a Program that has the manager and the restricted options already
+            assertEq({"sandbox": restricted, "restricted": restricted}, seen);
+        }
+    }
+
+    sandboxSetAgainTest() {
+        foreach bool restricted in ((False, True)) {
+            # a manager with the same configuration as the one of the handler
+            SandboxManager other = getSandbox();
+            hash<auto> opt = {
+                "psetup": sub (Program p) {
+                    p.importFunction("read_file_for_template");
+                    p.setSandboxManager(other);
+                },
+            };
+            hash<auto> h = addHandler(opt, restricted);
+            writeFile(h.root + DirSep + "a.qhtml", sprintf("<p>{{ $ctx.%s.read ? read_file_for_template(%y) : "
+                "\"BENIGN-7857\" }}</p>", restricted ? "params" : "hdr.params", secret_path));
+            hash<auto> rv = request(h.url + "/a.qhtml");
+            assertEq(200, rv.code, rv.body);
+            assertContains("BENIGN-7857", rv.body, "first");
+            # the manager that the setup code gave is loosened after the setup; the handler's manager governs the
+            # template, so the file is still refused
+            other.setFilesystemDefaultPolicy(True);
+            rv = request(h.url + "/a.qhtml?read=1");
+            if (restricted) {
+                assertEq(500, rv.code, rv.body);
+                assertContains("FILESYSTEM-ACCESS-DENIED", rv.body, "restricted");
+                assertNotContains(Secret, rv.body, "restricted");
+            } else {
+                assertEq(200, rv.code, rv.body);
+                assertContains(Secret, rv.body, "trusted");
+            }
+        }
+    }
+
+    positiveOptionsTest() {
+        int positive = PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE
+            | PO_ENABLE_DEBUG | PO_ALLOW_STATEMENT_NO_EFFECT | PO_ALLOW_RETURNS;
+        list<int> seen = ();
+        hash<auto> opt = {
+            "po": StaticTextTemplateBase::DefaultProgramOptions | positive,
+            "psetup": sub (Program p) { seen += p.getParseOptions(); },
+        };
+        hash<auto> h = addHandler(opt, True);
+        writeFile(h.root + DirSep + "p.qhtml", "<p>POSITIVE-7857</p>");
+        hash<auto> rv = request(h.url + "/p.qhtml");
+        assertEq(200, rv.code, rv.body);
+        assertEq(1, seen.size());
+        assertEq(0, seen[0] & positive, "no options that give more freedom");
+        # the template cannot use what the options would allow
+        writeFile(h.root + DirSep + "pc.qhtml", "<p>{{ ProgramControl::getAllPrograms().size() }}</p>");
+        rv = request(h.url + "/pc.qhtml");
+        assertEq(500, rv.code, rv.body);
+        assertContains("TEMPLATE-ERROR", rv.body, "ProgramControl");
+    }
+
+    streamLinkTest() {
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            # with a stat cache, so that a cached status cannot let a link through
+            hash<auto> h = addHandler({"stat_cache_ttl": 60s}, restricted);
+            TestFileHandler fh = h.handler;
+            # streamed as it is (identity); the file is given a second link after it was checked
+            string path = h.root + DirSep + "stream.txt";
+            writeFile(path, "STREAM-7857");
+            fh.headers_hook = sub (string p) {
+                makeHardLink(p, p + ".second");
+            };
+            hash<auto> rv = request(h.url + "/stream.txt");
+            fh.headers_hook = NOTHING;
+            if (restricted) {
+                assertEq(404, rv.code, mode + " race: " + rv.body);
+                assertNotContains("STREAM-7857", rv.body, mode + " race");
+            } else {
+                assertEq(200, rv.code, mode + " race: " + rv.body);
+                assertEq("STREAM-7857", rv.body, mode + " race");
+            }
+
+            # the status of a file is cached with one link; the file is given a second link afterwards
+            string cpath = h.root + DirSep + "cached.txt";
+            writeFile(cpath, "CACHED-7857");
+            rv = request(h.url + "/cached.txt");
+            assertEq(200, rv.code, mode + " cached first: " + rv.body);
+            makeHardLink(cpath, cpath + ".second");
+            rv = request(h.url + "/cached.txt");
+            if (restricted) {
+                assertEq(404, rv.code, mode + " cached: " + rv.body);
+            } else {
+                assertEq(200, rv.code, mode + " cached: " + rv.body);
+            }
+
+            # the same for a template that is compiled already, which is not read again
+            string tpath = h.root + DirSep + "cached.qhtml";
+            writeFile(tpath, "<p>CACHED-TEMPLATE-7857</p>");
+            rv = request(h.url + "/cached.qhtml");
+            assertEq(200, rv.code, mode + " cached template first: " + rv.body);
+            makeHardLink(tpath, tpath + ".second");
+            rv = request(h.url + "/cached.qhtml");
+            if (restricted) {
+                assertEq(404, rv.code, mode + " cached template: " + rv.body);
+            } else {
+                assertEq(200, rv.code, mode + " cached template: " + rv.body);
+            }
+        }
+    }
+
+    precompressedLinkTest() {
+        string source = "<p>{{ 6 * 7 }}-PRECOMPRESSED-SOURCE-7857</p>";
+        string content = strmul("PLAIN-7857 ", 200);
+        # outside of restricted mode, the link is followed as before; the template source is then sent as the gzip
+        # variant, which the client cannot decode, so only restricted mode is requested here
+        hash<auto> h = addHandler(NOTHING, True);
+        # the file is older than the variant
+        cast<TestFileHandler>(h.handler).mtime_override = 2020-01-01T00:00:00Z;
+        writeFile(h.root + DirSep + "tpl.qhtml", source);
+        writeFile(h.root + DirSep + "x.txt", content);
+        # the gzip variant of x.txt is a link to the template
+        makeLink("tpl.qhtml", h.root + DirSep + "x.txt.gz");
+        hash<auto> info;
+        hash<auto> rv = client.send(NOTHING, "GET", h.url + "/x.txt", {"Accept-Encoding": "gzip"}, NOTHING, \info);
+        assertEq(200, info."response-headers".status_code);
+        string body = rv.body.typeCode() == NT_BINARY ? rv.body.toString() : rv.body;
+        # the file itself is sent, compressed on the fly, never the template source
+        assertEq(content, body);
+        assertNotContains("PRECOMPRESSED-SOURCE-7857", body, "source");
+        # a variant that is the file itself is used
+        File gz();
+        gz.open2(h.root + DirSep + "own.txt.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        gz.write(gzip(strmul("OWN-GZIP-7857 ", 200)));
+        gz.close();
+        writeFile(h.root + DirSep + "own.txt", content);
+        rv = client.send(NOTHING, "GET", h.url + "/own.txt", {"Accept-Encoding": "gzip"}, NOTHING, \info);
+        body = rv.body.typeCode() == NT_BINARY ? rv.body.toString() : rv.body;
+        assertEq(strmul("OWN-GZIP-7857 ", 200), body, "own variant");
+    }
+
+    outsideAsMissingTest() {
+        string outside = tmp.path + DirSep + "missing-outside.txt";
+        writeFile(outside, "MISSING-OUTSIDE-7857");
+        # a POST is answered in the same way for a link leading outside and for a file that does not exist
+        hash<auto> h = addHandler(NOTHING, True);
+        makeLink(outside, h.root + DirSep + "out.txt");
+        hash<auto> info;
+        client.send("x", "POST", h.url + "/out.txt", {"Content-Type": "text/plain"}, NOTHING, \info);
+        int outside_code = info."response-headers".status_code;
+        client.send("x", "POST", h.url + "/missing.txt", {"Content-Type": "text/plain"}, NOTHING, \info);
+        int missing_code = info."response-headers".status_code;
+        assertEq(missing_code, outside_code, "POST");
+        assertEq(501, outside_code, "POST");
+
+        # with a default target, both are answered with the default target
+        h = addHandler({"default_target": "index.html"}, True);
+        writeFile(h.root + DirSep + "index.html", "DEFAULT-7857");
+        makeLink(outside, h.root + DirSep + "out.txt");
+        hash<auto> rv_outside = request(h.url + "/out.txt");
+        hash<auto> rv_missing = request(h.url + "/missing.txt");
+        assertEq(rv_missing.code, rv_outside.code);
+        assertEq("DEFAULT-7857", rv_outside.body);
+        assertEq(rv_missing.body, rv_outside.body);
+    }
+
+    swappedLinkTest() {
+        string source = "<p>{{ 6 * 7 }}-SWAPPED-SOURCE-7857</p>";
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            TestFileHandler fh = h.handler;
+            writeFile(h.root + DirSep + "tpl.qhtml", source);
+            # each way of opening a served file: streamed, compressed on the fly and a range
+            list<hash<auto>> cases = (
+                {"name": "streamed", "headers": NOTHING},
+                {"name": "compressed", "headers": {"Accept-Encoding": "gzip"}, "size": 2000},
+                {"name": "range", "headers": {"Range": "bytes=0-3"}},
+            );
+            foreach hash<auto> c in (cases) {
+                string path = h.root + DirSep + c.name + ".txt";
+                writeFile(path, strmul("S", c.size ?? 10));
+                # the file is replaced by a link to the template after it was checked and before it is opened
+                fh.headers_hook = sub (string p) {
+                    makeLink(h.root + DirSep + "tpl.qhtml", p);
+                };
+                hash<auto> rv = request(h.url + "/" + c.name + ".txt", c.headers);
+                fh.headers_hook = NOTHING;
+                if (restricted) {
+                    assertEq(404, rv.code, sprintf("%s %s: %s", mode, c.name, rv.body));
+                    assertNotContains("<p>{{", rv.body, mode + " " + c.name);
+                } else if (c.name == "streamed") {
+                    # outside of restricted mode, the link is followed as before: the start of the template source
+                    # is sent (as many bytes as the file had)
+                    assertContains("<p>{{", rv.body, mode + " " + c.name);
+                }
+            }
+        }
+
+        # a pre-compressed variant replaced by a link after the checks is not used: the file itself is sent
+        hash<auto> h = addHandler(NOTHING, True);
+        TestFileHandler fh = h.handler;
+        fh.mtime_override = 2020-01-01T00:00:00Z;
+        string content = strmul("VARIANT-FILE-7857 ", 200);
+        writeFile(h.root + DirSep + "v.txt", content);
+        File gz();
+        gz.open2(h.root + DirSep + "v.txt.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        gz.write(gzip(content));
+        gz.close();
+        File tgz();
+        tgz.open2(h.root + DirSep + "tpl.qhtml.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        tgz.write(gzip(source));
+        tgz.close();
+        fh.headers_hook = sub (string p) {
+            makeLink(h.root + DirSep + "tpl.qhtml.gz", p + ".gz");
+        };
+        hash<auto> info;
+        hash<auto> rv = client.send(NOTHING, "GET", h.url + "/v.txt", {"Accept-Encoding": "gzip"}, NOTHING, \info);
+        fh.headers_hook = NOTHING;
+        string body = rv.body.typeCode() == NT_BINARY ? rv.body.toString() : rv.body;
+        assertEq(200, info."response-headers".status_code, "variant");
+        assertEq(content, body, "variant");
+    }
+
+    swappedFifoTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("no FIFOs");
+        }
+        # restricted mode only: outside of it, the open of a FIFO blocks as before
+        hash<auto> h = addHandler(NOTHING, True);
+        TestFileHandler fh = h.handler;
+        foreach hash<auto> c in (({"name": "streamed", "headers": NOTHING},
+                {"name": "range", "headers": {"Range": "bytes=0-3"}})) {
+            string path = h.root + DirSep + c.name + "-fifo.txt";
+            writeFile(path, "FIFO-7857");
+            # the file is replaced by a FIFO after it was checked and before it is opened
+            fh.headers_hook = sub (string p) {
+                unlink(p);
+                mkfifo(p);
+            };
+            date start = now_us();
+            hash<auto> rv = request(h.url + "/" + c.name + "-fifo.txt", c.headers);
+            fh.headers_hook = NOTHING;
+            assertEq(404, rv.code, c.name + ": " + rv.body);
+            # the request ends without waiting for the FIFO (the client timeout is 20 seconds)
+            assertLt(10s, now_us() - start, c.name);
+        }
+
+        # a template file replaced by a FIFO before it is read
+        string tpath = h.root + DirSep + "fifo.qhtml";
+        hash<auto> opt = {
+            "psetup": sub (Program p) {
+                unlink(tpath);
+                mkfifo(tpath);
+            },
+        };
+        h = addHandler(opt, True);
+        tpath = h.root + DirSep + "fifo.qhtml";
+        writeFile(tpath, "<p>FIFO-TEMPLATE-7857</p>");
+        hash<auto> rv = request(h.url + "/fifo.qhtml");
+        assertEq(500, rv.code, rv.body);
+        assertContains("TEMPLATE-FILE-ERROR", rv.body, "template");
+    }
+
+    outsideIndexTest() {
+        string outside = tmp.path + DirSep + "outside-index.html";
+        writeFile(outside, "OUTSIDE-INDEX-7857");
+        hash<auto> h = addHandler(NOTHING, True);
+        # an index that leads outside to a file that exists, and one that leads outside to a file that does not
+        foreach hash<auto> c in (({"dir": "existing", "target": outside},
+                {"dir": "dangling", "target": tmp.path + DirSep + "no-such-index.html"},
+                {"dir": "none"})) {
+            mkdir(h.root + DirSep + c.dir);
+            writeFile(h.root + DirSep + c.dir + DirSep + "file.txt", "F");
+            if (c.target) {
+                makeLink(c.target, h.root + DirSep + c.dir + DirSep + "index.html");
+            }
+        }
+        hash<auto> none = request(h.url + "/none/");
+        assertEq(200, none.code, none.body);
+        foreach string dir in (("existing", "dangling")) {
+            hash<auto> rv = request(h.url + "/" + dir + "/");
+            # answered as a directory without an index: the listing
+            assertEq(none.code, rv.code, dir + ": " + rv.body);
+            assertContains(">file.txt<", rv.body, dir);
+            assertNotContains("OUTSIDE-INDEX-7857", rv.body, dir);
+        }
+    }
+
+    realPathSwapTest() {
+        string source = "<p>{{ 6 * 7 }}-REAL-PATH-SOURCE-7857</p>";
+        hash<auto> h = addHandler(NOTHING, True);
+        TestFileHandler fh = h.handler;
+        writeFile(h.root + DirSep + "tpl.qhtml", source);
+        string path = h.root + DirSep + "x.txt";
+        writeFile(path, strmul("X", source.size()));
+        # x.txt is a regular file when its real path is resolved, and a link to the template when its status is read
+        # and when it is opened
+        fh.real_path_hook = sub (string real_path) {
+            if (real_path =~ /x\.txt$/) {
+                makeLink(h.root + DirSep + "tpl.qhtml", real_path);
+            }
+        };
+        hash<auto> rv = request(h.url + "/x.txt");
+        fh.real_path_hook = NOTHING;
+        assertEq(404, rv.code, rv.body);
+        assertNotContains("<p>{{", rv.body, "template source");
+    }
+
+    variantOpenSwapTest() {
+        string content = strmul("VARIANT-OPEN-FILE-7857 ", 200);
+        hash<auto> h = addHandler(NOTHING, True);
+        TestFileHandler fh = h.handler;
+        fh.mtime_override = 2020-01-01T00:00:00Z;
+        writeFile(h.root + DirSep + "v.txt", content);
+        # the variant has content of its own, so that the response shows whether it was used; the other file has
+        # the same size, so that the response shows what was opened (a file of another size would not match the
+        # Content-Length that the variant's status gives)
+        string variant = strmul("VARIANT-OPEN-GZ-7857 ", 200);
+        string other = strmul("VARIANT-OPEN-ZZ-7857 ", 200);
+        binary variant_gz = gzip(variant);
+        binary other_gz = gzip(other);
+        assertEq(variant_gz.size(), other_gz.size(), "the compressed files have the same size");
+        File gz();
+        gz.open2(h.root + DirSep + "v.txt.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        gz.write(variant_gz);
+        gz.close();
+        File ogz();
+        ogz.open2(h.root + DirSep + "other.txt.gz", O_CREAT | O_WRONLY | O_TRUNC);
+        ogz.write(other_gz);
+        ogz.close();
+        # without a change, the variant is sent
+        hash<auto> vinfo;
+        hash<auto> vrv = client.send(NOTHING, "GET", h.url + "/v.txt", {"Accept-Encoding": "gzip"}, NOTHING,
+            \vinfo);
+        assertEq(variant, vrv.body.typeCode() == NT_BINARY ? vrv.body.toString() : vrv.body, "variant used");
+        # the variant is replaced by a link to another file after its status and its real path were checked, and
+        # before it is opened (the ETag of the variant is generated in between)
+        fh.etag_hook = sub (*string suffix) {
+            if (suffix == "gzip") {
+                makeLink(h.root + DirSep + "other.txt.gz", h.root + DirSep + "v.txt.gz");
+            }
+        };
+        hash<auto> info;
+        hash<auto> rv = client.send(NOTHING, "GET", h.url + "/v.txt", {"Accept-Encoding": "gzip"}, NOTHING, \info);
+        fh.etag_hook = NOTHING;
+        string body = rv.body.typeCode() == NT_BINARY ? rv.body.toString() : rv.body;
+        assertEq(200, info."response-headers".status_code);
+        # the opened file is not the variant that was checked: the file itself is sent
+        assertEq(content, body);
+        assertNotContains("VARIANT-OPEN-ZZ-7857", body, "other file");
+    }
+
+    removedFileTest() {
+        # a file larger than the compression threshold, to be compressed on the fly
+        string content = strmul("REMOVED-7857 ", 200);
+        # each way of opening a served file: on-the-fly compression and a range read with ReadOnlyFile, streaming
+        # with FileInputStream
+        list<hash<auto>> cases = (
+            {"name": "compressed", "headers": {"Accept-Encoding": "gzip"}},
+            {"name": "range", "headers": {"Range": "bytes=0-5"}},
+            {"name": "streamed", "headers": NOTHING},
+        );
+        foreach bool restricted in ((False, True)) {
+            string mode = restricted ? "restricted" : "trusted";
+            hash<auto> h = addHandler(NOTHING, restricted);
+            TestFileHandler fh = h.handler;
+            foreach hash<auto> c in (cases) {
+                string path = h.root + DirSep + c.name + ".txt";
+                writeFile(path, content);
+                # the file is removed after it was found and before it is opened
+                fh.headers_hook = sub (string p) {
+                    unlink(p);
+                };
+                hash<auto> rv = request(h.url + "/" + c.name + ".txt", c.headers);
+                fh.headers_hook = NOTHING;
+                assertEq(404, rv.code, sprintf("%s %s: %s", mode, c.name, rv.body));
+                assertNotContains("REMOVED-7857", rv.body, mode + " " + c.name);
+            }
+        }
+    }
+}

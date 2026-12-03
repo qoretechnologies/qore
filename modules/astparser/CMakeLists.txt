@@ -152,14 +152,15 @@ set(QORE_DOX_ASTPARSER_TMPL_SRC
 # The highlight query of the grammar is compiled into the module for AstTree::getHighlights()
 set(ASTPARSER_HIGHLIGHT_QUERY ${TS_QORE_GRAMMAR_DIR}/queries/highlights.scm)
 set(ASTPARSER_HIGHLIGHT_QUERY_HEADER ${CMAKE_CURRENT_BINARY_DIR}/astparser_highlight_query.h)
-add_custom_command(
-    OUTPUT ${ASTPARSER_HIGHLIGHT_QUERY_HEADER}
+# The script rewrites the header only when its content changes, so that the module is not compiled again for nothing;
+# the module reaches it through the astparser-highlight-query target (see cmake/QoreStampedCommand.cmake, qore#7902)
+include("${CMAKE_SOURCE_DIR}/cmake/QoreStampedCommand.cmake")
+qore_stamped_command_target(astparser-highlight-query
+    STAMP ${ASTPARSER_HIGHLIGHT_QUERY_HEADER}.stamp BYPRODUCTS ${ASTPARSER_HIGHLIGHT_QUERY_HEADER}
     COMMAND ${CMAKE_COMMAND} -DINPUT=${ASTPARSER_HIGHLIGHT_QUERY} -DOUTPUT=${ASTPARSER_HIGHLIGHT_QUERY_HEADER}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedHighlightQuery.cmake
     DEPENDS ${ASTPARSER_HIGHLIGHT_QUERY} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedHighlightQuery.cmake
-    COMMENT "Embedding the Qore highlight query"
-    VERBATIM
-)
+    COMMENT "Embedding the Qore highlight query")
 
 qore_wrap_qpp_value(ASTPARSER_QPP_SOURCES DOXLIST _dox_src METALIST ASTPARSER_QPP_META_SRC ${ASTPARSER_QPP_SRC})
 add_custom_target(ASTPARSER_QPP_GENERATED_FILES DEPENDS qpp ${ASTPARSER_QPP_SOURCES})
@@ -192,7 +193,7 @@ if (SINGLE_COMPILATION_UNIT)
     # rewritten only when it changes, so a reconfigure does not rebuild the module (see qore_write_generated_source())
     qore_write_generated_source(${ASTPARSER_SCU_PATH} "${_scu_content}")
 
-    add_library(${astparser_module_name} MODULE ${ASTPARSER_SCU_PATH} ${ASTPARSER_HIGHLIGHT_QUERY_HEADER})
+    add_library(${astparser_module_name} MODULE ${ASTPARSER_SCU_PATH})
 
     # Declare file-level dependencies so cmake rebuilds the SCU object when
     # any generated file changes (qpp → .cpp)
@@ -212,8 +213,7 @@ if (SINGLE_COMPILATION_UNIT)
         LINK_DEPENDS "$<TARGET_FILE:tree-sitter-qore-grammar>"
     )
 else (SINGLE_COMPILATION_UNIT)
-    add_library(${astparser_module_name} MODULE ${ASTPARSER_CPP_SRC} ${ASTPARSER_QPP_SOURCES}
-        ${ASTPARSER_HIGHLIGHT_QUERY_HEADER})
+    add_library(${astparser_module_name} MODULE ${ASTPARSER_CPP_SRC} ${ASTPARSER_QPP_SOURCES})
 endif (SINGLE_COMPILATION_UNIT)
 
 # Link against tree-sitter libraries and add include paths
@@ -223,7 +223,8 @@ target_include_directories(${astparser_module_name} PRIVATE
 )
 target_link_libraries(${astparser_module_name} tree-sitter-lib tree-sitter-qore-grammar)
 
-add_dependencies(${astparser_module_name} libqore ASTPARSER_QPP_GENERATED_FILES)
+# astparser-highlight-query: the header, which the module includes
+add_dependencies(${astparser_module_name} libqore ASTPARSER_QPP_GENERATED_FILES astparser-highlight-query)
 set(MODULE_DOX_INPUT ${CMAKE_BINARY_DIR}/modules/astparser/mainpage.dox
     ${CMAKE_BINARY_DIR}/modules/astparser/release-notes.dox ${_dox_src})
 qore_binary_module_qore(${astparser_module_name} "${VERSION}" "/${VERSION}")

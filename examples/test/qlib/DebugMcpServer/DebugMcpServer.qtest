@@ -651,6 +651,45 @@ public class DebugMcpServerTest inherits QUnit::Test {
         e = callError(c, "qore_debug_command", {"command": "script /tmp/x"});
         assertEq("DEBUG-MCP-ERROR", e.err);
         call(c, "qore_debug_terminate");
+
+        # hit conditions for the first hits (#5568): a logpoint that logs only its first two hits, and a breakpoint
+        # that pauses only at its first hit; i is 0 to 4 at the five hits of line 9
+        call(c, "qore_debug_launch", {"script": path});
+        r = call(c, "qore_debug_set_breakpoint", {"location": "target.q 9", "hit_condition": "<= 2",
+            "log_message": "first i={i}"});
+        assertTrue(r.ok, r.error);
+        r = call(c, "qore_debug_set_breakpoint", {"location": "target.q 9", "hit_condition": "< 2"});
+        assertTrue(r.ok, r.error);
+        r = call(c, "qore_debug_command", {"command": "break list"});
+        assertRegex("hitcondition: <= 2 .*log: first i=\\{i\\}", r.text);
+        assertRegex("hitcondition: < 2", r.text);
+        r = call(c, "qore_debug_continue");
+        list<hash<auto>> stops = select r.events, $1.reason == "breakpoint";
+        assertEq((9,), map $1.line, stops, sprintf("%y", r.events));
+        # the logpoint is checked with the breakpoint at the first hit
+        string log_out = r.logOutput ?? "";
+        r = call(c, "qore_debug_evaluate", {"expression": "i"});
+        assertEq("0", r.value);
+        # the program runs to its end without pausing again; the logpoint logged its first two hits only
+        r = call(c, "qore_debug_continue");
+        assertEq({}, r.programEnd, sprintf("%y", r - "logOutput"));
+        assertEq((), select r.events, $1.reason == "breakpoint");
+        assertEq("total: 15\n", r.programOutput);
+        log_out += r.logOutput ?? "";
+        list<string> lines = select log_out.split("\n"), $1.val();
+        assertEq(2, lines.size(), log_out);
+        assertRegex("^\\[thread [0-9]+\\] first i=0$", lines[0]);
+        assertRegex("^\\[thread [0-9]+\\] first i=1$", lines[1]);
+        call(c, "qore_debug_terminate");
+
+        # negative: a hit condition with an operator without a number is refused, and no breakpoint is kept
+        call(c, "qore_debug_launch", {"script": path});
+        r = call(c, "qore_debug_set_breakpoint", {"location": "target.q 9", "hit_condition": "<="});
+        assertFalse(r.ok);
+        assertRegex("invalid hit condition", r.error);
+        r = call(c, "qore_debug_command", {"command": "break list"});
+        assertFalse(r.text =~ /target.q:9/, r.text);
+        call(c, "qore_debug_terminate");
     }
 
     errorTest() {

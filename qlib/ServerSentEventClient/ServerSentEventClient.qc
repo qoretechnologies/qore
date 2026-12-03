@@ -236,8 +236,12 @@ ServerSentEventClient sse(\event(), {
           either validation option is configured
 
         @throw SSE-ERROR unknown scheme, missing 'url' key in option hash; invalid option value
+
+        @note In the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network cannot
+            call it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(hash<auto> opts) {
+    constructor(hash<auto> opts) [dom=NETWORK] {
         constructorInit(opts);
     }
 

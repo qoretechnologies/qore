@@ -46,7 +46,8 @@ class ProgramTakeOverConcurrentTest inherits QUnit::Test {
     }
 
     #! takes over the Program object with the given method; returns "ok" or the exception code
-    static string take(string form, Program p) {
+    #! (the object is given as auto: a deleted Program object is no value for the class type, qore#7779)
+    static string take(string form, auto p) {
         try {
             switch (form) {
                 case "loadApplyToUserModule":
@@ -71,7 +72,8 @@ class ProgramTakeOverConcurrentTest inherits QUnit::Test {
     }
 
     #! returns "ok" or the exception code of a call on the Program object
-    static string use(Program p) {
+    #! (given as auto, as the object can be deleted)
+    static string use(auto p) {
         try {
             p.getProgramId();
             return "ok";
@@ -175,8 +177,8 @@ class ProgramTakeOverConcurrentTest inherits QUnit::Test {
                 on_exit deleted.dec();
                 delete d;
             }();
-            # the object has no private data once its destructor has run; it is not marked deleted until the thread
-            # running in the Program ends
+            # the object has no private data once its destructor has run, and it is reported as being deleted (qore#8035,
+            # not as an object of another class); it is not marked deleted until the thread running in the Program ends
             date deadline = now_us() + milliseconds(Timeout);
             string err;
             while ((err = use(p)) == "ok") {
@@ -185,7 +187,7 @@ class ProgramTakeOverConcurrentTest inherits QUnit::Test {
                 }
                 usleep(1ms);
             }
-            assertEq("OBJECT-INCOMPATIBLE", err, form + ": the object is being deleted");
+            assertEq("OBJECT-ALREADY-DELETED", err, form + ": the object is being deleted");
 
             # the take-over finds no private data
             release.dec();

@@ -24,7 +24,7 @@
           "message": "La chiave API Aftership usata per l'autenticazione; inviata come intestazione `as-api-key`.\n\nOttieni la tua chiave API dal [Dashboard Aftership](https://admin.aftership.com/)"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

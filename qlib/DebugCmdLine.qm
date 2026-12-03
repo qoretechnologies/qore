@@ -49,6 +49,9 @@ module DebugCmdLine {
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
 
     @subsection dcl_v0_1_3 v0.1.3
+    - a \c "warning" event of the debug server (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning") is shown as
+      <tt>warning: </tt> and its description, and in JSON mode as an \c "event" object
+      (<a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
     - a statement can be given as a function name without the types of its parameters when the function has one
       variant (<a href="https://github.com/qoretechnologies/qore/issues/5558">issue 5558</a>)
     - the results of commands and the values of variables are printed in YAML style (the \c "%Y" format of
@@ -122,6 +125,8 @@ module DebugCmdLine {
       call stack with \c -v; the unused \c -r option of \c qdbg-server is removed; \c qdbg-server listens on
       \c 127.0.0.1 unless a listener is given with \c -l, and with \c -k or the \c QDBG_SERVER_TOKEN environment
       variable it requires a bearer token from its clients (see @ref debugging_remote)
+    - @ref DebugCmdLine::DebugCommandLine::loadSession() "loadSession()" and \c session \c load read a session file
+      only if the calling code may use the file system (qore#8205)
 
     @subsection dcl_v0_1_2 v0.1.2
     - removed Linenoise stuff to new module
@@ -2696,7 +2701,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             @throw DEBUG-COMMAND-FILE a command failed; its error and the line of the file are shown
             @throw DEBUG-COMMAND the file cannot be read; the files run one another more than MaxCommandFileDepth times
         */
-        public bool runCommandFile(string fn) {
+        public bool runCommandFile(string fn) [dom=FILESYSTEM] {
             if (commandFileDepth >= MaxCommandFileDepth) {
                 throw "DEBUG-COMMAND", sprintf("%s: more than %d files of commands run one another", fn,
                     MaxCommandFileDepth);
@@ -2754,7 +2759,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         #! Saves the breakpoints of the debugged programs and the settings of the debugger to a file
         /** @see loadSession()
         */
-        public saveSession(string fn) {
+        public saveSession(string fn) [dom=FILESYSTEM] {
             hash<auto> sh.session.programs = doCommand({"cmd": "session/get"}, False).result ?? {};
             sh.settings = getSessionSettings();
             File f();
@@ -3140,7 +3145,8 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             bool paused;
             {
                 AutoLock al(stopLock);
-                paused = waitForStopIntern(waitTimeout);
+                # keep the stop pending across the timeout so pauseAfterTimeout() can check it under stopLock
+                paused = waitForStopIntern(waitTimeout, True);
             }
             if (!paused) {
                 pauseAfterTimeout();
@@ -3167,8 +3173,12 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         }
 
         #! Waits for the stop that is expected, as long as the wait timeout at most; returns @ref False if the time
-        #! passed, and the stop is no longer expected; stopLock must be held
-        private bool waitForStopIntern(int timeout_ms) {
+        #! passed; stopLock must be held
+        /** @param timeout_ms the time limit of the wait in milliseconds; 0 for none
+            @param keep_expected if @ref True, the stop stays expected when the time passes, so that a thread that
+            pauses or ends right after it is not missed (see pauseAfterTimeout()); otherwise it is no longer expected
+        */
+        private bool waitForStopIntern(int timeout_ms, bool keep_expected = False) {
             if (!timeout_ms) {
                 while (stopPending) {
                     stopCond.wait(stopLock);
@@ -3179,7 +3189,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             while (stopPending) {
                 int remaining = deadline - clock_getmicros();
                 if (remaining <= 0) {
-                    stopPending = False;
+                    if (!keep_expected) {
+                        stopPending = False;
+                    }
                     return False;
                 }
                 stopCond.wait(stopLock, microseconds(remaining));
@@ -3188,20 +3200,39 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         }
 
         #! Pauses the current program after no thread paused in time, and waits for the pause; see waitForStop()
+        /** After the first wait times out, this method checks under stopLock whether the stop is still pending.
+            If a matching event has already ended the wait, the method returns without a warning or a pause request.
+            A matching event after the check ends the wait for the pause immediately, even if the debugger then
+            prints the warning or sends the request. A pause of any thread matches, as does a detach of the thread
+            identified by stopTid (or any thread if stopTid was omitted).
+        */
         private pauseAfterTimeout() {
-            setCommandTimedOut();
+            # the stop is no longer expected if this ends with an exception
+            on_error cancelStop();
             *softint pgm_id = getContextValue('programId');
+            {
+                AutoLock al(stopLock);
+                if (!stopPending) {
+                    # a thread paused or ended after the time passed
+                    return;
+                }
+                if (!exists pgm_id) {
+                    # there is no program to pause
+                    stopPending = False;
+                    stopCond.broadcast();
+                }
+            }
+            setCommandTimedOut();
             if (!exists pgm_id) {
                 printfImpl("%s\n", tc.warning(sprintf("No thread paused within %d ms", waitTimeout)));
                 return;
             }
             printfImpl("%s\n", tc.warning(sprintf("No thread paused within %d ms; pausing the program",
                 waitTimeout)));
-            expectStop();
             int pause_timeout = pauseTimeout ?: waitTimeout;
             bool paused;
             {
-                on_error cancelStop();
+                # the lock is not held while the request is sent: a thread that pauses meanwhile ends the wait at once
                 doCommand({"cmd": "program/" + pgm_id + "/stop"}, False);
                 AutoLock al(stopLock);
                 paused = waitForStopIntern(pause_timeout);
@@ -3558,6 +3589,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 case DebugEventCmd::Interrupt:
                     return formatInterrupt(data);
 
+                # a warning of the runtime about a debugged program (qore#7789)
+                case DebugEventCmd::Warning:
+                    return tc.warning(sprintf("warning: %s", data.desc));
+
                 case DebugEventCmd::Run: {
                     # the other threads continue with the current one, and the debugger resumes threads that start or
                     # end
@@ -3765,14 +3800,23 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             return map $1.id, sd.result;
         }
 
+        #! Loads the breakpoints of the debugged programs and the settings of the debugger from a file
+        /** @param fn the session file that saveSession() saved; nothing is loaded without it
+
+            Reading the file requires the @ref Qore::PO_NO_FILESYSTEM "FILESYSTEM" functional domain of the calling
+            code, which is checked before the file is opened
+
+            @throw DEBUG-COMMAND the file cannot be read or is not a session file
+        */
         public loadSession(*string fn) {
             if (exists fn) {
                 @debug {
                     debug("Load session: %y", fn);
                 }
+                string text = readSessionFile(fn);
                 auto d;
                 try {
-                    d = parse_yaml(ReadOnlyFile::readTextFile(fn));
+                    d = parse_yaml(text);
                 } catch (hash<ExceptionInfo> ex) {
                     throw "DEBUG-COMMAND", sprintf("%y is not a session file of the debugger: %s", fn, ex.desc);
                 }
@@ -3806,6 +3850,17 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     AutoLock al(displayLock);
                     displays = l;
                 }
+            }
+        }
+
+        #! Reads a session file for loadSession()
+        /** The functional domain is checked against the code that calls loadSession() (qore#8205)
+        */
+        private:internal string readSessionFile(string fn) [dom=FILESYSTEM] {
+            try {
+                return ReadOnlyFile::readTextFile(fn);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "DEBUG-COMMAND", sprintf("%y is not a session file of the debugger: %s", fn, ex.desc);
             }
         }
 

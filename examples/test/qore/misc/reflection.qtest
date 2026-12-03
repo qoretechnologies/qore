@@ -824,6 +824,13 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedCallableVariantCount("has_digest", ("digest",));
         assertNamedCallableVariantCount("pbkdf2", ("digest", "password", "salt", "iterations", "key_length"));
         assertNamedCallableVariantCount("get_random_bytes", ("size",));
+        assertNamedCallableVariantCount("scrypt", ("password", "salt", "n", "r", "p", "key_length", "max_memory"));
+        assertNamedCallableVariantCount("argon2id",
+            ("password", "salt", "iterations", "memory_kib", "parallelism", "key_length", "secret", "ad"));
+        assertNamedCallableVariantCount("password_hash", ("password", "algorithm", "options"));
+        assertNamedCallableVariantCount("password_verify", ("password", "hash"));
+        assertNamedCallableVariantCount("password_needs_rehash", ("hash", "algorithm", "options"));
+        assertNamedCallableVariantCount("password_get_info", ("hash",));
 
         foreach string name in (("absolute_path", "absolute_path_unix", "absolute_path_windows", "chdir",
                 "hlstat", "hstat", "is_bdev", "is_cdev", "is_dev", "is_dir", "is_executable", "is_file",
@@ -1104,7 +1111,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("FutureImpl", "get", ("timeout_ms",));
         assertNamedConstructorVariantCount("ThreadPool",
             ("max_threads", "min_idle_threads", "max_idle_threads", "idle_release_timeout"));
-        assertNamedClassMethodVariantCount("ThreadPool", "submit", ("task", "cancel_callback"));
+        assertNamedClassMethodVariantCount("ThreadPool", "submit", ("task", "cancel_callback", "cancel_data"));
         assertNamedConstructorVariantCount("AbstractConnectionPool", ("options",));
         assertNamedClassMethodVariantCount("AbstractConnectionPool", "destroyResource", ("resource",));
         assertNamedClassMethodVariantCount("AbstractConnectionPool", "resetResource", ("resource",));
@@ -1416,7 +1423,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "registerStreamQueue",
             ("stream_id", "queue", "notifier"));
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "installFrameState",
-            ("stream_id", "message_queue", "initial_body"));
+            ("stream_id", "message_queue", "initial_body", "max_message_size"));
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "installSseState",
             ("stream_id", "queue", "notifier", "initial_body"));
         assertNamedConstructorVariantCount("Http3ClientPollOperationBase",
@@ -1444,7 +1451,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "registerStreamNotify",
             ("stream_id",));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "installFrameState",
-            ("stream_id", "message_queue", "initial_body"));
+            ("stream_id", "message_queue", "initial_body", "max_message_size"));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "installSseState",
             ("stream_id", "queue", "notifier", "initial_body"));
         assertNamedConstructorVariantCount("Http3ServerPollOperation",
@@ -1466,7 +1473,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http3ServerPollOperation", "registerStreamListener",
             ("session_id", "stream_id", "listener"));
         assertNamedClassMethodVariantCount("Http3ServerPollOperation", "onStreamData", ("stream_key",));
-        assertNamedConstructorVariantCount("WebSocketClientPollOperationBase", ("socket",));
+        assertNamedConstructorVariantCount("WebSocketClientPollOperationBase", ("socket", "max_message_size"));
         assertNamedClassMethodVariantCount("WebSocketClientPollOperationBase", "sendText", ("text",));
         assertNamedClassMethodVariantCount("WebSocketClientPollOperationBase", "sendBinary", ("data",));
         assertNamedClassMethodVariantCount("WebSocketClientPollOperationBase", "sendPing", ("payload",));
@@ -1978,10 +1985,14 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedPseudoMethodVariantCount(HashPseudoClass, "hasKey", ("key",));
         assertNamedPseudoMethodVariantCount(HashPseudoClass, "hasKeyValue", ("key",));
         assertNamedPseudoMethodVariantCount(HashPseudoClass, "compareKeys", ("other_hash",));
+        assertNamedPseudoMethodVariantCount(HashPseudoClass, "at", ("key",));
+        assertNamedPseudoMethodVariantCount(HashPseudoClass, "get", ("key", "default_value"));
         assertNamedPseudoMethodVariantCount(NothingPseudoClass, "hasKey", ("key",));
         assertNamedPseudoMethodVariantCount(NothingPseudoClass, "hasKeyValue", ("key",));
         assertNamedPseudoMethodVariantCount(ListPseudoClass, "join", ("separator",));
         assertNamedPseudoMethodVariantCount(ListPseudoClass, "contains", ("value",));
+        assertNamedPseudoMethodVariantCount(ListPseudoClass, "at", ("index",));
+        assertNamedPseudoMethodVariantCount(ListPseudoClass, "get", ("index", "default_value"));
         assertNamedPseudoMethodVariantCount(ListPseudoClass, "rangeIterator", ("value",));
         assertNamedPseudoMethodVariantCount(ObjectPseudoClass, "hasCallableMethod", ("method",));
         assertNamedPseudoMethodVariantCount(ObjectPseudoClass, "hasCallableNormalMethod", ("method",));
@@ -3412,6 +3423,10 @@ class ReflectionTest inherits QUnit::Test {
         assertTrue(HashPseudoClass.getMethod("keys").getVariants()[0].isConstMethod());
         assertFalse(HashPseudoClass.getMethod("values").getVariants()[0].isConstMethod());
         assertFalse(HashPseudoClass.getMethod("keyIterator").getVariants()[0].isConstMethod());
+        foreach string method in ("at", "get") {
+            assertFalse(ListPseudoClass.getMethod(method).getVariants()[0].isConstMethod(), method);
+            assertFalse(HashPseudoClass.getMethod(method).getVariants()[0].isConstMethod(), method);
+        }
         assertTrue(ObjectPseudoClass.getMethod("keys").getVariants()[0].isConstMethod());
         assertFalse(ObjectPseudoClass.getMethod("iterator").getVariants()[0].isConstMethod());
         assertFalse(ObjectPseudoClass.getMethod("getCallReference").getVariants()[0].isConstMethod());

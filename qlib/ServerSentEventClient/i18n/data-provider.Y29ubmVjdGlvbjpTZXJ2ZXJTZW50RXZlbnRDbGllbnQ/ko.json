@@ -16,7 +16,7 @@
           "message": "수신된 SSE 이벤트 데이터를 검증하는 데 사용되는 AsyncAPI 스키마 URL 또는 파일 경로"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.display_name": {
-          "source": "AsyncAPI Schema",
+          "source": "AsyncAPI schema",
           "message": "AsyncAPI 스키마"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "`asyncapi` 구성 시 사용할 AsyncAPI 채널 이름"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGlfY2hhbm5lbA.display_name": {
-          "source": "AsyncAPI Channel",
+          "source": "AsyncAPI channel",
           "message": "AsyncAPI 채널"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.YXN5bmNhcGlfY2hhbm5lbA.short_desc": {
@@ -40,7 +40,7 @@
           "message": "SSE 연결 요청과 함께 전송할 요청 본문입니다. GET 메서드 외의 경우에만 유효합니다. 본문은 재연결 시도마다 다시 전송됩니다."
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.Ym9keQ.display_name": {
-          "source": "Request Body",
+          "source": "Request body",
           "message": "요청 본문"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.Ym9keQ.short_desc": {
@@ -60,7 +60,7 @@
           "message": "데이터 직렬화 옵션을 설정합니다"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "데이터 직렬화"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.ZGF0YQ.short_desc": {
@@ -72,7 +72,7 @@
           "message": "서버가 이 ID부터 이벤트 전송을 다시 시작하도록 요청합니다. 이는 SSE 서버로의 연결 요청 시 `Last-Event-ID` 헤더에 전송됩니다."
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bGFzdF9ldmVudF9pZA.display_name": {
-          "source": "Last Event ID",
+          "source": "Last event ID",
           "message": "마지막 이벤트 ID"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bGFzdF9ldmVudF9pZA.short_desc": {
@@ -84,7 +84,7 @@
           "message": "SSE 연결 요청에 사용할 HTTP 메서드입니다. 기본값: GET. 요청 본문이 필요한 API(예: OpenAI, Anthropic 스트리밍 API)에는 POST를 사용합니다."
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bWV0aG9k.display_name": {
-          "source": "HTTP Method",
+          "source": "HTTP method",
           "message": "HTTP 메서드"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.bWV0aG9k.short_desc": {
@@ -108,7 +108,7 @@
           "message": "서버 인증을 위해 초기 HTTP 요청에 사용할 토큰입니다"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "인증 토큰"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW4.short_desc": {
@@ -120,7 +120,7 @@
           "message": "`Authorization` 헤더에 사용할 `token` 유형입니다. `token` 옵션이 설정되어 있지 않으면 무시됩니다."
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "인증 토큰 유형"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -140,7 +140,7 @@
           "message": "클라이언트에서 사용할 ServerSentEvent 프로토콜 버전"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dmVyc2lvbg.display_name": {
-          "source": "ServerSentEvent Version",
+          "source": "ServerSentEvent version",
           "message": "ServerSentEvent 버전"
         },
         "connection.U2VydmVyU2VudEV2ZW50Q2xpZW50.scheme.U2VydmVyU2VudEV2ZW50Q29ubmVjdGlvbg.option.dmVyc2lvbg.short_desc": {

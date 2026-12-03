@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of reference arguments bound to weak references
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -22,9 +21,10 @@
     \c hash, \c list), as RUNTIME-TYPE-ERROR, in every mode.  The weak reference has the type of its target: the
     target is checked as the assignment of the type checks it, and the variable keeps the weak reference, so that a
     change through the reference changes the target, and the variable still does not keep the target alive.  A
-    destroyed object is bound as for a variable that holds it (the plain object type refuses it, a class type and
-    \c *object accept it), and a target that the type would convert to another value is refused.  Every mode must print
-    the output of the AST.
+    destroyed object, and a hash or list freed under the weak reference, is no value for the reference's type
+    (qore#7760): the plain object type and a class type refuse it, and so does \c *object, which would convert it to no
+    value, as a target that the type would convert to another value is refused.  Every mode must print the output of
+    the AST.
 
     A reference to such a variable is bound with the plain or-nothing types too, also where it is folded into a typed
     list (qore#7482).  The programs are in \c weak-reference-bind/.

@@ -27,18 +27,28 @@
 
 #include "QC_SeasonalDecomposition.h"
 
+#include <limits>
+
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclSeasonalDecompositionResult;
 
 QoreListNode* QoreSeasonalDecomposition::decompose(const VectorXd& series, ExceptionSink* xsink) {
-    int n = static_cast<int>(series.size());
-    if (n < 2 * period) {
+    // the minimum length is computed in 64 bits, as twice a period can exceed the int range (qore#7852)
+    int64 min_n = 2 * static_cast<int64>(period);
+    if (static_cast<int64>(series.size()) < min_n) {
         xsink->raiseException("ML-SEASONAL-DECOMPOSITION-ERROR",
-            "not enough data: received %d values but at least %d are needed "
+            "not enough data: received " QLLD " values but at least " QLLD " are needed "
             "(2 x seasonal cycle length of %d); increase the data size or "
-            "reduce the seasonal cycle length", n, 2 * period, period);
+            "reduce the seasonal cycle length", (int64)series.size(), min_n, period);
         return nullptr;
     }
+    if (series.size() > std::numeric_limits<int>::max()) {
+        xsink->raiseException("ML-SEASONAL-DECOMPOSITION-ERROR",
+            "the series has " QLLD " values; at most %d are supported", (int64)series.size(),
+            std::numeric_limits<int>::max());
+        return nullptr;
+    }
+    int n = static_cast<int>(series.size());
 
     bool additive = (type == "additive");
 

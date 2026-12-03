@@ -16,7 +16,7 @@
           "message": "Jeton Bearer facultatif. Les serveurs Chroma locaux n'exigent pas d'authentification ; fournissez-le uniquement pour les déploiements Chroma Cloud hébergés ou proxyés."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

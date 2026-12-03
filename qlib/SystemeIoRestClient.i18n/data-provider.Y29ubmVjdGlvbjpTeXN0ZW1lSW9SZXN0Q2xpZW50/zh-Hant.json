@@ -24,7 +24,7 @@
           "message": "用於透過 `X-API-Key` 標頭進行驗證的 Systeme.io API 金鑰。\n\n**取得 API 金鑰的方法：**\n1. 登入您的 Systeme.io 帳戶\n2. 前往 **個人設定**\n3. 導覽至 **公開 API 金鑰** 區段\n4. 點選 **建立** 以產生新金鑰\n5. 立刻複製金鑰（無法後續查詢）\n\n**重要：** API 金鑰僅在建立後立即可見。若遺失金鑰，必須刪除並建立新的金鑰。"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

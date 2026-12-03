@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlIntegerOptionsTreesTest
+
+#! The integer options of the tree models are checked against the ranges that the models support
+/** (qore#7853) A value outside the range is refused with an exception instead of being truncated to another value.
+*/
+class MlIntegerOptionsTreesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml integer options: tree models", "1.0", \ARGV) {
+        addTestCase("DecisionTree refuses integer options beyond the range of a 32-bit integer", \dtTest());
+        addTestCase("RandomForest refuses integer options beyond the range of a 32-bit integer", \rfTest());
+        addTestCase("RandomForest takes max_features beyond the range of an integer as the nearest supported count",
+            \rfMaxFeaturesTest());
+        addTestCase("GradientBoostedTrees refuses integer options beyond the range of a 32-bit integer",
+            \gbtTest());
+        addTestCase("IsolationForest refuses integer options beyond the range of a 32-bit integer", \ifTest());
+        set_return_value(main());
+    }
+
+    #! values that a truncation to 32 bits turns into 1, 2 or 5
+    const Above = (0x100000001, 0x100000002, 0x100000005);
+    const Below = (-0xffffffff, -0xfffffffe, -0xfffffffb);
+
+    #! asserts that @p ctor refuses each value of @p values for @p key
+    refused(string err, code ctor, string key, list<int> values) {
+        foreach int v in (values) {
+            assertThrows(err, ctor, ({key: v},), sprintf("%s = %d", key, v));
+        }
+    }
+
+    dtTest() {
+        code ctor = sub (hash<auto> opts) { new ML::DecisionTree(opts); };
+        string err = "ML-DECISION-TREE-ERROR";
+        refused(err, ctor, "max_depth", Above + Below);
+        refused(err, ctor, "min_samples_split", Above + Below);
+        refused(err, ctor, "min_samples_leaf", Above + Below);
+        refused(err, ctor, "seed", Above + Below + (-1,));
+        # the limits of the ranges are accepted
+        ctor({"max_depth": -2147483648, "min_samples_split": 2147483647, "min_samples_leaf": 2147483647,
+            "seed": 4294967295});
+    }
+
+    rfTest() {
+        code ctor = sub (hash<auto> opts) { new ML::RandomForest(opts); };
+        string err = "ML-RANDOM-FOREST-ERROR";
+        refused(err, ctor, "n_trees", Above + Below);
+        refused(err, ctor, "max_depth", Above + Below);
+        refused(err, ctor, "min_samples_split", Above + Below);
+        refused(err, ctor, "min_samples_leaf", Above + Below);
+        refused(err, ctor, "seed", Above + Below + (-1,));
+        ctor({"n_trees": 2147483647, "max_depth": 2147483647, "seed": 4294967295});
+    }
+
+    #! the trees of a forest of 10 trees without bootstrap samples over a constant and an informative feature
+    static list<auto> forestTrees(string max_features) {
+        ML::RandomForest rf({"n_trees": 10, "bootstrap": False, "max_features": max_features, "seed": 1});
+        rf.fitMatrix(((1.0, 0.0), (1.0, 1.0), (1.0, 2.0), (1.0, 3.0)), (0, 0, 1, 1));
+        return rf.getTreesData();
+    }
+
+    rfMaxFeaturesTest() {
+        # a value less than 1 is taken as 1, a value greater than the number of features as all features
+        assertEq(forestTrees("-5"), forestTrees("-4294967298"), "a negative value beyond the integer range");
+        assertEq(forestTrees("2"), forestTrees("4294967298"), "a positive value beyond the integer range");
+        # with one feature per tree, a tree that gets the constant feature cannot split
+        assertTrue(inlist(1, map $1.size(), forestTrees("-4294967298")));
+    }
+
+    gbtTest() {
+        code ctor = sub (hash<auto> opts) { new ML::GradientBoostedTrees(opts); };
+        string err = "ML-GBT-ERROR";
+        refused(err, ctor, "n_estimators", Above + Below);
+        refused(err, ctor, "max_depth", Above + Below);
+        refused(err, ctor, "min_samples_split", Above + Below);
+        refused(err, ctor, "min_samples_leaf", Above + Below);
+        refused(err, ctor, "n_iter_no_change", Above + Below);
+        refused(err, ctor, "seed", Above + Below + (-1,));
+        ctor({"n_estimators": 2147483647, "n_iter_no_change": -2147483648, "seed": 4294967295});
+    }
+
+    ifTest() {
+        code ctor = sub (hash<auto> opts) { new ML::IsolationForest(opts); };
+        string err = "ML-ISOLATION-FOREST-ERROR";
+        refused(err, ctor, "n_trees", Above + Below);
+        refused(err, ctor, "sample_size", Above + Below);
+        refused(err, ctor, "max_depth", Above + Below);
+        refused(err, ctor, "seed", Above + Below + (-1,));
+        ctor({"n_trees": 2147483647, "sample_size": 2147483647, "max_depth": -2147483648, "seed": 4294967295});
+    }
+}

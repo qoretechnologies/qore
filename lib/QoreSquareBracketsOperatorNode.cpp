@@ -892,7 +892,7 @@ FunctionalOperatorInterface* QoreSquareBracketsOperatorNode::getResultIterator(V
         return nullptr;
     } else if (res->getType() == NT_LIST) {
         value_type = list;
-        return new QoreFunctionalListOperator(true, res.release().get<QoreListNode>(), xsink);
+        return new QoreFunctionalListOperator(true, res.releaseAs<QoreListNode>(), xsink);
     }
     value_type = single;
     return new QoreFunctionalSingleValueOperator(res.release(), xsink);

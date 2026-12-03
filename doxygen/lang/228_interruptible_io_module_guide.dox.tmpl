@@ -44,6 +44,41 @@
     \c PROGRAM-INTERRUPTED if a request is pending.  Call it before starting a blocking operation and in long loops.
     It costs one atomic load when nothing is pending.
 
+    The request can be an external one (\c cancel_thread()), a sandbox limit, a %Program interrupt or the request of
+    a @ref cancel_scopes "cancellation scope" of the thread; the checks and the waits of this guide raise and wake for
+    all of them alike, so a module needs no change for scopes.
+
+    @section interruptible_io_scopes Bounding a Module's Own Code: Cancellation Scopes
+
+    A module that bounds its own work with a deadline (a protocol exchange, a retry budget) makes the deadline a
+    @ref cancel_scopes "cancellation scope" with \c qore_cancel_scope_enter() or \c QoreCancelScopeHelper (available
+    if \c _QORE_HAS_CANCEL_SCOPE is defined), and never cancels and then clears its own thread: a clear would discard
+    the request of any other requester, such as a shutdown, made meanwhile.  The scope's request raises
+    \c THREAD-CANCELLED at the module's checks and ends its waits; \c qore_cancel_scope_owns_exception() tells it from
+    any other request, which the module passes on unchanged.
+
+    @code{.cpp}
+#ifdef _QORE_HAS_CANCEL_SCOPE
+QoreCancelScopeHelper scope(timeout_ms, "broker exchange", xsink);
+if (*xsink) {
+    return -1;
+}
+int rc = exchange(xsink);  // qore_check_cancel(), qore_cancellable_poll(), ...
+if (rc && scope.ownsException(*xsink)) {
+    // our own deadline: withdraw it first, then report it as the module's own error
+    scope.leave();
+    xsink->clear();
+    return xsink->raiseException("BROKER-TIMEOUT", "no answer in %d ms", timeout_ms);
+}
+return rc;
+#endif
+    @endcode
+
+    Leaving the scope never throws and is not a cancellation point.  A scope covers only the calling thread: work that
+    the module hands to another thread is not bounded by it.  The cancel callbacks of a sandbox manager
+    (\c registerCancelCallback()) are not invoked for the request of a scope, as for \c cancel_thread(): a thread
+    blocked in a call that only such a callback could end sees the request when the call returns.
+
     @section interruptible_io_poll Waiting on Descriptors: qore_cancellable_poll()
 
     @code{.cpp}
@@ -269,6 +304,70 @@ while (true) {
     @endcode
 
     See <tt>design/thread-sandbox-inheritance.md</tt> for the full model.
+
+    @subsection interruptible_io_call_context Carrying the Whole Call Context onto a Worker Thread
+
+    \c QoreSandboxCapture carries only the sandbox.  A worker thread that runs work <b>for</b> its callers - work
+    whose timers and cancellations must belong to the caller's application, and that must run under the caller's
+    parse-option restrictions as well as its sandbox - carries the whole context of the call instead, with
+    \c QoreCallContext and \c QoreCallContextHelper, declared in \c qore/QoreCallContext.h (feature macro
+    \c _QORE_HAS_CALL_CONTEXT).  They are the C++ counterpart of
+    @ref Qore::get_call_context() "get_call_context()" and @ref Qore::with_call_context() "with_call_context()"
+    (see @ref sandbox_call_context), with the same capture and the same rules:
+
+    - construct a \c QoreCallContext in the call that submits the work (in the caller's thread) and keep it with the
+      work; it is immutable, copies share the capture, and copies can be made, applied and released on any thread
+      that %Qore knows (the last copy must be released on such a thread, see below);
+    - on the worker thread (a %Qore thread, or a foreign thread registered with \c QoreForeignThreadHelper), apply it
+      with \c QoreCallContextHelper around the work, kept in a named variable, and check its bool operator: if it is
+      false, the context was refused and nothing was applied, and the work must not run, as code after it runs with
+      the worker's own privileges.  A refused context raises \c CALL-CONTEXT-ERROR (the context is empty, its
+      application or the %Program it was captured in no longer exists, or a thread with restrictions, a sandbox or an
+      application runs in another %Program) or \c PERMISSION-DENIED (the worker has restrictions, a sandbox or an
+      application of its own that the context does not have);
+    - do not enter the caller's \c QoreProgram first: on a worker thread without restrictions, a sandbox or an
+      application of its own, the helper enters the %Program that the context was captured in if the thread does not
+      run in it, after checking the context against the worker's own state (a restricted thread can only apply a
+      context of the %Program it runs in);
+    - release the last copy of a context on a thread that %Qore knows;
+    - make the worker a foreign thread (\c QoreForeignThreadHelper) or a thread started by unrestricted code: a thread
+      started from restricted or sandboxed code inherits its restrictions, and can then only apply contexts of the
+      %Program it runs in;
+    - run a callback that the caller submitted with \c QoreCallContext::run(), which also checks the callback as
+      @ref Qore::with_call_context() "with_call_context()" does.
+
+    @code{.cpp}
+    // when the work is submitted (in the caller's thread):
+    struct MyWork {
+        QoreCallContext ctx;      // captures the submitting call's context here
+        std::string request;
+    };
+
+    // on the module's worker thread:
+    static void run_work(MyWork& work) {
+        ExceptionSink xsink;
+        {
+            QoreCallContextHelper cch(work.ctx, &xsink);
+            if (cch) {
+                // runs for the submitter's application, under its restrictions and sandbox
+                do_request(work.request, &xsink);
+            }
+        }   // the worker's own context is restored here, also if do_request() throws
+        report_to_submitter(work, xsink);
+    }
+    @endcode
+
+    A worker thread that has no restrictions, sandbox or application of its own can apply any caller's context, which
+    only adds restrictions; a worker with restrictions can only apply a context with the same sandbox, application
+    and restrictions.  Helpers nest and must be destroyed in reverse order on the thread that created them: the library
+    ends the process with a message on a violation, also in release builds, as restoring the context then would
+    corrupt the state of a thread.
+
+    A context that a module keeps in a global or static object must be released in the module's delete function
+    (\c QoreModuleInfo::del), not by a static destructor: static destructors can run after %Qore has released the
+    data of the thread (when the module is not unloaded with \c dlclose(), or modules stay loaded because a foreign
+    thread is still in module code), and the library ends the process if the last copy of a context is released on a
+    thread that it does not know.
 
     @subsection interruptible_io_sandbox_pools Reusing Connections for Other Callers
 

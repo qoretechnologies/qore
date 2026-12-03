@@ -10,7 +10,7 @@
     @note Each %Qore type has a "pseudo-class" associated with it (the default is @ref Qore::zzz8valuezzz9); methods from the data type's "pseudo-class" can be run on any value of that type; see @ref Qore::zzz8valuezzz9 and <b>"Pseudo Class for Type"</b> headings in @ref basic_data_types for more information.  A pseudo-method call runs the method of the pseudo-class of the value's type at run time, also when the parser resolved the call from another type; the code of a pseudo-class is never given a value of another type.
 
     @par In-Line Class Declaration Syntax
-    <tt><b>[@ref mod_public "public"] [@ref final_classes "final"] class</b> [</tt><em>@ref namespace_paths "namespace_path"</em><tt>::...]</tt><em>class_identifier</em><tt>] [<b>inherits</b> [<b>@ref private_inheritance "private[:internal|hierarchy]"</b>|<b>@ref public_inheritance "public"</b>] [</tt><em>@ref namespace_paths "namespace_path"</em><tt>::...]</tt><em>parent_class_identifier</em><tt>[, ...]] {</tt>\n
+    <tt><b>[@ref mod_public "public"] [@ref final_classes "final"] [@ref deprecated_classes "deprecated"] class</b> [</tt><em>@ref namespace_paths "namespace_path"</em><tt>::...]</tt><em>class_identifier</em><tt>] [<b>inherits</b> [<b>@ref private_inheritance "private[:internal|hierarchy]"</b>|<b>@ref public_inheritance "public"</b>] [</tt><em>@ref namespace_paths "namespace_path"</em><tt>::...]</tt><em>parent_class_identifier</em><tt>[, ...]] {</tt>\n
     &nbsp;&nbsp;&nbsp;&nbsp;<tt>[[<b>@ref private_members "private[:internal|hierarchy]"</b>] [<b>@ref transient "transient"</b>] </tt><em>member_name</em><tt>[, ...];]</tt>\n\n
     &nbsp;&nbsp;&nbsp;&nbsp;<tt>[<b>@ref private_members "private[:internal|hierarchy]"</b>|<b>@ref public_members "public"</b> {</tt>\n
     &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<tt>[[<b>@ref transient "transient"</b>] [</tt><em>@ref data_type_declarations "member_type"</em><tt>] </tt><em>member_name</em> <tt>[= </tt><em>@ref expressions "initialization_expression"</em><tt>];]</tt>\n
@@ -170,6 +170,10 @@ IntBox<> default_box();
 IntBox<int> explicit_box(2);
 # IntBox<string> invalid("x");  # PARSE-TYPE-ERROR
     @endcode
+
+    All specializations of a generic class share its static variables and constants.
+    Their declared types and initializer expressions therefore cannot use the class's type parameters.
+    Methods can declare and use their own type parameters.
 
     Static methods on source-defined generic classes can use class type
     parameters when the call target is parameterized:
@@ -390,6 +394,35 @@ softstring MyNamespace::MyClass::myMethod(softint i) {
     @subsection final_classes Final Classes
     Classes declared <b><tt>final</tt></b> cannot be subclassed, and, by extension, no methods of a <b><tt>final</tt></b> class can be reimplemented as well.\n\n
     Currently the %Qore standard class library (delivered with %Qore) has no <b><tt>final</tt></b> classes.
+
+    @subsection deprecated_classes Deprecated Classes
+    A class declared <b><tt>deprecated</tt></b> can still be used, but each reference to it by name in parsed code raises
+    a @ref deprecated-warning "deprecated warning" (if the warning is enabled), so that a class can be marked for removal
+    from an API before it is removed; the declaration itself raises no warning.
+    A reference to the class raises the warning when the class is:
+    - instantiated with @ref new "new"
+    - named in a type, such as the type of a variable, parameter, member or return value
+    - inherited
+    - named in a call to one of its static methods, a call reference to a method, or a reference to one of its
+      constants or static variables (<tt>C::m()</tt>, <tt>\\C::m()</tt>, <tt>C::X</tt>)
+
+    No warning is raised for a reference in the class itself or in another deprecated class.
+
+    @par Example:
+    @code{.py}
+deprecated class OldApi {
+    static string get() { return "x"; }
+}
+
+# raises a "deprecated" warning
+OldApi o();
+    @endcode
+
+    @note A deprecated class compiled into an AOT-compiled module (see @ref qcc_modules) keeps no deprecated flag yet:
+    a program that imports the class from a compiled module (a \c .qmod file) gets no warning
+    (<a href="https://github.com/qoretechnologies/qore/issues/8172">issue 8172</a>).
+
+    @since %Qore 3.0
 
     @section class_methods Class Methods
 
@@ -801,6 +834,21 @@ public class D {
 # the program shares D's static variables, and is deleted when this program is deleted
 D::p = new Program(PO_NEW_STYLE);
     @endcode
+
+    @par Initialization of Static Class Variables
+    @parblock
+    The initializer of a static class variable runs when the class is committed, unless it reads a symbol that is not
+    available yet (a symbol of an AOT-compiled module that is linked later, or an external stub constant); it then
+    runs when the variable is first read or assigned.  An initializer that reads or assigns its own variable sees its
+    current value and does not run again; the value of the initializer then replaces any value it assigned.
+
+    When two threads first access the same static variable with a deferred initializer, one runs the initializer
+    and the other waits. The waiting thread reads the initialized value or receives
+    its exception if it fails (a later access then runs it again, as the variable has no value).  Initializers that
+    read each other's variables in different threads raise \c THREAD-DEADLOCK instead of waiting for each other.  A
+    copy of the class imported into another program while the initializer runs is not initialized, and runs the
+    initializer when it is first accessed.
+    @endparblock
 
     @section class_members Class Members
 

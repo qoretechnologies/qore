@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class HandlerTableLocalsTest
+
+#! qore#8018: the locals that only the handlers of a function reference, with the handler table protocol
+/** The JIT code of a function whose handlers use the table protocol (QORE_JIT_OBE_TABLE_BUDGET, qore#6110) keeps the
+    IR-only locals that only its handlers reference on the runtime stack instead of putting them there at each place
+    that runs the handlers (#5951).  Nothing instantiated an object local there: it is pre-instantiated for ownership,
+    and no wrapper of JIT code instantiates an IR-only local, so its stores assigned a variable that did not exist
+    (LVALUE-ERROR: local variable 'k' is not instantiated in the current context); and a string or int local, which
+    its first store instantiated, stayed on the runtime stack when an exception left the function (an assertion of a
+    debug build).  The JIT code now instantiates them at its entry and uninstantiates them at each of its exits.
+
+    The script runs each case with and without an exception, in every execution mode and on the IR tier, with the
+    table protocol for every function that has handlers and at the default budget, and as AOT executables compiled
+    with the table protocol; the output must be that of the AST interpreter.
+*/
+class HandlerTableLocalsTest inherits QUnit::Test {
+    public {
+        #! the environment that makes every function with handlers use the table protocol
+        const TableEnv = "QORE_JIT_OBE_TABLE_BUDGET=0";
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("handler table locals", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler() ?? libqore_dir + "/qcc";
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + DirSep + "handler-table-locals.q";
+
+        addTestCase("execution modes with the handler table protocol", \modesTest(), TableEnv);
+        addTestCase("execution modes at the default budget", \modesTest(), "");
+        addTestCase("AOT executables with the handler table protocol", \aotTest());
+        set_return_value(main());
+    }
+
+    #! the output of the AST interpreter, which every mode must give
+    private string ast() {
+        string out = ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script));
+        # every case runs in each of the three iterations, with and without an exception
+        assertEq(3 * 7 * 2, (select out.split("\n"), $1).size(), "the AST output has a line for each run");
+        assertEq(-1, out.find("LVALUE-ERROR"), "no case fails in the AST interpreter");
+        return out;
+    }
+
+    #! runs the script in every execution mode and on the IR tier, with \a table_env
+    private modesTest(string table_env) {
+        string exp = ast();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s %s --exec-mode=%s %s", env, table_env, qore_bin, mode,
+                script)), mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s %s --exec-mode=tiered %s", env, table_env, qore_bin,
+            script)), ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc with the table protocol and checks the output of the executable
+    private aotTest() {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string exp = ast();
+        TmpDir dir("handler-table-locals-aot-");
+        foreach string level in (("-O0", "-O3")) {
+            string exe = dir.path + "/handler-table-locals" + level;
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s %s -o %s %s", env, TableEnv, qcc_bin, level, exe,
+                script));
+            assertTrue(is_file(exe), level + ": qcc compiles the script: " + out);
+            assertEq(exp, ExecModeHarness::run_any(sprintf("%s %s %s", env, TableEnv, exe)), "AOT " + level);
+        }
+    }
+}

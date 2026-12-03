@@ -57,6 +57,8 @@ public class GraphQLSseStream {
         bool started = False;
         #! set once the terminal \c complete event has been emitted (the stream is finished)
         bool finished = False;
+        #! returns the context value of the resolvers of the subscription, decided again for each event (qore#7303)
+        *code context_for_event;
     }
 
     #! creates a stream for a precomputed one-shot/error envelope, or for a subscription
@@ -64,11 +66,15 @@ public class GraphQLSseStream {
         @param n_subscription the subscription state from
             @ref GraphQLExecutor::executeSubscription() (subscription mode)
         @param n_envelope a precomputed result envelope to emit as a single \c next (one-shot/error)
+        @param n_context returns the context value of the resolvers of the subscription, which is decided again for
+        the event source and for each event (qore#7303)
     */
-    constructor(GraphQLExecutor n_executor, *hash<auto> n_subscription, *hash<auto> n_envelope) {
+    constructor(GraphQLExecutor n_executor, *hash<auto> n_subscription, *hash<auto> n_envelope,
+            *code n_context) {
         executor = n_executor;
         subscription = n_subscription;
         envelope = n_envelope;
+        context_for_event = n_context;
     }
 
     #! returns the next SSE chunk, or @ref nothing to signal end-of-stream to the HTTP server
@@ -85,6 +91,7 @@ public class GraphQLSseStream {
         if (!started) {
             started = True;
             try {
+                updateContext();
                 source = executor.getSubscriptionStream(subscription);
             } catch (hash<ExceptionInfo> ex) {
                 finished = True;
@@ -101,6 +108,7 @@ public class GraphQLSseStream {
         if (has) {
             hash<auto> ev;
             try {
+                updateContext();
                 ev = executor.resolveSubscriptionEvent(subscription, source.getValue());
             } catch (hash<ExceptionInfo> ex) {
                 ev = {"errors": ({"message": ex.desc},)};
@@ -110,6 +118,14 @@ public class GraphQLSseStream {
         # the source is exhausted: emit the terminal complete event
         finished = True;
         return frame("complete", NOTHING);
+    }
+
+    #! sets the context value of the resolvers for the next event: the request context without its credentials if
+    #! the executor runs the code of a restricted %Program by now (qore#7303)
+    private updateContext() {
+        if (context_for_event) {
+            subscription.ctx = context_for_event();
+        }
     }
 
     #! formats a single SSE event frame (\c "event: <name>\n" + \c "data:" line(s) + blank line)

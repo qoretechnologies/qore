@@ -114,7 +114,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
                 ),
             },
             "accept_all_certs": <ConnectionOptionInfo>{
-                "display_name": "Accept All Certs",
+                "display_name": "Accept all certs",
                 "short_desc": "Accept all TLS certificates",
                 "type": "bool",
                 "desc": "Accept all server TLS certificates without validation (for testing only; "
@@ -122,7 +122,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
                 "default_value": True,
             },
             "use_discovery": <ConnectionOptionInfo>{
-                "display_name": "Use Discovery",
+                "display_name": "Use discovery",
                 "short_desc": "Enable service discovery",
                 "type": "bool",
                 "desc": "Enable automatic service discovery via Connect reflection (default: True)",

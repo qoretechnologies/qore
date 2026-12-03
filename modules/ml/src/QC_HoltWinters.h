@@ -50,7 +50,6 @@ public:
     }
 
     DLLLOCAL int getPeriod() const { return period; }
-    DLLLOCAL bool isFitted() const override { return fitted; }
 
     DLLLOCAL std::string getAlgorithmName() const override { return "HoltWinters"; }
 
@@ -68,12 +67,16 @@ public:
     DLLLOCAL QoreValue getTrend(ExceptionSink* xsink);
     DLLLOCAL QoreListNode* getSeasonal(ExceptionSink* xsink);
 
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreHoltWinters* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
 
 private:
     int period;
@@ -91,7 +94,6 @@ private:
     int t = 0;  // step counter
     bool fitted = false;
 
-    mutable std::mutex mtx;
 };
 
 #endif // _QORE_MODULE_ML_QC_HOLTWINTERS_H

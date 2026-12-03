@@ -183,7 +183,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "cohere"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Cohere API key for authentication",
                     "type": "string",
                     "desc": "The Cohere API key used for Bearer authentication.",
@@ -191,7 +191,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The API version for inference requests. App actions use `v2`.",
                     "type": "string",
@@ -202,7 +202,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
                     ),
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Cohere chat model name",
                     "desc": "The Cohere chat model used by LLM clients when this connection "
                         "is selected for chat; sent as the `model` parameter to the `/chat` "
@@ -217,7 +217,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
                     "default_value": CohereRestClientBase::DefaultChatModel,
                 },
                 "embedding-model": <ConnectionOptionInfo>{
-                    "display_name": "Embedding Model",
+                    "display_name": "Embedding model",
                     "short_desc": "Cohere embedding model name",
                     "desc": "The Cohere embedding model used by embedding clients when "
                         "this connection is selected for embeddings; sent as the `model` "
@@ -229,7 +229,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
                     "default_value": CohereRestClientBase::DefaultEmbeddingModel,
                 },
                 "rerank-model": <ConnectionOptionInfo>{
-                    "display_name": "Reranking Model",
+                    "display_name": "Reranking model",
                     "short_desc": "Cohere reranking model name",
                     "desc": "The Cohere reranking model used by reranking clients when "
                         "this connection is selected for reranking; sent as the `model` "

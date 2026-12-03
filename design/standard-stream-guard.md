@@ -1,0 +1,89 @@
+# The standard-stream guard of File
+
+The process-wide standard I/O objects (`stdin`, `stdout`, `stderr`) are shared by every Program of the process.  Code
+that the rule of the process-wide settings restricts cannot change their state (qore#7670): restricted code, code that
+acts for restricted code (a system-policy capability that it calls), and code that a sandbox with an isolation domain
+governs.  The decision is `qore_check_system_object_change()` (`lib/QoreSandboxManager.cpp`, built on
+`qore_process_wide_registration_decision()`); code that no sandbox governs and code that a trusted (allow-all) manager
+governs are allowed.  The refusal is `SHARED-OBJECT-ERROR`.
+
+The guard follows the descriptor, not only the object (qore#8338, qore#8347).  A File *refers to* a standard stream
+when it is a standard I/O object, when its own descriptor is numbered 0, 1 or 2 (*has a standard descriptor*), or when
+its descriptor shares the open file description of a standard stream.
+
+## What is checked where
+
+|!Methods|!Check (include/qore/intern/QC_File.h)|!Refused for restricted code when the File
+|ReadOnlyFile::setPos(), File::lock(), lockBlocking(), chown(), setTerminalAttributes(); the target of File::redirect()|`check_standard_stream_change()` (redirect: see below)|refers to a standard stream
+|ReadOnlyFile::open(), File::open(), open2(), ReadOnlyFile::close(), the object of File::redirect(), ReadOnlyFile::startPollRead(), the FilePollOperation constructor|`check_standard_descriptor_change()` (redirect: see below)|is a standard I/O object or has a standard descriptor
+|setCharset(), setEncoding(), setEncodingErrors(), setEventQueue()|`check_system_object_change()`|is a standard I/O object
+
+For File::redirect(), the standard I/O objects are checked by the method (`check_system_object_change()` for the
+object and the target), and the descriptor checks (an object with a standard descriptor, a target that refers to a
+standard stream) are made by `qore_file_redirect_guarded()` in `qore_qf_private::redirect()` with both Files locked:
+the answer then holds for the `dup2()`, and the two locks are taken only in address order (qore#6567), which a check
+that locked each File before the redirect would bypass.
+
+The first group acts on what the descriptor refers to (the shared offset, the process's record locks on the file, the
+file's owner, the terminal).  The second closes or replaces the object's own descriptor: for a descriptor numbered 0-2
+that is the process's standard stream, while a File that only shares a standard stream's description closes or
+replaces a descriptor of its own.  The third changes only the object.
+
+`QoreFile::detachFd()` (public C++ API) does not hand over a descriptor that refers to a standard stream when the code
+calling the module is restricted: it returns -1 and leaves the File unchanged, as the owner of a detached descriptor
+acts on it outside these checks.  The standard I/O objects keep their contract (the descriptor is returned and kept).
+No module calls `detachFd()`; the in-tree caller is the `cppapiuser` test module
+(`examples/test/module-cpp-api/file-detach/`).
+
+## Descriptor numbers 0-2
+
+A descriptor numbered 0, 1 or 2 is a process standard stream whatever object holds it: the standard I/O objects, C
+stdio and the programs that the process starts use the numbers.  A process with a standard descriptor closed gives
+that number to the next descriptor it creates.  The startup of the process (`qore_ensure_standard_fds()` in
+`include/qore/intern/qore_stdio.h`, called by the `qore` and `qcc` commands and `qore_init()`) opens the null device
+on missing standard descriptors, but native code (a module, an embedding application) can close one later.  Two
+measures cover that case:
+
+- *At open*: a descriptor that restricted code creates through a File never takes a standard number.
+  `qore_qf_private::openFd()` (every policy-checked open: File::open(), open2(), the reopening methods, the file
+  streams, `q_open_policy_checked()`) and `File::getPipe()` call `qore_qf_private::moveFromStandardDescriptor()`, which
+  duplicates a descriptor numbered 0-2 above 2 (close-on-exec) and closes the original when the caller is restricted.
+  Without it the File would be the process's standard stream for every Program from the moment it is opened (the
+  standard I/O objects read and write that number), which no check of later method calls could undo.  Code that the
+  rule allows keeps the lowest free descriptor, as before.
+- *At call*: a File with a standard descriptor that other code created and lent to restricted code is refused as
+  described above.
+
+The decision is made only for a descriptor numbered 0-2, so other opens cost one comparison.
+
+## Shared open file descriptions
+
+`File::redirect()` is the only way that Qore code makes two File objects share an open file description (no other
+core API takes or duplicates a descriptor).  The Files then share a reference-counted record
+(`QoreFileDescriptionShare`, `include/qore/intern/qore_qf_private.h`), created lazily by the first redirect onto a
+File.  After a successful `dup2()`, the object takes a reference to the target's record; if either side refers to a
+standard stream by itself (a standard I/O object or a standard descriptor), the record is marked.  Because the record
+is shared, the mark reaches every File of the description, also one that joined it before a standard stream did.
+
+The record pointer of a File is read and changed under the File's lock; `redirect()` holds both files' locks (in
+address order).  The mark is atomic, as the Files of a description are locked independently.  The mark of a
+description can only be set by a redirect with a standard stream on one side, which restricted code cannot make, so
+restricted code cannot race its own check.
+
+### The mark is never cleared
+
+A File leaves its record, and with it the mark, only when its own descriptor is closed or replaced (close(), open(),
+open2(), a redirect onto another description) or when the File is destroyed; the record is freed with its last File.
+While a File keeps the record it stays refused, also after the standard stream was redirected elsewhere and the
+description may no longer be a standard stream's (ex: a capture File that a host redirected stdout onto and back).
+This fails closed on purpose: whether a description still refers to a standard stream cannot be decided reliably from
+the File objects, as descriptors that they do not track (made by a module, inherited by a child, duplicated by C code)
+can keep it one.  Comparing files with `fstat()` identifies the file, not the description, and `kcmp()` is Linux-only
+and can be disabled.
+
+## Not covered
+
+- Opening a standard stream's file by path (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, `/dev/tty`) is a new open
+  of a path, governed by the filesystem policy.
+- Descriptors that other classes create (sockets, the pipes of process modules) are not moved from standard numbers.
+- `check_terminal_io()` stays keyed on the object.

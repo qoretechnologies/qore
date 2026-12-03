@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncSocketIoRestrictedLoadTest
+
+#! A Program that may not use uncontrolled APIs loads the async I/O modules (qore#7694)
+/** The library modules are loaded by Programs with the options of the Program that loads them first, and the modules
+    that other modules load (HandOffProbe, in the security tests) are loaded in such a Program: a module must not
+    refer, where it is parsed, to a builtin of a functional domain that such a Program does not have.  The debug
+    builtins (dbg_*(), which a release build of the library does not have at all) are of the domain UNCONTROLLED_API:
+    a direct call of one in a module keeps a restricted Program from loading it ("parse options do not allow access to
+    builtin function ...") and a release build from parsing it.  The module code that diagnoses a late wait
+    (AsyncSocketIoController::checkNotifierWaitTiming()) calls its debug builtin by name instead, in code that a
+    release build does not parse.
+
+    The loaded modules are used: a controller waits for a notifier that is signaled, and the
+    late-wait report, which is the code that the debug builtin is for, is checked by the tests of the timing records
+    (qore/classes/AsyncIoController/asyncio_completion_timing.qtest)
+*/
+class AsyncSocketIoRestrictedLoadTest inherits QUnit::Test {
+    public {
+        #! the modules that load, directly or through the modules that they require, the module of the controller
+        const Modules = ("AsyncSocketIo", "HttpServerAsyncIo");
+
+    }
+
+    constructor() : Test("AsyncSocketIoRestrictedLoad", "1.0", \ARGV) {
+        addTestCase("each module loads in a Program without uncontrolled APIs", \loadTest());
+        addTestCase("both modules load in one Program", \loadBothTest());
+        addTestCase("a restricted Program uses the controller of the module", \useTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program that may not use uncontrolled APIs, which has parsed \a source and finds the modules like this
+    #! script does (a Program parses once)
+    private Program restricted(string source, string label) {
+        Program p(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        p.parse(sprintf("%%modern\n%%prepend-module-path \"%s/../../../../qlib\"\n", get_script_dir()) + source,
+            label);
+        return p;
+    }
+
+    loadTest() {
+        foreach string name in (Modules) {
+            # no exception: the module parses, and loads, with the options of the Program
+            Program p = restricted(sprintf("%%requires %s\nlist<string> sub loaded() { return get_module_hash().keys(); }\n",
+                name), "restricted-" + name);
+            assertTrue(inlist(name, p.callFunction("loaded")), name + " is loaded");
+        }
+    }
+
+    loadBothTest() {
+        Program p = restricted(sprintf("%%requires %s\n%%requires %s\n"
+            "list<string> sub loaded() { return get_module_hash().keys(); }\n", Modules[0], Modules[1]),
+            "restricted-both");
+        list<string> loaded = p.callFunction("loaded");
+        foreach string name in (Modules) {
+            assertTrue(inlist(name, loaded), name + " is loaded");
+        }
+    }
+
+    useTest() {
+        Program p = restricted("%requires AsyncSocketIo\n"
+            "bool sub run() {\n"
+            "    AsyncSocketIoController c();\n"
+            "    on_exit c.stop();\n"
+            "    EventNotifier n();\n"
+            "    n.notify();\n"
+            "    return c.waitForNotifier(n, 5s);\n"
+            "}\n", "restricted-use");
+        assertEq(True, p.callFunction("run"));
+    }
+}

@@ -34,6 +34,11 @@
     terms with \c + is rejected.  Lists, hashes, argument lists, statement lists and adjacent string literals are not
     nested by their length, so they are not limited.
 
+    @anchor nested_data_stack_limit
+    Deeply nested values and code do not exhaust the stack of a thread: chains of closures and nested code are
+    released iteratively, and evaluating, serializing, comparing and formatting deeply nested expressions and data
+    raise a \c STACK-LIMIT-EXCEEDED exception when the stack of the thread is nearly used up.
+
     Code that is nested more deeply than the stack of the parsing thread allows, including modules that load each
     other or a long chain of classes or hashdecls that inherit each other, raises a \c PARSE-STACK-LIMIT-EXCEEDED parse
     exception.  This error depends on the thread that parses the code and not on the code, so a module that cannot be
@@ -43,11 +48,12 @@
 
     A module load at run time (@ref Qore::load_module() "load_module()" or
     @ref Qore::Program::loadModule() "Program::loadModule()", for example) raises the same error when the stack of
-    the thread is nearly used up (when less than the parse stack reserve of 64KB remains above the thread's stack
-    limit), also for a module that is already loaded in the process: making a loaded module available in another
-    @ref Qore::Program "Program" still runs code that uses the stack, as it merges the module's namespaces into the
-    Program, can run the module's initialization, and loads its optional child modules
-    (@ref try-child-module "%try-child-module") that were not loaded yet.  A request that needs nothing to be loaded
+    the thread is nearly used up (when less than the parse stack reserve remains above the thread's stack limit: a
+    quarter of the stack that the thread can use, at most 64KB), also for a module that is already
+    loaded in the process: making a loaded module available in another @ref Qore::Program "Program" still runs
+    code that uses the stack, as it merges the module's namespaces into the Program, can run the module's
+    initialization, and loads its optional child modules (@ref try-child-module "%try-child-module") that were not
+    loaded yet.  A request that needs nothing to be loaded
     succeeds with any stack: one for a module that the Program already has, or for the \c qore feature (a version
     check).
 
@@ -162,8 +168,8 @@
     When called, a call reference to an object method will be executed in the context of the object originally referenced. Object method call references do not prolong the lifetime of an object; if the object is deleted (for example, by going out of scope), then if called the call reference will cause an \c OBJECT-ALREADY-DELETED exception to be thrown.\n\n
     @anchor call_reference_pseudo_method
     A reference made with a value that is not an object calls what a call of the method with the value calls: a
-    @ref closure "closure" or call reference in a hash under the name of the method, or the pseudo-method of the
-    value's type (<tt>\\l.size()</tt> for a list \c l refers to @ref <list>::size() "<list>::size()").  The
+    @ref closure "closure" or call reference in a hash under the name of the method (see @ref hash_code_member_calls),
+    or the pseudo-method of the value's type (<tt>\\l.size()</tt> for a list \c l refers to @ref <list>::size() "<list>::size()").  The
     reference holds the value it was made with: a call does not see a later change of the variable.  If the type of
     the expression cannot have the method, a parse exception is thrown; if the value has none at run time, a
     \c PSEUDO-METHOD-DOES-NOT-EXIST exception, as for a call.  A reference to a method that the class of an object
@@ -219,7 +225,7 @@ c(2.5); # calls f(float)
 
     @par Description
     Closures encapsulate the state and value of local variables of the outer code block referenced from within the closure when the closure is created. Whenever local variables are bound within a closure, these variables are subject to concurrent thread access protection (locking) just as with global variables, in order to allow closures to be used in any context without restriction and to preseve thread-safety regarding bound local variables.\n\n
-    Note that returning a closure from within an object method encapsulates the state of the object as well (it's legal to refer to \c self and to object members from within closures created from objects), but the closure does not prolong the scope of the object: once the object has been destroyed (for example a temporary object as in <tt>new MyClass().getClosure()</tt>, which is destroyed at the end of the statement that created it, so a closure that the statement calls still sees it, but one that is called by a later statement does not), \c self evaluates to no value in the closure and member accesses and method calls raise \c OBJECT-ALREADY-DELETED exceptions; see @ref object_scope "object scope" and @ref temporary_lifetime "the lifetime of temporary values".  @anchor closure_deleted_object A call of such a closure runs whether or not its object has been deleted, also when another thread deletes the object as the call starts: only the closure's uses of the object raise the exception.\n\n
+    Note that returning a closure from within an object method encapsulates the state of the object as well (it's legal to refer to \c self and to object members from within closures created from objects), but the closure does not prolong the scope of the object: once the object has been destroyed (for example a temporary object as in <tt>new MyClass().getClosure()</tt>, which is destroyed at the end of the statement that created it, so a closure that the statement calls still sees it, but one that is called by a later statement does not), \c self evaluates to no value in the closure (so <tt>self.</tt><em>member</em> gives no value), and the closure's reads of members by their names, its member writes and its method calls raise \c OBJECT-ALREADY-DELETED exceptions (see @ref deleted_object_member_reads); see @ref object_scope "object scope" and @ref temporary_lifetime "the lifetime of temporary values".  @anchor closure_deleted_object A call of such a closure runs whether or not its object has been deleted, also when another thread deletes the object as the call starts: only the closure's uses of the object raise the exception.\n\n
     @anchor closure_default_values
     The default values of a closure's parameters are evaluated when the closure is called, also after the code that
     created it has returned: the local variables of the outer code block that they refer to are bound to the closure
@@ -242,6 +248,12 @@ c(2.5); # calls f(float)
     @ref Qore::get_global_vars() "get_global_vars()", are those of that %Program, and so are its parse options and its
     sandbox; the sandbox of a sandboxed caller still governs it too, as it does a method of a class of that
     %Program.  Once the deletion of that %Program has started, a call of the closure raises \c PROGRAM-ERROR.\n\n
+    @anchor closure_modifiers
+    A closure declared with @ref synchronized "synchronized" acquires a recursive per-closure lock that participates in
+    %Qore's deadlock detection on entry, as with a synchronized function (note: \c qcc AOT output does not preserve the
+    closure \c synchronized flag yet; see <a href="https://github.com/qoretechnologies/qore/issues/8236">issue 8236</a>).
+    Other modifiers accepted on a closure (@ref deprecated "deprecated" and @ref mod_public "public") do not
+    synchronize calls to the closure.\n\n
     Note that parameter and return types are required when the @ref Qore::PO_REQUIRE_TYPES or @ref Qore::PO_REQUIRE_PROTOTYPES parse options are set.
 
     @par Example
@@ -267,6 +279,11 @@ code closure = int sub (int a) { return a + b; };
     Implicit arguments can be directly referenced using the dollar sign (<tt>$</tt>) and either a number from \c 1 onwards (giving the position in the argument list, where \c 1 is the first element) or a double dollar sign (<tt>$$</tt>) giving the entire implicit argument list.\n\n
     For unassigned arguments to functions or methods, this syntax supplements the automatic argv variable holding all function arguments not assigned to parameter variables.\n\n
     This syntax is particularly useful when writing expressions for the @ref map "map", @ref foldl "foldl", @ref foldr "foldr", and @ref select "select" operators, where implicit argument references are the only way the operator expressions can reference the current list values that are populated as implicit arguments as the operators traverse the list.
+
+    In a list-processing expression with one implicit argument, <tt>$$</tt> is a <tt>list<auto></tt> containing
+    the current element. An element of @ref NOTHING gives @ref NOTHING for <tt>$$</tt>, while @ref NULL is
+    an element in a one-element list. In a fold expression, <tt>$$</tt> is a <tt>list<auto></tt> containing
+    both implicit arguments, even when one of them is @ref NOTHING.
 
     @anchor implicit_argument_offsets
     The argument number is decimal; leading zeros are ignored: <tt>$08</tt> is <tt>$8</tt> and <tt>$010</tt> is

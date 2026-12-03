@@ -15,7 +15,7 @@
 
 %exec-class UnionComparisonsPart4
 
-#! runs part 4 of 4 of the cases of UnionComparisonsBase: the or-nothing cases as AOT executables
+#! runs part 4 of 6 of the cases of UnionComparisonsBase: the or-nothing cases as AOT executables
 class UnionComparisonsPart4 inherits UnionComparisonsBase {
     constructor() : UnionComparisonsBase("UnionComparisonsPart4", 4) {
     }

@@ -12,6 +12,8 @@
 #include "QC_RFE.h"
 #include "ml_common.h"
 
+#include <algorithm>
+
 //! Recursive Feature Elimination using decision tree importances
 /** Iteratively fits a decision tree, ranks features by importance, removes
     the least important feature(s), and repeats until the desired number of
@@ -41,32 +43,37 @@ qclass RFE [arg=QoreRFE* rfe; ns=Qore::ML; vparent=AbstractMLTransformer];
 
 //! Creates a Recursive Feature Elimination selector
 /** @param options optional hash with:
-    - \c n_features_to_select (int): number of features to keep (default 1)
-    - \c step (int): number of features to remove per iteration (default 1)
+    - \c n_features_to_select (int): number of features to keep (default 1); 1 or more, and a value greater than
+      the number of features (including any value above 2147483647) keeps all features
+    - \c step (int): number of features to remove per iteration (default 1); 1 or more, and a value greater than
+      the number of features (including any value above 2147483647) removes all features to remove in one
+      iteration
 */
 RFE::constructor(*hash<auto> options) {
-    int n_features_to_select = 1;
-    int step = 1;
+    int64 n_features_to_select = 1;
+    int64 step = 1;
     if (options) {
         QoreValue v = options->getKeyValue("n_features_to_select");
         if (!v.isNullOrNothing()) {
-            n_features_to_select = (int)v.getAsBigInt();
+            n_features_to_select = v.getAsBigInt();
         }
         v = options->getKeyValue("step");
         if (!v.isNullOrNothing()) {
-            step = (int)v.getAsBigInt();
+            step = v.getAsBigInt();
         }
     }
     if (n_features_to_select < 1) {
         xsink->raiseException("ML-RFE-ERROR",
-            "n_features_to_select must be >= 1, got %d", n_features_to_select);
+            "n_features_to_select must be >= 1, got " QLLD, n_features_to_select);
         return;
     }
     if (step < 1) {
-        xsink->raiseException("ML-RFE-ERROR", "step must be >= 1, got %d", step);
+        xsink->raiseException("ML-RFE-ERROR", "step must be >= 1, got " QLLD, step);
         return;
     }
-    self->setPrivate(CID_RFE, new QoreRFE(n_features_to_select, step));
+    // values greater than the number of features keep all features or remove all features to remove at once
+    self->setPrivate(CID_RFE, new QoreRFE((int)std::min<int64>(n_features_to_select, INT32_MAX),
+        (int)std::min<int64>(step, INT32_MAX)));
 }
 
 //! RFE objects cannot be copied

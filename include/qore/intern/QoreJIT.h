@@ -616,6 +616,7 @@ struct AOTGlobalIntInfo {
 struct BatchCalleeInfo {
     std::string name;                    //!< Standard entry function name
     std::string call_ref_path;           //!< Canonical Qore function path for exact call-reference dispatch
+    QoreProgram* pgm = nullptr;          //!< Owning Program of the callee variant (qore#8246)
     bool single_variant_function = false; //!< True when call_ref_path names exactly one function variant
     bool approach_b_eligible = false;    //!< True if fast entry exists
     //! True if the callee has a reference parameter fast entry (issue #7271)
@@ -631,6 +632,9 @@ struct BatchCalleeInfo {
     bool generic_specialized_fast_entry = false; //!< Fast entry is valid only for specialization_key
     bool local_method_takes_args = false; //!< A locally lowered method with a parameter that takes its argument over
     bool guarded_method_entry = false; //!< Local owning entry that requires the declaring method context
+    //! Final static same-Program owning method whose body cannot observe the method context when its arguments
+    //! are proven destructor-free at the call site (qore#7043)
+    bool context_unobservable_owning_static = false;
     bool implicit_self_method = false;   //!< Fast entry reuses the caller's self/class context
     bool receiver_context_fast_entry = false; //!< Exact-class dot calls install the receiver and use the method's AOT context
     bool context_independent_fast_entry = false; //!< True if fast entry does not require its own AOT context
@@ -664,6 +668,12 @@ struct BatchCalleeInfo {
     unsigned num_params = 0;             //!< Number of parameters
     std::vector<BatchCalleeParamKind> param_kinds; //!< Fast-entry parameter ABI kinds
     std::vector<uint8_t> param_rejects_nothing; //!< True for params that cannot accept NOTHING
+    //! The values that each param's type takes as no value and that its argument is checked for before the fast
+    //! entry is called (QoreFastEntryDeadValueCheck flags, qore#7760): a deleted object for a type that can take an
+    //! object, a class type too (qore#7779), a list or hash freed under a weak reference for a type that can take one
+    //! (@ref auto and an untyped param keep both); computed from the signature, not stored in an AOT binary: empty if
+    //! not known, when every argument that can be such a value is checked
+    std::vector<uint8_t> param_dead_value_checks;
     std::vector<uint8_t> param_noescape; //!< Boxed params that can remain borrowed for the call
     std::vector<uint8_t> param_may_modify; //!< Params rebound or mutated inside the callee
     std::vector<const LocalVar*> capture_locals; //!< Read-only scalar captures passed to fast entries
@@ -671,6 +681,10 @@ struct BatchCalleeInfo {
     AOTScalarLeafInfo scalar_leaf;       //!< Importable pure scalar body summary
     AOTIntExpressionInfo int_expression; //!< Importable bounded pure native-int/bool expression
     AOTFloatExpressionInfo float_expression; //!< Importable bounded pure native-float expression
+    //! the public overrides of a unary int or float method that AOT code calls inline behind a guard of the receiver's
+    //! class (at most 3, each with a pure body summary in this compilation; #5578 step 5a-1, see
+    //! collectAOTScalarOverrides())
+    std::vector<const AbstractQoreFunctionVariant*> scalar_overrides;
     AOTFixedHashRemapInfo fixed_hash_remap; //!< Importable two-key hash remap body
     AOTStringOpInfo string_op;            //!< Importable encoding-aware string operation
     AOTStringExpressionInfo string_expression; //!< Importable bounded typed string expression
@@ -812,12 +826,32 @@ DLLLOCAL BatchCalleeParamKind qore_ir_get_scalar_local_kind(const LocalVar* loca
 DLLLOCAL std::vector<uint8_t> qore_ir_get_fast_entry_param_rejects_nothing(
         const UserSignature* sig, const QoreIRFunction* ir_func = nullptr);
 
+//! The values that a fast-entry param's type takes as no value (BatchCalleeInfo::param_dead_value_checks)
+enum QoreFastEntryDeadValueCheck : uint8_t {
+    QFE_DEAD_OBJECT = 1 << 0,     //!< a deleted object
+    QFE_FREED_CONTAINER = 1 << 1, //!< a list or hash freed under a weak reference
+};
+
+//! Derive the values that the params of a fast entry take as no value (BatchCalleeInfo::param_dead_value_checks)
+DLLLOCAL std::vector<uint8_t> qore_ir_get_fast_entry_param_dead_value_checks(
+        const UserSignature* sig, const QoreIRFunction* ir_func = nullptr);
+
 //! Derive the fast-entry return ABI from the exact declared return type and
 //! assigned-state summary.  A native ABI is never selected for a return that
 //! can be NOTHING.
 DLLLOCAL BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
         const AbstractQoreFunctionVariant* variant, bool never_returns_nothing,
         const QoreIRFunction* ir_func = nullptr);
+
+//! Decides the compile cost budget for functions of the given sizes, in LLVM instructions (qore#8296)
+/** The decision of the JIT for a module whose defined functions have these sizes (see
+    QoreJIT::getMaxJITLLVMInstructions()): returns true if they may be compiled natively with \a budget (0: no limit)
+    at \a opt_level; \a effective is set to their effective size (the smallest size of one function whose cost is at
+    least theirs) and \a in_range to true, or \a in_range to false if no budget admits them.  For the tests
+    (dbg_jit_budget_check())
+*/
+DLLLOCAL bool qore_jit_budget_check_sizes(const std::vector<uint64_t>& sizes, int opt_level, uint64_t budget,
+    uint64_t& effective, bool& in_range);
 
 class QoreJIT {
 public:
@@ -883,6 +917,7 @@ public:
         const QoreIRFunction* ir_func;
         void* deopt_counter;
         const AbstractQoreFunctionVariant* variant;
+        QoreProgram* pgm = nullptr;          //!< Owning Program of the callee variant (qore#8246)
         bool approach_b_eligible = false;    //!< True if callee can use direct LLVM arg passing
         unsigned num_params = 0;             //!< Number of parameters (for fast entry signature)
         bool batch_only = false;              //!< Do not publish or promote this internal callee
@@ -1015,12 +1050,52 @@ public:
         locals within the IR budget took 40 s and 0.9 GB to compile.  The size of the lowered module is checked
         before it is optimized: a function over it stays on the IR tier, as one over the IR budget does.
 
-        The default is 150000 LLVM instructions (a function of typed locals at the IR budget lowers to about 140000);
-        override it with the QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable, where 0 means "no limit".  An
-        invalid or empty value is ignored; when it is not set and QORE_JIT_MAX_IR_INSTRUCTIONS is 0 (no limit),
-        there is no limit either.
+        The budget bounds the compile cost (qore#8296): the time of the optimization and code generation of a function
+        grows with the square of its size, and the cost of a module is the sum of its functions' (the parts of a split
+        function, the members of a batch).  The budget is the size of one function that may be compiled; a module may
+        be compiled if its cost is at most that function's (see jit_check_llvm_budget() in QoreJIT.cpp).
+
+        The default depends on the optimization level (getDefaultMaxJITLLVMInstructions()); the
+        QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable sets it for every level, where 0 means "no limit".  An
+        invalid or empty value is ignored; when it is not set and QORE_JIT_MAX_IR_INSTRUCTIONS is 0 (no limit), there
+        is no limit either.
+
+        @param opt_level the JIT optimization level of the compile (getEffectiveJITOptLevel())
     */
-    static uint64_t getMaxJITLLVMInstructions();
+    static uint64_t getMaxJITLLVMInstructions(int opt_level);
+
+    //! Returns the default of getMaxJITLLVMInstructions() for an optimization level (qore#8296)
+    /** The size of one function that compiles in about 3 s of CPU on a release build: 73000 LLVM instructions at
+        level 0, 64000 at level 1, 66000 at level 2 and 52000 at level 3 (design/jit-compile-cost-budget.md)
+    */
+    static uint64_t getDefaultMaxJITLLVMInstructions(int opt_level);
+
+    //! Returns the IR instruction count from which a function is split into bounded LLVM functions before its native
+    //! compilation, 0 if no function is split (qore#6379)
+    /** LLVM's code generation, the register allocator in particular, costs more than linearly in the size of one
+        LLVM function: a function of this size or larger is compiled as a coordinator that calls helpers of about
+        getSplitTargetIRInstructions() IR instructions each (qore_jit_split_function()), so that its compile cost is
+        linear in its size; the budgets above then apply to each of the functions, and getMaxSplitIRInstructions() to
+        the whole function.  A function over getMaxJITHandlerCost() is split too.
+
+        The split costs run time: the locals that a helper shares with its coordinator are on the runtime stack, and
+        are reloaded after each call of a helper (a function with 100 locals and 25 to 200 catch blocks ran 48% to 58%
+        more instructions per call), so by default only the functions that the budgets keep on the IR tier are split: the
+        default is one more than getMaxJITIRInstructions(), and no function is split when that budget is 0 (no
+        limit), as every function is then compiled whole.  Override the default with QORE_JIT_SPLIT_MIN_INSTS, where
+        0 disables the split; an invalid or empty value is ignored.
+    */
+    static uint64_t getSplitMinIRInstructions();
+
+    //! Returns the IR instruction count that the split of a function aims at for each helper (see
+    //! getSplitMinIRInstructions()); QORE_JIT_SPLIT_TARGET_INSTS overrides the default of 1500
+    static uint64_t getSplitTargetIRInstructions();
+
+    //! Returns the largest IR instruction count of a function that is split and compiled natively, 0 for no limit
+    /** A larger function stays on the IR tier (see getSplitMinIRInstructions()).  The default is 200000; override it
+        with QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS, where 0 means "no limit"
+    */
+    static uint64_t getMaxSplitIRInstructions();
 
     //! Returns the process-wide LLVM optimization level used for JIT compilation.
     /** 0 (no optimization) to 3 (most aggressive); the default is 3, matching the default of the
@@ -1198,11 +1273,13 @@ public:
     /** @param queued called once the work is queued, before a synchronous compile is waited for
         (QORE_JIT_SYNC_COMPILE), and not called if the work is refused; the teardown of the work's Programs drains or
         detaches queued work
+        @param split true if the function, compiled alone from \a owned_ir_func, is split into bounded functions before
+        it is compiled (qore_jit_split_function(), qore#6379)
     */
     void enqueueBgCompile(const AbstractQoreFunctionVariant* variant, const QoreIRFunction* ir_func,
             void* deopt_counter, const std::vector<BatchCallee>* callees = nullptr,
             std::shared_ptr<QoreIRFunction> owned_ir_func = nullptr,
-            const std::function<void()>& queued = std::function<void()>());
+            const std::function<void()>& queued = std::function<void()>(), bool split = false);
 
     //! Wait for all pending background compilations to complete.
     //! Used during shutdown, and after every enqueue when syncBgCompile() is set.
@@ -1346,12 +1423,18 @@ private:
     static std::atomic<int> jit_opt_level;
 
     //! Internal compilation logic (assumes compile_mutex is held)
+    /** @param over_llvm_budget if not null, set to true when the compile failed because the lowered code of the whole
+        function is over QORE_JIT_MAX_LLVM_INSTRUCTIONS (not for a split function, qore#7994)
+    */
     bool compileFunctionInternal(const QoreIRFunction& func, std::string& error,
-            void* deopt_counter, const std::string* symbol_name = nullptr);
+            void* deopt_counter, const std::string* symbol_name = nullptr, bool* over_llvm_budget = nullptr);
+    /** @param over_llvm_budget if not null, set to true when the compile failed because the lowered code of the batch
+        is over QORE_JIT_MAX_LLVM_INSTRUCTIONS (qore#7994)
+    */
     bool compileFunctionBatchInternal(const QoreIRFunction& root_func, std::string& error,
             void* root_deopt_counter,
             const std::vector<BatchCallee>& callees,
-            QoreIRFunction* rewrite_root = nullptr);
+            QoreIRFunction* rewrite_root = nullptr, bool* over_llvm_budget = nullptr);
 
     //! Checks whether a function's standard entry is already compiled or was defined by a batch module
     /** A function compiled into another function's batch module without being published there (an internal
@@ -1378,6 +1461,8 @@ private:
         std::vector<BatchCallee> callees;                   //!< direct callees (if any)
         std::vector<AbstractQoreFunctionVariant*> variant_refs; //!< refs keeping queued variants alive
         bool has_callees = false;                           //!< true if callees should be compiled
+        //! true if the function, compiled alone from owned_ir_func, is split before it is compiled (qore#6379)
+        bool split = false;
         //! the Programs whose code the work lowers, each one once; set when the work is accepted
         std::vector<const QoreProgram*> pgms;
         //! holds back the free of the declarations that the IR of a specialization names, which the enqueuing thread
@@ -1598,8 +1683,9 @@ private:
     // unregistered before the locks are destroyed
     //! the JIT caches are only accessed under cache_mutex, which is a leaf lock
     QoreForkStdMutex cache_fork_handler{cache_mutex, QFLR_LEAF, "jit_cache"};
-    //! the queue of the background compiler; its conditions are created again in the child
-    QoreForkStdMutex bg_queue_fork_handler{bg_queue_mutex, QFLR_LEAF, "jit_bg_queue", QFLM_ACQUIRE,
+    //! the queue of the background compiler, taken with the program registry's lock held, so at its own rank
+    //! (qore#7814); its conditions are created again in the child
+    QoreForkStdMutex bg_queue_fork_handler{bg_queue_mutex, QFLR_JIT_BG_QUEUE, "jit_bg_queue", QFLM_ACQUIRE,
         {&bg_queue_cv, &bg_queue_empty_cv}};
     CompileForkHandler compile_fork_handler{*this};
 

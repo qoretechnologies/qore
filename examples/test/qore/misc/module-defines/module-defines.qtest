@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - all checks run in children that set their own --exec-mode, or as qcc executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ModuleDefinesTest
+
+#! Tests that a module's Program container has its own parse defines only (qore#5810)
+/** A module that a Program loads into a container of its own (%requires, load_module(), Program::loadModule()) is
+    parsed with Qore's builtin defines and those that it sets itself, never with the defines of the Program that
+    requires it, whether it is loaded from its source or from its AOT module; Program::loadApplyToUserModule() takes
+    the given Program as the module's container, whose own defines apply to the module's source
+*/
+public class ModuleDefinesTest inherits QUnit::Test {
+    public {
+        #! the ways of loading the module that module-defines-child.q has
+        const Cases = ("requires", "load_module", "loadModule", "loadApply");
+    }
+
+    private {
+        #! the qore binary
+        string qore_bin;
+        #! the directory of the libqore library that it uses
+        string libqore_dir;
+        #! qcc, if available
+        *string qcc_bin;
+    }
+
+    constructor() : Test("module defines", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler();
+        addTestCase("a module loaded from its source has its own defines", \sourceTest());
+        addTestCase("a module loaded from its AOT module has its own defines", \aotModuleTest());
+        addTestCase("a qcc executable loads a module with its own defines", \executableTest());
+        set_return_value(main());
+    }
+
+    #! the expected line of a case: only the container that Program::loadApplyToUserModule() was given defines what
+    #! the module's code sees
+    private static string expected(string how) {
+        return sprintf("%s: host=%y own=True builtin=True\n", how, how == "loadApply");
+    }
+
+    #! the environment of a child: the module directory first
+    private string env(string module_dir) {
+        string module_path = module_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s", libqore_dir,
+            libqore_dir, libqore_dir, module_path);
+    }
+
+    #! runs the child for every case in every execution mode with the module in the given directory
+    /** @param aot the module is only an AOT module there: Program::loadApplyToUserModule(), which applies a user
+        module's source to the given Program, is not a case of it
+    */
+    private runCases(string module_dir, bool aot) {
+        string child = get_script_dir() + DirSep + "module-defines-child.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string how in (Cases) {
+                if (aot && how == "loadApply") {
+                    continue;
+                }
+                string out = ExecModeHarness::run_stdout(sprintf("%s %s --exec-mode=%s %s %s", env(module_dir),
+                    qore_bin, mode, child, how), NativeCheck::None);
+                assertEq(expected(how), out, sprintf("%s %s%s", mode, how, aot ? " (AOT module)" : ""));
+            }
+        }
+    }
+
+    sourceTest() {
+        runCases(get_script_dir(), False);
+    }
+
+    #! the module compiled with qcc, without its source next to it
+    aotModuleTest() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir dir("qore-module-defines-");
+        string qmod = dir.path + DirSep + "DefineProbe.qmod";
+        string out = backquote(sprintf("%s %s -m -o %s %s/DefineProbe.qm 2>&1", env(dir.path), qcc_bin, qmod,
+            get_script_dir()));
+        if (!is_file(qmod)) {
+            testSkip("the module could not be compiled (AOT compilation unavailable?): " + out);
+        }
+        runCases(dir.path, True);
+    }
+
+    #! the child compiled with qcc, which loads the module from its source
+    executableTest() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir dir("qore-module-defines-exe-");
+        string exe = dir.path + DirSep + "module-defines-child";
+        string out = backquote(sprintf("%s %s -o %s %s/module-defines-child.q 2>&1", env(get_script_dir()), qcc_bin,
+            exe, get_script_dir()));
+        if (!is_file(exe)) {
+            testSkip("the child could not be compiled (AOT compilation unavailable?): " + out);
+        }
+        foreach string how in (Cases) {
+            assertEq(expected(how), ExecModeHarness::run_any(sprintf("%s %s %s", env(get_script_dir()), exe, how)),
+                how + " (qcc executable)");
+        }
+    }
+}

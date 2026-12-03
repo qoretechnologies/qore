@@ -16,7 +16,7 @@
           "message": "Базовий шлях API, що використовується"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.display_name": {
-          "source": "API Path",
+          "source": "API path",
           "message": "Шлях API"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Токен Hugging Face для автентифікації; надсилається як заголовок `Authorization: Bearer`.\n\nОтримайте свій токен у [Налаштуваннях Hugging Face](https://huggingface.co/settings/tokens)"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

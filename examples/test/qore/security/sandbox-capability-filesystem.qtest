@@ -32,8 +32,8 @@ class SandboxCapabilityFilesystemTest inherits QUnit::Test {
     const Functions = (
         "is_file", "is_dir", "is_socket", "is_pipe", "is_cdev", "is_bdev", "is_dev", "is_link", "is_readable",
         "is_writable", "is_writeable", "is_executable", "stat", "lstat", "hstat", "hlstat", "statvfs", "glob",
-        "realpath", "readlink", "chmod", "chown", "lchown", "chdir", "rename", "unlink", "mkdir", "mkdir_ex",
-        "rmdir", "mkfifo", "symlink", "system", "tmp_location",
+        "realpath", "readlink", "chmod", "chown", "lchown", "chdir", "rename", "rename_no_replace", "unlink", "mkdir",
+        "mkdir_ex", "rmdir", "mkfifo", "symlink", "system", "tmp_location",
     );
 
     constructor() : QUnit::Test("sandbox capability filesystem", "1.0", \ARGV) {
@@ -54,6 +54,8 @@ class SandboxCapabilityFilesystemTest inherits QUnit::Test {
             "link": dir + DirSep + "link",
             "rename_from": dir + DirSep + "rename-from",
             "rename_to": dir + DirSep + "rename-to",
+            "rename_nr_from": dir + DirSep + "rename-nr-from",
+            "rename_nr_to": dir + DirSep + "rename-nr-to",
             "unlink": dir + DirSep + "unlink",
             "mkdir": dir + DirSep + "mkdir",
             "mkdir_ex": dir + DirSep + "mkdir-ex",
@@ -61,7 +63,7 @@ class SandboxCapabilityFilesystemTest inherits QUnit::Test {
             "fifo": dir + DirSep + "fifo",
             "symlink": dir + DirSep + "symlink",
         };
-        foreach string name in (("file", "exec", "rename_from", "unlink")) {
+        foreach string name in (("file", "exec", "rename_from", "rename_nr_from", "unlink")) {
             File f();
             f.open2(fx{name}, O_CREAT | O_WRONLY | O_TRUNC);
             f.write(name + "\n");
@@ -112,6 +114,9 @@ class SandboxCapabilityFilesystemTest inherits QUnit::Test {
             case "lchown": return lchown(fx.link);
             case "chdir": return chdir(dir);
             case "rename": rename(fx.rename_from, fx.rename_to); return is_file(fx.rename_to);
+            case "rename_no_replace":
+                rename_no_replace(fx.rename_nr_from, fx.rename_nr_to);
+                return is_file(fx.rename_nr_to);
             case "unlink": return unlink(fx.unlink);
             case "mkdir": return mkdir(fx.mkdir);
             case "mkdir_ex": mkdir_ex(fx.mkdir_ex); return is_dir(fx.mkdir_ex);
@@ -131,7 +136,8 @@ class SandboxCapabilityFilesystemTest inherits QUnit::Test {
             "is_bdev": False, "is_dev": False, "is_link": True, "is_readable": True, "is_writable": True,
             "is_writeable": True, "is_executable": True, "stat": 5, "lstat": True, "hstat": "REGULAR",
             "hlstat": "SYMBOLIC-LINK", "statvfs": True, "glob": (fx.file,), "realpath": True, "readlink": fx.file,
-            "chmod": 0, "chown": 0, "lchown": 0, "chdir": 0, "rename": True, "unlink": 0, "mkdir": 0,
+            "chmod": 0, "chown": 0, "lchown": 0, "chdir": 0, "rename": True, "rename_no_replace": True,
+            "unlink": 0, "mkdir": 0,
             "mkdir_ex": True, "rmdir": 0, "mkfifo": 0, "symlink": True, "system": 0, "tmp_location": True,
         };
     }
@@ -148,6 +154,8 @@ class SandboxCapabilityFilesystemTest inherits QUnit::Test {
             assertEq(cwd, getcwd(), name + ": the denied call does not change the working directory");
         }
         assertTrue(is_file(fx.rename_from), "the denied rename leaves the file");
+        assertTrue(is_file(fx.rename_nr_from), "the denied rename_no_replace leaves the file");
+        assertFalse(is_file(fx.rename_nr_to), "the denied rename_no_replace creates nothing");
         assertTrue(is_file(fx.unlink), "the denied unlink leaves the file");
         assertTrue(is_dir(fx.rmdir), "the denied rmdir leaves the directory");
         assertFalse(is_dir(fx.mkdir), "the denied mkdir creates nothing");
@@ -174,6 +182,7 @@ class SandboxCapabilityFilesystemTest inherits QUnit::Test {
         assertEq(want, results, "every function returns its result in a capability");
         assertEq(realpath(dir), realpath(chdir_cwd), "chdir in a capability changes the working directory");
         assertFalse(is_file(fx.rename_from), "rename in a capability moves the file");
+        assertFalse(is_file(fx.rename_nr_from), "rename_no_replace in a capability moves the file");
         assertFalse(is_file(fx.unlink), "unlink in a capability removes the file");
         assertFalse(is_dir(fx.rmdir), "rmdir in a capability removes the directory");
         assertTrue(is_dir(fx.mkdir), "mkdir in a capability creates the directory");

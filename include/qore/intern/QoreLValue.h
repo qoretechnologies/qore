@@ -79,6 +79,22 @@ DLLLOCAL void check_lvalue_object_in_out(AbstractQoreNode* in, AbstractQoreNode*
 */
 DLLLOCAL void qore_release_real_reference_value(QoreValue& v, ExceptionSink* xsink);
 
+//! Removes the value of a local variable that keeps its value in IR storage, as the remove operator removes it
+/** As the AST interpreter removes the value of a variable (LocalVarValue::remove(), QoreLValue::remove()), the value
+    that the storage holds is moved out as it is (a weak or opaque representation included) and the storage is left
+    without a value; the object that IR storage marks with a real reference (\a real; see
+    qore_release_real_reference_value()) loses the mark, as check_lvalue_object_in_out() takes it from the object of a
+    variable.  A reference that the storage holds is not removed: the referenced lvalue is, as LocalVarValue::remove()
+    removes it, and the storage keeps the reference (qore#7791).
+
+    @param storage the IR storage of the local (the slot of the IR interpreter, the native cache)
+    @param real true if the storage marks the object it holds with a real reference
+    @param xsink for an exception raised by the remove of a referenced lvalue
+
+    @return the value removed, with the reference that the storage held
+*/
+DLLLOCAL QoreValue qore_ir_remove_storage_value(QoreValue& storage, bool real, ExceptionSink* xsink);
+
 template <typename U = qore_value_u>
 #if defined(__GNUC__) || defined(__clang__)
 class __attribute__((may_alias)) QoreLValue {

@@ -32,7 +32,7 @@
           "message": "API klíč Lemlistu používaný pro ověření.\n\nChcete-li najít svůj API klíč, přihlaste se do Lemlistu a přejděte na **Nastavení** → **Integrace** → **API a Webhooks**, pak klikněte na **Vygenerovat klíč**."
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

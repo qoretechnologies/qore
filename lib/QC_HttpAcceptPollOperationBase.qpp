@@ -94,6 +94,7 @@ static QoreHashNode* qore_http_accept_get_numeric_addr_info(QoreSocketObject* so
     struct sockaddr_storage addr = {};
     socklen_t len = 0;
     std::string socketname;
+    int v6only = -1;
 
     {
         my_socket_priv* priv = my_socket_priv::getPriv(*sock);
@@ -106,7 +107,7 @@ static QoreHashNode* qore_http_accept_get_numeric_addr_info(QoreSocketObject* so
         qore_socket_private* sp = qore_socket_private::get(*priv->socket);
         int rc = peer
             ? sp->getPeerSockAddr(&xsink, addr, len)
-            : sp->getSocketSockAddr(&xsink, addr, len);
+            : sp->getSocketSockAddr(&xsink, addr, len, &v6only);
         if (xsink || rc) {
             xsink.clear();
             return nullptr;
@@ -114,7 +115,7 @@ static QoreHashNode* qore_http_accept_get_numeric_addr_info(QoreSocketObject* so
         socketname = sp->socketname;
     }
 
-    return qore_socket_private::makeAddrInfo(addr, len, socketname);
+    return qore_socket_private::makeAddrInfo(addr, len, socketname, nullptr, v6only);
 }
 
 QoreHashNode* HttpAcceptPollOperationPriv::continuePoll(ExceptionSink* xsink) {
@@ -447,8 +448,10 @@ int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
 
     // Create the SSL upgrade operation — ref the socket for it
     client_sock->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(client_sock, xsink);
     SocketUpgradeServerSslPollOperation* ssl_op =
         new SocketUpgradeServerSslPollOperation(xsink, client_sock);
+    sock_ref.release();
     if (*xsink) {
         ssl_op->deref(xsink);
         accept_state = AcceptState::COMPLETE;

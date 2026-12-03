@@ -1,0 +1,202 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlInputValuesTreesTest
+
+#! The tree models handle the values of their input data or refuse them with an exception
+/** (qore#7852) Class labels that cannot be converted to integers are refused; feature values that are not numbers
+    and infinite values are handled as the class documentation describes.
+*/
+class MlInputValuesTreesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml input values: tree models", "1.0", \ARGV) {
+        addTestCase("DecisionTree refuses a class label that is not a number in the integer range",
+            \dtLabelTest());
+        addTestCase("DecisionTree fits data with values that are not numbers", \dtNanTest());
+        addTestCase("DecisionTree fits data with infinite values", \dtInfTest());
+        addTestCase("DecisionTree fits data with many rows and values that are not numbers", \dtManyNanTest());
+        addTestCase("DecisionTree fits data whose split midpoint exceeds the float range", \dtHugeTest());
+        addTestCase("RandomForest refuses a class label that is not a number in the integer range",
+            \rfLabelTest());
+        addTestCase("RandomForest fits data with values that are not numbers", \rfNanTest());
+        addTestCase("RandomForest fits data with infinite values", \rfInfTest());
+        addTestCase("GradientBoostedTrees refuses a class label that is not a number in the integer range",
+            \gbtLabelTest());
+        addTestCase("GradientBoostedTrees fits data with values that are not numbers", \gbtNanTest());
+        addTestCase("GradientBoostedTrees fits data with infinite values", \gbtInfTest());
+        addTestCase("IsolationForest fits data with values that are not numbers", \ifNanTest());
+        addTestCase("IsolationForest fits data with infinite values", \ifInfTest());
+        addTestCase("IsolationForest fits data whose only finite value is the largest float", \ifMaxFloatTest());
+        set_return_value(main());
+    }
+
+    #! one feature with a value that is not a number in the first row, and its classes
+    const NanX = ((@nan@,), (1.0,), (2.0,), (3.0,));
+    const NanY = (0, 1, 1, 1);
+    #! one feature with infinite values, and its classes
+    const InfX = ((1.0,), (2.0,), (@inf@,), (@inf@,));
+    const InfY = (0, 0, 1, 1);
+    #! class labels that cannot be converted to integers
+    const BadLabels = (
+        (0, @nan@, 1, 1),
+        (0, @inf@, 1, 1),
+        (0, -@inf@, 1, 1),
+        (0, 1e300, 1, 1),
+        (0, 3e9, 1, 1),
+    );
+
+    #! asserts that no split node of the given nodes has a threshold that is not a number
+    checkThresholds(list<auto> nodes, string what) {
+        foreach hash<auto> node in (nodes) {
+            if (node.feature_index >= 0) {
+                assertFalse(node.threshold.nanp(), what);
+            }
+        }
+    }
+
+    #! asserts that every split value of the given isolation trees is finite
+    checkSplits(list<auto> trees, string what) {
+        foreach list<auto> tree in (trees) {
+            foreach hash<auto> node in (tree) {
+                if (node.feature >= 0) {
+                    assertFalse(node.split_value.nanp() || node.split_value.infp(), what);
+                }
+            }
+        }
+    }
+
+    dtLabelTest() {
+        foreach list<auto> y in (BadLabels) {
+            ML::DecisionTree dt({});
+            assertThrows("ML-DECISION-TREE-ERROR", \dt.fitMatrix(), (NanX, y), sprintf("labels %y", y));
+            assertFalse(dt.isFitted());
+        }
+        ML::DecisionTree dt({});
+        # a label in the range is converted to an integer
+        dt.fitMatrix(((1.0,), (2.0,)), (-2147483648, 2147483647));
+        assertEq(2147483647, dt.predictClassificationMatrix(((2.0,),))[0].predicted_class);
+    }
+
+    dtNanTest() {
+        ML::DecisionTree dt({"seed": 1});
+        dt.fitMatrix(NanX, NanY);
+        checkThresholds(dt.getTreeData(), "a split between a value and a value that is not a number");
+        # a value that is not a number goes to the right branch
+        list<hash<auto>> res = dt.predictClassificationMatrix(((@nan@,), (1.0,)));
+        assertEq((0.5, 0.5), res[0].probabilities);
+        assertEq(1, res[1].predicted_class);
+    }
+
+    dtInfTest() {
+        ML::DecisionTree dt({"seed": 1});
+        dt.fitMatrix(InfX, InfY);
+        assertEq((0, 0, 1), map $1.predicted_class, dt.predictClassificationMatrix(((1.0,), (2.0,), (@inf@,))));
+    }
+
+    dtManyNanTest() {
+        # more rows than an insertion sort handles alone, with values that are not numbers among them
+        list<auto> x = ();
+        list<auto> y = ();
+        for (int i = 0; i < 40; ++i) {
+            push x, (!(i % 3) ? @nan@ : float(i),);
+            push y, i < 20 ? 0 : 1;
+        }
+        ML::DecisionTree dt({"seed": 1});
+        dt.fitMatrix(x, y);
+        checkThresholds(dt.getTreeData(), "many rows with values that are not numbers");
+        # the rows with numbers are separated
+        assertEq((0, 1), map $1.predicted_class, dt.predictClassificationMatrix(((1.0,), (38.0,))));
+    }
+
+    dtHugeTest() {
+        ML::DecisionTree dt({"seed": 1});
+        dt.fitMatrix(((1e308,), (1.7e308,)), (0, 1));
+        checkThresholds(dt.getTreeData(), "a midpoint beyond the float range");
+        assertEq((0, 1), map $1.predicted_class, dt.predictClassificationMatrix(((1e308,), (1.7e308,))));
+    }
+
+    rfLabelTest() {
+        foreach list<auto> y in (BadLabels) {
+            ML::RandomForest rf({"n_trees": 2, "seed": 1});
+            assertThrows("ML-RANDOM-FOREST-ERROR", \rf.fitMatrix(), (NanX, y), sprintf("labels %y", y));
+            assertFalse(rf.isFitted());
+        }
+    }
+
+    rfNanTest() {
+        ML::RandomForest rf({"n_trees": 1, "bootstrap": False, "seed": 1});
+        rf.fitMatrix(NanX, NanY);
+        checkThresholds(rf.getTreesData()[0], "a split between a value and a value that is not a number");
+        assertEq((0.5, 0.5), rf.predictClassificationMatrix(((@nan@,),))[0].probabilities);
+    }
+
+    rfInfTest() {
+        ML::RandomForest rf({"n_trees": 1, "bootstrap": False, "seed": 1});
+        rf.fitMatrix(InfX, InfY);
+        assertEq((0, 0, 1), map $1.predicted_class, rf.predictClassificationMatrix(((1.0,), (2.0,), (@inf@,))));
+    }
+
+    gbtLabelTest() {
+        foreach list<auto> y in (BadLabels) {
+            ML::GradientBoostedTrees gbt({"n_estimators": 2, "seed": 1});
+            assertThrows("ML-GBT-ERROR", \gbt.fitMatrix(), (NanX, y), sprintf("labels %y", y));
+            assertFalse(gbt.isFitted());
+        }
+        # more than two classes
+        ML::GradientBoostedTrees gbt({"n_estimators": 2, "seed": 1});
+        assertThrows("ML-GBT-ERROR", \gbt.fitMatrix(), (NanX, (0, 1, 2, @nan@)), "multiclass labels");
+    }
+
+    gbtNanTest() {
+        ML::GradientBoostedTrees gbt({"n_estimators": 1, "learning_rate": 1.0, "seed": 1});
+        gbt.fitMatrix(NanX, NanY);
+        foreach list<auto> tree in (gbt.getTreesData()) {
+            checkThresholds(tree, "a split between a value and a value that is not a number");
+        }
+        assertEq(2, gbt.predictClassificationMatrix(((@nan@,), (1.0,))).size());
+    }
+
+    gbtInfTest() {
+        ML::GradientBoostedTrees gbt({"n_estimators": 1, "learning_rate": 1.0, "task": "regression", "seed": 1});
+        gbt.fitMatrix(InfX, (0.0, 0.0, 10.0, 10.0));
+        assertEq((0.0, 0.0, 10.0), map $1.prediction, gbt.predictRegressionMatrix(((1.0,), (2.0,), (@inf@,))));
+    }
+
+    ifNanTest() {
+        # no value of the feature is a number: the trees cannot split it
+        ML::IsolationForest iforest({"n_trees": 5, "sample_size": 4, "seed": 1});
+        iforest.fitMatrix(((@nan@,), (@nan@,), (@nan@,), (@nan@,)));
+        checkSplits(iforest.getTrees(), "a feature without numbers");
+        assertEq(4, iforest.scoreMatrix(((@nan@,), (1.0,), (@nan@,), (2.0,))).size());
+        # some values of a feature are not numbers
+        iforest = new ML::IsolationForest({"n_trees": 20, "sample_size": 6, "seed": 1});
+        iforest.fitMatrix(((@nan@, 1.0), (1.0, @nan@), (2.0, 3.0), (@nan@, @nan@), (3.0, 4.0), (5.0, 6.0)));
+        checkSplits(iforest.getTrees(), "a feature with some values that are not numbers");
+    }
+
+    ifMaxFloatTest() {
+        # the largest float and infinity cannot be separated by a finite split point
+        ML::IsolationForest iforest({"n_trees": 5, "sample_size": 4, "seed": 1});
+        iforest.fitMatrix(((1.7976931348623157e308,), (@inf@,), (@inf@,), (1.7976931348623157e308,)));
+        foreach list<auto> tree in (iforest.getTrees()) {
+            assertEq(1, tree.size(), "a tree of one external node");
+        }
+    }
+
+    ifInfTest() {
+        ML::IsolationForest iforest({"n_trees": 20, "sample_size": 4, "seed": 1});
+        iforest.fitMatrix(((-@inf@,), (1.0,), (2.0,), (@inf@,)));
+        checkSplits(iforest.getTrees(), "a feature with infinite values");
+        list<hash<auto>> res = iforest.scoreMatrix(((-@inf@,), (1.5,), (@inf@,)));
+        foreach hash<auto> r in (res) {
+            assertFalse(r.anomaly_score.nanp(), "the score of an infinite value is a number");
+        }
+    }
+}

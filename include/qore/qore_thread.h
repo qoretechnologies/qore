@@ -38,6 +38,8 @@
     Provides definitions relative to threading in Qore.
  */
 
+#include <qore/common.h>
+
 #include <cstdio>
 #include <pthread.h>
 
@@ -51,6 +53,16 @@ class AbstractThreadResource;
 struct QoreProgramLocation;
 class AbstractStatement;
 class QoreStackLocation;
+class ExceptionSink;
+class ResolvedCallReferenceNode;
+class QoreHashNode;
+class QoreListNode;
+class QoreObject;
+class QoreValue;
+class QoreString;
+class QoreStringNode;
+class QoreClass;
+class QoreSandboxManager;
 
 //! pointer to a qore thread destructor function
 typedef void (*qtdest_t)(void *);
@@ -197,33 +209,73 @@ DLLEXPORT bool check_thread_resource_id(q_trid_t trid);
 //! get a thread resource ID
 DLLEXPORT q_trid_t qore_get_trid();
 
+//! defined if ThreadCleanupList::remove() is available
+/** @since %Qore 3.0 (qore#8090)
+*/
+#define QORE_HAS_THREAD_CLEANUP_REMOVE 1
+
 //! list of functions to be run when a thread ends; required for some external libraries that require explicit cleanup when a thread terminates
-/** this list is not locked and therefore the ThreadCleanupList::push() and
-    ThreadCleanupList::pop() functions must only be called in module initialization
-    and module deletion.  However this list is implemented in such a way that thread
-    cleanup list execution may be safely called interally while push() is being
-    executed in a module initialization function, for example.
+/** A binary module adds its function with push() in its initialization function and removes it with remove() in its
+    deletion function.
+
+    The list can be changed while threads end and run its functions, also threads that q_deregister_foreign_thread()
+    detaches, which can end at any time, also while qore_cleanup() deletes modules and while the process exits.  A
+    thread that ends walks the list from its first entry, the most recently added one, to its last, following the link
+    of each entry when it reaches it (it takes no snapshot of the list); it never waits for a change of the list, nor
+    does a change wait for the threads that walk it.  For a walk that runs while the list changes:
+    - an entry added meanwhile is added before the entries that the walk has reached: the walk does not run it;
+    - an entry removed meanwhile runs at most once in that walk: the walk runs it if it reaches it (it had not passed
+      it when the entry was removed, or it reaches it through another entry removed meanwhile, which keeps its link),
+      after remove() has returned, and skips it otherwise; a function that is running when its entry is removed runs
+      to its end.
+
+    So a function and the argument given with it must stay valid after the entry has been removed, as long as a
+    thread that was ending then can run it.  The library gives no way to wait for such a thread, so the function must
+    only use what lives as long as the process (binary modules are never unloaded, so the function itself stays
+    valid), and \a arg must stay valid as long as the process lives too; a function must tolerate running after the
+    deletion function of its module has removed it.
+
+    The functions run in the reverse order of their addition.  A function must not throw.
+
     @note this is a global object and not an attribute of a thread
  */
 class ThreadCleanupList {
     friend class qore_thread_cleanup_list_ops;
-private:
-   static ThreadCleanupNode *head;
-
 public:
-   DLLLOCAL ThreadCleanupList();
-   DLLLOCAL ~ThreadCleanupList();
+    DLLLOCAL ThreadCleanupList();
+    DLLLOCAL ~ThreadCleanupList();
 
-   //! must only be called in the module initialization function
-   /** @param func the cleanup function to be run whenever a thread ends
-       @param arg the argument to the function (can be 0)
-   */
-   DLLEXPORT void push(qtdest_t func, void *arg);
+    //! adds a function to be run whenever a thread ends; must only be called in the module initialization function
+    /** @param func the cleanup function to be run whenever a thread ends
+        @param arg the argument to the function (can be 0)
 
-   //! must only be called in the module destructor/deletion function
-   /** @param exec if true the cleanup function will be executed immediately, if false it will not
+        @see remove()
     */
-   DLLEXPORT void pop(bool exec = true);
+    DLLEXPORT void push(qtdest_t func, void* arg);
+
+    //! removes the function and argument that push() added; must only be called in the module deletion function
+    /** Removes the most recently added entry with the given function and argument, without running the function.
+
+        A thread that is ending while the entry is removed can still run the function, at most once, after this call
+        has returned; see ThreadCleanupList.
+
+        @param func the cleanup function given to push()
+        @param arg the argument given to push()
+
+        @return true if the entry was found and removed, false if not
+
+        @since %Qore 3.0 (qore#8090); check for #QORE_HAS_THREAD_CLEANUP_REMOVE
+    */
+    DLLEXPORT bool remove(qtdest_t func, void* arg);
+
+    //! removes the most recently added entry, whichever module added it; only in a module deletion function
+    /** @param exec if true the cleanup function of the entry is run after it has been removed, if false it is not
+
+        @deprecated use remove(), which removes the caller's own entry: binary modules are not deleted in the reverse
+        order of their initialization, so the most recently added entry can belong to another module (qore#8090);
+        does nothing if the list is empty
+    */
+    DLLEXPORT void pop(bool exec = true);
 };
 
 //! the interface to the thread cleanup list
@@ -659,10 +711,19 @@ DLLEXPORT bool qore_check_io_interrupt(ExceptionSink* xsink, const char* operati
 */
 DLLEXPORT int qore_cancel_thread(int tid, const char* reason = nullptr);
 
-//! Clears the cancellation flag for the current thread
-/** Call this after catching a \c THREAD-CANCELLED exception if the thread should continue
-    running (e.g., to complete cleanup operations without re-triggering at the next
-    cancellation point).
+//! Discards the pending external cancellation requests of the current thread
+/** External requests are those made with @ref qore_cancel_thread() (\c cancel_thread() in %Qore code) and
+    \c Program::cancelThread(): call this after catching a \c THREAD-CANCELLED exception if the thread should
+    continue running (e.g., to complete cleanup operations without re-triggering at the next cancellation point).
+
+    Called by host code, or by code of an unrestricted %Program, it discards every external request of the thread,
+    also those of other requesters.  Called by code with a sandbox scope (code that a sandbox manager governs, or
+    library or module code that such code called), it discards only the request scoped to that sandboxed %Program:
+    the unscoped request and the requests of other Programs stay pending.
+
+    The request of a cancellation scope (@ref qore_cancel_scope_enter()), a sandbox limit and a %Program interrupt
+    are never discarded: to withdraw only your own request, make it through a cancellation scope and release the
+    scope.
 
     @since %Qore 3.0
 */
@@ -670,6 +731,10 @@ DLLEXPORT void qore_clear_thread_cancel();
 
 //! Returns true if cancellation has been requested for the current thread
 /** Non-throwing check — allows code to detect cancellation without triggering an exception.
+
+    True if an external request that applies to the thread (see @ref qore_cancel_thread()) is pending, or if one of
+    the thread's active cancellation scopes has been requested (see @ref qore_cancel_scope_enter()); a sandbox limit
+    or a %Program interrupt is not reported.
 
     @note this is an observation of the pending request and is therefore not affected by an active
     cancellation deferral (see @ref qore_push_cancel_deferral()); cleanup code can use it to detect
@@ -680,6 +745,168 @@ DLLEXPORT void qore_clear_thread_cancel();
     @since %Qore 3.0
 */
 DLLEXPORT bool qore_is_thread_cancel_requested();
+
+//! Defined when the cancellation scope API (@ref qore_cancel_scope_enter()) is available
+#define _QORE_HAS_CANCEL_SCOPE 1
+
+//! A cancellation scope of a thread; an opaque handle (see @ref qore_cancel_scope_enter())
+struct qore_cancel_scope;
+
+//! Creates a cancellation scope for the current thread: a request against the code that the thread runs until the
+//! scope is left
+/** A scope bounds the code that its thread runs while it is active with a request of its own: its deadline, or
+    @ref qore_cancel_scope_cancel() from any thread.  Once requested, \c THREAD-CANCELLED is raised at every
+    cancellation point of the thread (outside a cancellation deferral) until the scope is left; the exception's
+    \c arg is an untyped hash with the keys of a \c hash<ThreadCancelInfo> whose \c scope_id is the scope's ID (see
+    @ref qore_cancel_scope_owns_exception()).  Leaving the scope withdraws only its own request: an external
+    request, the request of another scope, a sandbox limit and a %Program interrupt stay pending.
+
+    Scopes nest and may be left in any order.  The requests pending at a cancellation point are raised broadest
+    first: a sandbox limit, an external request, a %Program interrupt, then the outermost requested scope.  A scope
+    covers only the code of the thread that created it, not threads started inside it; a scope that outlives its
+    thread or a pool task is released when it ends.
+
+    Cancellation points and waits need no change for scopes: @ref qore_check_cancel(),
+    @ref qore_cancellable_poll(), @ref QoreCancelWakeupHelper and \c QoreCondition::waitWithInterrupt() raise and
+    wake for the request of a scope as for any other request.
+
+    @param timeout_ms the deadline in milliseconds from now; 0 for a scope that is requested at once; a negative value
+    for a scope without a deadline
+    @param reason the reason given in the exception, or nullptr
+    @param xsink for \c CANCELLATION-SCOPE-ERROR (the thread is not registered with %Qore, it already has 1024 active
+    scopes, or the deadline cannot be scheduled) or \c SANDBOX-MEMORY-LIMIT (the memory of the scope exceeds the
+    memory limit of the sandbox call that creates it); must not be nullptr
+
+    A scope that the code of a sandboxed %Program creates is released when the call into that %Program returns; the
+    reason and the ID of a scope are given only where the code of the %Program that created it runs.
+
+    @return the scope, with one reference for the caller, or nullptr if an exception has been raised; leave it with
+    @ref qore_cancel_scope_leave() (or use @ref QoreCancelScopeHelper)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT qore_cancel_scope* qore_cancel_scope_enter(int64 timeout_ms, const char* reason, ExceptionSink* xsink);
+
+//! Leaves a cancellation scope: releases it and drops the caller's reference
+/** Releases the scope (it delivers nothing from now on) and dereferences it.  Never throws, allocates nothing and
+    is not a cancellation point, so it may be called while an exception is being raised, in destructors and in
+    cleanup code.  Must be called by the thread that created the scope; called by another thread it releases the
+    scope as well, which its thread then drops from its list at its next cancellation check.
+
+    @param scope the scope; may be nullptr
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_cancel_scope_leave(qore_cancel_scope* scope);
+
+//! Requests a cancellation scope; may be called from any thread
+/** A thread other than the owner must hold a reference to the scope for the call (@ref qore_cancel_scope_ref()),
+    since the owner can leave the scope at any time; for the same reason, QoreCancelScopeHelper::cancel() may only be
+    called by the owner
+
+    @param scope the scope; may be nullptr
+    @param reason the reason of the request, or nullptr for the scope's own reason
+
+    @return true if this call made the request; false if the scope had already been requested (the first request
+    wins: it alone sets the reason), or if it has been released
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_cancel_scope_cancel(qore_cancel_scope* scope, const char* reason = nullptr);
+
+//! Adds a reference to a cancellation scope
+/** @since %Qore 3.0
+*/
+DLLEXPORT void qore_cancel_scope_ref(qore_cancel_scope* scope);
+
+//! Drops a reference to a cancellation scope; the last reference releases and frees it
+/** @since %Qore 3.0
+*/
+DLLEXPORT void qore_cancel_scope_deref(qore_cancel_scope* scope);
+
+//! Returns true once the cancellation scope has been requested (by its deadline or qore_cancel_scope_cancel())
+/** @since %Qore 3.0
+*/
+DLLEXPORT bool qore_cancel_scope_is_requested(const qore_cancel_scope* scope);
+
+//! Returns the process-unique ID of a cancellation scope, which is the \c scope_id of its \c THREAD-CANCELLED
+//! exceptions, or 0 for nullptr
+/** @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_cancel_scope_get_id(const qore_cancel_scope* scope);
+
+//! Returns true if the top exception of the sink is the \c THREAD-CANCELLED exception of the scope's own request
+/** Code that handles its own deadline checks this before it handles the exception: any other exception, including
+    a \c THREAD-CANCELLED exception for another request, is not its own and is passed on.
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_cancel_scope_owns_exception(const qore_cancel_scope* scope, const ExceptionSink& xsink);
+
+//! Creates a cancellation scope for the lifetime of the object
+/** Exception-safe RAII wrapper for @ref qore_cancel_scope_enter() / @ref qore_cancel_scope_leave().
+
+    @code{.cpp}
+// bounds the exchange to 5 s; a request of any other requester is passed on to the caller
+{
+    QoreCancelScopeHelper scope(5000, "broker exchange", xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (exchange(xsink)) {
+        if (scope.ownsException(*xsink)) {
+            // withdraw our own request first: until then every cancellation point raises it again
+            scope.leave();
+            xsink->clear();
+            return xsink->raiseException("BROKER-TIMEOUT", "the broker did not answer in 5 s");
+        }
+        return -1;
+    }
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+class QoreCancelScopeHelper {
+public:
+    DLLLOCAL QoreCancelScopeHelper(int64 timeout_ms, const char* reason, ExceptionSink* xsink)
+            : scope(qore_cancel_scope_enter(timeout_ms, reason, xsink)) {
+    }
+
+    DLLLOCAL ~QoreCancelScopeHelper() {
+        leave();
+    }
+
+    //! Leaves the scope now; idempotent
+    DLLLOCAL void leave() {
+        if (scope) {
+            qore_cancel_scope_leave(scope);
+            scope = nullptr;
+        }
+    }
+
+    //! Returns the scope, or nullptr if it could not be created or has been left
+    DLLLOCAL qore_cancel_scope* get() const {
+        return scope;
+    }
+
+    //! Requests the scope (see @ref qore_cancel_scope_cancel()); only for the owner thread
+    DLLLOCAL bool cancel(const char* reason = nullptr) {
+        return qore_cancel_scope_cancel(scope, reason);
+    }
+
+    //! Returns true if the top exception of the sink is the scope's own request (see
+    //! @ref qore_cancel_scope_owns_exception())
+    DLLLOCAL bool ownsException(const ExceptionSink& xsink) const {
+        return qore_cancel_scope_owns_exception(scope, xsink);
+    }
+
+    DLLLOCAL QoreCancelScopeHelper(const QoreCancelScopeHelper&) = delete;
+    DLLLOCAL QoreCancelScopeHelper& operator=(const QoreCancelScopeHelper&) = delete;
+
+private:
+    qore_cancel_scope* scope;
+};
 
 struct pollfd;
 

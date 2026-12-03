@@ -1,0 +1,9 @@
+greatest: "c"
+greatest2: "c"
+nested: "c"
+inner: "c"
+mapped: ["d", "c"]
+objects: "c" ["foldl c", "~b", "~a", "removed", "~c"]
+made: "c" ["~b", "~c"]
+long: "s04999"
+top level: "c"

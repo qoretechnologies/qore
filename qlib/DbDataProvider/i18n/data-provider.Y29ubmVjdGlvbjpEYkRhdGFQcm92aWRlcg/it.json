@@ -16,7 +16,7 @@
           "message": "Numero massimo di connessioni nel pool"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "Dimensione massima del pool"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.option.bWF4.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Numero minimo di connessioni nel pool"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "Dimensione minima del pool"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.option.bWlu.short_desc": {

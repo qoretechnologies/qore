@@ -40,8 +40,15 @@ public:
     //! Learn vocabulary from a list of text documents
     DLLLOCAL void fit(const QoreListNode* documents, ExceptionSink* xsink);
 
+    //! fit() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void fitLocked(const StateLock& lk, const QoreListNode* documents, ExceptionSink* xsink);
+
     //! Transform text documents into numeric feature vectors
     DLLLOCAL QoreListNode* transform(const QoreListNode* documents, ExceptionSink* xsink) const;
+
+    //! transform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* transformLocked(const StateLock& lk,
+        const QoreListNode* documents, ExceptionSink* xsink) const;
 
     //! Fit and transform in one step
     DLLLOCAL QoreListNode* fitTransform(const QoreListNode* documents, ExceptionSink* xsink);
@@ -49,17 +56,21 @@ public:
     //! Get the vocabulary terms in index order
     DLLLOCAL QoreListNode* getVocabulary(ExceptionSink* xsink) const;
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "TextFeatures"; }
 
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
-
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreTextFeatures* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     //! Tokenize a text string (whitespace or subword depending on mode)
@@ -79,7 +90,6 @@ private:
     int n_features = 0;     //!< vocabulary size after fitting
     bool fitted = false;
     std::vector<std::string> field_names;   //!< vocabulary terms in index order
-    mutable std::mutex mtx;
 };
 
 #endif

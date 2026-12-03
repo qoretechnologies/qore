@@ -1,0 +1,291 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# the fixture of SelfMemberSiteCache.qtest: reads of members of self and stores of them to typed locals (qore#7856)
+
+%allow-weak-references
+
+hashdecl SmPair {
+    int a = 1;
+    string b = "x";
+}
+
+class SmBase {
+    public {
+        *hash<auto> pub_h = {"k": "pub"};
+    }
+
+    private {
+        *hash<auto> priv_h = {"k": "priv"};
+        *object priv_o;
+        *list<int> priv_l = (1, 2, 3);
+        *hash<string, int> priv_si = {"a": 1};
+        transient *hash<auto> tr_h = {"k": "transient"};
+        *hash<auto> unset_h;
+        int counter = 0;
+    }
+
+    private:internal {
+        *hash<auto> int_h = {"k": "base-internal"};
+        *hash<SmPair> int_p = <SmPair>{"a": 2};
+    }
+
+    constructor() {
+        priv_o = new Mutex();
+    }
+
+    # stores of the identical type (the coercion is skipped in compiled code)
+    *hash<auto> exactHash() {
+        *hash<auto> h = priv_h;
+        return h;
+    }
+
+    *hash<auto> exactPublic() {
+        *hash<auto> h = pub_h;
+        return h;
+    }
+
+    string exactObject() {
+        *object o = priv_o;
+        return o.className();
+    }
+
+    *hash<auto> exactInternal() {
+        *hash<auto> h = int_h;
+        return h;
+    }
+
+    string exactHashDecl() {
+        *hash<SmPair> p = int_p;
+        return sprintf("%s:%d:%s", p.fullType(), p.a, p.b);
+    }
+
+    *hash<auto> exactTransient() {
+        *hash<auto> h = tr_h;
+        return h;
+    }
+
+    string exactUnset() {
+        *hash<auto> h = unset_h;
+        return sprintf("%y", h);
+    }
+
+    string exactList() {
+        *list<int> l = priv_l;
+        return sprintf("%s:%y", l.fullType(), l);
+    }
+
+    # the copy on write of a value stored from a member: the member keeps its value
+    string exactCopyOnWrite() {
+        *hash<auto> h = priv_h;
+        h.k = "changed";
+        *list<int> l = priv_l;
+        push l, 4;
+        return sprintf("%y %y %y %y", h, priv_h, l, priv_l);
+    }
+
+    # a store in a loop: the value replaced is released each time
+    int exactLoop(int n) {
+        int sum = 0;
+        for (int i = 0; i < n; ++i) {
+            *hash<auto> h = priv_h;
+            sum += h.size();
+        }
+        return sum;
+    }
+
+    # stores of a compatible type: the coercion is made
+    string compatibleHash() {
+        hash<auto> h = priv_h;
+        return sprintf("%s:%y", h.fullType(), h);
+    }
+
+    string compatibleNothing() {
+        try {
+            hash<auto> h = unset_h;
+            return sprintf("no error: %y", h);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    string compatibleObject() {
+        Mutex m = priv_o;
+        return m.className();
+    }
+
+    # stores of a converting type: the coercion converts the value
+    string convertingHash() {
+        *hash<string, float> h = priv_si;
+        return sprintf("%s:%y", h.fullType(), h);
+    }
+
+    string convertingList() {
+        *softlist<float> l = priv_l;
+        return sprintf("%s:%y", l.fullType(), l);
+    }
+
+    string convertingAuto() {
+        auto a = priv_si;
+        any b = priv_si;
+        return sprintf("%s %s", a.fullType(), b.fullType());
+    }
+
+    # a weak store of a member: the conversion rules of qore#7619 apply
+    string weakStore() {
+        *hash<auto> h := priv_h;
+        return sprintf("%y", h);
+    }
+
+    string weakConverting() {
+        try {
+            *hash<string, auto> h := priv_si;
+            return sprintf("no error: %s", h.fullType());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    # a read of a member of an object deleted while its method runs
+    string readDeleted() {
+        delete self;
+        try {
+            *hash<auto> h = priv_h;
+            return sprintf("no error: %y", h);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    # the read of the base class's internal member, also on an object of a subclass
+    *hash<auto> baseInternal() {
+        return int_h;
+    }
+
+    int bump() {
+        return ++counter;
+    }
+
+    setHash(*hash<auto> h) {
+        priv_h = h;
+    }
+}
+
+class SmDerived inherits SmBase {
+    private:internal {
+        # a member of the same name as the base class's internal member
+        *hash<auto> int_h = {"k": "derived-internal"};
+    }
+
+    *hash<auto> derivedInternal() {
+        *hash<auto> h = int_h;
+        return h;
+    }
+}
+
+class SmDerived2 inherits SmDerived {}
+class SmDerived3 inherits SmDerived {}
+class SmDerived4 inherits SmBase {}
+class SmDerived5 inherits SmBase {}
+class SmDerived6 inherits SmBase {}
+
+class SmGate {
+    private {
+        *hash<auto> h = {"k": "declared"};
+    }
+
+    auto memberGate(string m) {
+        return "gate:" + m;
+    }
+
+    *hash<auto> declared() {
+        *hash<auto> v = h;
+        return v;
+    }
+
+    auto undeclared() {
+        return self.other;
+    }
+}
+
+class SmPrivateInheritance inherits private SmBase {
+    *hash<auto> readPrivate() {
+        *hash<auto> h = priv_h;
+        return h;
+    }
+}
+
+sub show(string label, auto value) {
+    printf("%s: %y\n", label, value);
+}
+
+SmBase b();
+show("exact hash", b.exactHash());
+show("exact public", b.exactPublic());
+show("exact object", b.exactObject());
+show("exact internal", b.exactInternal());
+show("exact hashdecl", b.exactHashDecl());
+show("exact transient", b.exactTransient());
+show("exact unset", b.exactUnset());
+show("exact list", b.exactList());
+show("exact copy on write", b.exactCopyOnWrite());
+show("exact loop", b.exactLoop(50));
+show("compatible hash", b.compatibleHash());
+show("compatible nothing", b.compatibleNothing());
+show("compatible object", b.compatibleObject());
+show("converting hash", b.convertingHash());
+show("converting list", b.convertingList());
+show("converting auto", b.convertingAuto());
+show("weak store", b.weakStore());
+show("weak converting", b.weakConverting());
+show("after", b.exactHash());
+
+# the same sites with objects of more classes than a site cache holds, in turn
+list<SmBase> objects = (new SmDerived(), new SmDerived2(), new SmDerived3(), new SmDerived4(), new SmDerived5(),
+    new SmDerived6(), new SmBase());
+for (int round = 0; round < 3; ++round) {
+    foreach SmBase o in (objects) {
+        printf("%s %d: %y %y %y\n", o.className(), round, o.exactHash(), o.exactInternal(), o.baseInternal());
+        if (o instanceof SmDerived) {
+            printf("%s %d derived: %y\n", o.className(), round, cast<SmDerived>(o).derivedInternal());
+        }
+    }
+}
+
+SmGate g();
+show("gate declared", g.declared());
+show("gate undeclared", g.undeclared());
+
+SmPrivateInheritance pi();
+show("private inheritance", pi.readPrivate());
+
+# concurrent reads and writes of a member
+{
+    SmBase c();
+    Counter done(4);
+    hash<string, int> bad;
+    Mutex m();
+    for (int t = 0; t < 4; ++t) {
+        background sub () {
+            on_exit done.dec();
+            for (int i = 0; i < 500; ++i) {
+                if (t % 2) {
+                    c.setHash(i % 2 ? {"k": "a"} : {"k": "b"});
+                } else {
+                    *hash<auto> h = c.exactHash();
+                    if (h.k != "a" && h.k != "b" && h.k != "priv") {
+                        m.lock();
+                        on_exit m.unlock();
+                        bad{h.k ?? "NOTHING"}++;
+                    }
+                }
+            }
+        }();
+    }
+    done.waitForZero();
+    show("concurrent bad reads", bad);
+}
+
+show("deleted", (new SmBase()).readDeleted());

@@ -16,7 +16,7 @@
           "message": "La chiave API di Tavily, inviata come token Bearer. Le chiavi iniziano con `tvly-`; ottienile dal [dashboard di Tavily](https://app.tavily.com/).\n\nIl ping della connessione legge l'utilizzo dei crediti del conto con questa chiave, quindi una chiave che Tavily non accetta farà fallire la connessione invece di apparire come funzionante."
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.VGF2aWx5UmVzdENsaWVudA.scheme.VGF2aWx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -115,10 +115,6 @@ class TrustedRestHandler inherits RestHandler {
         }
         return RestHandler::handleRequest(listener, s, cx, hdr, b);
     }
-
-    *code<bool(hash<auto>)> getPersistentQueueFilter() {
-        return bool sub (hash<auto> hdr) { return exists hdr."x-persistent"; };
-    }
 }
 
 class RestHandlerSandboxedPersistentStreamTest inherits QUnit::Test {

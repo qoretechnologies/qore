@@ -24,7 +24,7 @@
           "message": "Obsahová URL (názov miesta) pre miesto Tableau. Použite prázdny reťazec pre predvolené miesto."
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "Názov miesta"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Verzia Tableau REST API (napr. `3.27`)"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Verzia API"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Názov osobného prístupového tokenu pre overenie"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.display_name": {
-          "source": "Token Name",
+          "source": "Token name",
           "message": "Názov tokenu"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Tajná hodnota osobného prístupového tokenu"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.display_name": {
-          "source": "Token Secret",
+          "source": "Token secret",
           "message": "Tajný kľúč"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.short_desc": {

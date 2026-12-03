@@ -297,6 +297,10 @@ public class DataSchemaLoader {
         @return the normalized schema definition hash
 
         @throw DATA-SCHEMA-ERROR if the file cannot be loaded, parsed, or validated
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
+            the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<auto> loadFile(string file_path, bool validate = True) {
         hash<auto> raw;
@@ -1420,7 +1424,12 @@ if (info.normalized) {
     }
 
     #! Loads a YAML file and returns the parsed hash
+    /** @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
+        the object was lent to it (see @ref sandbox_caller_domains,
+        <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    */
     static hash<auto> loadYamlFile(string file_path) {
+        check_caller_file_access(sprintf("the schema file %y", file_path));
         string content = ReadOnlyFile::readTextFile(file_path);
         auto parsed = parse_yaml(content);
         if (parsed.typeCode() != NT_HASH) {
@@ -1431,7 +1440,12 @@ if (info.normalized) {
     }
 
     #! Loads a JSON file and returns the parsed hash
+    /** @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
+        the object was lent to it (see @ref sandbox_caller_domains,
+        <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    */
     static hash<auto> loadJsonFile(string file_path) {
+        check_caller_file_access(sprintf("the schema file %y", file_path));
         string content = ReadOnlyFile::readTextFile(file_path);
         auto parsed = parse_json(content);
         if (parsed.typeCode() != NT_HASH) {

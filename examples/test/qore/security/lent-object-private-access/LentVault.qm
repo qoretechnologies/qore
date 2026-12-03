@@ -1,0 +1,99 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file LentVault.qm library module of the test of the private access of subclasses to lent objects (issue #8007)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module LentVault {
+    version = "1.0";
+    desc = "a class of library code whose objects hold private state that the host lends to restricted code";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the classes of the library whose objects the host lends
+public namespace LentVault {
+#! an object that holds a secret that the host gives it, as a client holds its credentials
+public class Vault {
+    public {
+        #! a public member, which every caller sees
+        string pub = "visible";
+    }
+
+    private {
+        #! the secret, which the class's hierarchy may use
+        *string secret;
+    }
+
+    private:internal {
+        #! a secret of the class's own code
+        string internal_secret;
+    }
+
+    #! creates the object with its secret
+    constructor(string secret) {
+        self.secret = secret;
+        internal_secret = secret + "-internal";
+    }
+
+    #! the class's own code reads the secret of another object of the class
+    string readOther(Vault other) {
+        return other.secret ?? "";
+    }
+
+    #! the class's own code calls the private method of another object of the class
+    string callOther(Vault other) {
+        return other.getSecret();
+    }
+
+    #! the class's own code changes the secret of another object of the class
+    string writeOther(Vault other, string secret) {
+        other.secret = secret;
+        return other.secret ?? "";
+    }
+
+    #! sets the secret of the object
+    reset(string secret) {
+        self.secret = secret;
+    }
+
+    #! calls the given code in a method of the object: a callback of the class's public interface
+    auto apply(code c) {
+        return c();
+    }
+
+    #! returns the secret of the object
+    string peek() {
+        return secret ?? "";
+    }
+
+    #! returns the secret: a method for the class's hierarchy
+    private string getSecret() {
+        return secret ?? "";
+    }
+
+    #! returns the secret: a getter for the class's hierarchy
+    private *string getRaw() {
+        return secret;
+    }
+
+    #! returns the secret with a prefix: a method with a parameter for the class's hierarchy
+    private string tagged(string prefix) {
+        return prefix + (secret ?? "");
+    }
+
+    #! returns the internal secret: a method of the class's own code
+    private:internal string getInternalSecret() {
+        return internal_secret;
+    }
+}
+
+#! a subclass of the library, whose objects inherit the private methods of the library's class
+public class VaultChild inherits Vault {
+    #! creates the object with its secret
+    constructor(string secret) : Vault(secret) {
+    }
+}
+}

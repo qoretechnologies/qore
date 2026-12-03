@@ -731,8 +731,8 @@ string sub count_list_string(any it, bool opaque) {
             printf("iterator %s list<string>, counted (%d): %s\n", op, i,
                 count_list_string(new WscCountIter(), opaque));
         }
-        # a deleted iterator: the store is refused for the iterator's class before it is iterated, not for its
-        # deleted state
+        # a deleted iterator: it is no value for the lvalue's type, which refuses it as it refuses no value; it is not
+        # iterated (qore#7760)
         WscCountIter dit();
         any adit = dit;
         delete dit;

@@ -36,8 +36,8 @@ class D6 inherits B6 {
 # functions
 string sub fn(int a, int p) { return "fn(int, int)"; }
 string sub fn(auto a, auto p) { return sprintf("fn(auto, auto) a=%y p=%y", a, p); }
-# a deleted object keeps its class for the selection of a variant, at parse time and at run time (qore#6159): the
-# variant of its class is called
+# a deleted object is no value for the selection of a variant, at parse time and at run time (qore#7760): the variant
+# of its class does not take it, and the untyped variant is called
 class X {
 }
 string sub dobj(X x) { return "dobj(X)"; }

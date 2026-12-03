@@ -68,7 +68,7 @@ public class FhirRestDataProvider inherits FhirRestDataProviderBase {
 
     #! Returns the data provider description
     *string getDesc() {
-        return sprintf("FHIR REST data provider for %s", fhir.getUrl());
+        return sprintf("FHIR REST data provider for %s", fhir.getSafeUrl());
     }
 
     #! Returns a list of child data provider names

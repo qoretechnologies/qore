@@ -36,7 +36,7 @@
           "message": "您的 Cin7Core 應用程式/API 金鑰，用於驗證。\n\n**取得您的 API 金鑰：**\n1. 前往 https://inventory.dearsystems.com/ExternalApi\n2. 建立新應用程式或選擇現有應用程式\n3. 在 **設定** 标籤中找到您的 **應用程式金鑰**\n\n**注意：** 驗證需要同時提供帳戶 ID 和 API 金鑰。"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

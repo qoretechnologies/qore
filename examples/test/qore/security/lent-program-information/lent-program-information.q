@@ -66,7 +66,7 @@ string sub showInfo(auto v) {
 
 # the code of the host Programs: requests of information of the host, a file read, and a call of another lent Program
 const HostCode = "%modern
-string sub loc() { return tmp_location(); }
+string sub loc() { try { return tmp_location(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
 bool sub may() { return SandboxManager::callerMayReadExternalInfo(); }
 auto sub host() { try { return gethostname(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
 auto sub env() { try { return getenv(\"PATH\") ?? \"none\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
@@ -136,7 +136,9 @@ printf("borrower callStaticMethodArgs: %s\n", showInfo(r.callFunction("csma", ho
 printf("borrower function reference: %s\n", showInfo(r.callFunction("fref", host, "info")));
 printf("borrower method reference: %s\n", showInfo(r.callFunction("mref", host)));
 # an Expression that the restricted borrower compiles in the lent Program, which has fewer restrictions than the
-# borrower, is refused (qore#7860): the borrower compiles its expressions in its own Program
+# borrower, is refused (qore#7860): the borrower compiles its expressions in its own Program; the borrower is
+# restricted from external information and the lent Program is not, which is checked first (SANDBOX-ACCESS-ERROR,
+# qore#7693), before the restrictions of the Program's code are (PROGRAM-ERROR)
 printf("borrower expression: %s\n", showInfo(r.callFunction("expr", host)));
 printf("borrower reference to callFunction(): %s\n", showInfo(r.callFunction("cfref", host)));
 r.callFunction("run", runner);
@@ -144,7 +146,8 @@ printf("borrower run(): %s\n", showInfo(runner.getGlobalVariable("result")));
 printf("borrower, nested lent call: %s\n", showInfo(r.callFunction("nest", host, host2)));
 # a call resolved at run time, a builtin method of the domain, module code that uses such a function internally (as
 # when the borrower calls it directly), the location of an exception, and a lent call from a thread of module code
-# that runs for the borrower (no Program of the borrower on its stack)
+# that runs for the borrower (no Program of the borrower on its stack, so no temporary directory of its Program:
+# tmp_location() refuses the borrower, which is restricted from the file system, qore#6954)
 printf("borrower, a call resolved at run time: %s\n", show(r.callFunction("cf", host, "dyn")));
 printf("borrower, a builtin method of the domain: %s\n", show(r.callFunction("cfa1", host, "meth", host)));
 printf("borrower, module code that uses the domain internally: %y; host: %y\n", r.callFunction("cf", host, "modpid"),

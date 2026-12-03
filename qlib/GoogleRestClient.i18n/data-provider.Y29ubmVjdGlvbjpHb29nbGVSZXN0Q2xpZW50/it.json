@@ -88,7 +88,7 @@
           "message": "Imposta il profilo API in base all'API Google in uso; questa opzione imposterà le opzioni REST se non sono già impostate (`oauth2_scopes`, `ping_body`, `ping_headers`, e `ping_method`); valori validi:\n- `none`: nessuna opzione configurata (predefinito)\n- `calendar`: imposta le opzioni per l'API Google Calendar"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "Profilo API"
         },
         "connection.R29vZ2xlUmVzdENsaWVudA.scheme.R29vZ2xlUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {

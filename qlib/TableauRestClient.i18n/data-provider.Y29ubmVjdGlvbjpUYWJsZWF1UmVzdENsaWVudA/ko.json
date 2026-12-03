@@ -24,7 +24,7 @@
           "message": "Tableau 사이트의 콘텐츠 URL(사이트 이름). 기본 사이트를 사용하려면 빈 문자열을 사용하세요."
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.display_name": {
-          "source": "Site Name",
+          "source": "Site name",
           "message": "사이트 이름"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.Y29udGVudF91cmw.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Tableau REST API 버전 (예: `3.27`)"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API 버전"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.YXBpX3ZlcnNpb24.short_desc": {
@@ -60,7 +60,7 @@
           "message": "인증을 위한 개인용 액세스 토큰의 이름"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.display_name": {
-          "source": "Token Name",
+          "source": "Token name",
           "message": "토큰 이름"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fbmFtZQ.short_desc": {
@@ -72,7 +72,7 @@
           "message": "개인용 액세스 토큰의 비밀 값"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.display_name": {
-          "source": "Token Secret",
+          "source": "Token secret",
           "message": "토큰 비밀번호"
         },
         "connection.VGFibGVhdVJlc3RDbGllbnQ.scheme.VGFibGVhdVJlc3RDb25uZWN0aW9u.option.dG9rZW5fc2VjcmV0.short_desc": {

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -20,6 +21,11 @@
 double ml_percentile(const VectorXd& data, double p) {
     if (data.size() == 0) {
         return 0.0;
+    }
+    // the percentile of values of which one is not a number, or for a p outside [0, 100], is not a number: the values
+    // cannot be ordered, and the interpolation index is outside the data (qore#7852)
+    if (!(p >= 0.0 && p <= 100.0) || data.hasNaN()) {
+        return std::numeric_limits<double>::quiet_NaN();
     }
     if (data.size() == 1) {
         return data(0);
@@ -402,10 +408,12 @@ void ml_chi_squared_test(const MatrixXd& contingency,
     VectorXd col_sums = contingency.colwise().sum().transpose();
     double total = contingency.sum();
 
+    // the degrees of freedom are computed as a double: the product can exceed the int range (qore#7852)
+    df = static_cast<double>(r - 1) * (c - 1);
+
     if (total < 1e-15) {
         statistic = 0;
         p_value = 1.0;
-        df = (r - 1) * (c - 1);
         return;
     }
 
@@ -420,8 +428,6 @@ void ml_chi_squared_test(const MatrixXd& contingency,
             }
         }
     }
-
-    df = (r - 1) * (c - 1);
 
     // p-value: P(X² > statistic) using the relation between chi-squared and
     // the regularized incomplete beta function:

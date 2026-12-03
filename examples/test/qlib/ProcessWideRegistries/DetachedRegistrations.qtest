@@ -12,6 +12,7 @@
 %requires QoreLlmTypes
 %requires YamlTagHandler
 %requires FileLocationHandler
+%requires FsUtil
 
 %exec-class ProcessWideRegistriesDetachedTest
 
@@ -145,6 +146,129 @@ Logger sub host_logger() {
     return new Logger("q7745", LoggerLevel::getLevelInfo());
 }
 
+#! an appender of the host
+class HostAppender inherits LoggerAppenderWithLayout {
+    constructor(LoggerLayout layout) : LoggerAppenderWithLayout("q7848", layout) {
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+}
+
+#! an appender of the host with a member for a callback of its caller
+class HostMemberAppender inherits HostAppender {
+    public {
+        code cb;
+    }
+
+    constructor(code cb) : HostAppender(new HostLayout()) {
+        self.cb = cb;
+    }
+}
+
+#! a layout of the host
+class HostLayout inherits LoggerLayout {
+    string format(LoggerEvent event) {
+        return "";
+    }
+}
+
+#! the host creates a logger with an appender and a layout of its own: data only (qore#7848)
+Logger sub host_logger_data() {
+    Logger l = host_logger();
+    l.addAppender(new HostAppender(new HostLayout()));
+    return l;
+}
+
+#! the host creates a logger whose appender of the host has the given layout
+Logger sub host_logger_layout(LoggerLayout layout) {
+    Logger l = host_logger();
+    l.addAppender(new HostAppender(layout));
+    return l;
+}
+
+#! the host creates a logger whose appender of the host has the given filter
+Logger sub host_logger_filter(LoggerFilter filter) {
+    Logger l = host_logger();
+    HostAppender a(new HostLayout());
+    a.addFilter(filter);
+    l.addAppender(a);
+    return l;
+}
+
+#! a filter of the host
+class HostFilter inherits LoggerFilter {
+    int eval(LoggerEvent event) {
+        return NEUTRAL;
+    }
+}
+
+#! the host creates a logger whose appender of the host has a filter of the host
+Logger sub host_logger_host_filter() {
+    return host_logger_filter(new HostFilter());
+}
+
+#! the host creates a logger whose appender of the host keeps the given callback in a member
+Logger sub host_logger_member(code cb) {
+    Logger l = host_logger();
+    l.addAppender(new HostMemberAppender(cb));
+    return l;
+}
+
+#! an appender of the host that keeps the last event that it serialized
+class HostEventAppender inherits LoggerAppender {
+    public {
+        *LoggerEvent last;
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        last = event;
+        return "";
+    }
+}
+
+#! the host creates a logger whose open appender keeps its last event
+Logger sub host_logger_event() {
+    Logger l = host_logger();
+    HostEventAppender a();
+    a.open();
+    l.addAppender(a);
+    return l;
+}
+
+#! the host logs a message with the given argument: the host's code creates the event
+sub host_log(Logger l, auto arg) {
+    l.info("q7745 %y", arg);
+}
+
+#! the host creates a logger whose appender has a queue, which is not processed
+/** the queue has no byte limit, so that the byte size of its entries is not checked against one
+*/
+Logger sub host_logger_queued() {
+    Logger l = host_logger();
+    HostAppender a(new HostLayout());
+    a.setQueue(new LoggerAppenderQueue(-1));
+    l.addAppender(a);
+    return l;
+}
+
+#! the host creates a logger with an open file appender that writes the given file
+Logger sub host_logger_file(string path) {
+    Logger l = host_logger();
+    LoggerAppenderFile a(new LoggerLayoutPattern("%m%n"), path);
+    a.open();
+    l.addAppender(a);
+    return l;
+}
+
+#! the host creates a pattern layout for its caller
+LoggerLayout sub host_pattern_layout() {
+    return new LoggerLayoutPattern("%m%n");
+}
+
 class ProcessWideRegistriesDetachedTest inherits QUnit::Test {
     public {
         #! the code of the tenant
@@ -221,6 +345,128 @@ string sub controller_logger(bool detached) {
         return AsyncIoController::getLogger() == l;
     });
 }
+
+# whether the process-wide controller takes the logger that the given code gives as its logger
+string sub controller_takes(code make) {
+    return run(sub () {
+        Logger l = make();
+        AsyncSocketIoController ctrl(l);
+        return AsyncIoController::getLogger() == l;
+    });
+}
+
+class TAppender inherits LoggerAppender {
+    private {
+        code cb = sub () {};
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        return '';
+    }
+}
+
+class TLayout inherits LoggerLayout {
+    string format(LoggerEvent event) {
+        return '';
+    }
+}
+
+class TFilter inherits LoggerFilter {
+    int eval(LoggerEvent event) {
+        return NEUTRAL;
+    }
+}
+
+class TArg {}
+
+string sub controller_host_data() {
+    return controller_takes(sub () { return SandboxManager::callDetached(sub () { return host_logger_data(); }); });
+}
+
+string sub controller_tenant_appender() {
+    return controller_takes(sub () {
+        Logger l = SandboxManager::callDetached(sub () { return host_logger(); });
+        l.addAppender(new TAppender());
+        return l;
+    });
+}
+
+string sub controller_tenant_closure_member() {
+    return controller_takes(sub () {
+        return SandboxManager::callDetached(sub () { return host_logger_member(sub () {}); });
+    });
+}
+
+string sub controller_tenant_layout() {
+    return controller_takes(sub () {
+        return SandboxManager::callDetached(sub () { return host_logger_layout(new TLayout()); });
+    });
+}
+
+string sub controller_host_filter() {
+    return controller_takes(sub () {
+        return SandboxManager::callDetached(sub () { return host_logger_host_filter(); });
+    });
+}
+
+string sub controller_tenant_filter() {
+    return controller_takes(sub () {
+        return SandboxManager::callDetached(sub () { return host_logger_filter(new TFilter()); });
+    });
+}
+
+# the event, which the host's appender keeps, is created detached by the host's code (one that the tenant's own code
+# creates is the tenant's); its argument is the given value
+string sub controller_kept_event(bool tenant_arg) {
+    return controller_takes(sub () {
+        Logger l = SandboxManager::callDetached(sub () { return host_logger_event(); });
+        auto arg = tenant_arg ? new TArg() : {'data': 1};
+        SandboxManager::callDetached(sub () { host_log(l, arg); });
+        if (!l.getAppenders()[0].last) {
+            throw 'TEST-ERROR', 'no event was kept';
+        }
+        return l;
+    });
+}
+
+# an entry of the appender's queue has the given value in its parameters (the queue sizes its entries, so they cannot
+# be objects)
+string sub controller_queued_entry(bool tenant_closure) {
+    return controller_takes(sub () {
+        Logger l = SandboxManager::callDetached(sub () { return host_logger_queued(); });
+        LoggerAppender a = l.getAppenders()[0];
+        auto params = tenant_closure ? (sub () {},) : ('data',);
+        a.getQueue().push(a, LoggerAppender::EVENT_LOG, params);
+        int queued = a.getQueue().size();
+        if (queued != 1) {
+            throw 'TEST-ERROR', sprintf('%d entries queued', queued);
+        }
+        return l;
+    });
+}
+
+string sub controller_host_file(string path) {
+    return controller_takes(sub () {
+        Logger l = SandboxManager::callDetached(sub () { return host_logger_file(path); });
+        l.info('q7745-host-file');
+        return l;
+    });
+}
+
+# the file appender, and so its file, is the tenant's; its layout is the host's
+string sub controller_tenant_file(string path) {
+    return controller_takes(sub () {
+        Logger l = SandboxManager::callDetached(sub () { return host_logger(); });
+        LoggerAppenderFile a(SandboxManager::callDetached(sub () { return host_pattern_layout(); }), path);
+        a.open();
+        l.addAppender(a);
+        l.info('q7745-tenant-file');
+        return l;
+    });
+}
 ";
     }
 
@@ -242,7 +488,10 @@ string sub controller_logger(bool detached) {
 
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
-        foreach string f in (("host_llm_factory", "host_yaml_handler", "host_location_handler", "host_logger")) {
+        foreach string f in (("host_llm_factory", "host_yaml_handler", "host_location_handler", "host_logger",
+                "host_logger_data", "host_logger_layout", "host_logger_filter", "host_logger_host_filter",
+                "host_logger_member", "host_logger_event", "host_log", "host_logger_queued", "host_logger_file",
+                "host_pattern_layout")) {
             p.importFunction(f);
         }
         p.setSandboxManager(sm);
@@ -298,15 +547,68 @@ string sub controller_logger(bool detached) {
         assertEq("error: FILE-LOCATION-REGISTRATION-DENIED", r.callFunction("location_plain", new_name("qx")));
     }
 
-    #! a logger that the controller wrapper sets on the process-wide controller as a side effect is left out for code
-    #! that a sandbox governs: one that records the sandbox, and also one created detached, whose private data of the
-    #! builtin logger classes the value check cannot see (qore#7745)
+    #! the logger that the controller wrapper sets on the process-wide controller as a side effect, for code that a
+    #! sandbox governs
+    /** A logger created detached with no sandbox provenance is taken, as the Logger classes declare visitors for
+        their private data (qore#7848); a logger that records the sandbox (created in the tenant's call), and a
+        detached logger that reaches anything of the tenant (its appender, layout, filter, file appender or closure,
+        an argument of an event that its appender keeps, or a parameter of an entry of its appender's queue), is
+        left out, and the controller keeps its logger (qore#7745)
+    */
     controllerLoggerTest() {
         *LoggerInterfaceBase old_logger = Qore::AsyncIoController::getLogger();
         on_exit Qore::AsyncIoController::setLogger(old_logger);
+        Logger sentinel("q7745-sentinel");
+        Qore::AsyncIoController::setLogger(sentinel);
         SandboxManager sm = manager(True);
         Program p = tenant(sm);
-        assertEq("False", p.callFunction("controller_logger", True));
-        assertEq("False", p.callFunction("controller_logger", False));
+        TmpDir tmp("q7745-controller-logger-");
+        string tenant_file = tmp.path + DirSep + "tenant.log";
+        string host_file = tmp.path + DirSep + "host.log";
+
+        # left out: the controller keeps its logger
+        code refused = sub (string func, *softlist<auto> args) {
+            assertEq("False", p.callFunctionArgs(func, args), func);
+            assertTrue(Qore::AsyncIoController::getLogger() == sentinel, func + ": the controller's logger");
+        };
+        # a logger created in the tenant's call records the sandbox
+        refused("controller_logger", False);
+        # a detached logger with an appender of a tenant class (with a tenant closure in a member)
+        refused("controller_tenant_appender");
+        # a detached logger whose appender of the host has a tenant closure in a member
+        refused("controller_tenant_closure_member");
+        # a detached logger whose appender has a tenant layout
+        refused("controller_tenant_layout");
+        # a detached logger whose appender has a tenant filter
+        refused("controller_tenant_filter");
+        # a detached logger whose appender keeps an event with a tenant object in its arguments
+        refused("controller_kept_event", True);
+        # a detached logger whose appender's queue has an entry with a tenant closure in its parameters
+        refused("controller_queued_entry", True);
+        # a detached logger with a file appender that the tenant created, which wrote its file
+        refused("controller_tenant_file", tenant_file);
+        assertEq("q7745-tenant-file\n", ReadOnlyFile::readTextFile(tenant_file));
+
+        # taken: a detached logger of the host with data only
+        code taken = sub (string func, *softlist<auto> args) {
+            assertEq("True", p.callFunctionArgs(func, args), func);
+            *LoggerInterfaceBase l = Qore::AsyncIoController::getLogger();
+            assertFalse(l == sentinel, func + ": the controller's logger");
+            assertEq("Logger", l.className(), func);
+            Qore::AsyncIoController::setLogger(sentinel);
+        };
+        taken("controller_logger", True);
+        # with an appender and a layout of the host
+        taken("controller_host_data");
+        # with an appender of the host that has a filter of the host: the twin of the tenant filter above, so that a
+        # filter is not the reason why that logger is left out (qore#7932)
+        taken("controller_host_filter");
+        # with a kept event whose arguments are data
+        taken("controller_kept_event", False);
+        # with a queue entry whose parameters are data
+        taken("controller_queued_entry", False);
+        # with an open file appender of the host
+        taken("controller_host_file", host_file);
+        assertEq("q7745-host-file\n", ReadOnlyFile::readTextFile(host_file));
     }
 }

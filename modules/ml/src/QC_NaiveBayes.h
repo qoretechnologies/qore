@@ -31,26 +31,38 @@ class QoreNaiveBayes : public QoreMLModel {
 public:
     DLLLOCAL QoreNaiveBayes(double var_smoothing);
 
-    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
+    //! Fits the model (thread-safe)
+    /** The new state replaces the model's only when the fit succeeds, together with the field names and the target
+        field if given; a refused fit leaves the model as it was (qore#7854).
+    */
+    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
     DLLLOCAL void update(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink) const;
+
+    //! predict() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreHashNode* predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "NaiveBayes"; }
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
-    DLLLOCAL void setTargetField(const std::string& name) { target_field = name; }
-    DLLLOCAL const std::string& getTargetField() const { return target_field; }
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreNaiveBayes* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
+    DLLLOCAL std::string getTargetFieldLocked() const override {
+        return target_field;
+    }
 
 private:
     double var_smoothing;  //!< variance smoothing (added to variances to prevent zero)
@@ -71,7 +83,6 @@ private:
     bool fitted = false;
     std::vector<std::string> field_names;
     std::string target_field;
-    mutable std::mutex mtx;
 
     DLLLOCAL QoreHashNode* predictInternal(const RowVectorXd& point,
         ExceptionSink* xsink) const;

@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires json
+%requires ../../QoreBuildTree.qm
+
+%include I18nGeneratorRecord.qc
+
+%exec-class I18nGeneratorRecordPart2
+
+#! checks stale catalogs, malformed records and per-directory records
+class I18nGeneratorRecordPart2 inherits I18nGeneratorRecordBase {
+    constructor() : I18nGeneratorRecordBase("I18nGeneratorRecordPart2", 2) {
+    }
+}

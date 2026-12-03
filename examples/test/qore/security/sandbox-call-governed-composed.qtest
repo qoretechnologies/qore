@@ -1,0 +1,487 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class SandboxCallGovernedComposedTest
+
+#! the number of calls of the host's factories
+our int calls;
+
+#! the files of the test: one in each directory
+our hash<auto> files;
+
+#! the host's factory: reads both files and returns the results, "a=ok b=FILESYSTEM-ACCESS-DENIED" for example
+string sub read_files() {
+    ++calls;
+    list<string> rv = ();
+    foreach string k in (("a", "b")) {
+        try {
+            ReadOnlyFile::readTextFile(files{k});
+            rv += k + "=ok";
+        } catch (hash<ExceptionInfo> ex) {
+            rv += k + "=" + ex.err;
+        }
+    }
+    return rv.join(" ");
+}
+
+#! the host's factory: reads both files in a thread that it starts
+string sub read_files_thread() {
+    Queue q();
+    background sub () {
+        q.push(read_files());
+    }();
+    return q.get();
+}
+
+#! the host's factory: starts two threads that run at the same time; returns "started 2" or the error
+string sub start_two_threads() {
+    Counter running(1);
+    Queue started();
+    int n = 0;
+    try {
+        for (int i = 0; i < 2; ++i) {
+            background sub () {
+                started.push(True);
+                running.waitForZero();
+            }();
+            started.get();
+            ++n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        running.dec();
+        return ex.err;
+    }
+    running.dec();
+    return sprintf("started %d", n);
+}
+
+#! the host's factory: returns the ID of the Program whose application its work belongs to (a debug build only)
+int sub caller_app() {
+%ifdef QoreDebug
+    return dbg_caller_app_id();
+%else
+    return -1;
+%endif
+}
+
+#! the host calls the factory that returns the application of its work under the composition, also in a capability
+int sub host_composed_app(Program governed) {
+    return SandboxManager::callGovernedComposed(\caller_app(), governed);
+}
+our code cap_composed_app;
+int sub host_cap_composed_app(Program governed) {
+    return cap_composed_app(governed);
+}
+
+#! the host's factory: runs for up to 10 seconds
+string sub spin_ms() {
+    date end = now_us() + 10s;
+    while (now_us() < end) {
+        usleep(1ms);
+    }
+    return "done";
+}
+
+#! the host calls the factory under the composition with the given Program's sandbox
+string sub host_composed(Program governed, code factory = \read_files()) {
+    try {
+        return SandboxManager::callGovernedComposed(factory, governed);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! system-policy capabilities that the host registers during its startup (see the test's globalSetUp())
+our code cap_plain;
+our code cap_composed;
+our code cap_sandboxed;
+our code cap_governed;
+
+#! the host calls the factory under callGoverned()
+string sub host_governed(Program governed) {
+    try {
+        return SandboxManager::callGoverned(\read_files(), governed);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+
+#! the host calls the factory in a system-policy capability, under the composition
+string sub host_barrier_composed(Program governed) {
+    return cap_composed(governed);
+}
+
+#! the host reads in a system-policy capability, without a composition
+string sub host_barrier_plain() {
+    return cap_plain();
+}
+
+#! the host answers whether a sandbox governs its caller in a system-policy capability
+bool sub host_is_sandboxed_in_barrier() {
+    return cap_sandboxed();
+}
+
+#! the host calls a composition inside a composition
+string sub host_nested(Program outer, Program inner) {
+    return host_composed(outer, string sub () { return host_composed(inner); });
+}
+
+#! the host answers whether a sandbox governs its caller, and how many policies govern the call
+string sub host_policies(Program governed) {
+    return host_composed(governed, string sub () {
+        return sprintf("%d", SandboxManager::getGoverningPolicies().size());
+    });
+}
+
+#! Tests SandboxManager::callGovernedComposed() (qore#7962)
+/** Host code calls a factory under the composition of the sandbox that governs the calling code and the sandbox of a
+    governed Program: every policy applies, also when a sandbox already governs the calling code, and also under a
+    system-policy barrier, where isSandboxed() is true but no restricting policy applies otherwise
+*/
+class SandboxCallGovernedComposedTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("sandbox-call-governed-composed-");
+        #! allows directory a
+        SandboxManager allow_a();
+        #! allows directory b
+        SandboxManager allow_b();
+        #! allows both directories
+        SandboxManager allow_ab();
+        #! the same configuration as allow_a, a manager of its own
+        SandboxManager allow_a_copy();
+
+        #! governed Programs
+        Program governed_a;
+        Program governed_a_copy;
+        Program governed_b;
+        #! a Program without a sandbox
+        Program unsandboxed;
+    }
+
+    const CallerSource = "%modern
+string sub composed(Program governed) {
+    return host_composed(governed);
+}
+string sub composed_thread(Program governed) {
+    return host_composed(governed, \\read_files_thread());
+}
+string sub barrier_composed(Program governed) {
+    return host_barrier_composed(governed);
+}
+int sub composed_app(Program governed) {
+    return host_composed_app(governed);
+}
+int sub cap_composed_app(Program governed) {
+    return host_cap_composed_app(governed);
+}
+string sub barrier_plain() {
+    return host_barrier_plain();
+}
+string sub nested(Program outer, Program inner) {
+    return host_nested(outer, inner);
+}
+string sub policies(Program governed) {
+    return host_policies(governed);
+}
+# returns a factory of this code
+code sub make_factory() {
+    return string sub () { return read_files(); };
+}
+# a factory of this code
+string sub own_factory(Program governed) {
+    return host_composed(governed, string sub () { return read_files(); });
+}
+# this code calls the method itself, with a function of the host
+string sub direct(Program governed) {
+    try {
+        return SandboxManager::callGovernedComposed(\\read_files(), governed);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub two_threads(Program governed) {
+    return host_composed(governed, \\start_two_threads());
+}
+string sub spin(Program governed) {
+    return host_composed(governed, \\spin_ms());
+}
+bool sub is_sandboxed_in_barrier() {
+    return host_is_sandboxed_in_barrier();
+}
+";
+
+    constructor() : Test("SandboxCallGovernedComposed", "1.0", \ARGV) {
+        addTestCase("the required sandbox alone", \aloneTest());
+        addTestCase("the required sandbox and a stricter one", \stricterTest());
+        addTestCase("the required sandbox absent from the calling code's", \absentTest());
+        addTestCase("a manager with the same configuration", \sameConfigTest());
+        addTestCase("a policy that a barrier masks", \maskedTest());
+        addTestCase("refusals", \refusalTest());
+        addTestCase("a factory of sandboxed code", \sandboxedFactoryTest());
+        addTestCase("the limits of the calling code", \limitsTest());
+        addTestCase("the application of the work", \applicationTest());
+        addTestCase("sandboxed code calls the method itself", \directTest());
+        addTestCase("nesting", \nestingTest());
+        addTestCase("threads", \threadTest());
+        addTestCase("a host closure created in a governed call", \hostClosureTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        calls = 0;
+        # registered during trusted startup, before any sandboxed code runs
+        cap_plain = SandboxManager::createSystemPolicyCall(\read_files());
+        cap_composed = SandboxManager::createSystemPolicyCall(\host_composed());
+        cap_sandboxed = SandboxManager::createSystemPolicyCall(\SandboxManager::isSandboxed());
+        cap_governed = SandboxManager::createSystemPolicyCall(\host_governed());
+        cap_composed_app = SandboxManager::createSystemPolicyCall(\host_composed_app());
+        string dir_a = join_paths(tmp.path, "a");
+        string dir_b = join_paths(tmp.path, "b");
+        mkdir(dir_a);
+        mkdir(dir_b);
+        files = {"a": join_paths(dir_a, "f.txt"), "b": join_paths(dir_b, "f.txt")};
+        foreach string f in (files.iterator()) {
+            File fl();
+            fl.open2(f, O_CREAT | O_WRONLY | O_TRUNC);
+            fl.write("x");
+            fl.close();
+        }
+        foreach hash<auto> i in ({"a": allow_a, "b": allow_b, "a_copy": allow_a_copy}.pairIterator()) {
+            i.value.setFilesystemDefaultPolicy(False);
+            i.value.addFilesystemAllowedPath(i.key == "b" ? dir_b : dir_a, QSEC_READ);
+        }
+        allow_ab.setFilesystemDefaultPolicy(False);
+        allow_ab.addFilesystemAllowedPath(dir_a, QSEC_READ);
+        allow_ab.addFilesystemAllowedPath(dir_b, QSEC_READ);
+
+        governed_a = governed(allow_a);
+        governed_a_copy = governed(allow_a_copy);
+        governed_b = governed(allow_b);
+        unsandboxed = new Program(PO_NEW_STYLE);
+    }
+
+    #! returns a governed Program with the given sandbox
+    private static Program governed(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! returns a caller Program with the given sandbox and parse options, which calls the host's functions
+    private static Program caller(*SandboxManager sm, int po = 0) {
+        Program p(PO_NEW_STYLE | po);
+        foreach string f in (("host_composed", "host_barrier_composed", "host_barrier_plain", "host_nested",
+                "host_policies", "host_is_sandboxed_in_barrier", "host_composed_app", "host_cap_composed_app",
+                "caller_app", "read_files", "read_files_thread", "start_two_threads",
+                "spin_ms")) {
+            p.importFunction(f);
+        }
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse(CallerSource, "caller");
+        return p;
+    }
+
+    #! asserts the result of a call that runs the factory once
+    private assertCall(string expected, code c, string msg) {
+        int before = calls;
+        assertEq(expected, c(), msg);
+        assertEq(before + 1, calls, msg + ": the factory ran once");
+    }
+
+    #! asserts a refusal: the factory does not run
+    private assertRefused(code c, string msg) {
+        int before = calls;
+        assertEq("SANDBOX-CALL-GOVERNED-ERROR", c(), msg);
+        assertEq(before, calls, msg + ": the factory did not run");
+    }
+
+    aloneTest() {
+        # code that no sandbox governs: the required sandbox alone
+        assertCall("a=ok b=FILESYSTEM-ACCESS-DENIED", auto sub () { return host_composed(governed_a); }, "alone");
+        assertCall("a=FILESYSTEM-ACCESS-DENIED b=ok", auto sub () { return host_composed(governed_b); }, "alone b");
+    }
+
+    sandboxedFactoryTest() {
+        # a factory of sandboxed code: its own sandbox and the required one apply
+        Program c = caller(allow_b);
+        assertCall("a=FILESYSTEM-ACCESS-DENIED b=FILESYSTEM-ACCESS-DENIED",
+            auto sub () { return c.callFunction("own_factory", governed_a); }, "a factory of sandboxed code");
+    }
+
+    limitsTest() {
+        # the limits of the calling code's sandbox still apply in a composition with a generous Program: its work is
+        # not moved onto the governed Program
+        SandboxManager tight();
+        tight.setMaxThreads(1);
+        Program c = caller(tight);
+        Program generous = governed(new SandboxManager());
+        # with no limit of the caller, the factory starts both threads
+        assertEq("started 2", host_composed(generous, \start_two_threads()), "no limit of the caller");
+        assertEq("THREAD-CREATION-FAILURE", c.callFunction("two_threads", generous), "the caller's thread limit");
+
+        # the wall time limit of the caller's sandbox
+        SandboxManager timed();
+        timed.setWallTimeLimit(200);
+        Program t = caller(timed);
+        date start = now_us();
+        assertEq("SANDBOX-TIMEOUT", t.callFunction("spin", generous), "the caller's wall time limit");
+        assertTrue(now_us() - start < 9s, "the caller's wall time limit ended the call");
+
+        # and the limits of the governed Program's sandbox: the work counts for both
+        SandboxManager timed_governed();
+        timed_governed.setWallTimeLimit(200);
+        Program g = caller(new SandboxManager());
+        start = now_us();
+        assertEq("SANDBOX-TIMEOUT", g.callFunction("spin", governed(timed_governed)),
+            "the governed Program's wall time limit");
+        assertTrue(now_us() - start < 9s, "the governed Program's wall time limit ended the call");
+    }
+
+    applicationTest() {
+%ifndef QoreDebug
+        testSkip("a release build has no debug hook to read the application of the work");
+%endif
+        # the hook is in the debug-hook domain, which includes uncontrolled APIs: the caller's sandbox allows them
+        SandboxManager trusted_policy();
+        trusted_policy.setUncontrolledApiPolicy(True);
+        trusted_policy.setFilesystemDefaultPolicy(False);
+        Program c = caller(trusted_policy);
+        SandboxManager generous();
+        generous.setUncontrolledApiPolicy(True);
+        Program g = governed(generous);
+        # a policy governs the calling code: its work stays the caller's
+        assertEq(c.getProgramId(), c.callFunction("composed_app", g), "the caller's application");
+        # in a system-policy capability, which masks the caller's policy, and for code that no sandbox governs, the
+        # work belongs to the governed Program, as for callGoverned()
+        assertEq(g.getProgramId(), c.callFunction("cap_composed_app", g), "a capability: the governed application");
+        assertEq(g.getProgramId(), host_composed_app(g), "no sandbox: the governed application");
+    }
+
+    directTest() {
+        # sandboxed code calls the method itself, with a function of the host that it imported: the composition never
+        # weakens its own sandbox
+        Program c = caller(allow_b);
+        assertEq("a=FILESYSTEM-ACCESS-DENIED b=FILESYSTEM-ACCESS-DENIED", c.callFunction("direct", governed_a),
+            "sandboxed code calls it itself");
+        Program open_all = governed(allow_ab);
+        assertEq("a=FILESYSTEM-ACCESS-DENIED b=ok", c.callFunction("direct", open_all),
+            "sandboxed code with a generous Program");
+    }
+
+    stricterTest() {
+        # the calling code is governed by a sandbox that allows only b: the required sandbox allows only a, and both
+        # apply
+        Program c = caller(allow_b);
+        assertCall("a=FILESYSTEM-ACCESS-DENIED b=FILESYSTEM-ACCESS-DENIED",
+            auto sub () { return c.callFunction("composed", governed_a); }, "stricter");
+    }
+
+    absentTest() {
+        # the calling code is governed by a sandbox that allows both: the required one is added
+        Program c = caller(allow_ab);
+        assertCall("a=ok b=FILESYSTEM-ACCESS-DENIED", auto sub () { return c.callFunction("composed", governed_a); },
+            "absent");
+    }
+
+    sameConfigTest() {
+        # a manager with the same configuration is a member of its own
+        Program c = caller(allow_a_copy);
+        assertCall("a=ok b=FILESYSTEM-ACCESS-DENIED", auto sub () { return c.callFunction("composed", governed_a); },
+            "same configuration");
+        assertEq("2", c.callFunction("policies", governed_a), "same configuration: two policies govern the call");
+        # the same manager is composed once
+        assertEq("1", c.callFunction("policies", governed_a_copy), "the same manager");
+    }
+
+    maskedTest() {
+        Program c = caller(allow_b);
+        # a system-policy capability masks the policy: a sandbox governs the code, but its policy does not apply
+        assertTrue(c.callFunction("is_sandboxed_in_barrier"), "sandboxed in the barrier");
+        assertCall("a=ok b=ok", auto sub () { return c.callFunction("barrier_plain"); },
+            "masked, without a composition");
+        # the composition applies the required policy there
+        assertCall("a=ok b=FILESYSTEM-ACCESS-DENIED",
+            auto sub () { return c.callFunction("barrier_composed", governed_a); },
+            "masked, composed");
+        # the sandbox that callGoverned() applies in a capability also governs the policy of its call (callGoverned()
+        # itself refuses a sandboxed caller, so the host calls the capability)
+        assertCall("a=ok b=FILESYSTEM-ACCESS-DENIED", auto sub () { return cap_governed(governed_a); },
+            "callGoverned() in a capability");
+    }
+
+    refusalTest() {
+        # a Program without a sandbox
+        assertRefused(auto sub () { return host_composed(unsandboxed); }, "no sandbox");
+        # calling code whose functional domains are restricted, and a factory that such code created
+        Program r = caller(NOTHING, PO_NO_FILESYSTEM);
+        assertRefused(auto sub () { return r.callFunction("direct", governed_a); }, "restricted calling code");
+        assertRefused(auto sub () { return r.callFunction("own_factory", governed_a); },
+            "a factory of restricted code");
+        # the host's code that restricted code calls: the calling code is the host's, as for callGoverned()
+        assertCall("a=ok b=FILESYSTEM-ACCESS-DENIED", auto sub () { return r.callFunction("composed", governed_a); },
+            "the host's code called by restricted code");
+        # sandboxes of different isolation domains
+        SandboxManager tenant_x();
+        tenant_x.setIsolationDomain("x7962");
+        SandboxManager tenant_y();
+        tenant_y.setIsolationDomain("y7962");
+        Program cx = caller(tenant_x);
+        assertRefused(auto sub () { return cx.callFunction("composed", governed(tenant_y)); }, "isolation domains");
+        # a factory with the provenance of another isolation domain, which would join the composition when it runs
+        code tenant_factory = cx.callFunction("make_factory");
+        assertRefused(auto sub () { return host_composed(governed(tenant_y), tenant_factory); },
+            "a factory of another isolation domain");
+        try {
+            SandboxManager::callGovernedComposed(tenant_factory, governed(tenant_y));
+            assertTrue(False, "a factory of another isolation domain: refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("different isolation domains", ex.desc, "a factory of another isolation domain: the reason");
+        }
+        # the same domain is composed
+        SandboxManager tenant_x2();
+        tenant_x2.setIsolationDomain("x7962");
+        tenant_x2.setFilesystemDefaultPolicy(False);
+        assertCall("a=FILESYSTEM-ACCESS-DENIED b=FILESYSTEM-ACCESS-DENIED",
+            auto sub () { return cx.callFunction("composed", governed(tenant_x2)); }, "the same isolation domain");
+    }
+
+    nestingTest() {
+        # a composition inside a composition: every policy applies
+        Program c = caller(allow_ab);
+        assertCall("a=FILESYSTEM-ACCESS-DENIED b=FILESYSTEM-ACCESS-DENIED",
+            auto sub () { return c.callFunction("nested", governed_a, governed_b); }, "nested");
+        # the same Program again
+        assertCall("a=ok b=FILESYSTEM-ACCESS-DENIED",
+            auto sub () { return c.callFunction("nested", governed_a, governed_a); }, "nested, the same Program");
+    }
+
+    threadTest() {
+        # a thread that the factory starts inherits the composition
+        Program c = caller(allow_b);
+        assertCall("a=FILESYSTEM-ACCESS-DENIED b=FILESYSTEM-ACCESS-DENIED",
+            auto sub () { return c.callFunction("composed_thread", governed_a); }, "thread");
+        assertCall("a=ok b=FILESYSTEM-ACCESS-DENIED",
+            auto sub () { return host_composed(governed_a, \read_files_thread()); },
+            "thread, no sandbox before");
+    }
+
+    hostClosureTest() {
+        # a closure that host code creates inside a governed call has the provenance of the governed sandbox, which
+        # applies when it runs: both sandboxes govern it as the factory of a composition
+        code factory = SandboxManager::callGoverned(code sub () { return string sub () { return read_files(); }; },
+            governed_a);
+        assertCall("a=FILESYSTEM-ACCESS-DENIED b=FILESYSTEM-ACCESS-DENIED",
+            auto sub () { return host_composed(governed_b, factory); }, "a host closure created in a governed call");
+    }
+}

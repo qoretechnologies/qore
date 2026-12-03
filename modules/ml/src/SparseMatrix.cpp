@@ -29,10 +29,19 @@
 #include "ml_serialization.h"
 
 #include <algorithm>
+#include <new>
+#include <stdexcept>
 
 QoreSparseMatrix::QoreSparseMatrix(int rows, int cols, const QoreListNode* triplets,
     ExceptionSink* xsink) {
-    matrix = qoreTripletListToSparse(rows, cols, triplets, xsink);
+    // the storage of a sparse matrix grows with its dimensions
+    try {
+        matrix = qoreTripletListToSparse(rows, cols, triplets, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SPARSE-ERROR", "not enough memory for a sparse matrix of %d x %d", rows, cols);
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-SPARSE-ERROR", "not enough memory for a sparse matrix of %d x %d", rows, cols);
+    }
 }
 
 QoreSparseMatrix::QoreSparseMatrix(const MatrixXd& dense, double threshold) {
@@ -43,7 +52,15 @@ QoreSparseMatrix::QoreSparseMatrix(SparseMatrixXd&& mat) : matrix(std::move(mat)
 }
 
 QoreListNode* QoreSparseMatrix::toDense(ExceptionSink* xsink) const {
-    MatrixXd dense = sparseToDense(matrix);
+    // the dense form has a value for each cell
+    MatrixXd dense;
+    try {
+        dense = sparseToDense(matrix);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-SPARSE-ERROR", "not enough memory for the dense form of a sparse matrix of %d x %d",
+            getRows(), getCols());
+        return nullptr;
+    }
     int rows = static_cast<int>(dense.rows());
     int cols = static_cast<int>(dense.cols());
 
@@ -66,7 +83,7 @@ QoreListNode* QoreSparseMatrix::toTriplets(ExceptionSink* xsink) const {
     return sparseToQoreTripletList(matrix, xsink);
 }
 
-std::vector<uint8_t> QoreSparseMatrix::serializeState() const {
+std::vector<uint8_t> QoreSparseMatrix::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     int32_t rows = static_cast<int32_t>(matrix.rows());
     int32_t cols = static_cast<int32_t>(matrix.cols());
@@ -138,9 +155,17 @@ QoreSparseMatrix* QoreSparseMatrix::deserializeState(const uint8_t* data, size_t
         return nullptr;
     }
 
-    SparseMatrixXd sparse(rows, cols);
-    sparse.setFromTriplets(triplets.begin(), triplets.end());
-    sparse.makeCompressed();
-
-    return new QoreSparseMatrix(std::move(sparse));
+    // the storage of a sparse matrix grows with its dimensions
+    try {
+        SparseMatrixXd sparse(rows, cols);
+        if (!triplets.empty()) {
+            sparse.setFromTriplets(triplets.begin(), triplets.end());
+        }
+        sparse.makeCompressed();
+        return new QoreSparseMatrix(std::move(sparse));
+    } catch (const std::bad_alloc&) {
+    } catch (const std::length_error&) {
+    }
+    xsink->raiseException("ML-DESERIALIZE-ERROR", "not enough memory for a SparseMatrix of %d x %d", rows, cols);
+    return nullptr;
 }

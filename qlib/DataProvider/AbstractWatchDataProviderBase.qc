@@ -25,10 +25,59 @@
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
 
+#! The capability with which a watch data provider stores its checkpoint in one step of its own watch cycle
+/** The base class passes a new object of this class only to the provider's own step that may advance its cursor:
+    @ref DataProvider::AbstractWatchDataProviderBase::pollOnce() "pollOnce(WatchCheckpointCommit)"
+    of a provider that implements its polling itself, and
+    @ref DataProvider::AbstractOrderedWatchDataProvider::advanceWatchCursor() "advanceWatchCursor(hash<WatchItemInfo>, WatchCheckpointCommit)" for each item that an
+    @ref DataProvider::AbstractOrderedWatchDataProvider "AbstractOrderedWatchDataProvider" dispatched.  @ref commit()
+    stores the provider's checkpoint through the saver that the host configured for it
+    (@ref DataProvider::AbstractWatchDataProviderBase::setCheckpointPersistence() "setCheckpointPersistence()"), so a
+    provider whose class sandboxed code declares, which cannot call the private
+    @ref DataProvider::AbstractWatchDataProviderBase::persistCheckpoint() "persistCheckpoint()", keeps a durable cursor.
+
+    Code that is not given the object cannot store the checkpoint: the provider's logger, its observers and any other
+    holder of the provider are not given it.  A provider that keeps the object where other code can reach it (a public
+    member, or a public method that uses it) gives it to that code, also to observers and loggers that run on the
+    polling thread during the step.  The object is valid only on the provider's polling thread during the step
+    that it was passed to, and only for that provider; an object kept or created otherwise is refused (see
+    @ref DataProvider::AbstractWatchDataProviderBase::commitWatchCheckpoint() "commitWatchCheckpoint()").
+
+    @since DataProvider 3.13
+*/
+public class WatchCheckpointCommit {
+    private:internal {
+        #! the provider whose checkpoint the object commits
+        AbstractWatchDataProviderBase provider;
+    }
+
+    #! Creates the object for the given provider; only an object that the provider's base class passed to its step is
+    #! valid
+    constructor(AbstractWatchDataProviderBase provider) {
+        self.provider = provider;
+    }
+
+    #! Durably stores the provider's checkpoint
+    /** @param checkpoint the provider-owned checkpoint, which the provider's restoreCheckpoint() receives after a
+        restart; plain data (no object, closure or call reference) of at most
+        @ref DataProvider::AbstractWatchDataProviderBase::WatchCheckpointMaxSize "WatchCheckpointMaxSize" bytes
+        serialized
+
+        @throw WATCH-CHECKPOINT-ERROR the object is not valid (see
+        @ref DataProvider::AbstractWatchDataProviderBase::commitWatchCheckpoint() "commitWatchCheckpoint()"), the
+        checkpoint of the item was already committed, polling is being stopped, the checkpoint is not plain data, or
+        it is too large
+        @throw any exception of the host's saver: the checkpoint was not stored
+    */
+    commit(hash<auto> checkpoint) {
+        provider.commitWatchCheckpoint(self, checkpoint);
+    }
+}
+
 #! Abstract base class for polling Watch data providers
 /**
     Provides common thread lifecycle management for Watch data providers that poll an external
-    API at regular intervals. Subclasses implement @ref pollOnce() to perform the actual data
+    API at regular intervals. Subclasses implement @ref pollOnce() (or @ref DataProvider::AbstractWatchDataProviderBase::pollOnce() "pollOnce(WatchCheckpointCommit)") to perform the actual data
     fetching and observer notification.
 
     Features:
@@ -58,6 +107,16 @@ public namespace DataProvider {
       provider-specific — typically the provider resumes from its configured start position, or from
       the restart time when it has none.
 
+    @anchor watch_checkpoint_commit
+    @par Checkpoints of providers that sandboxed code declares
+    A class that sandboxed code declares cannot call the private @ref persistCheckpoint() of this trusted class, so
+    such a provider stores its checkpoint with the @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit"
+    object that the base class passes only to its own step: it implements @ref DataProvider::AbstractWatchDataProviderBase::pollOnce() "pollOnce(WatchCheckpointCommit)" (or, for an
+    ordered provider, @ref DataProvider::AbstractOrderedWatchDataProvider::advanceWatchCursor() "advanceWatchCursor(hash<WatchItemInfo>, WatchCheckpointCommit)") and calls
+    @ref DataProvider::WatchCheckpointCommit::commit() "WatchCheckpointCommit::commit()".  Code that the provider does
+    not give the object to (its logger, its observers, any other holder of the provider) cannot store its checkpoint,
+    and a copy of a provider does not keep the original's saver (see copy()).
+
     @anchor watch_removal_semantics
     @par Removal follows the delivery call, not the consumer's work
     A watch provider observes one thing: that raising an event returned without an exception.
@@ -78,11 +137,39 @@ public namespace DataProvider {
     @since DataProvider 3.4
 */
 public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObservable {
+    public {
+        #! The maximum size of a checkpoint that a @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit"
+        #! stores, in bytes of its serialized form
+        /** @since DataProvider 3.13
+        */
+        const WatchCheckpointMaxSize = 64 * 1024;
+    }
+
     private:internal {
         #! The TID of the polling thread while it is running; protected by @ref sleep_m
         /** internal: stopping the provider cancels this thread, so a subclass must not be able to set it
         */
         *int poll_tid;
+
+        #! The cancellation scope of the polling loop while the polling thread runs; protected by @ref sleep_m
+        /** internal: stopping the provider requests it, so a subclass must not be able to set it
+        */
+        *CancellationScope poll_scope;
+
+        #! The valid checkpoint commit object, if any (qore#7032)
+        /** internal: only the base classes set it, on the polling thread, for the step that they pass it to; read and
+            written only by the polling thread
+        */
+        *WatchCheckpointCommit current_commit;
+
+        #! True if the valid commit object is for one item, which commits once
+        bool commit_per_item = False;
+
+        #! True if the checkpoint of the current item was committed
+        bool commit_done = False;
+
+        #! True if the subclass commits per item (AbstractOrderedWatchDataProvider), not per poll
+        bool item_commits = False;
     }
 
     private {
@@ -140,7 +227,13 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         A mail integration can restore its last delivered server message ID before observers start,
         then store each new ID transactionally after the message event has been accepted.
 
+        @note The saver belongs to this provider instance: a host stores the checkpoints of a provider whose class
+        sandboxed code declares under a key of its own registration of the provider (the tenant and the provider's
+        configured name, for example), never under @ref getWatchStreamIdentity() alone, which that code implements
+        and could make equal to the identity of another provider's stream.
+
         @see getWatchStreamIdentity()
+        @see @ref watch_checkpoint_commit
 
         @since DataProvider 3.6
     */
@@ -185,11 +278,17 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     }
 
     #! Stops event generation and waits for the polling thread to exit
+    /** A provider whose polling never started is only marked stopped: it has no polling operation to cancel and no
+        thread to wait for (also a copy, which does not share the original's polling, see copy())
+    */
     private stopEventsIntern() {
         {
             AutoLock al(sleep_m);
             stop_flag = True;
             sleep_cond.broadcast();
+            if (!started) {
+                return;
+            }
         }
         # Cancel any in-flight polling operation (e.g., a blocked HTTP request)
         try {
@@ -202,32 +301,47 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     }
 
     #! Cancels the polling thread, so that a blocking operation in it, such as an HTTP request, ends at once
-    /** The polling thread is cancelled with @ref Qore::cancel_thread() "cancel_thread()"; observer
-        notifications and checkpoint persistence are not interrupted, as they run with cancellation deferred.
-        The TID is only used while the thread is running, so no other thread that reuses it can be cancelled.
+    /** The polling loop runs in a @ref Qore::Thread::CancellationScope "CancellationScope", which is requested here;
+        observer notifications and checkpoint persistence are not interrupted, as they run with cancellation deferred.
+        The scope's release withdraws only this request: a cancellation of the polling thread by any other requester
+        stays pending.
     */
     private cancelPollThread() {
         AutoLock al(sleep_m);
-        if (poll_tid && poll_tid != gettid()) {
-            cancel_thread(poll_tid, "event polling stopped");
+        if (poll_scope && poll_tid != gettid()) {
+            poll_scope.cancel("event polling stopped");
         }
     }
 
     #! Polling thread main loop
     private pollThread() {
         on_exit wg.done();
+        *CancellationScope scope;
+        try {
+            scope = new CancellationScope(NOTHING, "event polling stopped");
+        } catch (hash<ExceptionInfo> ex) {
+            # polling cannot start: the error is reported, and the provider is no longer active
+            {
+                AutoLock al(sleep_m);
+                started = False;
+            }
+            logPollError(ex);
+            return;
+        }
         {
             AutoLock al(sleep_m);
             poll_tid = gettid();
+            poll_scope = scope;
         }
         on_exit {
-            # a cancellation requested when polling was stopped is still pending if the thread was not blocked;
-            # once the TID has been removed, no other cancellation can be requested, so it can be cleared
+            # a request made when polling was stopped is still pending if the thread was not blocked; once the scope
+            # has been removed, it cannot be requested again, and its release withdraws the request
             defer_thread_cancel(sub () {
                 AutoLock al(sleep_m);
                 remove poll_tid;
+                remove poll_scope;
             });
-            clear_thread_cancel();
+            scope.release();
         }
 
         # cancellation can also be raised between the statements of the loop, where the loop itself is checked for
@@ -235,8 +349,8 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         try {
             pollLoop();
         } catch (hash<ExceptionInfo> ex) {
-            # the thread is cancelled when polling is stopped
-            if (ex.err == "THREAD-CANCELLED" && stop_flag) {
+            # the polling loop's own scope is requested when polling is stopped
+            if (scope.isOwn(ex) && stop_flag) {
                 return;
             }
             rethrow;
@@ -247,11 +361,18 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     private pollLoop() {
         while (!stop_flag) {
             try {
-                pollOnce();
+                # the commit object of the poll: valid while pollOnce() runs, unless the subclass commits per item
+                # (AbstractOrderedWatchDataProvider); passed only to the provider's own step (qore#7032)
+                WatchCheckpointCommit commit(self);
+                if (!item_commits) {
+                    AbstractWatchDataProviderBase::openCommit(commit, False);
+                }
+                on_exit AbstractWatchDataProviderBase::closeCommit(NOTHING);
+                pollOnce(commit);
             } catch (hash<ExceptionInfo> ex) {
-                # the cancellation requested when polling is stopped is handled by pollThread(); it is not a polling
-                # error
-                if (ex.err == "THREAD-CANCELLED" && stop_flag) {
+                # the request of the polling loop's scope made when polling is stopped is handled by pollThread(); it
+                # is not a polling error
+                if (poll_scope && poll_scope.isOwn(ex) && stop_flag) {
                     rethrow;
                 }
                 logPollError(ex);
@@ -307,8 +428,8 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     }
 
     #! Performs a single polling operation
-    /** Subclasses must implement this method to fetch records and call
-        @ref notifyObservers() for each new record.
+    /** Subclasses must implement this method, or @ref DataProvider::AbstractWatchDataProviderBase::pollOnce() "pollOnce(WatchCheckpointCommit)", to fetch records and call
+        @ref notifyObservers() for each new record; the default implementation throws \c WATCH-PROVIDER-ERROR.
 
         @par Ordering obligation
         An implementation whose events represent an ordered feed must dispatch them in ascending
@@ -321,7 +442,26 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         @ref DataProvider::AbstractOrderedWatchDataProvider "AbstractOrderedWatchDataProvider"
         implements these obligations once; prefer it over implementing this method directly.
     */
-    abstract private pollOnce();
+    private pollOnce() {
+        throw "WATCH-PROVIDER-ERROR", sprintf("watch provider %y implements neither pollOnce() nor "
+            "pollOnce(WatchCheckpointCommit)", self.className());
+    }
+
+    #! Performs a single polling operation, with the object that stores the provider's checkpoint in it
+    /** The polling thread calls this method; the default implementation calls @ref pollOnce().  A provider that stores
+        its checkpoint with @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit" (one whose class sandboxed
+        code declares) implements this method instead of @ref pollOnce(); the object is valid only while this call
+        runs, on the polling thread, and can commit several checkpoints (one after each item that was delivered), see
+        @ref watch_checkpoint_commit.
+
+        @param commit the object that stores the provider's checkpoint in this poll; it must not be given to code that
+        must not store the checkpoint, such as the provider's observers
+
+        @since DataProvider 3.13
+    */
+    private pollOnce(WatchCheckpointCommit commit) {
+        pollOnce();
+    }
 
     #! Called when a polling error occurs
     /** Override this method to provide custom error logging.
@@ -360,6 +500,10 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
     /** The persistence callback must not return until the checkpoint is durable. Exceptions are
         propagated so a provider cannot silently advance beyond a checkpoint that was not stored.
 
+        A class that sandboxed code declares cannot call this method; it stores its checkpoint with the
+        @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit" object of its step (see
+        @ref watch_checkpoint_commit).
+
         @note The callback is configured before polling starts and is immutable while the polling
         thread is active.
     */
@@ -368,6 +512,151 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
             # a checkpoint is stored completely, even if polling is stopped while it is being stored
             defer_thread_cancel(checkpoint_saver, checkpoint);
         }
+    }
+
+    #! Durably stores the provider's checkpoint with the given commit object (qore#7032)
+    /** Called by @ref DataProvider::WatchCheckpointCommit::commit() "WatchCheckpointCommit::commit()"; stores the
+        checkpoint through the saver that the host configured with @ref setCheckpointPersistence(), as
+        @ref persistCheckpoint() does; it does nothing if no saver is configured.
+
+        Refused unless all of the following hold:
+        - \a commit is the object that the base class passed to the provider's current step (@ref DataProvider::AbstractWatchDataProviderBase::pollOnce() "pollOnce(WatchCheckpointCommit)"
+          or @ref DataProvider::AbstractOrderedWatchDataProvider::advanceWatchCursor() "advanceWatchCursor(hash<WatchItemInfo>, WatchCheckpointCommit)") of this provider: an object kept after its
+          step, one that another provider's step received, and one created otherwise are refused
+        - the call is made on the provider's polling thread
+        - for an item of an @ref DataProvider::AbstractOrderedWatchDataProvider "AbstractOrderedWatchDataProvider",
+          no commit was made for it yet (also one that failed: the cycle stops at the item, which is retried)
+        - polling is not being stopped (@ref isStopping())
+        - the checkpoint is plain data: no object, closure or call reference at any depth; the saver receives an
+          untyped copy of it (\c hash<auto> and \c list<auto>), so that no type of the provider's code reaches the
+          host's store
+        - its serialized form has at most @ref WatchCheckpointMaxSize bytes
+
+        The checks apply to every caller, also the code of a trusted class.  No checkpoint can be committed while one is
+        being stored, also by the saver.
+
+        @param commit the commit object
+        @param checkpoint the provider-owned checkpoint
+
+        @throw WATCH-CHECKPOINT-ERROR a condition above does not hold
+        @throw any exception of the saver: the checkpoint was not stored
+
+        @since DataProvider 3.13
+    */
+    commitWatchCheckpoint(WatchCheckpointCommit commit, hash<auto> checkpoint) {
+        if (!current_commit || commit != current_commit) {
+            throw "WATCH-CHECKPOINT-ERROR", sprintf("the checkpoint commit object is not valid for watch provider %y: "
+                "only the object that the provider's current step received is", self.className());
+        }
+        {
+            AutoLock al(sleep_m);
+            if (!poll_tid || poll_tid != gettid()) {
+                throw "WATCH-CHECKPOINT-ERROR", sprintf("the checkpoint of watch provider %y can only be committed by "
+                    "its own polling thread", self.className());
+            }
+            if (stop_flag) {
+                throw "WATCH-CHECKPOINT-ERROR", sprintf("the checkpoint of watch provider %y cannot be committed "
+                    "while polling is stopped", self.className());
+            }
+        }
+        if (commit_per_item && commit_done) {
+            throw "WATCH-CHECKPOINT-ERROR", sprintf("a commit was already made for this item of watch provider %y; "
+                "an item commits once (a failed commit stops the cycle and the item is retried)", self.className());
+        }
+        hash<auto> plain = AbstractWatchDataProviderBase::plainCheckpointValue(checkpoint, "checkpoint");
+        int size = Serializable::serialize(plain).size();
+        if (size > WatchCheckpointMaxSize) {
+            throw "WATCH-CHECKPOINT-ERROR", sprintf("the checkpoint of watch provider %y has %d bytes serialized; "
+                "the limit is %d", self.className(), size, WatchCheckpointMaxSize);
+        }
+        # no other commit while it is stored, also by the saver; a failed commit uses up the item's commit too, as the
+        # cycle stops at it
+        if (commit_per_item) {
+            commit_done = True;
+        }
+        remove current_commit;
+        on_exit current_commit = commit;
+        # the saver of the host, also if a subclass declares a method of the same name
+        AbstractWatchDataProviderBase::persistCheckpoint(plain);
+    }
+
+    #! Makes the given commit object the valid one: called by the base classes for the step that they pass it to
+    /** @param commit the commit object
+        @param per_item True for the step of one item, which commits once
+
+        @return the commit object that was valid before, to be restored with closeCommit()
+    */
+    private *WatchCheckpointCommit openCommit(WatchCheckpointCommit commit, bool per_item) {
+        *WatchCheckpointCommit prev = current_commit;
+        current_commit = commit;
+        commit_per_item = per_item;
+        commit_done = False;
+        return prev;
+    }
+
+    #! Makes the given commit object, if any, valid again, for the poll (not per item)
+    private closeCommit(*WatchCheckpointCommit prev) {
+        current_commit = prev;
+        commit_per_item = False;
+        commit_done = False;
+    }
+
+    #! Makes the provider commit per item, not per poll: called by the constructor of
+    #! AbstractOrderedWatchDataProvider
+    private useItemCommits() {
+        item_commits = True;
+    }
+
+    #! Returns an untyped copy of the value (hash<auto> and list<auto> containers); throws WATCH-CHECKPOINT-ERROR if it
+    #! is not plain data
+    private:internal static auto plainCheckpointValue(auto v, string path) {
+        switch (v.typeCode()) {
+            case NT_LIST: {
+                list<auto> rv = ();
+                int i = 0;
+                foreach auto e in (v) {
+                    push rv, AbstractWatchDataProviderBase::plainCheckpointValue(e, sprintf("%s[%d]", path, i++));
+                }
+                return rv;
+            }
+            case NT_HASH: {
+                hash<auto> rv = {};
+                foreach hash<auto> i in (v.pairIterator()) {
+                    rv{i.key} = AbstractWatchDataProviderBase::plainCheckpointValue(i.value, sprintf("%s.%s", path,
+                        i.key));
+                }
+                return rv;
+            }
+            case NT_OBJECT:
+            case NT_CLOSURE:
+            case NT_CALLREF:
+                throw "WATCH-CHECKPOINT-ERROR", sprintf("a watch checkpoint must be plain data, but %s is a value of "
+                    "type %y", path, v.fullType());
+        }
+        return v;
+    }
+
+    #! Makes the copy a provider of its own (qore#7032)
+    /** The data provider framework copies providers (a child provider made from a template, for example).  A copy
+        does not keep the saver that the host configured for the original with @ref setCheckpointPersistence(), so
+        that its watch cycle cannot store its checkpoints in the original's place in the host's store: the host
+        configures one for the copy before it starts.  The copy has polling state of its own and has not started, so
+        that stopping or destroying it does not stop, cancel or wait for the original's polling.
+
+        A subclass whose members hold state that a copy must not share (a connection that its polling uses, for
+        example) gives the copy its own in its copy() method.
+    */
+    copy() {
+        remove checkpoint_saver;
+        wg = new WaitGroup();
+        sleep_m = new Mutex();
+        sleep_cond = new Condition();
+        stop_flag = False;
+        started = False;
+        remove poll_tid;
+        remove current_commit;
+        commit_per_item = False;
+        commit_done = False;
     }
 
     #! Restores a provider-owned checkpoint
@@ -406,6 +695,10 @@ public class AbstractWatchDataProviderBase inherits DataProvider::DelayedObserva
         @note Implementations must report configuration fixed at construction time, so that this can
         be called from any thread without synchronization; it is normally called alongside
         @ref setCheckpointPersistence(), before the polling thread exists.
+
+        @note For a provider whose class sandboxed code declares, the identity is that code's: a host keys its
+        checkpoints by its own registration of the provider and uses the identity only within it (see
+        @ref setCheckpointPersistence())
 
         @see setCheckpointPersistence()
 

@@ -1,0 +1,107 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class DeletedObjectRuntimeApisTest
+
+#! a runtime API keeps an object that it took before the object was deleted (qore#7779)
+/** A deleted object is no value for a class type (qore#7779), which refuses it as every type that does not take no
+    value does.  The runtime APIs that give back an object that they took before it was deleted keep it, as decided
+    on qore#7779:
+    - Queue::tryGet() and Queue::tryPop() of a typed Queue give the object as the queue held it; the entry was lost
+      with a type error before;
+    - the result and the last state event (\c done) of an operation of the AsyncIoController that is canceled by the
+      deletion of its object keep the operation and its socket; the result was incomplete and the last event was not
+      pushed before;
+    - Socket::poll() reports a socket deleted after its element was read, before it is polled, as closed, and a socket
+      deleted while it is polled has no element in the result (option d); the poll raised OBJECT-ALREADY-DELETED
+      before.
+
+    Every mode and every compiled program must print the output of the AST, which is in the \c .expected file.  The
+    program is in \c deleted-object-runtime-apis/.
+*/
+class DeletedObjectRuntimeApisTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/deleted-object-runtime-apis";
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+        const Programs = ("deleted-object-runtime-apis",);
+    }
+
+    constructor() : QUnit::Test("DeletedObjectRuntimeApisTest", "1.0", \ARGV) {
+        addTestCase("the AST interpreter prints the expected output", \testAst());
+        addTestCase("IR, JIT and tiered execution print the output of the AST", \testModes());
+        addTestCase("qcc executables print the output of the AST", \testCompiled());
+        set_return_value(main());
+    }
+
+    private string expected(string name) {
+        return ReadOnlyFile::readTextFile(dir + "/" + name + ".expected");
+    }
+
+    private string run(string name, string mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --enable-debug "
+            "--exec-mode=%s %s/%s.q", qore_bin, mode, dir, name));
+        assertEq(0, r.rc, sprintf("%s %s: exit status (output: %y)", name, mode, r.out));
+        return r.stdout;
+    }
+
+    testAst() {
+        foreach string name in (Programs) {
+            assertEq(expected(name), run(name, "ast"), name + " ast");
+        }
+    }
+
+    testModes() {
+        foreach string name in (Programs) {
+            foreach string mode in (Modes) {
+                if (mode == "ast") {
+                    continue;
+                }
+                assertEq(expected(name), run(name, mode), name + " " + mode);
+            }
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        if (!is_file(qcc_bin)) {
+            *string path = backquote("command -v qcc 2>/dev/null");
+            trim path;
+            if (!path) {
+                testSkip("qcc is not available");
+            }
+            qcc_bin = path;
+        }
+        TmpDir tmp("qore-deleted-object-runtime-apis-");
+        foreach string name in (Programs) {
+            foreach string opt in (("0", "3")) {
+                string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);
+                int rc;
+                string out = backquote(sprintf("%s -O%s -o %s %s/%s.q 2>&1", qcc_bin, opt, exe, dir, name), \rc);
+                assertEq(0, rc, sprintf("%s -O%s: qcc compiles the program: %s", name, opt, out));
+                if (rc || !is_file(exe)) {
+                    continue;
+                }
+                # -b must be the first argument of a compiled program
+                hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s -b", exe));
+                assertEq(0, res.rc, sprintf("%s -O%s: exit status (output: %y)", name, opt, res.out));
+                assertEq(expected(name), res.stdout, sprintf("%s -O%s", name, opt));
+                # the native compilation trace and the module loader's warnings are not output of the program
+                assertEq("", res.stderr, sprintf("%s -O%s: stderr", name, opt));
+            }
+        }
+    }
+}

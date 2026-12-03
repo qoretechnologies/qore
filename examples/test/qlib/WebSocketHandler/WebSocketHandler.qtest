@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - WebSocket server with clients that do not read: full send buffers, drops, idle timeouts
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -107,6 +106,58 @@ P1CvlJwL79QntIvjfC5nRMHwMy2wE6Eqt57sFlUnvD25CbbX/TNDSNqXhXQbYaCZ
 I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 -----END CERTIFICATE-----";
 
+#! the registration and deregistration of a handler's connections, which tests wait for instead of polling
+class ConnectionEvents {
+    private {
+        Mutex m();
+        Condition cond();
+        #! the IDs of the connections registered, in order
+        list<string> registered();
+        #! the IDs of the connections deregistered
+        hash<string, bool> deregistered();
+    }
+
+    reg(string cid) {
+        AutoLock al(m);
+        push registered, cid;
+        cond.broadcast();
+    }
+
+    dereg(string cid) {
+        AutoLock al(m);
+        deregistered{cid} = True;
+        cond.broadcast();
+    }
+
+    #! waits for the next connection to be registered and returns its ID; the timeout is only a hang guard
+    string waitRegistered() {
+        AutoLock al(m);
+        while (!registered) {
+            if (cond.wait(m, 60s)) {
+                throw "TEST-ERROR", "no connection was registered";
+            }
+        }
+        return shift registered;
+    }
+
+    #! returns True if no registered connection is waiting to be returned by waitRegistered()
+    bool lastRegistered() {
+        AutoLock al(m);
+        return !registered;
+    }
+
+    #! waits for the connection to be deregistered and returns True; the timeout is only a hang guard
+    bool waitDeregistered(string cid) {
+        AutoLock al(m);
+        while (!deregistered{cid}) {
+            if (cond.wait(m, 60s)) {
+                throw "TEST-ERROR", sprintf("connection %y was not deregistered", cid);
+            }
+        }
+        return True;
+    }
+}
+
 class MyBadWsConnection inherits WebSocketConnection {
     constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
     }
@@ -121,7 +172,22 @@ class MyBadWsConnection inherits WebSocketConnection {
 }
 
 class MyWsConnection inherits WebSocketConnection {
-    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    public {
+        #! the connection ID
+        *string cid;
+        #! receives the registration and the deregistration of the connection
+        *ConnectionEvents events;
+    }
+
+    constructor(WebSocketHandler handler, *string cid, *ConnectionEvents events) : WebSocketConnection(handler) {
+        self.cid = cid;
+        self.events = events;
+    }
+
+    registered() {
+        if (events) {
+            events.reg(cid);
+        }
     }
 
     int gotRawMessage(hash<WsMsgInfo> msg) {
@@ -171,13 +237,24 @@ class MyWsHandler inherits WebSocketHandler {
     public {
         Queue errs();
         bool debug = False;
+        ConnectionEvents events();
     }
 
     constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
-        return hdr.bad ? new MyBadWsConnection(self) : new MyWsConnection(self);
+        return hdr.bad ? new MyBadWsConnection(self) : new MyWsConnection(self, cid, events);
+    }
+
+    deregisterConnectionImpl(WebSocketConnection wsc) {
+        if (wsc instanceof MyWsConnection) {
+            *string cid = cast<MyWsConnection>(wsc).cid;
+            # the first connection ID is "0", so the test is for existence
+            if (exists cid) {
+                events.dereg(cid);
+            }
+        }
     }
 
     logError(string fmt) {
@@ -207,8 +284,9 @@ class MyWsHandlerWithExtensions inherits WebSocketHandler {
 
 #! a connection that reports an over-limit outbound queue, so the max_queue_size drop path can be tested
 #! deterministically without depending on TCP buffer / drain timing
-class OverflowWsConnection inherits WebSocketConnection {
-    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+class OverflowWsConnection inherits MyWsConnection {
+    constructor(WebSocketHandler handler, string cid, ConnectionEvents events) : MyWsConnection(handler, cid,
+            events) {
     }
 
     int getOutboundQueueSize() {
@@ -216,12 +294,12 @@ class OverflowWsConnection inherits WebSocketConnection {
     }
 }
 
-class OverflowWsHandler inherits WebSocketHandler {
-    constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+class OverflowWsHandler inherits MyWsHandler {
+    constructor(*hash<auto> opts) : MyWsHandler(opts) {
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
-        return new OverflowWsConnection(self);
+        return new OverflowWsConnection(self, cid, events);
     }
 }
 
@@ -369,6 +447,57 @@ class StopTestWsHandler inherits WebSocketHandler {
     }
 }
 
+#! a connection of DeregisterTestWsHandler: tells the handler when it is registered (qore#8042)
+class DeregisterTestWsConnection inherits WebSocketConnection {
+    private {
+        #! each registered connection is reported here
+        Queue registered_queue;
+    }
+
+    constructor(WebSocketHandler handler, Queue registered_queue) : WebSocketConnection(handler) {
+        self.registered_queue = registered_queue;
+    }
+
+    #! called once the connection is in the handler's connections (after the server sent the 101 response)
+    registered() {
+        registered_queue.push(True);
+    }
+}
+
+#! WebSocket handler that records what its deregistration hook sees (qore#8042)
+class DeregisterTestWsHandler inherits WebSocketHandler {
+    public {
+        #! the connection IDs that each deregistration hook saw
+        Queue seen();
+        #! one entry each time a connection has been registered: the server registers a connection after it sent the
+        #! 101 response, so a client's connect() can return before the handler has the connection
+        Queue registered_q();
+        #! counts down when a deregistration hook has started, if hold is set
+        Counter in_hook(1);
+        #! a deregistration hook that holds waits for this to count down
+        Counter release(1);
+        #! True to make the deregistration hooks wait for release
+        bool hold = False;
+    }
+
+    constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new DeregisterTestWsConnection(self, registered_q);
+    }
+
+    deregisterConnectionImpl(WebSocketConnection wsc) {
+        seen.push(getConnectionIds() ?? ());
+        # the connection that has ended is not sent to: the remaining one gets the message once
+        sendAll("from the deregistration hook");
+        if (hold) {
+            in_hook.dec();
+            release.waitForZero();
+        }
+    }
+}
+
 class MyWsClient inherits WebSocketClient {
     private {
         WaitGroup wg;
@@ -422,6 +551,9 @@ class WebSocketHandlerTest inherits QUnit::Test {
             addTestCase("a step back of the system clock does not stop the heartbeat", \clockStepHeartbeatTest());
         }
         addTestCase("HTTP/1.0 opening handshake is rejected", \http10HandshakeTest());
+        addTestCase("deregistration hooks do not see the connection that ended", \deregisterHooksTest());
+        addTestCase("a stop waits for the deregistration hook of a connection that has ended",
+            \deregisterHookStopWaitsTest());
         addTestCase("stop() delivers the messages sent before it", \stopDeliversSentMessagesTest());
         addTestCase("stop() in registered() delivers the buffered messages", \stopInRegisteredTest());
         addTestCase("stop() disconnects a client that does not read", \stopNonReadingClientTest());
@@ -536,28 +668,27 @@ class WebSocketHandlerTest inherits QUnit::Test {
         assertEq(101, rh.status_code);
         assertEq(ws_get_response_key(key), rh."sec-websocket-accept");
 
-        # send a message to confirm the WS connection is active
+        # send a message to confirm the WS connection is active: the handler answers it
         s.setNoDelay(True);
         s.send(ws_encode_message("hello", WSOP_Text, True));
-        usleep(200ms);
-
-        # verify the echo was received by the server (the WS handler echoes messages)
-        assertTrue(True, "connection established and message sent");
+        assertEq("RESPONSE:hello", ws_read_message(s, 60s).msg, "the server answers the message");
+        # the connection has been registered before it answered; earlier connections of the shared handler have
+        # been registered before their tests ended, so this is the last one registered
+        string cid;
+        while (True) {
+            cid = wsHandler.events.waitRegistered();
+            if (wsHandler.events.lastRegistered()) {
+                break;
+            }
+        }
 
         # close the client socket abruptly
         delete s;
 
         # Wait for the server to detect the disconnect. The async I/O
-        # controller detects EOF via recv returning 0 bytes (or SSL error).
-        # The handler thread exits when the WS poll op completes.
-        # stopListener (in on_exit) will block until cleanup completes.
-        # If the server doesn't detect the disconnect within the test
-        # timeout (60s), the test framework will kill it.
-        usleep(1s);
-
-        # verify the server handled the disconnect cleanly — no assertions
-        # needed beyond the test completing without hanging
-        assertTrue(True, "server handled disconnect");
+        # controller detects EOF via recv returning 0 bytes (or SSL error),
+        # and the connection is deregistered when the WS poll op completes.
+        assertTrue(wsHandler.events.waitDeregistered(cid), "the server deregistered the connection");
 
         # drain any errors logged during disconnect
         while (wsHandler.errs.size()) {
@@ -1236,14 +1367,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
         }
 
         # wait for server-side registration
-        int retries = 0;
-        while (!h.getConnectionIds() && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
-        if (!h.getConnectionIds()) {
-            throw "TEST-ERROR", "connection not registered in time";
-        }
+        string cid = h.events.waitRegistered();
 
         # one send: the connection reports an over-limit queue, so a configured limit drops it here
         h.sendAll("x");
@@ -1252,13 +1376,9 @@ class WebSocketHandlerTest inherits QUnit::Test {
             # no limit: nothing tears the connection down, so it is still registered immediately after the send
             return !h.getConnectionIds();
         }
-        # limit set: the dropped connection is closed and the async I/O controller deregisters it (bounded wait)
-        retries = 0;
-        while (h.getConnectionIds() && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
-        return !h.getConnectionIds();
+        # limit set: the dropped connection is closed and the async I/O controller deregisters it; the handler calls
+        # deregisterConnectionImpl() before it removes the connection from its list, so the callback is the signal
+        return h.events.waitDeregistered(cid);
     }
 
     #! stop() delivers the messages sent before it, then the close; a message sent after it is discarded
@@ -1294,6 +1414,107 @@ class WebSocketHandlerTest inherits QUnit::Test {
     }
 
     #! stop() from registered() delivers the message buffered before the transport was registered, then the close
+    deregisterHooksTest() {
+        DeregisterTestWsHandler h({"logger": logger});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        on_exit hs.stop();
+        hs.setDefaultHandler("ws-handler", h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+
+        Queue q1();
+        Queue q2();
+        WebSocketClient c1(sub (*data msg) { q1.push(msg); }, {"url": "ws://localhost:" + p});
+        WebSocketClient c2(sub (*data msg) { q2.push(msg); }, {"url": "ws://localhost:" + p});
+        c1.connect();
+        on_exit {
+            try {
+                c1.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        c2.connect();
+        on_exit {
+            try {
+                c2.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        # the handler registers each connection after its 101 response, so a client's connect() can return first: a
+        # message sent before then misses it
+        assertTrue(h.registered_q.get(StopRecvTimeout), "the first connection is registered");
+        assertTrue(h.registered_q.get(StopRecvTimeout), "the second connection is registered");
+        h.sendAll("both");
+        assertEq("both", q1.get(StopRecvTimeout), "the first client's message");
+        assertEq("both", q2.get(StopRecvTimeout), "the second client's message");
+        list<string> ids = h.getConnectionIds();
+        assertEq(2, ids.size(), "two connections");
+
+        # the first client disconnects: the hook sees only the connection that remains
+        c1.disconnect();
+        list<string> seen = h.seen.get(StopRecvTimeout);
+        assertEq(1, seen.size(), "the hook sees one connection");
+        # the hook's message goes to the remaining client
+        assertEq("from the deregistration hook", q2.get(StopRecvTimeout), "the remaining client got the hook's message");
+        # the connection that remains is the one that the handler has now, and the hook saw it
+        assertEq(h.getConnectionIds(), seen, "the hook saw the connection that remains");
+        assertTrue(inlist(seen[0], ids), "an ID of the connections that were open");
+
+        # the second client disconnects: the hook sees none
+        c2.disconnect();
+        seen = h.seen.get(StopRecvTimeout);
+        assertEq(0, seen.size(), "the hook sees no connection when the last one ends");
+        assertEq(0, (h.getConnectionIds() ?? ()).size(), "none is left");
+    }
+
+    #! a stop that waits for the connections to end waits for the hook of a connection that has been removed
+    deregisterHookStopWaitsTest() {
+        DeregisterTestWsHandler h({"logger": logger});
+        h.hold = True;
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        on_exit hs.stop();
+        hs.setDefaultHandler("ws-handler", h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+
+        Queue q();
+        WebSocketClient c(sub (*data msg) { q.push(msg); }, {"url": "ws://localhost:" + p});
+        c.connect();
+        on_exit {
+            if (h.release.getCount()) {
+                h.release.dec();
+            }
+            try {
+                c.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        # the handler registers the connection after its 101 response, so connect() can return first
+        assertTrue(h.registered_q.get(StopRecvTimeout), "the connection is registered");
+        h.sendAll("registered");
+        assertEq("registered", q.get(StopRecvTimeout), "the connection gets a message");
+
+        Counter disconnected(1);
+        background sub () {
+            on_exit disconnected.dec();
+            try {
+                c.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        assertEq(0, h.in_hook.waitForZero(StopRecvTimeout), "the hook started");
+        # the connection is no longer in the handler's hash, but its hook is running: the wait goes on until the
+        # deadline (it would end at once if the handler did not know the connection)
+        date start = now_us();
+        h.waitForConnectionsClosed(start + 500ms);
+        assertTrue((now_us() - start) >= 400ms, "the wait for the connections to end waited for the hook");
+
+        h.release.dec();
+        assertEq(0, disconnected.waitForZero(StopRecvTimeout), "the disconnect ended");
+        # now the connection has ended: the wait ends at once
+        start = now_us();
+        h.waitForConnectionsClosed(start + 30s);
+        assertTrue((now_us() - start) < 20s, "the wait ends when the hook has ended");
+    }
+
     stopInRegisteredTest() {
         StopTestWsHandler h(0, True, {"logger": logger});
         HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
@@ -1507,22 +1728,10 @@ class WebSocketHandlerTest inherits QUnit::Test {
         }
 
         # wait for server-side registration
-        int retries = 0;
-        while (!h.getConnectionIds() && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
-        if (!h.getConnectionIds()) {
-            throw "TEST-ERROR", "connection not registered in time";
-        }
+        string cid = h.events.waitRegistered();
 
-        # the client sends nothing; after the idle timeout the server closes the connection (bounded wait)
-        retries = 0;
-        while (h.getConnectionIds() && retries < 100) {
-            usleep(100ms);
-            ++retries;
-        }
-        assertFalse(h.getConnectionIds().val(), "idle connection closed after the idle timeout");
+        # the client sends nothing; after the idle timeout the server closes the connection
+        assertTrue(h.events.waitDeregistered(cid), "idle connection closed after the idle timeout");
     }
 
     private log(string str) {

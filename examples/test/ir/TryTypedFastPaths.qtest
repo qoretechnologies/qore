@@ -1,0 +1,359 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class TryTypedFastPathsTest
+
+#! comparisons and constant-key member reads in a try block keep the code of their plain instructions (qore#7904)
+/** In a try block, the IR lowering made each comparison and each constant-key member read that can raise an invoke
+    (\c invoke.ne.any, \c invoke.hash.key.access), which JIT and AOT code lowered with the generic helpers
+    \c qore_rt_binary_op() and \c qore_rt_hash_key_access(): the inline paths of the plain instructions, their native
+    boolean results and the slot access of the members of a hashdecl were lost.  They are now plain instructions with
+    the try block's handler as their exception target, which every execution mode branches to when the operation
+    raises.
+
+    The fixture (TryTypedFastPaths/fixture.q) runs each such operation in a try block: its results, and the
+    exceptions that it raises (encoding conversion errors, NaN comparisons, unknown and private members of hashdecls
+    and objects, a memberGate that throws), with their locations and the order of the evaluation of the operands and
+    of the release of temporaries, must be those of the AST interpreter in every execution mode and in qcc
+    executables.  The structural checks compile a probe and check that its functions have no invoke of these
+    operations and that their native code calls neither generic helper.
+*/
+class TryTypedFastPathsTest inherits QUnit::Test {
+    public {
+        #! the probe: comparisons and a member read of a hashdecl in try blocks, the functions of the issue
+        const Probe = "%modern
+
+hashdecl T {
+    int e = 1;
+}
+
+int sub try_ne(int n, auto v) {
+    int c;
+    for (int i = 0; i < n; ++i) {
+        try {
+            if (v != i) {
+                ++c;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            c = -1;
+        }
+    }
+    return c;
+}
+
+int sub try_cmp(int n, auto v) {
+    int c;
+    for (int i = 0; i < n; ++i) {
+        try {
+            if (v < i) {
+                ++c;
+            }
+            if (v == i) {
+                ++c;
+            }
+            if (v === i) {
+                ++c;
+            }
+            c += (v <=> i);
+        } catch (hash<ExceptionInfo> ex) {
+            c = -1;
+        }
+    }
+    return c;
+}
+
+int sub try_key(int n, hash<T> h) {
+    int c;
+    for (int i = 0; i < n; ++i) {
+        try {
+            c += h.e;
+        } catch (hash<ExceptionInfo> ex) {
+            c = -1;
+        }
+    }
+    return c;
+}
+
+# the comparison of a local assigned an int in the same block is specialized to a comparison of ints, which cannot
+# raise, and loses its exception edge
+string sub try_elide(int i) {
+    try {
+        auto x = i + 1;
+        if (x != 4) {
+            return \"ne\";
+        }
+        return \"eq\";
+    } catch (hash<ExceptionInfo> ex) {
+        return \"C\";
+    }
+}
+
+# a comparison that keeps its exception edge before an arithmetic invoke that loses it, in one block: the handler keeps
+# the edge of the comparison
+int sub try_mixed(*int value, auto a, auto b) {
+    int c = 10;
+    try {
+        c = 1;
+        bool ne = a != b;
+        int r = (value * 3) + 1;
+        c = ne ? r : -r;
+    } catch (hash<ExceptionInfo> ex) {
+        return -c;
+    }
+    return c;
+}
+
+printf(\"%d %d %d %s %s %d %d %d\\n\", try_ne(3, -1), try_cmp(3, 1), try_key(3, <T>{}), try_elide(3), try_elide(1),
+    try_mixed(2, 1, 2), try_mixed(NOTHING, 1, 1), try_mixed(2, convert_encoding(\"abc\", \"ISO-8859-1\"), \"€uro\"));
+";
+        #! the functions of the probe
+        const ProbeFunctions = ("try_ne", "try_cmp", "try_key");
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = ENV.QCC ?? libdir + "/qcc";
+        string fixture = get_script_dir() + "/TryTypedFastPaths/fixture.q";
+        TmpDir dir("qore-try-typed-fast-paths-");
+        #! the output of the fixture with the AST interpreter
+        *string expected;
+        # every child process is ended after this time, so a hang fails the test instead of outliving it
+        string timeout_prefix;
+    }
+
+    constructor() : Test("try typed fast paths", "1.0", \ARGV) {
+        string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        timeout_prefix = timeout_cmd.val() ? quote(timeout_cmd) + " -k 10s 240s " : "";
+        addTestCase("interpreter results", \interpreter());
+        addTestCase("execution modes match the interpreter", \modes());
+        addTestCase("AOT executables match the interpreter", \aot());
+        addTestCase("no invoke of the operations in the probe's IR", \probeIr());
+        addTestCase("no generic helper in the probe's native code", \probeNative());
+        addTestCase("a specialized comparison loses its exception edge", \probeElision());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command; its output on stdout, and on stderr apart from the module loader's warnings (qore#7805)
+    private hash<ExecModeHarness::ModeRunResult> runResult(list<string> args, string prefix = "") {
+        return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR=" + quote(libdir)
+            + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 " + timeout_prefix
+            + (map TryTypedFastPathsTest::quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+    }
+
+    #! runs a tool (qcc) and returns its output on stdout and stderr
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runResult(args, prefix);
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    #! runs a fixture with qore or as an executable: it ends normally and writes nothing on stderr; returns its output
+    private string runFixture(list<string> args) {
+        hash<ExecModeHarness::ModeRunResult> r = runResult(args);
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr");
+        return r.stdout;
+    }
+
+    private string getExpected() {
+        return expected ?? (expected = runFixture((qore, "--exec-mode=ast", fixture)));
+    }
+
+    private assertLine(string out, string line) {
+        assertTrue(inlist(line, out.split("\n")), line);
+    }
+
+    #! writes the probe and returns its path
+    private string writeProbe() {
+        string path = dir.path + "/probe.q";
+        if (!is_file(path)) {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(Probe);
+            f.close();
+        }
+        return path;
+    }
+
+    #! returns the sections of \a out that start with a line matching \a start and end with a line matching \a end,
+    #! by the function of the probe whose name is in the first line
+    private static hash<string, string> getSections(string out, string start, string end,
+            list<string> names = ProbeFunctions) {
+        hash<string, string> rv = {};
+        *string name;
+        string text;
+        foreach string line in (out.split("\n")) {
+            if (!name) {
+                if (line.regex(start)) {
+                    foreach string f in (names) {
+                        if (line.regex("[^A-Za-z0-9_]" + f + "[^A-Za-z0-9]")) {
+                            name = f;
+                            text = line + "\n";
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            text += line + "\n";
+            if (line.regex(end)) {
+                rv{name} = (rv{name} ?? "") + text;
+                remove name;
+            }
+        }
+        return rv;
+    }
+
+    interpreter() {
+        string out = getExpected();
+        # checked by hand: the exceptions of the operations are caught in the function where they are raised, with
+        # the location of the operation, after both operands are evaluated, and the temporaries of the statement are
+        # released before the catch block
+        assertLine(out, "cmp_any(-1): 30003300");
+        assertLine(out, "cmp_raise(0) iso euro: ENCODING-CONVERSION-ERROR: illegal character sequence at byte offset 0 "
+            "found in input type \"UTF-8\" (while converting to \"ISO-8859-1\") at fixture.q:115 [\"l\", \"r\"]");
+        assertLine(out, "cmp_raise(6) nan 1: NAN-COMPARE-ERROR: NaN in floating-point value on left hand side of "
+            "logical comparison operator at fixture.q:121 [\"l\", \"r\"]");
+        assertLine(out, "cmp_raise(6) 1 nan: NAN-COMPARE-ERROR: NaN in floating-point value on right hand side of "
+            "logical comparison operator at fixture.q:121 [\"l\", \"r\"]");
+        # a temporary string operand, the result of a call
+        assertLine(out, "cmp_raise(10) abc euro: ENCODING-CONVERSION-ERROR: illegal character sequence at byte offset "
+            "0 found in input type \"UTF-8\" (while converting to \"ISO-8859-1\") at fixture.q:126 [\"l\", \"r\"]");
+        assertLine(out, "cmp_raise(9) iso euro: False [\"r\", \"~t\", \"after\"]");
+        assertLine(out, "cmp_float(nan) right: NAN-COMPARE-ERROR: NaN in floating-point value on right hand side of "
+            "logical comparison operator at fixture.q:141 c=0");
+        assertLine(out, "key_typed: 12");
+        assertLine(out, "key_auto(T, 5): INVALID-MEMBER: error accessing unknown member 'm' of hashdecl 'T' at "
+            "fixture.q:185 [\"~k\"]");
+        # a temporary base, the result of a call
+        assertLine(out, "key_auto(T, 6): INVALID-MEMBER: error accessing unknown member 'm' of hashdecl 'T' at "
+            "fixture.q:187 [\"b\"]");
+        assertLine(out, "key_auto(C, 2): PRIVATE-MEMBER: 'p' is a private member of class 'C' at fixture.q:182 []");
+        assertLine(out, "key_auto(G, 5): GATE-ERR: m at fixture.q:23 [\"gate:m\", \"~k\"]");
+        assertLine(out, "key_auto(G, 6): GATE-ERR: m at fixture.q:23 [\"b\", \"gate:m\"]");
+        assertLine(out, "key_auto(deleted, 3): null [\"after\"]");
+        assertLine(out, "key_object deleted: null");
+    }
+
+    modes() {
+        string ast = getExpected();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, runFixture((qore, "--exec-mode=" + mode, fixture)), mode);
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier("LD_LIBRARY_PATH=" + quote(libdir) + " " + quote(qore)
+            + " --exec-mode=tiered " + quote(fixture)), "tiered-ir");
+    }
+
+    aot() {
+        string ast = getExpected();
+        string executable = dir.path + "/fixture";
+        foreach string level in (("-O0", "-O3")) {
+            string out = run((qcc, level, "-o", executable, fixture));
+            # negative: the compile does not refuse any function
+            assertNRegex("cannot serialize function|slot map walk did not assign", out, level);
+            assertEq(ast, runFixture((executable,)), level);
+        }
+    }
+
+    #! the IR of each function of the probe has the operations, with the try block's handler, and no invoke of them
+    probeIr() {
+        string out = run((qcc, "-O0", "-c", "--output-dir=" + dir.path, writeProbe()), "QORE_AOT_DUMP_IR=1 ");
+        hash<string, string> ir = getSections(out, "^=== IR for ", "^=================");
+        foreach string f in (ProbeFunctions) {
+            assertTrue(exists ir{f}, f + ": " + out);
+            # negative: none of the operations is an invoke
+            assertNRegex("invoke\\.(ne|lt|eq|cmp)", ir{f}, f);
+            assertNRegex("invoke\\.hash\\.key\\.access", ir{f}, f);
+        }
+        assertRegex("\\bne\\.any .*exception:try\\.catch", ir.try_ne);
+        assertRegex("\\blt\\.any .*exception:try\\.catch", ir.try_cmp);
+        assertRegex("\\beq\\.hard .*exception:try\\.catch", ir.try_cmp);
+        assertRegex("\\bcmp\\.any .*exception:try\\.catch", ir.try_cmp);
+        assertRegex("\\bhash\\.key\\.access\\.hash[a-z.]* \\.e .*exception:try\\.catch", ir.try_key);
+    }
+
+    #! the comparison of try_elide() is specialized to one of ints, which cannot raise, and loses its exception edge
+    /** As the late exception-edge elision of an invoke (qore_ir_specialize_proven_native_operations()); the probe's
+        output is that of the AST interpreter
+    */
+    probeElision() {
+        string out = run((qcc, "-O3", "-o", dir.path + "/probe", writeProbe()), "QORE_IR_OPT_STATS=1 QORE_AOT_DUMP_IR=1 ");
+        *list<*string> m = out =~ x/^IR-OPT-AOT-EFFECTS: try_elide[^ ]*: .* native-specializations=([0-9]+) exception-edges-elided=([0-9]+)$/m;
+        assertTrue(m.size() == 2, out);
+        assertEq(1, m[0].toInt(), "native-specializations");
+        assertEq(1, m[1].toInt(), "exception-edges-elided");
+        # the invoke of try_mixed() loses its edge, and its comparison keeps the handler's
+        m = out =~ x/^IR-OPT-AOT-EFFECTS: try_mixed[^ ]*: .* native-specializations=([0-9]+) exception-edges-elided=([0-9]+)$/m;
+        assertTrue(m.size() == 2, out);
+        assertEq(1, m[0].toInt(), "try_mixed native-specializations");
+        assertEq(1, m[1].toInt(), "try_mixed exception-edges-elided");
+        # the IR that is lowered, after the pass: the block of the comparison ends with the multiplication that the
+        # invoke was, now a native operation and a branch, while the comparison keeps its edge to the handler
+        hash<string, string> ir = getSections(out, "^=== IR for ", "^=================", ("try_mixed",));
+        assertTrue(exists ir.try_mixed, out);
+        list<list<string>> blocks = ();
+        foreach string line in (ir.try_mixed.split("\n")) {
+            if (line =~ /^[^ =].*:$/) {
+                push blocks, cast<list<string>>(());
+                continue;
+            }
+            if (blocks) {
+                blocks[blocks.size() - 1] += line;
+            }
+        }
+        *list<string> same_block;
+        foreach list<string> b in (blocks) {
+            if ((select b, $1 =~ /\bne\.any .*exception:/) && (select b, $1 =~ /\bmul\.int\b/)) {
+                same_block = b;
+                break;
+            }
+        }
+        assertTrue(exists same_block, ir.try_mixed);
+        if (same_block) {
+            assertEq((), (select same_block, $1 =~ /^  invoke\./), "no invoke in the block");
+            assertRegex("^  br -> ", same_block.last(), "the block ends with the branch of the elision");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = runResult((dir.path + "/probe",));
+        assertEq(0, r.rc, r.out);
+        assertEq("3 3 3 eq ne 7 -1 -1\n", r.stdout);
+        assertEq(r.stdout, runFixture((qore, "--exec-mode=ast", writeProbe())));
+    }
+
+    #! the native code of the probe's functions calls neither generic helper, and reads the member by its slot
+    probeNative() {
+        foreach string level in (("0", "3")) {
+            string out = run((qcc, "-O" + level, "-c", "--output-dir=" + dir.path, writeProbe()),
+                "QORE_DUMP_IR_BEFORE_OPT=1 ");
+            hash<string, string> code = getSections(out, "^define ", "^}");
+            foreach string f in (ProbeFunctions) {
+                string label = f + " -O" + level;
+                assertTrue(exists code{f}, label);
+                assertNRegex("@qore_rt_binary_op\\(", code{f}, label);
+                assertNRegex("@qore_rt_hash_key_access(_prehashed)?\\(", code{f}, label);
+            }
+            assertRegex("@qore_rt_hashdecl_member_access_slot", code.try_key, "try_key -O" + level);
+            # the functions keep their fast entries (the operations make no local AST-visible, qore#7798)
+            foreach string f in (ProbeFunctions) {
+                assertRegex("define [^\n]*@" + f + "_[^\n]*_fast_h", code{f}, f + " fast entry -O" + level);
+            }
+        }
+    }
+}

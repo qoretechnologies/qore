@@ -2,12 +2,11 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
-# test-platform: macos - JIT and AOT code generation of the dynamic method calls and call references of a class context
 
 %modern
 %no-child-restrictions
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires ../../../TestInterpreter.qm
 %requires FsUtil
@@ -111,7 +110,8 @@ class PrivateInternalDynamicCallsTest inherits QUnit::Test {
         string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
             shellQuote(fixture)));
         assertTrue(is_file(program), "the fixture compiled: " + output);
-        check(backquote(shellQuote(program) + " 2>&1"));
+        # the program runs in its default environment; a warning of the module loader on stderr is not its output
+        check(ExecModeHarness::run_command(shellQuote(program), NOTHING, "QORE_JIT_TIMING=1").out);
     }
 
     private static string shellQuote(string value) {

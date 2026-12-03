@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the exit status of processes that /bin/sh runs, and of /bin/sh itself, ended by signals
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class CommandSignalStatusTest
+
+#! the exit status that backquote() and system() give a command that a signal ended (qore#7912)
+/** A shell reports a command that a signal ended with the exit status 128 + the number of the signal.  Some shells
+    (dash, bash) run the last command of a script in a child process and report it so themselves; others (busybox
+    \c sh, the \c /bin/sh of Alpine) run it in their own process, which the signal then ends, so that the code of the
+    shell is never reached.  backquote() and system() give 128 + the number of the signal in both cases, so that the
+    status of a command does not depend on the shell of the system.  The commands run the signalled process both
+    ways on every system: as a child of the shell (a command after it keeps the shell from running it in its own
+    process) and as the shell's own process (\c exec, and a shell that signals itself).
+
+    A signal that the process inherited as ignored (\c nohup ignores \c SIGHUP) cannot end the shell, which cannot
+    reset such a signal (POSIX), and backquote() and system() keep the dispositions that they inherited: the test
+    uses only the signals that the shell does not ignore (SIGKILL cannot be ignored), and runs itself once with
+    signals ignored on entry, which must give the same results.
+*/
+class CommandSignalStatusTest inherits QUnit::Test {
+    private {
+        #! the signals used, once probed (see signals())
+        list<hash<auto>> sigs;
+    }
+
+    constructor() : Test("CommandSignalStatusTest", "1.0") {
+        addTestCase("a signal ends a child of the shell", \childOfShell());
+        addTestCase("a signal ends the shell's own process", \shellProcess());
+        addTestCase("the output before the signal is kept", \outputBeforeSignal());
+        addTestCase("normal exits and failed commands", \normalExits());
+        if (!ENV.QORE_CMD_SIGNAL_STATUS_CHILD) {
+            addTestCase("independent of the dispositions that the process inherited", \inheritedDispositions());
+        }
+        set_return_value(main());
+    }
+
+    #! the shell runs the command in a child and reports the signal itself: 128 + the signal (also before qore#7912)
+    childOfShell() {
+        foreach hash<auto> s in (signals()) {
+            string cmd = sprintf("sh -c 'kill -%s $$'; exit $?", s.name);
+            assertEq(128 + s.num, bq(cmd), "backquote(), " + cmd);
+            assertEq(128 + s.num, sys(cmd), "system(), " + cmd);
+        }
+    }
+
+    #! the signal ends the process of /bin/sh itself: 128 + the signal, as a shell that forks would report it
+    shellProcess() {
+        foreach hash<auto> s in (signals()) {
+            # the shell's process becomes the command that the signal ends
+            string cmd = sprintf("exec sh -c 'kill -%s $$'", s.name);
+            assertEq(128 + s.num, bq(cmd), "backquote(), " + cmd);
+            assertEq(128 + s.num, sys(cmd), "system(), " + cmd);
+            # the shell signals itself
+            cmd = sprintf("kill -%s $$", s.name);
+            assertEq(128 + s.num, bq(cmd), "backquote(), " + cmd);
+            assertEq(128 + s.num, sys(cmd), "system(), " + cmd);
+        }
+    }
+
+    #! the output that the command wrote before the signal ended it is returned with the status
+    outputBeforeSignal() {
+        int rc;
+        string out = backquote("echo before; exec sh -c 'kill -KILL $$'", \rc);
+        assertEq("before\n", out);
+        assertEq(128 + SIGKILL, rc);
+        out = backquote("echo before; sh -c 'kill -KILL $$'; exit $?", \rc);
+        assertEq("before\n", out);
+        assertEq(128 + SIGKILL, rc);
+    }
+
+    #! the test gives the same results when the signals that it uses are ignored on entry, as under \c nohup
+    inheritedDispositions() {
+        # the signals are ignored before the shell executes the test's interpreter (TestInterpreter.qm) with the test
+        # (no execution mode: its checks are those of its own process)
+        string cmd = sprintf("trap '' HUP TERM ABRT INT; QORE_CMD_SIGNAL_STATUS_CHILD=1; "
+            "export QORE_CMD_SIGNAL_STATUS_CHILD; exec %s %s 2>&1", quote(TestInterpreter::qore_interpreter()),
+            quote(get_script_path()));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, out);
+        assertRegex("Ran 4 test cases, 4 succeeded", out);
+        # the child saw the signals ignored, and left them out (SIGHUP as under nohup; which of the others the
+        # library resets for the commands that it starts is its own choice)
+        assertRegex("ignored by the shell: ([A-Z]+, )*HUP(, [A-Z]+)*\n", out);
+    }
+
+    #! an exit status of a normal exit, also one above 128, is the status; a command that cannot be run gives the
+    #! shell's status for it
+    normalExits() {
+        foreach int code in ((0, 1, 3, 127, 129, 134, 200, 255)) {
+            string cmd = sprintf("exit %d", code);
+            assertEq(code, bq(cmd), "backquote(), " + cmd);
+            assertEq(code, sys(cmd), "system(), " + cmd);
+            # the exit status of a child that exits normally, which the shell gives as its own
+            cmd = sprintf("exec sh -c 'exit %d'", code);
+            assertEq(code, bq(cmd), "backquote(), " + cmd);
+            assertEq(code, sys(cmd), "system(), " + cmd);
+        }
+        # a command that is not found: 127, as every POSIX shell gives it
+        string cmd = "/nonexistent-command-signal-status/cmd 2>/dev/null";
+        assertEq(127, bq(cmd), "backquote(), " + cmd);
+        assertEq(127, sys(cmd), "system(), " + cmd);
+        # a command that is not executable: 126
+        cmd = "/dev/null 2>/dev/null";
+        assertEq(126, bq(cmd), "backquote(), " + cmd);
+        assertEq(126, sys(cmd), "system(), " + cmd);
+    }
+
+    #! the signals that end a process by default and that the shell does not ignore; SIGABRT would dump core, which
+    #! the commands disable
+    /** A signal ignored on entry stays ignored in the shell, so it cannot end it: such a signal is left out, and
+        named once on stdout for inheritedDispositions().  SIGKILL cannot be ignored, so the list is never empty
+    */
+    private list<hash<auto>> signals() {
+        if (!sigs) {
+            list<string> ignored;
+            foreach hash<auto> s in ((
+                    {"name": "TERM", "num": SIGTERM},
+                    {"name": "KILL", "num": SIGKILL},
+                    {"name": "ABRT", "num": SIGABRT},
+                    {"name": "HUP", "num": SIGHUP},
+                    {"name": "INT", "num": SIGINT},
+                )) {
+                # a shell that ignores the signal goes on after signalling itself
+                int rc;
+                string out = backquote(sprintf("ulimit -c 0; kill -%s $$; echo alive", s.name), \rc);
+                if (out == "alive\n") {
+                    ignored += s.name;
+                    continue;
+                }
+                sigs += s;
+            }
+            assertTrue(exists (select sigs, $1.num == SIGKILL), "SIGKILL is never ignored");
+            if (ignored) {
+                printf("ignored by the shell: %s\n", sort(ignored).join(", "));
+            }
+        }
+        return sigs;
+    }
+
+    #! returns the exit status that backquote() gives the command, with no core dump; the command writes nothing
+    private int bq(string cmd) {
+        int rc;
+        string out = backquote("ulimit -c 0; " + cmd, \rc);
+        assertEq("", out, "no output: " + cmd);
+        return rc;
+    }
+
+    #! quotes a string for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    #! returns the exit status that system() gives the command, with no core dump
+    private int sys(string cmd) {
+        return system("ulimit -c 0; " + cmd);
+    }
+}

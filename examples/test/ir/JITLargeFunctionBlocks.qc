@@ -167,8 +167,9 @@ printf(\"rv:%%d\\n\", t);
         TmpFile tmp(NOTHING, ".qr");
         tmp.file.write(code);
         tmp.file.close();
-        return ExecModeHarness::run(sprintf("%s %s --enable-debug --exec-mode=%s %s", env, qore_bin, exec_mode,
-            tmp.path));
+        # the lowering of one function: not split into bounded functions (qore#6379)
+        return ExecModeHarness::run(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 %s %s --enable-debug --exec-mode=%s %s", env,
+            qore_bin, exec_mode, tmp.path));
     }
 
     #! Returns the number of LLVM instructions in the entry block, in the largest other block, and in the function
@@ -313,8 +314,8 @@ printf(\"rv:%d\\n\", t);
         TmpFile tmp(NOTHING, ".qr");
         tmp.file.write(code);
         tmp.file.close();
-        return backquote(sprintf("%s QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_TIMING=1 "
-            "%s --exec-mode=jit %s 2>&1", env, qore_bin, tmp.path));
+        return backquote(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 %s QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 "
+            "QORE_JIT_THRESHOLD=1 QORE_JIT_TIMING=1 %s --exec-mode=jit %s 2>&1", env, qore_bin, tmp.path));
     }
 
     #! The code that runs the handlers of a function takes the product of its handlers and locals to compile
@@ -323,9 +324,10 @@ printf(\"rv:%d\\n\", t);
         (QORE_JIT_MAX_HANDLER_COST), and a function over it stays on the IR tier, where it runs as before.
     */
     testHandlerBudget() {
-        # the code that runs the handlers uses tables for a function this size, so it is compiled
+        # the code that runs the handlers uses tables for a function this size, so it is compiled (without the LLVM
+        # budget, whose compile cost it is over by default: the handler budget is tested; qore#8296)
         string big = getHandlerCode(HandlerBlocks);
-        string out = runTrace(big, "");
+        string out = runTrace(big, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=0");
         assertFalse(out =~ /handler budget exceeded/, "a function with 100 catch blocks with handlers is compiled");
         assertRegex("compiled 'big[^']*' and promoted to JIT tier", out);
         # a limit that the function is over keeps it on the IR tier: set by the environment

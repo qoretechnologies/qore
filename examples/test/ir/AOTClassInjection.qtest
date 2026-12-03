@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run qcc, the executables that it links and qore in child processes started
 # without an execution mode
-# test-platform: macos - qcc .qmod compilation, linking and dylib loading of the compiled modules
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

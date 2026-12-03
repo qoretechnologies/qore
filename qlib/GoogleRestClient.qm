@@ -92,6 +92,12 @@ printf("%Y\n", ans.body);
     @section Googlerestclientrelnotes Release Notes
 
     @subsection Googlerestclientv1_0_1 GoogleRestClient v1.0.1
+    - the \c "pop3" data provider of a @ref GoogleRestClient::GmailRestConnection "GmailRestConnection" can be
+      created (it raised \c ABSTRACT-CLASS-ERROR): it connects to Gmail's POP3 server with the connection's
+      credentials, a \c url constructor option that names another server, a \c token or \c password constructor
+      option that is not the connection's, or a \c username constructor option other than the connection's (if it
+      has one), raises \c DATA-PROVIDER-ERROR, and the \c url option is not required
+      (<a href="https://github.com/qoretechnologies/qore/issues/7886">issue 7886</a>)
     - fixed @ref GoogleRestClient::GoogleDriveRestConnection::getDriveOptions() "getDriveOptions()"
       to accept options whose values all have the same type, such as a literal
       \c {"oauth2_scopes": ("https://www.googleapis.com/auth/drive",)}; adding the Drive API profile raised
@@ -317,7 +323,7 @@ public class GoogleRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "api_profile": <ConnectionOptionInfo>{
-                    "display_name": "API Profile",
+                    "display_name": "API profile",
                     "short_desc": "Sets the Google service API profile",
                     "type": "string",
                     "desc": "Sets the API profile according to the Google API in use; this option will set the REST "
@@ -747,6 +753,15 @@ public class GoogleDriveRestConnection inherits GoogleRestConnection {
 /** This class implements all options of @ref GoogleRestConnection except \c "api_profile", which is assumed to be
     \c "gmail"
 
+    The \c "pop3" data provider subtype always connects to Gmail's POP3 server (@ref Pop3Url, implicit TLS) with the
+    connection's credentials (its \c token, or its \c password): a \c "url" constructor option is accepted only if it
+    names that server (the \c pop3s scheme and host name without regard to case, port 995 or none, no path but
+    \c "/", and no user name or password), a \c "token" or \c "password" constructor option only if it is the
+    connection's, and a \c "username" constructor option only if it is the connection's or the connection has none
+    (it then names the Gmail account that the connection's token is for); any other value raises
+    \c DATA-PROVIDER-ERROR, and a caller that needs to connect to another POP3 server, or with another login, uses a
+    connection to that server (qore#7886)
+
     @see @ref GoogleRestClient::GoogleRestClient::constructor() for more information on the above options
 */
 public class GmailRestConnection inherits GoogleRestConnection {
@@ -789,20 +804,35 @@ public class GmailRestConnection inherits GoogleRestConnection {
         const DataProviderSubtypeMap = {
             "pop3": {
                 "module": "Pop3ClientDataProvider",
-                "class": "Pop3ClientDataProviderBase",
+                "class": "Pop3ClientDataProvider",
+                "option_class": "Pop3ClientDataProviderBase",
                 "options": "ConstructorOptions",
             },
         };
+
+        #! The URL of Gmail's POP3 server, which the \c "pop3" data provider subtype always connects to (qore#7886)
+        /** Gmail's POP3 service is \c pop.gmail.com on port 995 with implicit TLS
+        */
+        const Pop3Url = "pop3s://pop.gmail.com:995";
     }
 
     private {
         #! Data provider subtype info
         static hash<string, *hash<string, hash<DataProviderOptionInfo>>> subtype_info = {};
+
+        #! The host of Gmail's POP3 server
+        const Pop3Host = "pop.gmail.com";
+
+        #! The port of Gmail's POP3 server
+        const Pop3Port = 995;
     }
 
     private:internal {
         #! Data provider subtype lock
         static Mutex subtype_lck();
+
+        #! The data provider subtype options that name the server and the credentials (qore#7886)
+        const Pop3TargetOptions = ("url", "token", "password");
     }
 
     #! creates the GoogleRestConnection object
@@ -889,20 +919,87 @@ public class GmailRestConnection inherits GoogleRestConnection {
         providers
         @param constructor_options any additional constructor options required by the data provider
 
-        @return a data provider object for the connection and subtype passed as an argument
+        @return a data provider object for the connection and subtype passed as an argument; the \c "pop3" data
+        provider connects to Gmail's POP3 server (@ref Pop3Url) with the connection's credentials
+
+        For the \c "pop3" subtype, the \c "username" constructor option must be the connection's user name if the
+        connection has one; if it has none, the caller's user name is used: it names the Gmail account that the
+        connection's token is for, and the token is sent only to Gmail's POP3 server, which authenticates it
 
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not
-        valid
+        valid; the \c "url", \c "token", \c "password" or \c "username" constructor option names another server or
+        login than Gmail's POP3 server and the connection's
     */
     private AbstractDataProvider getDataProviderImpl(string subtype, *hash<auto> constructor_options) {
         *hash<auto> conf = DataProviderSubtypeMap{subtype};
         if (!conf) {
-            throw "DATA-PROVIDER-ERROR", sprintf("discord connections do not support data provider subtype %y; "
+            throw "DATA-PROVIDER-ERROR", sprintf("gmail connections do not support data provider subtype %y; "
                 "supported subtypes: %y", subtype, keys getDataProviderSubtypes());
         }
         checkSubtypeInfo();
-        hash<auto> opts = getSubtypeOptions(subtype_info{subtype}, constructor_options);
-        return create_object(conf."class", opts);
+        # the only subtype is "pop3"; a subtype added later decides its own target rules
+        if (subtype != "pop3") {
+            return create_object(conf."class", getSubtypeOptions(subtype_info{subtype}, constructor_options));
+        }
+        # the subtype connects to Gmail's POP3 server with the connection's credentials: a caller cannot send them to
+        # another server, and is told so rather than having its option replaced (qore#7886)
+        *hash<auto> ropts = getRealOptions();
+        checkPop3Target(subtype, constructor_options, ropts);
+        # the caller's target options are not used; its user name only if the connection has none
+        list<string> drop = Pop3TargetOptions;
+        if (ropts.username.val() || constructor_options.username === "") {
+            drop += "username";
+        }
+        return create_object(conf."class", getSubtypeOptions(subtype_info{subtype}, constructor_options - drop)
+            + {"url": Pop3Url});
+    }
+
+    #! Refuses data provider subtype options that name another server or login (qore#7886)
+    private:internal checkPop3Target(string subtype, *hash<auto> constructor_options, *hash<auto> ropts) {
+        # the credentials must be the connection's: a connection without one does not take the caller's
+        foreach string key in (("token", "password")) {
+            auto v = constructor_options{key};
+            if (exists v && v !== "" && (v.typeCode() != NT_STRING || !exists ropts{key} || v !== ropts{key})) {
+                throwPop3TargetError(subtype, key);
+            }
+        }
+        # the user name is the connection's, if it has one; else it names the account of the connection's token
+        auto v = constructor_options.username;
+        if (exists v && v !== "" && (v.typeCode() != NT_STRING || (ropts.username.val() && v !== ropts.username))) {
+            throwPop3TargetError(subtype, "username");
+        }
+
+        v = constructor_options.url;
+        if (!exists v || v === "") {
+            return;
+        }
+        if (v.typeCode() != NT_STRING) {
+            throwPop3TargetError(subtype, "url");
+        }
+        hash<UrlInfo> u;
+        try {
+            u = parse_url(cast<string>(v));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPop3TargetError(subtype, "url");
+        }
+        # scheme and host names without regard to case, the default port of POP3S, no path but "/", and the login
+        # in the options only
+        if ((u.protocol ?? "").lwr() != "pop3s"
+            || (u.host ?? "").lwr() != Pop3Host
+            || (u.port ?? Pop3Port) != Pop3Port
+            || (exists u.path && u.path != "/")
+            || exists u.username
+            || exists u.password) {
+            throwPop3TargetError(subtype, "url");
+        }
+    }
+
+    #! Throws the exception for a data provider subtype option that names another server or login (qore#7886)
+    private:internal throwPop3TargetError(string subtype, string option) {
+        # the value of the option is not given, as it can hold a credential
+        throw "DATA-PROVIDER-ERROR", sprintf("gmail connection %y: the %y data provider connects to Gmail's POP3 "
+            "server (%s) with the connection's credentials; the %y option names another server or login; use a "
+            "connection to that target instead", name, subtype, Pop3Url, option);
     }
 
     #! Returns a hash of supported data provider subtypes
@@ -931,11 +1028,18 @@ public class GmailRestConnection inherits GoogleRestConnection {
         if (subtype_info) {
             return;
         }
+        hash<string, *hash<string, hash<DataProviderOptionInfo>>> info;
         foreach hash<auto> i in (DataProviderSubtypeMap.pairIterator()) {
             load_module(i.value."module");
             Class cls = Class::forName(i.value."option_class" ?? i.value."class");
-            subtype_info{i.key} = cls.getConstant(i.value."options").getValue();
+            info{i.key} = cls.getConstant(i.value."options").getValue();
         }
+        # the "pop3" subtype always connects to Gmail's POP3 server, so its URL is not required (qore#7886)
+        if (info.pop3.url) {
+            info.pop3.url.required = False;
+            info.pop3.url.default_value = Pop3Url;
+        }
+        subtype_info = info;
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

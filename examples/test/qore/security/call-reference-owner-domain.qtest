@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+
+# the "restrictedbuiltinprobe" test module (module-cpp-api/restricted-builtin-class/restrictedbuiltinprobe-module.cpp)
+# is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class CallReferenceOwnerDomainTest
+
+#! A call reference to a method is decided as a direct call of the method, whatever code calls it (qore#8053)
+/** A builtin method of a class that a %Program owns (created for it at run time, as the classes of language bridge
+    modules are; the "restrictedbuiltinprobe" test module) runs in that %Program, and a call of it is checked against
+    the options of that %Program and those of the caller.  Module code takes the network and filesystem options from
+    its own %Program; a call that it makes into the %Program that owns the class, directly, through a call reference
+    (as QUnit's assertThrows() calls the code that it is given), or through builtin code that calls a reference, must
+    still be checked against the options of that %Program, as when code that is not module code makes it.  The cases
+    cover method and static method references, references created at run time, in module code and in another
+    %Program, builtin function references, and the controls: a domain that the owning %Program allows and a class of a
+    %Program without restrictions.  The checks are in
+    call-reference-owner-domain/call-reference-owner-domain-worker.q, which is run in each execution mode.
+*/
+class CallReferenceOwnerDomainTest inherits QUnit::Test {
+    public {
+        #! the cases of the worker, in the order it runs them
+        const Cases = (
+            "direct", "ref", "ref-builtin-caller", "runtime-ref", "module-direct", "module-ref",
+            "module-ref-builtin-caller", "module-runtime-ref", "module-closure", "module-created-ref",
+            "module-created-ref-module-caller", "module-created-ref-builtin-caller", "module-created-runtime-ref",
+            "module-builtin-method-call", "module-background-call", "restricted-via-module-direct",
+            "restricted-via-module-ref", "restricted-via-module-method",
+            "restricted-via-module-background", "restricted-via-module-allowed-domain",
+            "allowed-domain-direct", "allowed-domain-ref", "allowed-domain-module-direct", "allowed-domain-module-ref",
+            "allowed-domain-module-ref-builtin-caller", "allowed-domain-module-created-ref",
+            "unrestricted-direct", "unrestricted-ref", "unrestricted-module-direct", "unrestricted-module-ref",
+            "unrestricted-module-ref-builtin-caller", "unrestricted-module-created-ref",
+            "unrestricted-module-builtin-method-call", "unrestricted-module-background-call",
+            "cross-program-ref", "cross-program-ref-builtin-caller", "cross-program-ref-module-caller",
+            "cross-program-module-created-ref", "cross-program-allowed-domain-ref",
+            "cross-program-allowed-domain-module-caller", "cross-program-unrestricted-ref",
+            "cross-program-unrestricted-module-caller",
+            "static-ref", "static-ref-builtin-caller", "static-module-ref", "static-module-ref-builtin-caller",
+            "static-cross-program-ref", "static-runtime-ref", "static-module-runtime-ref",
+            "static-module-runtime-ref-builtin-caller", "static-allowed-domain-ref",
+            "static-allowed-domain-module-ref", "static-allowed-domain-module-runtime-ref",
+            "unrestricted-static-ref", "unrestricted-static-ref-builtin-caller", "unrestricted-static-module-ref",
+            "unrestricted-static-module-ref-builtin-caller", "unrestricted-static-cross-program-ref",
+            "unrestricted-static-runtime-ref", "unrestricted-static-module-runtime-ref",
+            "unrestricted-static-module-runtime-ref-builtin-caller", "unrestricted-static-allowed-domain-ref",
+            "unrestricted-static-allowed-domain-module-ref", "unrestricted-static-allowed-domain-module-runtime-ref",
+            "function-restricted-ref", "function-restricted-module-ref",
+            "function-restricted-module-ref-builtin-caller", "function-module-ref",
+            "function-module-ref-builtin-caller",
+        );
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string worker = get_script_dir() + DirSep + "call-reference-owner-domain" + DirSep
+            + "call-reference-owner-domain-worker.q";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("CallReferenceOwnerDomainTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected output of the worker
+    private static string expected() {
+        return (map $1 + "=ok\n", Cases).join("");
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # the worker's own code runs with the execution mode, and the Programs that it creates with its argument
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker) + " " + mode), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered"), ExecModeHarness::IRTierName);
+    }
+}

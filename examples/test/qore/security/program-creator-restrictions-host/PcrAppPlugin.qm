@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of the host in program-creator-restrictions-directive.qtest (PcrDirectiveChild.q), only in this directory,
+# which the host adds to its own module path: the library module PcrHostDepLib requires it
+
+%modern
+
+module PcrAppPlugin {
+    version = "1.0";
+    desc = "a module of the host";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrAppPlugin {
+public string sub who() {
+    return "app-plugin";
+}
+}

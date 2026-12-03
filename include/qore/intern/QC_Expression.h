@@ -39,6 +39,13 @@ public:
     DLLLOCAL QoreExpression(QoreProgram& qore_pgm, const QoreStringNode& source, const QoreStringNode& label, ExceptionSink* xsink)
         : pgm(qore_program_private::get(qore_pgm)) {
         pgm->depRef();
+        // code restricted from external information cannot compile an expression into another Program that is not
+        // restricted from it: the expression's code, written by the restricted code, would run as the Program's code
+        // and could hand out code of the Program that answers for its host (qore#7693; fails closed)
+        if (qore_program_check_code_creation(&qore_pgm, "create an expression", xsink)) {
+            exp = nullptr;
+            return;
+        }
         // the destructor does not run if the constructor throws: the reference is released here then
         try {
             exp = pgm->createExpression(source, label, xsink);
@@ -56,18 +63,28 @@ public:
     }
 
     DLLLOCAL QoreValue eval(ExceptionSink* xsink) const {
-        // the expression's code answers the requests of information of the host as a caller restricted from external
-        // information would (qore#7678)
-        QoreLentProgramInfoHelper lent_info(pgm->pgm, xsink);
-        if (*xsink) {
+        ValueHolder rv(xsink);
+        {
+            // the expression's code answers the requests of information of the host as a caller restricted from
+            // external information would (qore#7678)
+            QoreLentProgramInfoHelper lent_info(pgm->pgm, xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            rv = pgm->evalExpression(exp, xsink);
+        }
+        // code that the expression gives (a closure that it creates, a call reference, an object), called later
+        // outside the call, would answer for the host: refused to code restricted from external information, as the
+        // values that it fetches by name are (qore#7693)
+        if (rv && qore_program_check_fetched_code_value(pgm->pgm, *rv, "Expression::eval()", xsink)) {
             return QoreValue();
         }
-        return pgm->evalExpression(exp, xsink);
+        return rv.release();
     }
 
 protected:
     qore_program_private* pgm;
-    q_exp_t exp;
+    q_exp_t exp = nullptr;
 };
 
 DLLEXPORT extern qore_classid_t CID_EXPRESSION;

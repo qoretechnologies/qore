@@ -57,8 +57,22 @@ public namespace MllpUtil {
             - \c max_frame_size: maximum inbound frame size in bytes
             - \c encoding: HL7 payload encoding; default \c "UTF-8"
             - \c error_handler: code receiving \c hash<ExceptionInfo> for background errors
+
+            @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+                the network cannot create a listener (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
+
+            @throw PERMISSION-DENIED the target is a UNIX domain socket and the calling code is restricted from the file
+                system (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
         */
-        constructor(string bind_target = "127.0.0.1:0", *hash<auto> opts = NOTHING) {
+        constructor(string bind_target = "127.0.0.1:0", *hash<auto> opts = NOTHING) [dom=NETWORK] {
+            # a target without a port is a UNIX domain socket, a file that the listener creates: not for a creator
+            # restricted from the file system (qore#6943)
+            if (bind_target !~ /:[^:]*$/ && SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
+                throw "PERMISSION-DENIED", sprintf("the UNIX domain socket %y cannot be bound: the calling code is "
+                    "restricted from the FILESYSTEM functional domain", bind_target);
+            }
             if (bind_target.empty()) {
                 throw "MLLP-OPTION-ERROR", "MLLP listener bind target cannot be empty";
             }

@@ -1,0 +1,422 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - module path trust of directories that sandboxed code adds, with links and canonical paths
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class TenantDirLibraryDependencyTest
+
+#! a case of the test
+hashdecl TenantDirCase {
+    #! the outer module that the sandboxed Program loads by its path, or nothing: the sandboxed Program then gives the
+    #! directives itself and requires the dependency by name
+    *string outer;
+    #! the module path directives (each a directive name and a path, with @D@ for the test directory)
+    list<list<string>> directives;
+    #! the dependency
+    string dep;
+    #! the process-wide module path (with @D@)
+    string module_path = "@D@/lib1:@D@/lib2";
+    #! a directory that the host adds to the process-wide module path after the library is initialized (with @D@)
+    *string late_dir;
+    #! the file name of the outer module in the outer directory, if not \c <outer>.qm
+    *string outer_file;
+    #! how the module is loaded: \c "sandboxed" (a sandboxed Program loads it), \c "restricted" (a Program restricted
+    #! with PO_NO_PROCESS_CONTROL without a sandbox, which can load an AOT module that trusted code gives it by its
+    #! path), or \c "child" (the sandboxed Program gives the directives and its code creates a child Program, which
+    #! inherits its module path lists, and requires the dependency there)
+    string how = "sandboxed";
+    #! the expected output of the sandboxed Program: the dependency's name (the library module), or a regular
+    #! expression for the refusal
+    string sandboxed;
+    #! the expected output of the host's load by name: the file of the module that it gets (with @D@), or a regular
+    #! expression for its error
+    string host;
+    #! the expected test modules loaded at the end, sorted
+    string modules;
+}
+
+#! A module that sandboxed code chose finds its dependency in a directory of the module path that it adds itself (qore#7908)
+/** A directory that sandboxed code adds to its own module path, also with a module directive of a module that it loads
+    by its path, is its choice: a module found there is not library code, and cannot take the name of a library module.
+    A directory of the process-wide module path that it adds by the same spelling, when it is the directory of library
+    code in which the name is found first, gives the library module of the name itself, the one that every other user
+    gets: the dependency loads as library code, and the host gets the same module.  Every other case stays the code's
+    choice: the same directory when another directory of library code has the name first, a copy of the library module
+    in a directory of its own, the library directory by another spelling (a link, a trailing separator, a "." or ".."
+    component, a doubled separator), a directory that the host added to the module path after the library was
+    initialized, and a module that the relaxed module requires and that only the code's own directory has.
+
+    An AOT outer module (compiled with qcc) has its module path directives in its metadata, which the loader uses for
+    its dependencies before the module is mapped: they are the choice of the code that chose the module as well, also
+    then.
+
+    Each case runs in a child process of its own, in every execution mode.  Not here: a relative QORE_MODULE_DIR entry
+    after a change of the current directory, as a child process cannot change its current directory before the
+    library records the module path; a case variant of a name on a case-insensitive file system (macOS), where the
+    variant is another spelling of the directory or of the module, which the comparisons by spelling and by canonical
+    path refuse (fails closed); and a compiled script image whose restored directives a sandboxed Program gets, which
+    are recorded as the AOT outer module's are.
+*/
+class TenantDirLibraryDependencyTest inherits QUnit::Test {
+    public {
+        #! the loader: a sandboxed Program loads the outer module (ARGV[1]) by its path, or gives the directives
+        #! (ARGV[3]) itself and requires the dependency (ARGV[2]), and calls the dependency; then the host loads the
+        #! dependency by name and prints the file of the module that it gets, and the test modules that are loaded;
+        #! ARGV[4]: a directory that the host adds to the process-wide module path first; ARGV[5]: how (see
+        #! TenantDirCase::how)
+        const Loader = "%modern
+string base = ENV.TDL_DIR;
+string outer = ARGV[1];
+string dep = ARGV[2];
+string directives = ARGV[3];
+*string late = ARGV[4];
+string how = ARGV[5];
+if (late) {
+    load_module(\"cppapiuser\");
+    call_function(\"cpp_api_add_module_dir\", late);
+}
+SandboxManager sm();
+sm.setFilesystemDefaultPolicy(False);
+sm.addFilesystemAllowedPath(base, QSEC_READ);
+Program p(PO_NEW_STYLE | (how == \"restricted\" ? PO_NO_PROCESS_CONTROL : 0));
+if (how != \"restricted\") {
+    p.setSandboxManager(sm);
+}
+try {
+    if (how == \"child\") {
+        p.parse(sprintf(\"%s\\nstring sub g() { Program c(PO_NEW_STYLE); c.parse(\\\"%%requires %s\\\\nstring sub h() { \"
+            \"return %s::f(); }\\\", \\\"child\\\"); return c.callFunction(\\\"h\\\"); }\", directives, dep, dep), \"loader\");
+    } else if (outer) {
+        p.loadModule(outer);
+        p.parse(sprintf(\"string sub g() { return %s::f(); }\", (basename(outer) =~ x/^([A-Za-z]+)/)[0]), \"loader\");
+    } else {
+        p.parse(sprintf(\"%s\\n%%requires %s\\nstring sub g() { return %s::f(); }\", directives, dep, dep), \"loader\");
+    }
+    printf(\"sandboxed: %s\\n\", p.callFunction(\"g\"));
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"sandboxed: %s: %s\\n\", ex.err, replace(ex.desc, base, \"@D@\"));
+}
+try {
+    load_module(dep);
+    printf(\"host: %s\\n\", replace(get_module_hash(){dep}.filename, base, \"@D@\"));
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"host: %s: %s\\n\", ex.err, replace(ex.desc, base, \"@D@\"));
+}
+printf(\"modules: %s\\n\", (sort(select keys get_module_hash(), $1 =~ /^(Dep|Only|Outer)/)).join(\",\"));
+";
+
+        #! a refusal of a module found in a directory that the code added itself, as a regular expression
+        const RefusedDir = "^LOAD-MODULE-ERROR: cannot load module '%s' from path '@D@/%s': code that a sandbox governs "
+            "or whose functional domains are restricted cannot load a module from a module directory that it added to "
+            "its module path itself under the name of module '@D@/%s' in the module path, which it would replace for "
+            "every later user";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        TmpDir tmp("qore-tenant-dir-library-dependency-");
+        #! the test directory as the library resolves it
+        string dir;
+        #! the cases: label -> case
+        hash<string, hash<TenantDirCase>> cases;
+    }
+
+    constructor() : QUnit::Test("tenant directory library dependency", "1.0", \ARGV) {
+        dir = realpath(tmp.path);
+        foreach string d in (("lib1", "lib2", "own", "own2", "outer", "late", "src")) {
+            mkdir(dir + "/" + d);
+        }
+        symlink(dir + "/lib1", dir + "/lib1link");
+        setUpCases();
+        foreach hash<auto> i in (cases.pairIterator()) {
+            addTestCase(i.key, makeCase(i.value));
+        }
+        set_return_value(main());
+    }
+
+    #! writes the modules and sets up the cases
+    private setUpCases() {
+        # the library module of a directory that it adds by the same spelling, by a directive of its outer module
+        addPrepend("a directory of the module path that it adds by the same spelling: the library module", "A",
+            "@D@/lib1", "lib1");
+        # a library directory that is not the first with the name
+        writeDep("lib1", "DepB");
+        addCase("a directory of the module path that is not the first with the name: refused", "B",
+            (("prepend-module-path", "@D@/lib2"),), "DepB", sprintf(RefusedDir, "DepB", "lib2/DepB.qm", "lib1/DepB.qm"),
+            "@D@/lib1/DepB.qm", "DepB", "lib2");
+        # a copy in a directory of its own
+        writeDep("lib1", "DepC");
+        addCase("a copy in a directory of its own: refused", "C", (("prepend-module-path", "@D@/own"),), "DepC",
+            sprintf(RefusedDir, "DepC", "own/DepC.qm", "lib1/DepC.qm"), "@D@/lib1/DepC.qm", "DepC", "own");
+        # other spellings of the library directory
+        foreach list<string> s in ((("link", "@D@/lib1link", "lib1link/"), ("trailing separator", "@D@/lib1/",
+                "lib1//"), ("\".\" component", "@D@/./lib1", "./lib1/"), ("doubled separator", "@D@//lib1", "/lib1/"),
+                ("\"..\" component", "@D@/own/../lib1", "own/../lib1/"))) {
+            string dep = "DepS" + ($# + 1);
+            addCase(sprintf("a directory of the module path by another spelling (%s): refused", s[0]), "S" + ($# + 1),
+                (("prepend-module-path", s[1]),), dep, sprintf(RefusedDir, dep, s[2] + dep + ".qm",
+                "lib1/" + dep + ".qm"), "@D@/lib1/" + dep + ".qm", dep, "lib1");
+        }
+        # %append-module-path
+        addCase("a directory of the module path that it appends by the same spelling: the library module", "F",
+            (("append-module-path", "@D@/lib1"),), "DepF", "DepF", "@D@/lib1/DepF.qm", "DepF,OuterF", "lib1");
+        # the directive in the sandboxed Program itself
+        writeDep("lib1", "DepG");
+        cases."the directive in the sandboxed Program itself: the library module" = <TenantDirCase>{
+            "directives": (("prepend-module-path", "@D@/lib1"),),
+            "dep": "DepG",
+            "sandboxed": "DepG",
+            "host": "@D@/lib1/DepG.qm",
+            "modules": "DepG",
+        };
+        # an AOT module, flat and in a directory of its own, and a separated module
+        if (qcc_bin) {
+            # an AOT outer module of a restricted Program, which trusted code loads by its path: its compiled
+            # directives are the code's choice before the module is mapped, as the source module's are
+            writeDep("lib1", "DepQB");
+            writeDep("lib2", "DepQB");
+            writeOuter("OuterQB", (("prepend-module-path", "@D@/lib2"),), "DepQB");
+            compileOuter("OuterQB");
+            cases."an AOT outer module with a directory of the module path that is not the first with the name: "
+                "refused" = <TenantDirCase>{
+                "outer": "OuterQB",
+                "outer_file": "OuterQB.qmod",
+                "directives": (("prepend-module-path", "@D@/lib2"),),
+                "dep": "DepQB",
+                "how": "restricted",
+                "sandboxed": sprintf(RefusedDir, "DepQB", "lib2/DepQB.qm", "lib1/DepQB.qm"),
+                "host": "@D@/lib1/DepQB.qm",
+                "modules": "DepQB",
+            };
+            writeDep("lib1", "DepQA");
+            writeOuter("OuterQA", (("prepend-module-path", "@D@/lib1"),), "DepQA");
+            compileOuter("OuterQA");
+            cases."an AOT outer module with the same-spelled first directory of the name: the library module" =
+                <TenantDirCase>{
+                "outer": "OuterQA",
+                "outer_file": "OuterQA.qmod",
+                "directives": (("prepend-module-path", "@D@/lib1"),),
+                "dep": "DepQA",
+                "how": "restricted",
+                "sandboxed": "DepQA",
+                "host": "@D@/lib1/DepQA.qm",
+                "modules": "DepQA,OuterQA",
+            };
+            writeDep("src", "DepH");
+            compile("src/DepH.qm", "lib1/DepH.qmod");
+            addCase("an AOT module in a directory of the module path that it adds by the same spelling", "H",
+                (("prepend-module-path", "@D@/lib1"),), "DepH", "DepH", "@D@/lib1/DepH.qmod", "DepH,OuterH");
+            writeDep("src", "DepI");
+            mkdir(dir + "/lib1/DepI");
+            compile("src/DepI.qm", "lib1/DepI/DepI.qmod");
+            addCase("a split AOT module in a directory of the module path that it adds by the same spelling", "I",
+                (("prepend-module-path", "@D@/lib1"),), "DepI", "DepI", "@D@/lib1/DepI/DepI.qmod", "DepI,OuterI");
+        }
+        mkdir(dir + "/lib1/DepJ");
+        writeFile(dir + "/lib1/DepJ/DepJ.qm", "%modern\nmodule DepJ { version = \"1.0\"; desc = \"a separated "
+            "dependency\"; author = \"Qore Technologies, s.r.o.\"; url = \"https://qore.org\"; license = \"MIT\"; }\n");
+        writeFile(dir + "/lib1/DepJ/DepJ.qc", "public namespace DepJ { public string sub f() { return \"DepJ\"; } }\n");
+        addCase("a separated module in a directory of the module path that it adds by the same spelling", "J",
+            (("prepend-module-path", "@D@/lib1"),), "DepJ", "DepJ", "@D@/lib1/DepJ/DepJ.qm", "DepJ,OuterJ");
+        # a module that the relaxed module requires, which only the code's own directory has
+        writeFile(dir + "/lib1/DepK.qm", "%modern\n%requires OnlyK\nmodule DepK { version = \"1.0\"; desc = \"a "
+            "dependency\"; author = \"Qore Technologies, s.r.o.\"; url = \"https://qore.org\"; license = \"MIT\"; }\n"
+            "public namespace DepK { public string sub f() { return OnlyK::f(); } }\n");
+        writeDep("own2", "OnlyK");
+        addCase("a module that the relaxed module requires from the code's own directory only: refused", "K",
+            (("prepend-module-path", "@D@/own2"), ("prepend-module-path", "@D@/lib1")), "DepK",
+            "^LOAD-MODULE-ERROR: feature 'OnlyK' is not builtin and no module with this name could be found",
+            "^LOAD-MODULE-ERROR: feature 'OnlyK' is not builtin and no module with this name could be found", "");
+        # a directory that the host adds to the process-wide module path after the library was initialized: not a
+        # directory of library code, so the module is the code's own, which the host does not get
+        writeDep("late", "DepL");
+        list<list<string>> late_directives = (("prepend-module-path", "@D@/late"),);
+        writeOuter("OuterL", late_directives, "DepL");
+        cases."a directory that the host added after the library was initialized: the code's own" = <TenantDirCase>{
+            "outer": "OuterL",
+            "directives": late_directives,
+            "dep": "DepL",
+            "late_dir": "@D@/late",
+            "sandboxed": "DepL",
+            "host": "^LOAD-MODULE-ERROR: cannot use module 'DepL' .*loaded from outside the module path by code that "
+                "a sandbox governs",
+            "modules": "DepL,OuterL",
+        };
+        # a child Program that the sandboxed Program's code creates inherits its directories as its own choice
+        writeDep("lib1", "DepTB");
+        writeDep("lib2", "DepTB");
+        cases."a child Program of the sandboxed Program, a directory that is not the first with the name: refused" =
+            <TenantDirCase>{
+            "directives": (("prepend-module-path", "@D@/lib2"),),
+            "dep": "DepTB",
+            "how": "child",
+            "sandboxed": sprintf(RefusedDir, "DepTB", "lib2/DepTB.qm", "lib1/DepTB.qm"),
+            "host": "@D@/lib1/DepTB.qm",
+            "modules": "DepTB",
+        };
+        writeDep("lib1", "DepTA");
+        cases."a child Program of the sandboxed Program, the same-spelled first directory: the library module" =
+            <TenantDirCase>{
+            "directives": (("prepend-module-path", "@D@/lib1"),),
+            "dep": "DepTA",
+            "how": "child",
+            "sandboxed": "DepTA",
+            "host": "@D@/lib1/DepTA.qm",
+            "modules": "DepTA",
+        };
+        # duplicate entries of the process-wide module path
+        addCase("a directory listed twice in the module path that it adds by the same spelling: the library module",
+            "M", (("prepend-module-path", "@D@/lib1"),), "DepM", "DepM", "@D@/lib1/DepM.qm", "DepM,OuterM", "lib1",
+            "@D@/lib1:@D@/lib1:@D@/lib2");
+        # a process-wide module path entry that is a link: the same spelling, and the directory that it leads to
+        addCase("a linked module path entry that it adds by the same spelling: the library module", "N",
+            (("prepend-module-path", "@D@/lib1link"),), "DepN", "DepN", "@D@/lib1link/DepN.qm", "DepN,OuterN", "lib1",
+            "@D@/lib1link:@D@/lib2");
+        addCase("the directory that a linked module path entry leads to: refused", "P",
+            (("prepend-module-path", "@D@/lib1"),), "DepP", sprintf(RefusedDir, "DepP", "lib1/DepP.qm",
+            "lib1link/DepP.qm"), "@D@/lib1link/DepP.qm", "DepP", "lib1", "@D@/lib1link:@D@/lib2");
+        # a directory of a separated module without its main file in the first directory: the search and the check of
+        # the first directory skip it alike
+        mkdir(dir + "/lib1/DepO");
+        addCase("a module whose name is a directory without a module in the first directory: the library module",
+            "O", (("prepend-module-path", "@D@/lib2"),), "DepO", "DepO", "@D@/lib2/DepO.qm", "DepO,OuterO", "lib2");
+    }
+
+    #! adds a case with an outer module that prepends \a path where the dependency is (\a dep_dir), loaded as library
+    private addPrepend(string label, string suffix, string path, string dep_dir) {
+        addCase(label, suffix, (("prepend-module-path", path),), "Dep" + suffix, "Dep" + suffix,
+            "@D@/" + dep_dir + "/Dep" + suffix + ".qm", "Dep" + suffix + ",Outer" + suffix, dep_dir);
+    }
+
+    #! adds a case with an outer module
+    /** writes the dependency into \a dep_dir if given, and the outer module with the directives
+    */
+    private addCase(string label, string suffix, list<list<string>> directives, string dep, string sandboxed,
+            string host, string modules, *string dep_dir, *string module_path) {
+        if (dep_dir) {
+            writeDep(dep_dir, dep);
+        }
+        string outer = "Outer" + suffix;
+        writeOuter(outer, directives, dep);
+        hash<TenantDirCase> c = <TenantDirCase>{
+            "outer": outer,
+            "directives": directives,
+            "dep": dep,
+            "sandboxed": sandboxed,
+            "host": host,
+            "modules": modules,
+        };
+        if (module_path) {
+            c.module_path = module_path;
+        }
+        cases{label} = c;
+    }
+
+    #! returns the code of a test case; each case has its own copy of the argument
+    private code makeCase(hash<TenantDirCase> c) {
+        return sub () { checkCase(c); };
+    }
+
+    private checkCase(hash<TenantDirCase> c) {
+        string module_path = replace(c.module_path, "@D@", dir);
+        if (c.late_dir) {
+            # the host loads cppapiuser from the module path of the test
+            module_path += ":" + (ENV.QORE_MODULE_DIR ?? "");
+        }
+        string directives = (map directive($1), c.directives).join("\n");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "env QORE_MODULE_DIR=%s TDL_DIR=%s %s -b --enable-debug --exec-mode=%s %s x %s %s %s %s %s",
+                quote(module_path), quote(dir), quote(qore_bin), mode, quote(dir + "/loader.q"),
+                quote(c.outer ? dir + "/outer/" + (c.outer_file ?? c.outer + ".qm") : ""), c.dep, quote(directives),
+                quote(c.late_dir ? replace(c.late_dir, "@D@", dir) : ""), c.how));
+            list<string> l = r.out.split("\n");
+            string what = sprintf("%s (stderr: %s; output: %s)", mode, r.stderr, r.out);
+            checkLine("sandboxed: ", c.sandboxed, l[0] ?? "", mode + ": sandboxed: " + what);
+            checkLine("host: ", c.host, l[1] ?? "", mode + ": host: " + what);
+            assertEq("modules: " + c.modules, l[2] ?? "", mode + ": modules: " + what);
+        }
+    }
+
+    #! checks a line: the expected text, or a regular expression if it starts with "^"
+    private checkLine(string prefix, string expected, string line, string what) {
+        if (expected =~ /^\^/) {
+            # the loader writes the test directory as @D@
+            assertRegex("^" + prefix + expected.substr(1), line, what);
+        } else {
+            assertEq(prefix + expected, replace(line, dir, "@D@"), what);
+        }
+    }
+
+    #! returns a module path directive; the path of %append-module-path is quoted, as an unquoted one extends the
+    #! process-wide module path, which sandboxed code cannot do
+    private string directive(list<string> d) {
+        string path = replace(d[1], "@D@", dir);
+        return sprintf("%%%s %s", d[0], d[0] == "append-module-path" ? "\"" + path + "\"" : path);
+    }
+
+    #! writes a dependency module into a directory of the test directory
+    private writeDep(string sub_dir, string name) {
+        writeFile(sprintf("%s/%s/%s.qm", dir, sub_dir, name), sprintf("%%modern
+module %s { version = \"1.0\"; desc = \"a dependency\"; author = \"Qore Technologies, s.r.o.\"; url = \"https://qore.org\"; license = \"MIT\"; }
+public namespace %s { public string sub f() { return \"%s\"; } }
+", name, name, name));
+    }
+
+    #! writes an outer module that gives the directives and requires the dependency
+    private writeOuter(string name, list<list<string>> directives, string dep) {
+        string d = (map directive($1), directives).join("\n");
+        writeFile(sprintf("%s/outer/%s.qm", dir, name), sprintf("%%modern
+%s
+%%requires %s
+module %s { version = \"1.0\"; desc = \"a module that sandboxed code loads by its path\"; author = \"Qore Technologies, s.r.o.\"; url = \"https://qore.org\"; license = \"MIT\"; }
+public namespace %s { public string sub f() { return %s::f(); } }
+", d, dep, name, name, dep));
+        if (!is_file(dir + "/loader.q")) {
+            writeFile(dir + "/loader.q", Loader);
+        }
+    }
+
+    #! compiles an outer module in the outer directory with qcc, with the module path of the test, and removes its
+    #! source, so that the loader cannot load the source instead
+    private compileOuter(string name) {
+        string out = backquote(sprintf("env QORE_MODULE_DIR=%s %s -O0 -m %s -o %s 2>&1", quote(dir + "/lib1:" + dir
+            + "/lib2"), quote(qcc_bin), quote(dir + "/outer/" + name + ".qm"), quote(dir + "/outer/" + name + ".qmod")));
+        if (!is_file(dir + "/outer/" + name + ".qmod")) {
+            throw "COMPILE-ERROR", sprintf("qcc cannot compile %s: %s", name, out);
+        }
+        unlink(dir + "/outer/" + name + ".qm");
+    }
+
+    #! compiles a module with qcc
+    private compile(string src, string target) {
+        string out = backquote(sprintf("%s -O0 -m %s -o %s 2>&1", quote(qcc_bin), quote(dir + "/" + src),
+            quote(dir + "/" + target)));
+        if (!is_file(dir + "/" + target)) {
+            throw "COMPILE-ERROR", sprintf("qcc cannot compile %s: %s", src, out);
+        }
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    private static writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(content);
+        f.close();
+    }
+}

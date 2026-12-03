@@ -24,7 +24,7 @@
           "message": "La chiave API di ElevenLabs usata per l'autenticazione; inviata come intestazione `xi-api-key`. Per ottenere una chiave, accedi su [elevenlabs.io](https://elevenlabs.io) e vai su **Profilo + API Key** nel menu in basso a sinistra"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

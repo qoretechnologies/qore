@@ -5,7 +5,7 @@
 %modern
 %allow-weak-references
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires OpenApi3
 %requires json

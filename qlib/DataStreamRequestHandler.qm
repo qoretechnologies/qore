@@ -140,6 +140,8 @@ private nothing recvDataImpl(auto data) {
     @section datastreamrequesthandlerrelnotes Release Notes
 
     @subsection datastreamrequesthandler_v1_2 DataStreamRequestHandler v1.2
+    - a streamed response is marked with the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header,
+      so that a client returns it as a list with HTTP/1.1, HTTP/2 and HTTP/3 alike (issue #7913)
     - a data stream request handler of a class of a restricted Program refuses an HTTP/1.x request when it is created
       (\c DATASTREAM-ERROR) if it gets no socket of the request: the REST handler does not give such a class the
       socket of the connection (see @ref rest_request_credentials; issue #6843), while a socket of its own request
@@ -414,6 +416,9 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         } else {
             ds_set_chunked_headers(\hdr, effective_encoding);
         }
+        # the response is a stream of messages, which a client returns as a list of them, also with HTTP/2 and HTTP/3,
+        # where it has no chunked transfer encoding (issue #7913)
+        hdr{DataStreamResponseType} = DataStreamResponseTypeList;
         return {
             "code": 200,
             "hdr": hdr,

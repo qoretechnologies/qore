@@ -16,7 +16,7 @@
           "message": "Il timeout di connessione da utilizzare in millisecondi (predefinito: 30 secondi)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Timeout connessione"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "La codifica dei caratteri utilizzata per decodificare e codificare i payload HL7"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Payload Encoding",
+          "source": "Payload encoding",
           "message": "Codifica del payload"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Rifiuta i frame MLLP in entrata più grandi di questa dimensione in byte"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.display_name": {
-          "source": "Maximum Frame Size",
+          "source": "Maximum frame size",
           "message": "Dimensione massima del frame"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Il timeout di lettura/scrittura del socket da usare in millisecondi (predefinito: 30 secondi)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Timeout di I/O"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {

@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module that the borrower tries to load into the host (see ../lent-program-threads.q; qore#7693)
+
+%modern
+
+module LentLoad {
+    version = "1.0";
+    desc = "a module for lent-program-threads.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LentLoad {
+    #! returns a constant value
+    public int sub value() {
+        return 1;
+    }
+}

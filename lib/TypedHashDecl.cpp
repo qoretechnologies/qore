@@ -52,6 +52,23 @@ HashDeclTypeParamContextHelper::~HashDeclTypeParamContextHelper() {
     parse_hashdecl_type_param_context = old_context;
 }
 
+static thread_local const DeclarationTypeParamScopeHelper* parse_declaration_scope = nullptr;
+
+DeclarationTypeParamScopeHelper::DeclarationTypeParamScopeHelper(const QoreClass* shared_owner, const char* kind,
+        const char* name) : previous(parse_declaration_scope), shared_owner(shared_owner), kind(kind), name(name),
+        signature_context(nullptr), hashdecl_context(nullptr) {
+    parse_declaration_scope = this;
+}
+
+DeclarationTypeParamScopeHelper::~DeclarationTypeParamScopeHelper() {
+    parse_declaration_scope = previous;
+}
+
+const DeclarationTypeParamScopeHelper* DeclarationTypeParamScopeHelper::getSharedDeclaration(const QoreClass* cls) {
+    return cls && parse_declaration_scope && parse_declaration_scope->shared_owner == cls
+        ? parse_declaration_scope : nullptr;
+}
+
 const typed_hash_decl_private* parse_get_hashdecl_type_param_context() {
     return parse_hashdecl_type_param_context;
 }

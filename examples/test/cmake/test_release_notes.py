@@ -217,6 +217,32 @@ class ReleaseNotesStructureTest(unittest.TestCase):
                 issues = messages(GOOD.replace(old, para, 1))
                 self.assertEqual(1, len(issues), issues)
                 self.assertIn('paragraph of 5 lines', issues[0])
+        # a wrapped line that starts with inline markup continues the entry and counts (qore#7920): a paragraph and a
+        # list item of 5 lines whose continuation lines start with @ref, \c, \a or @p are too long, as with words
+        for markup in ('@ref x "x"', '\\c code', '\\a arg', '@p arg', '\\e word', '\\b word', '\\em word'):
+            with self.subTest(markup=markup):
+                para = '    sentence 0\n' + '\n'.join(f'    {markup} {i}' for i in range(1, 5))
+                issues = messages(GOOD.replace('    One paragraph after a heading without a block.', para, 1))
+                self.assertEqual(1, len(issues), issues)
+                self.assertIn('paragraph of 5 lines', issues[0])
+                item = '    - fixed a bug\n' + ''.join(f'      {markup} {i}\n' for i in range(1, 5))
+                issues = messages(GOOD.replace('    - fixed a bug\n\n    @section qore_3_0_0', item + '\n    @section qore_3_0_0'))
+                self.assertEqual(1, len(issues), issues)
+                self.assertIn('list item of 5 lines', issues[0])
+                # 4 lines are accepted
+                para4 = '    sentence 0\n' + '\n'.join(f'    {markup} {i}' for i in range(1, 4))
+                self.assertEqual([], checker.inspect_source(GOOD.replace(
+                    '    One paragraph after a heading without a block.', para4, 1)))
+        # a structural command still ends a paragraph: a @par after 4 lines starts the next entry
+        split = '\n'.join(f'    sentence {i}' for i in range(4)) + '\n\n    @par Another Change\n    One line.'
+        self.assertEqual([], checker.inspect_source(GOOD.replace(
+            '    One paragraph after a heading without a block.', split, 1)))
+        # a command whose name only starts like an inline one is not inline (\code, @param, @parblock)
+        self.assertIsNone(checker.INLINE_COMMAND.match('    \\code{.py}'))
+        self.assertIsNone(checker.INLINE_COMMAND.match('    @param x'))
+        self.assertIsNone(checker.INLINE_COMMAND.match('    @parblock'))
+        self.assertTrue(checker.INLINE_COMMAND.match('    @ref x'))
+        self.assertTrue(checker.INLINE_COMMAND.match('    \\c x'))
         # code blocks are not counted, and older sections are not checked
         code = '    @code{.py}\n' + ''.join(f'x = {i};\n' for i in range(10)) + '    @endcode\n'
         old_code = '    @code{.py}\nstring s = "x";\n\nmy code\n    @endcode\n'

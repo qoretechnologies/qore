@@ -180,24 +180,37 @@ string sub site(Base b, auto a) { return b.m<Obj>(a); }
 #! one call site whose type argument is the type parameter of the calling generic function
 string sub generic_site<T>(auto a) { Util u(); return u.m<T>(a); }
 
-#! the results of calls through one call site with live and deleted objects in turn
-string sub alternate(Obj o, Obj d) {
+#! the result of a call through the call site, or the error that it raises
+string sub site_result(Base b, auto a) {
+    try {
+        return site(b, a);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! the results of calls through one call site with live and deleted objects in turn; the deleted object is given as
+#! auto, as it is no value for a class type (qore#7760)
+string sub alternate(Obj o, auto d) {
     list<string> l = ();
     for (int i = 0; i < 6; ++i) {
-        l += site(new Derived(), (i % 2) != 0 ? d : o);
+        l += site_result(new Derived(), (i % 2) != 0 ? d : o);
     }
     return l.join(",");
 }
 
-#! the results of calls through one call site in several threads, each with live and deleted objects in turn
-string sub threads(Obj o, Obj d) {
+#! the results of calls through one call site in several threads, each with live and deleted objects in turn: each
+#! call gives the result of the first call made with the same kind of object
+string sub threads(Obj o, auto d) {
+    string live_result = site_result(new Derived(), o);
+    string deleted_result = site_result(new Derived(), d);
     Queue q();
     for (int t = 0; t < 4; ++t) {
         background sub () {
             bool ok = True;
             for (int i = 0; i < 200; ++i) {
                 bool del = ((i + t) % 2) != 0;
-                if (site(new Derived(), del ? d : o) != "base-X") {
+                if (site_result(new Derived(), del ? d : o) != (del ? deleted_result : live_result)) {
                     ok = False;
                 }
             }
@@ -285,7 +298,7 @@ string sub probes(bool del) {
         l += (
             alternate(live, d),
             (map site($1, live), (new Derived(), new Override(), new Base(), new Override())).join(","),
-            (map site($1, d), (new Derived(), new Override())).join(","),
+            (map site_result($1, d), (new Derived(), new Override())).join(","),
             (generic_site<Obj>(live), generic_site<string>(live), generic_site<Obj>(live)).join(","),
             threads(live, d),
         );

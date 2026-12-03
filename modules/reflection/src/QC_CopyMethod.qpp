@@ -62,7 +62,7 @@ static QORE_LEXICAL_REFLECTION_INLINE QoreValue CopyMethod_call_impl(LexicalSema
     if (reflection_check_method_access(caller, m->m, xsink)) {
         return QoreValue();
     }
-    QoreReflectionCallCheckHelper call_check(caller, m->pgm);
+    QoreReflectionCallCheckHelper call_check(caller, m->pgm, cls);
     if constexpr (Lexical) return qore_lexical_reflection_copy(policy, *cls, obj, xsink);
     else return cls->execCopy(obj, xsink);
 }

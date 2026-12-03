@@ -16,6 +16,7 @@ class DeclarationsTest inherits QUnit::Test {
         addTestCase("Type names as declared names", \typeNames());
         addTestCase("Lists of declarations", \declarationLists());
         addTestCase("Function declarations and top-level calls", \functionDeclarations());
+        addTestCase("Modified closures", \modifiedClosures());
         addTestCase("Type names in expressions", \typeNameExpressions());
         set_return_value(main());
     }
@@ -153,6 +154,22 @@ class DeclarationsTest inherits QUnit::Test {
             "public sub foo() {}", "namespace N { sub foo() {} }"));
         checkInvalid(("foo() {}", "int foo() { return 1; }", "sub foo();", "namespace N { foo() {} }",
             "sub () {}"));
+    }
+
+    modifiedClosures() {
+        checkValid((
+            "sub f() { code c = deprecated sub () {}; }",
+            "sub f() { code c = public synchronized int sub (int n) { return n; }; }",
+            "sub f() { code c = synchronized sub () returns int { return 1; }; }",
+        ), PO_NEW_STYLE | PO_ALLOW_RETURNS);
+        # With %no-transient the word can name the closure's return type.
+        checkValid((
+            "class transient {} sub f() { code c = synchronized transient sub () { return new transient(); }; }",
+        ), PO_NEW_STYLE | PO_NO_TRANSIENT);
+        checkInvalid((
+            "sub f() { code c = transient int sub () { return 1; }; }",
+            "%allow-returns\nsub f() { code c = int sub () returns int { return 1; }; }",
+        ));
     }
 
     typeNameExpressions() {

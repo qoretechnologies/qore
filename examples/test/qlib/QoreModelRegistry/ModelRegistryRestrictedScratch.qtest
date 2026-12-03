@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ml
+%requires QoreModelRegistry
+
+%exec-class ModelRegistryRestrictedScratchTest
+
+#! Tests that the ONNX operations of a model registry get their scratch directory for a caller restricted from the
+#! file system (qore#6980)
+/** FsUtil's temporary directories are in the FILESYSTEM functional domain, which code restricted from the file system
+    (PO_NO_FILESYSTEM) may not call; the scratch directory of a registry's ONNX operation is not a path of the caller,
+    so a restricted caller that creates a registry with a backend that the host gave it inspects an ONNX version
+    through the registry's capability, while it cannot create a temporary directory itself.
+*/
+class ModelRegistryRestrictedScratchTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Source = "%modern
+%requires FsUtil
+%requires QoreModelRegistry
+string sub inspect(AbstractModelRegistryBackend backend, string name) {
+    try {
+        ModelRegistry registry({\"backend\": backend});
+        return registry.inspectOnnxVersion(name).typeCode() == NT_HASH ? \"ok\" : \"no metadata\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+# loads the executable of a version whose ONNX model has external data, which the registry writes to its scratch
+# directory
+string sub load(AbstractModelRegistryBackend backend, string name) {
+    try {
+        ModelRegistry registry({\"backend\": backend});
+        return registry.loadExecutable(name) ? \"ok\" : \"no model\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+string sub tmp_dir() {
+    try {
+        call_function(\"make_tmp_dir\");
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+        #! the directory of the test
+        TmpDir tmp("qore-6980-registry-");
+    }
+
+    constructor() : QUnit::Test("ModelRegistryRestrictedScratch", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("scratch directory of a restricted caller, " + m, sub () { scratchTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    private scratchTest(string mode) {
+        hash<ML::MLCapabilities> caps = ML::ml_get_capabilities();
+        if (!caps.has_onnx) {
+            testSkip("ONNX Runtime not available");
+            return;
+        }
+        string model = get_script_dir() + "/../../../../modules/ml/test/data/test_linear.onnx";
+        if (!is_file(model)) {
+            testSkip("test ONNX model not found");
+            return;
+        }
+        # the host's registry with an ONNX version
+        string dir = tmp.path + "/" + mode;
+        string package_dir = dir + "/package";
+        mkdir(package_dir, 0755, True);
+        File f();
+        f.open2(package_dir + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ReadOnlyFile::readBinaryFile(model));
+        f.close();
+        FilesystemBackend backend(dir + "/registry");
+        ModelRegistry registry({"backend": backend});
+        registry.registerPackage(package_dir, {"name": "m", "execution_config": <ML::OnnxSessionConfig>{
+            "providers": (),
+        }});
+
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.setExecMode(Modes{mode});
+        p.parse(Source, "nofs");
+        # the registry's own scratch directory
+        assertEq("ok", p.callFunction("inspect", backend, "m"), "restricted caller's registry " + mode);
+        # a model with external data is written to the registry's scratch directory when it is loaded
+        string xpackage = dir + "/xpackage";
+        mkdir(xpackage, 0755, True);
+        File xf();
+        xf.open2(xpackage + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+        xf.write(ReadOnlyFile::readBinaryFile(model));
+        xf.close();
+        xf.open2(xpackage + "/model.onnx.data", O_CREAT | O_WRONLY | O_TRUNC);
+        xf.write(<01020304>);
+        xf.close();
+        registry.registerPackage(xpackage, {"name": "mx", "execution_config": <ML::OnnxSessionConfig>{
+            "providers": (),
+        }});
+        assertEq("ok", p.callFunction("load", backend, "mx"), "restricted caller's registry, external data " + mode);
+        # the caller cannot create a temporary directory itself
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("tmp_dir"), "restricted caller's own directory " + mode);
+    }
+}

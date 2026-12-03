@@ -4591,6 +4591,43 @@ public class MlTest inherits QUnit::Test {
         assertEq(0, db.output_materializations, "no materialize step (CoreML output is host-native)");
         assertEq(1, db.provider_host_resolutions,
             "CoreML resolved to host truthfully (EP-acceleration provider with opaque memory)");
+
+        # one provider host resolution is counted for each output that a bind resolves to host: the device check
+        # that bindOutputsDevice() makes before it replaces the bound outputs binds nothing and counts nothing
+        model.resetInferenceStats();
+        b.bindOutputDevice("Y");
+        assertEq(1, model.getInferenceStats().device_binding.provider_host_resolutions,
+            "bindOutputDevice() of the one output counts one resolution");
+        b.bindOutputsDevice();
+        assertEq(2, model.getInferenceStats().device_binding.provider_host_resolutions,
+            "bindOutputsDevice() of a one-output model counts one more resolution, not two");
+        b.bindOutputsDevice();
+        assertEq(3, model.getInferenceStats().device_binding.provider_host_resolutions,
+            "binding the outputs again counts the output bound again");
+
+        # a refused device binds no output and counts no resolution, and leaves the bound outputs (an explicit
+        # device is refused before the provider is consulted)
+        assertThrows("ML-ONNX-DEVICE-BINDING-ERROR", "unknown device kind",
+            sub () { b.bindOutputsDevice({"kind": "no-such-device"}); });
+        assertThrows("ML-ONNX-DEVICE-BINDING-ERROR", "unknown device kind",
+            sub () { b.bindOutputDevice("Y", {"kind": "no-such-device"}); });
+        assertEq(3, model.getInferenceStats().device_binding.provider_host_resolutions,
+            "a refused device binding counts no resolution");
+        assertEq(("Y",), b.getBoundOutputNames());
+
+        # an unknown output is refused before its device is resolved, and counts nothing
+        assertThrows("ML-ONNX-BINDING-ERROR", "unknown ONNX output tensor", sub () { b.bindOutputDevice("Z"); });
+        assertEq(3, model.getInferenceStats().device_binding.provider_host_resolutions,
+            "an unknown output counts no resolution");
+
+        # the outputs bound last still run on host with no transfers
+        y = b.run(tensors: True).Y;
+        assertEq(((3.0,), (5.0,), (7.0,)), y.toList());
+        db = model.getInferenceStats().device_binding;
+        assertEq(1, db.host_outputs);
+        assertEq(0, db.device_outputs);
+        assertEq(0, db.device_to_host_transfers);
+        assertEq(3, db.provider_host_resolutions, "running the binding resolves nothing again");
     }
 
     tensorMetalDeviceUploadTest() {

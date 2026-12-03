@@ -49,6 +49,12 @@ module DebugProgramControl {
     The %DebugProgramControl module provides common functionality for implementing debugger server utilities
 
     @subsection dc_v0_1_3 v0.1.3
+    - the warnings of the runtime about a debugged program are sent to the clients as \c "warning" events
+      (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Warning") with the \c pgmid, \c stamp, the warning code in
+      \c err, its description in \c desc and more information in \c info, as the warning that code compiled without
+      \c qcc \c -g is loaded (\c AOT-CODE-WITHOUT-DEBUGGING, with the \c label of the binary); without a client, the
+      warning is written to stderr (see @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()";
+      <a href="https://github.com/qoretechnologies/qore/issues/7789">issue 7789</a>)
     - the end of the code of a program run is sent to the clients as an \c "exit" event
       (@ref DebugUtil::DebugEventCmd "DebugEventCmd::Exit") with the value that @ref Qore::Program::run() "Program::run()"
       returns in \c result, the \c pgmid, \c tid and \c threadname of the thread that ran it, and \c stamp; the thread
@@ -163,6 +169,10 @@ module DebugProgramControl {
       nobody would send, and the process did not end
     - fixed a stopped thread of a program that the debugger ended, when debugging ended before the thread continued, as
       when \c qdbg quits after its \c kill command stopped waiting: the thread and the program continued
+    - @ref DebugProgramControl::DebugProgramControl::createProgram() "createProgram()" reads the source of a script
+      from a file or from standard input only if the calling code may use the file system or the terminal, and the
+      source of a program that it created is given from its text; the source of another program's file is read only
+      if the calling code may use the file system (qore#8205)
 
     @subsection dc_v0_1_2 v0.1.2
     - return breakpointId and statementId when creating breakpoint
@@ -196,6 +206,11 @@ public namespace DebugProgramControl {
             string serverName;
             #! source file search path
             string sourceSearchPath = "";
+            #! the source of the programs that createProgram() created, by program ID and file name: the source of
+            #! such a program is given from it, not read from a file again (qore#8205)
+            hash<string, hash<string, string>> createdSources = {};
+            #! serializes the access to createdSources
+            Mutex sourceLock();
 
             #! the capture of the output of the process, which is flushed before an interrupt is sent; see
             #! captureOutput() and setOutputCapture()
@@ -314,7 +329,7 @@ public namespace DebugProgramControl {
 
             @see stopOutputCapture()
         */
-        public bool captureOutput(bool tee = True) {
+        public bool captureOutput(bool tee = True) [dom=PROCESS_CONTROL,TERMINAL_IO] {
             if (outputCapture) {
                 return False;
             }
@@ -344,7 +359,7 @@ public namespace DebugProgramControl {
         }
 
         #! Restores stdout and stderr after captureOutput(), after the output written before has been sent
-        public stopOutputCapture() {
+        public stopOutputCapture() [dom=PROCESS_CONTROL,TERMINAL_IO] {
             if (!ownOutputCapture) {
                 return;
             }
@@ -507,9 +522,28 @@ public namespace DebugProgramControl {
             pgm.setTimeZoneUTCOffset(m[0] == "-" ? -seconds : seconds);
         }
 
-        #! Create new program
-        public Program createProgram(string fileName, *hash<auto> opts, list<auto> args, *string script) {
+        #! Creates a program to debug from a script
+        /** @param fileName the file name of the script; its source is read from the file, or from standard input for
+            \c "/dev/stdin", if \a script is not given
+            @param opts the options of the program: \c parse_option, \c define and \c time_zone
+            @param args the arguments of the program (its \c ARGV)
+            @param script the source of the script, if it is not read from \a fileName
+
+            @return the program, which is added to the debugger
+
+            Reading the source from the file requires the @ref Qore::PO_NO_FILESYSTEM "FILESYSTEM" functional domain,
+            and reading it from standard input the @ref Qore::PO_NO_TERMINAL_IO "TERMINAL_IO" domain, of the calling
+            code, which is checked before anything is read; a script given as text needs neither.  The source of the
+            program that the debugger gives, for a stop of its threads and for the commands of its clients, is the
+            text that was parsed; the files of other programs are read only if the calling code may use the file
+            system
+        */
+        public Program createProgram(string fileName, *hash<auto> opts, list<auto> args, *string script) [dom=EMBEDDED_LOGIC] {
             debug("create program: %y", fileName);
+            # the source is read before the program is created and added to the debugger
+            if ((script ?? '') == '') {
+                script = fileName == '/dev/stdin' ? readScriptInput() : readScriptFile(fileName);
+            }
             # must set PO_NO_CHILD_PO_RESTRICTIONS in order to avoid parse options being locked in the child
             Program pgm(PO_NO_CHILD_PO_RESTRICTIONS);
             # restore default options as we have PO_NO_CHILD_PO_RESTRICTIONS
@@ -546,17 +580,10 @@ public namespace DebugProgramControl {
             pgm.define('QoreDebugging', True);
             debug("add program");
             addProgram(pgm.getProgram());
+            # the source of the program is given from its text (see getSourceCodeFromFile()), from when it is debugged
+            string pgm_id = string(pgm.getProgramId());
+            DebugProgramControl::withLock(sourceLock, sub () { createdSources{pgm_id}{fileName} = script ?? ""; });
 
-            if ((script ?? '') == '') {
-                if (fileName == '/dev/stdin') {  # is exception needed ??
-                    debug("read stdin");
-                    script = stdin.read(-1, 0);
-                    debug("%s", script);
-                } else {
-                    debug("read file: %y", fileName);
-                    script = ReadOnlyFile::readTextFile(fileName);
-                }
-            }
             pgm.setScriptPath(fileName);
             # the source is parsed as the interpreter would parse the file, in %modern mode unless it is a .q file
             pgm.applySourceDefaults(fileName);
@@ -566,6 +593,25 @@ public namespace DebugProgramControl {
                 warn("warning: %Y", wh);
             }
             return pgm;
+        }
+
+        #! Reads the source of a script from a file for createProgram()
+        /** The functional domain is checked against the code that calls createProgram() (qore#8205)
+        */
+        private:internal string readScriptFile(string fileName) [dom=FILESYSTEM] {
+            debug("read file: %y", fileName);
+            return ReadOnlyFile::readTextFile(fileName);
+        }
+
+        #! Reads the source of a script from standard input for createProgram()
+        /** The functional domain is checked against the code that calls createProgram() (qore#8205)
+        */
+        private:internal string readScriptInput() [dom=TERMINAL_IO] {
+            debug("read stdin");
+            # empty input is an empty script
+            string script = stdin.read(-1, 0) ?? "";
+            debug("%s", script);
+            return script;
         }
 
         #! Runs a program that the debugger created in a new thread and returns the TID of the thread
@@ -648,7 +694,7 @@ public namespace DebugProgramControl {
 
             @since DebugProgramControl 0.1.3
         */
-        public terminateProgram(ProgramControl pgm) {
+        public terminateProgram(ProgramControl pgm) [dom=THREAD_CONTROL] {
             int pgm_id = pgm.getProgramId();
             {
                 AutoLock al(startedLock);
@@ -1999,7 +2045,7 @@ public namespace DebugProgramControl {
         }
 
         # stackInfo keys: file, [source], [offset], line
-        private *hash<auto> getSourceCodeFromFileOrLabel(ProgramControl pgm, hash<auto> stackInfo, int linesBefore, int linesAfter) {
+        private:internal *hash<auto> getSourceCodeFromFileOrLabel(ProgramControl pgm, hash<auto> stackInfo, int linesBefore, int linesAfter) {
             string type = 'file';
             int offset = 0;
             hash<auto> h;
@@ -2030,7 +2076,11 @@ public namespace DebugProgramControl {
             return getSourceCode(pgm, type, h).('code', 'startline', 'origin') + ('currentline': stackInfo.line + offset);
         }
 
-        private *hash<auto> getSourceCode(ProgramControl pgmb, string type, hash<auto> rd0) {
+        #! Returns the source of a file or a label of a program
+        /** The source of a program that createProgram() created is given from its text; another file is read only if
+            the calling code may use the file system (see readSourceFile())
+        */
+        private:internal *hash<auto> getSourceCode(ProgramControl pgmb, string type, hash<auto> rd0) {
             # a caller's command literal may be narrowed (e.g. hash<string, string>), and setting the start line
             # would throw
             hash<auto!> rd = rd0;
@@ -2040,7 +2090,7 @@ public namespace DebugProgramControl {
             }
             hash<auto> sc;
             if (type=='file') {
-                sc = getSourceCodeFromFile(rd{type});
+                sc = getSourceCodeFromFile(pgmb, rd{type});
             } else {
                 sc = getSourceCodeForLabel(rd{type});
             }
@@ -2072,7 +2122,27 @@ public namespace DebugProgramControl {
         private hash<auto> getSourceCodeForLabel(string name) {
             throw "DEBUG-HANDLER-ERROR", "Local debug server does not support label source code";
         }
-        private hash<auto> getSourceCodeFromFile(string name) {
+        #! Returns the source of a file of a program, from the text of a program that createProgram() created
+        private:internal hash<auto> getSourceCodeFromFile(ProgramControl pgm, string name) {
+            string pgm_id = string(pgm.getProgramId());
+            *string text = DebugProgramControl::withLock(sourceLock, *string sub () {
+                return createdSources{pgm_id}{name};
+            });
+            if (exists text) {
+                return {
+                    'origin': name,
+                    'content': text,
+                };
+            }
+            return readSourceFile(name);
+        }
+
+        #! Reads a source file of a program, found in the source search path if its name is relative
+        /** The file names of a program are given by the code that parses the program, and the file is read for the
+            client of the debugger or for the program's own stop: the functional domain is checked against the code
+            that calls the debugger before the file is looked for (qore#8205)
+        */
+        private:internal hash<auto> readSourceFile(string name) [dom=FILESYSTEM] {
             if (!absolute_path(name)) {
                 foreach string p in (sourceSearchPath.split(':')) {
                     if (p != "") {
@@ -2467,6 +2537,7 @@ public namespace DebugProgramControl {
                 remove terminatingPrograms{program.getProgramId()};
                 remove endedThreads{program.getProgramId()};
             });
+            DebugProgramControl::withLock(sourceLock, sub () { remove createdSources{program.getProgramId()}; });
             # a program that is no longer debugged ends the wait of launchProgram()
             programEntered(program.getProgramId());
             # the lock of the debugged Programs is released before evalLock is taken, which evaluateExpression() holds
@@ -3270,6 +3341,29 @@ public namespace DebugProgramControl {
 
         onExit(ProgramControl pgm, int statementId, reference result, reference rs, reference runToStatementId) {
             handleInterrupt('exit', pgm, \rs, \runToStatementId, statementId, "result", \result);
+        }
+
+        #! a warning of the runtime about a debugged program: the clients get a warning event (qore#7789)
+        /** without a client, it is written to stderr, as by the default implementation, so that it is not lost
+        */
+        onWarning(ProgramControl pgm, string err, string desc, hash<auto> info) {
+            if (!hasConnection()) {
+                DebugProgram::onWarning(pgm, err, desc, info);
+                return;
+            }
+            try {
+                broadcastDataImpl({
+                    'type': DebugResponseType::Event,
+                    'cmd': DebugEventCmd::Warning,
+                    'pgmid': pgm.getProgramId(),
+                    'stamp': now_us(),
+                    'err': err,
+                    'desc': desc,
+                    'info': info,
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # a client that cannot be reached does not get it
+            }
         }
 
         #! the code of a program run has ended: the clients get an exit event with its result; the thread does not stop

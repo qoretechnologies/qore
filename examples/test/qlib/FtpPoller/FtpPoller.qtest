@@ -14,6 +14,7 @@
 %requires FtpPoller
 # the interpreter that the test runner runs (examples/test/runner/test_interpreter_lookup)
 %requires ../../TestInterpreter.qm
+%requires ../../TestFileTime.qm
 
 %exec-class FtpPollerTest
 
@@ -113,6 +114,9 @@ class FtpPollerTest inherits QUnit::Test {
         addTestCase("start_thread from the thread's capability", \capabilityTest());
         addTestCase("start_thread from the thread's capability in a restricted Program", \restrictedCapabilityTest());
         addTestCase("regex mask test", \regexMaskTest());
+        addTestCase("the sort options order the files of a poll", \sortOptionsTest());
+        addTestCase("invalid sort options are refused", \sortOptionsNegativeTest());
+        addTestCase("the data provider's sort options order the file events", \dataProviderSortTest());
         addTestCase("an observer refusal keeps the file and polling", \observerRefusalTest());
         addTestCase("a post-transfer error stops polling", \postTransferErrorStopsTest());
         addTestCase("a deleted object in the post-transfer code stops a started poller, which can be started again",
@@ -121,6 +125,13 @@ class FtpPollerTest inherits QUnit::Test {
         addTestCase("a failed setup of a new connection is retried", \newConnectionSetupRetryTest());
         addTestCase("a failed setup of a new connection is retried by a started poller",
             \newConnectionSetupRetryStartedTest());
+        addTestCase("lines of a long directory listing are parsed", \parseListLineTest());
+        addTestCase("a subdirectory is not polled on a server that gives the modification time of a directory",
+            \directoryStatTest());
+        addTestCase("a file whose transfer is refused is skipped, and the other files are polled",
+            \refusedRetrTest());
+        addTestCase("a poller without a logger gives its errors", \noLoggerErrorTest());
+        addTestCase("entry types and refused transfers in active mode (PORT)", \activeModeTest());
 
         # Return for compatibility with test harness that checks return value
         set_return_value(main());
@@ -212,6 +223,118 @@ class FtpPollerTest inherits QUnit::Test {
         # the sleep closure can run again after the subclass destructor has released it, before the poller stops
         assertEq(({"destructor": gettid()},), (select (map events.get(), xrange(events.size())), $1.destructor),
             "the poller was destroyed in the thread that dropped its last reference, which the thread had left");
+    }
+
+    #! the files of the sort tests: the order of their names differs from the order of their modification times
+    const SortFiles = {
+        "a.txt": 2021-01-01T01:00:00Z,
+        "b.txt": 2022-01-01T01:00:00Z,
+        "c.txt": 2020-01-01T01:00:00Z,
+    };
+
+    #! writes a file whose content is its name
+    private static writeFile(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(basename(path));
+        f.close();
+    }
+
+    #! writes the files of the sort tests in \a dir with their modification times
+    private writeSortFiles(string dir) {
+        foreach hash<auto> i in (SortFiles.pairIterator()) {
+            string path = dir + DirSep + i.key;
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(i.key);
+            f.close();
+            TestFileTime::set_file_times(i.value, path);
+        }
+    }
+
+    #! the expected order of the files for each sort, by the names of the sort options
+    const SortCases = (
+        ("name ascending", FtpPoller::SortName, FtpPoller::OrderAsc, ("a.txt", "b.txt", "c.txt")),
+        ("name descending", FtpPoller::SortName, FtpPoller::OrderDesc, ("c.txt", "b.txt", "a.txt")),
+        ("date ascending", FtpPoller::SortDate, FtpPoller::OrderAsc, ("c.txt", "a.txt", "b.txt")),
+        ("date descending", FtpPoller::SortDate, FtpPoller::OrderDesc, ("b.txt", "a.txt", "c.txt")),
+    );
+
+    # issue #7888: the sort options order the files of a poll, with both constructors
+    private sortOptionsTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        serv.setPwd(tmp_dir.path);
+        int port = serv.getPort();
+        writeSortFiles(tmp_dir.path);
+
+        foreach list<auto> tc in (SortCases) {
+            hash<auto> opts = {"path": tmp_dir.path, "sort_type": tc[1], "sort_order": tc[2]};
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), opts);
+            assertTrue(poller.runOnce());
+            assertEq(tc[3], (map $1.name, poller.files), tc[0] + ": FtpClient constructor");
+
+            MyHostFtpPoller host_poller({
+                "host": "127.0.0.1",
+                "port": port,
+                "user": "user",
+                "pass": "pass",
+            } + opts);
+            assertTrue(host_poller.runOnce());
+            assertEq(tc[3], (map $1.name, host_poller.files), tc[0] + ": hash constructor");
+        }
+
+        # without a sort, every file is given
+        MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {"path": tmp_dir.path});
+        assertTrue(poller.runOnce());
+        assertEq(sort(keys SortFiles), sort(map $1.name, poller.files), "no sort: every file");
+    }
+
+    private sortOptionsNegativeTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        serv.setPwd(tmp_dir.path);
+        int port = serv.getPort();
+        foreach hash<auto> opts in ({"sort_type": 3}, {"sort_type": "name"}, {"sort_order": 2}, {"sort_order": "desc"}) {
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ARG-ERROR", "invalid sort_", sub () {
+                new MyFtpPoller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {"path": tmp_dir.path} + opts);
+            }, NOTHING, sprintf("FtpClient constructor: %y", opts));
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ARG-ERROR", "invalid sort_", sub () {
+                new MyHostFtpPoller({"host": "127.0.0.1", "port": port, "user": "user", "pass": "pass",
+                    "path": tmp_dir.path} + opts);
+            }, NOTHING, sprintf("hash constructor: %y", opts));
+        }
+    }
+
+    # issue #7888: the data provider passes its sort options to its poller
+    private dataProviderSortTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        serv.setPwd(tmp_dir.path);
+        serv.setDirect();
+        int port = serv.getPort();
+        writeSortFiles(tmp_dir.path);
+
+        foreach list<auto> tc in (SortCases) {
+            TmpDir local_dir();
+            OrderObserver observer();
+            FtpDelayedPollerDataProvider prov({
+                "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", port, tmp_dir.path),
+                "poll_interval": 3600,
+                "local_dir": local_dir.path,
+                "remote_file_disposition": "NONE",
+                "sort_type": tc[1] == FtpPoller::SortName ? "name" : "date",
+                "sort_desc": tc[2] == FtpPoller::OrderDesc,
+            });
+            prov.registerObserver(observer);
+            on_exit prov.stopEvents();
+            prov.observersReady();
+            assertEq(tc[3], observer.get(SortFiles.size()), tc[0] + ": data provider");
+            prov.stopEvents();
+        }
     }
 
     # issue #3377: an empty "regex_mask" matches every file with both constructors
@@ -807,6 +930,262 @@ try {
             File::readBinaryFile(local_dir.path + DirSep + basename($1.path)), basename($1.path)),
             files;
     }
+
+    # issue #7995: the type of an entry is taken from the long listing where its format is recognized
+    private parseListLineTest() {
+        list<list<auto>> cases = (
+            ("-rw-r--r--    1 0        0              12 Nov 29 2026 a.txt", "a.txt", FtpPoller::EntryFile),
+            ("-rw-r--r--   1 user  group  12 Jan  5 09:12 a b.txt\r", "a b.txt", FtpPoller::EntryFile),
+            ("drwxr-xr-x    2 0        0            4096 Jul 08  2016 pub", "pub", FtpPoller::EntryDirectory),
+            ("drwxr-xr-x+  2 user group 4096 Nov 29 12:00 acl dir", "acl dir", FtpPoller::EntryDirectory),
+            ("lrwxrwxrwx   1 user group    3 Nov 29 12:00 l -> sub", "l", FtpPoller::EntryLink),
+            ("crw-rw-rw-   1 root root   1,   3 Nov 29 12:00 null", "null", FtpPoller::EntryOther),
+            ("prw-r--r--   1 user group    0 Nov 29 12:00 fifo", "fifo", FtpPoller::EntryOther),
+            # no group
+            ("-rw-r--r-- 1 owner 123 Nov 29 2026 x", "x", FtpPoller::EntryFile),
+            # the DOS (IIS) format
+            ("11-29-26  02:28PM       <DIR>          sub", "sub", FtpPoller::EntryDirectory),
+            ("11-29-2026  14:28                 123 a file.txt", "a file.txt", FtpPoller::EntryFile),
+        );
+        foreach list<auto> c in (cases) {
+            assertEq({"name": c[1], "type": c[2]}, FtpPoller::parseListLine(c[0]), c[0]);
+        }
+        # lines that are not recognized
+        foreach string line in ("total 12", "", "+/,m825718503,\tsub", "Sub", "drwxr-xr-x sub") {
+            assertNothing(FtpPoller::parseListLine(line), line);
+        }
+    }
+
+    # issue #7995: on a server that answers MDTM and SIZE for a directory too, a subdirectory of the polled directory
+    # is skipped by its type in the listing, whatever the order of the listing; with a listing that the poller cannot
+    # parse, or without LIST, the failed transfer of the directory skips it, and the files of the poll are polled
+    private directoryStatTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        string dir = tmp_dir.path;
+        serv.setPwd(dir);
+        serv.setDirect();
+        serv.setDirStat();
+        int port = serv.getPort();
+
+        # by name, the subdirectory is listed first, and in descending order, last
+        mkdir(dir + DirSep + "a_dir");
+        map FtpPollerTest::writeFile(dir + DirSep + $1), ("b.txt", "c.txt");
+
+        # the server gives the modification time and size of the directory
+        {
+            FtpClient ftp("ftp://user:pass@127.0.0.1:" + port);
+            ftp.connect();
+            on_exit ftp.disconnect();
+            foreach string cmd in ("MDTM", "SIZE") {
+                assertEq(2, ftp.sendControlMessage(cmd, dir + DirSep + "a_dir").code / 100, cmd);
+            }
+        }
+
+        foreach string fmt in ("unix", "dos", "eplf", "refused", "mlsd") {
+            serv.setMachineListings(fmt == "mlsd");
+            serv.setListFormat(fmt == "mlsd" ? "refused" : fmt);
+            bool typed = fmt == "unix" || fmt == "dos" || fmt == "mlsd";
+            foreach int order in (1, 2) {
+                serv.setListOrder(order);
+                string label = sprintf("%s listing, order %d", fmt, order);
+                MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {"path": dir});
+                list<string> names = map $1.name, poller.getFiles(dir);
+                if (typed) {
+                    # the subdirectory is not a file of the poll
+                    assertEq(order == 1 ? ("b.txt", "c.txt") : ("c.txt", "b.txt"), names, label + ": getFiles()");
+                } else {
+                    # the server gives the directory as if it were a file
+                    assertEq(order == 1 ? ("a_dir", "b.txt", "c.txt") : ("c.txt", "b.txt", "a_dir"), names,
+                        label + ": getFiles()");
+                }
+
+                assertTrue(poller.runOnce(), label);
+                assertEq(order == 1 ? ("b.txt", "c.txt") : ("c.txt", "b.txt"), (map $1.name, poller.files), label);
+                assertEq(("b.txt", "c.txt"), (map $1.data.toString(), sort(poller.files,
+                    int sub (hash<auto> l, hash<auto> r) { return l.name <=> r.name; })), label + ": data");
+                *hash<FtpPollerErrorInfo> err = poller.getLastError();
+                if (typed) {
+                    assertNothing(err, label + ": no error");
+                } else {
+                    # the transfer of the directory failed, which skipped it
+                    assertEq(FtpPoller::ErrorEntry, err.type, label + ": error type");
+                    assertEq(dir + "/a_dir", err.name, label + ": error name");
+                    assertEq("FTP-GET-ERROR", err.err, label + ": error code");
+                    assertEq(1, err.count, label + ": error count");
+                }
+            }
+        }
+
+        # a directory that holds only a subdirectory has no file to poll
+        {
+            TmpDir tmp();
+            mkdir(tmp.path + DirSep + "sub");
+            serv.setMachineListings(False);
+            serv.setListFormat("unix");
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {"path": tmp.path});
+            assertEq((), poller.getFiles(tmp.path));
+            assertFalse(poller.runOnce());
+            assertEq(0, poller.files.size());
+        }
+    }
+
+    # issue #7995: a file whose transfer the server refuses is skipped, with an error, and the other files of the
+    # poll are polled; the file is tried again in the next poll
+    private refusedRetrTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        string dir = tmp_dir.path;
+        serv.setPwd(dir);
+        serv.setDirect();
+        serv.setListOrder(1);
+        serv.setRefused("RETR", "b.txt");
+        int port = serv.getPort();
+        map FtpPollerTest::writeFile(dir + DirSep + $1), ("a.txt", "b.txt", "c.txt");
+
+        TmpDir local_dir();
+        foreach hash<auto> opts in ({}, {"local_dir": local_dir.path}, {"local_dir": local_dir.path,
+                "atomic_transfer": True}) {
+            string label = sprintf("options %y", opts.keys());
+            MessageCollector errors();
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                "path": dir,
+                "log_error": sub (string msg) { errors.add(msg); },
+            } + opts);
+            assertTrue(poller.runOnce(), label);
+            assertEq(("a.txt", "c.txt"), (map $1.name, poller.files), label);
+            if (opts.local_dir) {
+                assertEq(("a.txt", "c.txt"), (map ReadOnlyFile::readTextFile($1.local_path), poller.files), label);
+                assertFalse(is_file(local_dir.path + DirSep + "b.txt"), label);
+            } else {
+                assertEq(("a.txt", "c.txt"), (map $1.data.toString(), poller.files), label);
+            }
+            *hash<FtpPollerErrorInfo> err = poller.getLastError();
+            assertEq(FtpPoller::ErrorEntry, err.type, label);
+            assertEq(dir + "/b.txt", err.name, label);
+            assertEq("FTP-GET-ERROR", err.err, label);
+            assertRegex("550", err.desc, label);
+            assertEq(1, err.count, label);
+            assertRegex("b\\.txt.*skipped in this poll: FTP-GET-ERROR", errors.waitForMatch("skipped", 0), label);
+
+            # the next poll tries the file again
+            assertTrue(poller.runOnce(), label);
+            assertEq(("a.txt", "c.txt", "a.txt", "c.txt"), (map $1.name, poller.files), label);
+            assertEq(2, poller.getLastError().count, label);
+            map unlink(local_dir.path + DirSep + $1), ("a.txt", "c.txt");
+        }
+
+        # a 550 to MDTM or SIZE for a file of the listing skips it in the same way
+        serv.clearRefused();
+        foreach string cmd in ("MDTM", "SIZE") {
+            serv.setRefused(cmd, "b.txt");
+            on_exit serv.clearRefused();
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {"path": dir});
+            assertTrue(poller.runOnce(), cmd);
+            assertEq(("a.txt", "c.txt"), (map $1.name, poller.files), cmd);
+            *hash<FtpPollerErrorInfo> err = poller.getLastError();
+            assertEq(FtpPoller::ErrorEntry, err.type, cmd);
+            assertEq("b.txt", err.name, cmd);
+            assertEq("FTP-ERROR", err.err, cmd);
+            assertRegex("^" + cmd + " failure.*550", err.desc, cmd);
+        }
+    }
+
+    # issue #7995: in active mode (PORT), where the client raises FTP-DATA-ERROR for an error reply to a transfer
+    # command, a refused LIST falls back to MDTM, and a refused RETR skips the file
+    private activeModeTest() {
+        # PORT only supports IPv4
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        string dir = tmp_dir.path;
+        serv.setPwd(dir);
+        serv.setDirect();
+        serv.setListOrder(1);
+        serv.setRefused("RETR", "c.txt");
+        int port = serv.getPort();
+        mkdir(dir + DirSep + "a_dir");
+        map FtpPollerTest::writeFile(dir + DirSep + $1), ("b.txt", "c.txt", "d.txt");
+
+        foreach string fmt in ("unix", "refused") {
+            serv.setListFormat(fmt);
+            FtpClient ftp("ftp://user:pass@127.0.0.1:" + port);
+            ftp.setModePORT();
+            MyFtpPoller poller(ftp, {"path": dir});
+            assertTrue(poller.runOnce(), fmt);
+            assertEq(("b.txt", "d.txt"), (map $1.name, poller.files), fmt);
+            assertEq(("b.txt", "d.txt"), (map $1.data.toString(), poller.files), fmt);
+            *hash<FtpPollerErrorInfo> err = poller.getLastError();
+            assertEq(FtpPoller::ErrorEntry, err.type, fmt);
+            assertEq(dir + "/c.txt", err.name, fmt);
+            assertEq("FTP-DATA-ERROR", err.err, fmt);
+            assertEq(1, err.count, fmt);
+        }
+    }
+
+    # issue #7995: the errors of a poller with no logger and no log callback are given by getLastError()
+    private noLoggerErrorTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        string dir = tmp_dir.path;
+        serv.setPwd(dir);
+        serv.setDirect();
+        int port = serv.getPort();
+
+        # an error that fails a poll of a started poller, which is retried after the error delay: the poller's sleep
+        # is called after it
+        {
+            serv.setBroken("nlst", 10ms);
+            on_exit serv.clearBroken();
+            Queue sleeps();
+            Counter gate(1);
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                "path": dir,
+                "error_delay": 7,
+                "sleep": sub (int secs) { sleeps.push(secs); gate.waitForZero(); },
+            });
+            assertNothing(poller.getLastError());
+            poller.start();
+            on_exit {
+                poller.stopNoWait();
+                gate.dec();
+                poller.stop();
+            }
+            assertEq(1, sleeps.get(30s));
+            *hash<FtpPollerErrorInfo> err = poller.getLastError();
+            assertEq(FtpPoller::ErrorPoll, err.type);
+            assertEq(7, err.retry_delay);
+            assertEq(1, err.count);
+            assertNothing(err.name);
+            assertTrue(err.err.val());
+        }
+
+        # a data provider without a logger: the transfer of "a.txt" is refused, and when the event of "b.txt" is
+        # given, the error of "a.txt" has been handled
+        {
+            serv.setListOrder(1);
+            serv.setRefused("RETR", "a.txt");
+            map FtpPollerTest::writeFile(dir + DirSep + $1), ("a.txt", "b.txt");
+            OrderObserver observer();
+            FtpDelayedPollerDataProvider prov({
+                "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", port, dir),
+                "poll_interval": 3600,
+                "remote_file_disposition": "NONE",
+            });
+            assertNothing(prov.getLastError());
+            prov.registerObserver(observer);
+            on_exit prov.stopEvents();
+            prov.observersReady();
+            assertEq(("b.txt",), observer.get(1));
+            *hash<FtpPollerErrorInfo> err = prov.getLastError();
+            assertEq(FtpPoller::ErrorEntry, err.type);
+            assertEq(dir + "/a.txt", err.name);
+            assertEq("FTP-GET-ERROR", err.err);
+        }
+    }
 }
 
 #! A poller that collects the names of the files of its events, and can wait for one
@@ -946,6 +1325,22 @@ class RefusingObserver inherits Observer {
             cond.wait(m, left_ms);
         }
         return accepted;
+    }
+}
+
+#! records the names of the file events in the order in which they arrive
+class OrderObserver inherits Observer {
+    private {
+        Queue names();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        names.push(data_.name);
+    }
+
+    #! returns the names of the next \a count events
+    list<string> get(int count) {
+        return map names.get(30s), xrange(count);
     }
 }
 

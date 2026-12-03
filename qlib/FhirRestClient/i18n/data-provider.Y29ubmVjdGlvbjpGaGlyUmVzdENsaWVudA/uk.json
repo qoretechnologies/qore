@@ -16,7 +16,7 @@
           "message": "Якщо `True`, параметр charset не додається до заголовків Content-Type запитів"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.display_name": {
-          "source": "No Charset in Content-Type?",
+          "source": "No charset in Content-Type?",
           "message": "Немає кодування в Content-Type?"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.short_desc": {

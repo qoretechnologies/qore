@@ -182,7 +182,8 @@ void RuntimeConfig::setReturnTypeInfo(const QoreTypeInfo* return_type_info) {
 // Public flags occupy the low bits; adding a flag must keep this projection disjoint.
 static_assert(((QCF_NOOP | QCF_USES_EXTRA_ARGS | QCF_CONSTANT_INTERN | QCF_DEPRECATED | QCF_RET_VALUE_ONLY
     | QCF_RUNTIME_NOOP | QCF_ABSTRACT_OVERRIDE_ALL | QCF_NAMED_ARGS | QCF_NO_SIDE_EFFECTS | QCF_DETERMINISTIC
-    | QCF_NO_DOMAIN_THROW | QCF_HOST_PORTABLE | QCF_OWN_PROGRAM_STATE | QCF_CURRENT_THREAD_ONLY | QCF_MODULE_OWNED)
+    | QCF_NO_DOMAIN_THROW | QCF_HOST_PORTABLE | QCF_OWN_PROGRAM_STATE | QCF_CURRENT_THREAD_ONLY | QCF_MODULE_OWNED
+    | QCF_NO_PARTIAL_ARGS)
     & LexicalSemanticPolicy::NativeMask) == 0);
 
 q_rt_flags_t RuntimeConfig::getRuntimeFlags() const {
@@ -281,6 +282,14 @@ RuntimeConfig& rc_get_tls_ref() {
 
 void rc_tls_set_call_site_ptr(const QoreProgramLocation** call_site_ptr) {
     rc_get_tls_ref().implRef().call_site_ptr = call_site_ptr;
+}
+
+// documented in RuntimeConfig.h
+int rc_tls_swap_element(int element) {
+    RuntimeConfig::Impl& impl = tl_runtime_config_impl;
+    int old = impl.element;
+    impl.element = element;
+    return old;
 }
 
 RuntimeConfig::Impl* rc_get_tls_impl() {

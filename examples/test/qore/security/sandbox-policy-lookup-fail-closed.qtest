@@ -1,0 +1,326 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class SandboxPolicyLookupFailClosedTest
+
+#! Every policy check of the code of a sandboxed Program fails closed when its policy cannot be resolved (issue #6942)
+/** The socket layer denied network access to a sandboxed Program whose policy could not be resolved (issue #6913),
+    but the other checks of the same lookup (the file system, running a program, loading a module, the network check
+    API) allowed the access; the checks force an unresolved policy with a debug builtin, which only debug builds have
+*/
+class SandboxPolicyLookupFailClosedTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the error of each check that is denied (running a program checks the path of the program)
+        const Errors = {
+            "read": "FILESYSTEM-ACCESS-DENIED",
+            "chdir": "FILESYSTEM-ACCESS-DENIED",
+            "backquote": "FILESYSTEM-ACCESS-DENIED",
+            "module": "FILESYSTEM-ACCESS-DENIED",
+            "network": "NETWORK-ACCESS-DENIED",
+        };
+
+        const Source = "%modern
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub op(string what, string path) {
+    switch (what) {
+        case \"read\": return run(sub () { ReadOnlyFile::readTextFile(path); });
+        case \"chdir\": return run(sub () { Dir d(); d.chdir(path); });
+        case \"backquote\": return run(sub () { backquote(\"echo x\"); });
+        case \"module\": return run(sub () { load_module(path); });
+        case \"network\": return run(sub () { SandboxManager::checkNetworkConnect(\"127.0.0.1\", 80); });
+    }
+    throw \"TEST-ERROR\", what;
+}
+# whether the code may use uncontrolled APIs
+string sub uncontrolled() {
+    return SandboxManager::isUncontrolledApiAllowed() ? \"ok\" : \"denied\";
+}
+# the policy of a capture of the sandbox of the code
+hash<auto> sub capture() {
+    return call_function(\"dbg_sandbox_capture_policy\");
+}
+# an operation inside a call confined to the file system under a root directory
+string sub confined(string root, string what, string path) {
+    return SandboxManager::callWithFilesystemRoot(root, QSEC_READ, \\op(), (what, path));
+}
+# a Program that the code creates
+Program sub child(string src) {
+    Program c(PO_NEW_STYLE);
+    c.parse(src, \"child\");
+    return c;
+}
+";
+
+        #! the code of a Program that sandboxed code creates
+        const ChildSource = "%modern
+string sub read(string path) {
+    try {
+        ReadOnlyFile::readTextFile(path);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-6942-");
+    }
+
+    constructor() : QUnit::Test("SandboxPolicyLookupFailClosed", "1.0", \ARGV) {
+        # the child of lentClassTest(): no code of the process is sandboxed
+        if (ENV.QORE_6942_LENT_CHILD) {
+            foreach string mode in (keys Modes) {
+                string m = mode;
+                addTestCase("lent-restricted class, " + m, sub () { lentClassChildTest(m); });
+            }
+            set_return_value(main());
+            return;
+        }
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            # a case for each check, so that each one is shown to fail without the rule
+            foreach string what in (("read", "chdir", "backquote", "module", "network")) {
+                string w = what;
+                addTestCase(sprintf("sandboxed %s, %s", w, m), sub () { sandboxedTest(w, m); });
+            }
+            addTestCase("unsandboxed code, " + m, sub () { unsandboxedTest(m); });
+            addTestCase("uncontrolled APIs, " + m, sub () { uncontrolledTest(m); });
+            addTestCase("captured sandbox, " + m, sub () { captureTest(m); });
+            addTestCase("Program created by sandboxed code, " + m, sub () { childTest(m); });
+            addTestCase("confined call, " + m, sub () { confinedTest(m); });
+        }
+        addTestCase("lent-restricted class code in an unsandboxed process", \lentClassTest());
+        set_return_value(main());
+    }
+
+    #! writes the files of a case and returns the paths: [file, directory, module, control module]
+    private list<string> writeFiles(string name) {
+        string dir = tmp.path + "/" + name;
+        mkdir(dir);
+        string file = dir + "/file.txt";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("text");
+        f.close();
+        string mod = writeModule(dir, "PolicyTest" + replace(name, "-", "_"));
+        string ctl = writeModule(dir, "PolicyControl" + replace(name, "-", "_"));
+        return (file, dir, mod, ctl);
+    }
+
+    #! writes an empty module and returns its path
+    private static string writeModule(string dir, string name) {
+        string path = dir + "/" + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%new-style\nmodule %s {\n    version = \"1.0\";\n    desc = \"test\";\n"
+            "    author = \"test\";\n    url = \"https://qore.org\";\n}\n", name));
+        f.close();
+        return path;
+    }
+
+    #! returns the path of an operation
+    private static string getPath(string what, list<string> paths) {
+        switch (what) {
+            case "read": return paths[0];
+            case "chdir": return paths[1];
+            case "module": return paths[2];
+        }
+        return "";
+    }
+
+    #! The code of a sandboxed Program is denied every access when its policy cannot be resolved
+    private sandboxedTest(string what, string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        list<string> paths = writeFiles("sandboxed-" + what + "-" + mode);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.setSandboxManager(sm);
+        p.parse(Source, "sandboxed");
+        string path = SandboxPolicyLookupFailClosedTest::getPath(what, paths);
+        # the policy allows it (a module loads once, so another module is loaded here)
+        string allowed_path = what == "module" ? paths[3] : path;
+        assertEq("ok", p.callFunction("op", what, allowed_path), sprintf("sandboxed %s allowed %s", what, mode));
+        # a policy that cannot be resolved denies it
+        string rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return p.callFunction("op", what, path);
+        });
+        assertEq(Errors{what}, rv, sprintf("sandboxed %s with an unresolved policy %s", what, mode));
+    }
+
+    #! The code of a class restricted from a lent domain in a process without sandboxed code is governed by no policy
+    /** The owner rules of objects apply to such code (qore#8007), but no policy governs it: a policy lookup that finds
+        none leaves its access allowed, with the sandbox gate of the fail-closed paths as with the owner-rule gate
+        before (a regression guard: both allow it); in a child, as this process has sandboxed code
+    */
+    lentClassTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        # the child runs all of its cases, whatever cases this process selects
+        string out = backquote(sprintf("env -u QUNIT_INCLUDE -u QUNIT_EXCLUDE -u QUNIT_SHARD QORE_6942_LENT_CHILD=1 "
+            "'%s' --enable-debug '%s' 2>&1",
+            TestInterpreter::qore_interpreter(), get_script_path()));
+        assertRegex("Ran 4 test cases, 4 succeeded", out, "the code of a lent-restricted class");
+    }
+
+    #! see lentClassTest()
+    private lentClassChildTest(string mode) {
+        # the parent runs the child only in a debug build (see lentClassTest()), and the guard is needed here as well
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        string dir = tmp.path + "/lent-" + mode;
+        mkdir(dir);
+        string file = dir + "/file.txt";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("text");
+        f.close();
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.setExecMode(Modes{mode});
+        p.parse("%modern
+class Restricted {
+    bool exists(string path) {
+        return is_file(path);
+    }
+}
+bool sub exists_in_class(string path) {
+    return new Restricted().exists(path);
+}
+", "lent-restricted");
+        assertTrue(p.callFunction("exists_in_class", file), "the code of the class " + mode);
+        # a policy lookup that finds none: no policy governs the code
+        assertTrue(call_function("dbg_sandbox_drop_policy", auto sub () {
+            return p.callFunction("exists_in_class", file);
+        }), "the code of the class with no policy found " + mode);
+    }
+
+    #! a sandboxed Program whose policy allows everything, uncontrolled APIs too
+    private static Program getSandboxed(string mode) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.setSandboxManager(sm);
+        p.parse(Source, "sandboxed");
+        return p;
+    }
+
+    #! Uncontrolled APIs are refused to the code of a sandboxed Program whose policy cannot be resolved
+    private uncontrolledTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        Program p = SandboxPolicyLookupFailClosedTest::getSandboxed(mode);
+        assertEq("ok", p.callFunction("uncontrolled"), "uncontrolled APIs allowed " + mode);
+        string rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return p.callFunction("uncontrolled");
+        });
+        assertEq("denied", rv, "uncontrolled APIs with an unresolved policy " + mode);
+    }
+
+    #! A capture of the sandbox of code whose policy cannot be resolved has a policy that denies every access
+    private captureTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        Program p = SandboxPolicyLookupFailClosedTest::getSandboxed(mode);
+        assertEq({"has_policy": True, "fs_restricts": False}, p.callFunction("capture"), "capture " + mode);
+        hash<auto> rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return p.callFunction("capture");
+        });
+        assertEq({"has_policy": True, "fs_restricts": True}, rv, "capture with an unresolved policy " + mode);
+    }
+
+    #! A Program that sandboxed code creates while its policy cannot be resolved denies every access to its code
+    private childTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        list<string> paths = writeFiles("child-" + mode);
+        Program p = SandboxPolicyLookupFailClosedTest::getSandboxed(mode);
+        Program allowed = p.callFunction("child", ChildSource);
+        assertEq("ok", allowed.callFunction("read", paths[0]), "a child Program reads " + mode);
+        Program denied = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return p.callFunction("child", ChildSource);
+        });
+        # the policy recorded when it was created applies afterwards too
+        assertEq("FILESYSTEM-ACCESS-DENIED", denied.callFunction("read", paths[0]),
+            "a child Program created with an unresolved policy " + mode);
+    }
+
+    #! A confinement of the file system does not stand for the policy of code whose policy cannot be resolved
+    /** The confinement allows everything but the file system under its root, as it leaves the rest to the sandboxes
+        that govern the code
+    */
+    private confinedTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        list<string> paths = writeFiles("confined-" + mode);
+        Program p = SandboxPolicyLookupFailClosedTest::getSandboxed(mode);
+        assertEq("ok", p.callFunction("confined", paths[1], "network", ""), "confined network check " + mode);
+        assertEq("ok", p.callFunction("confined", paths[1], "read", paths[0]), "confined read " + mode);
+        # the confinement applies: a file outside its root is denied while the policy is resolved
+        assertEq("FILESYSTEM-ACCESS-DENIED", p.callFunction("confined", paths[1] + "/sub", "read", paths[0]),
+            "confined read outside the root " + mode);
+        hash<string, string> rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return {
+                "network": p.callFunction("confined", paths[1], "network", ""),
+                "read": p.callFunction("confined", paths[1], "read", paths[0]),
+            };
+        });
+        assertEq({"network": "NETWORK-ACCESS-DENIED", "read": "FILESYSTEM-ACCESS-DENIED"}, rv,
+            "confined call with an unresolved policy " + mode);
+    }
+
+    #! The code of a Program that no sandbox governs is not affected by a policy that cannot be resolved
+    private unsandboxedTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        list<string> paths = writeFiles("unsandboxed-" + mode);
+        # sandboxed code exists in the process, so the lookups check the Program also when the case runs alone
+        Program sandboxed(PO_NEW_STYLE);
+        sandboxed.setSandboxManager(new SandboxManager());
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.parse(Source, "unsandboxed");
+        foreach string what in (("read", "chdir", "backquote", "network")) {
+            string path = SandboxPolicyLookupFailClosedTest::getPath(what, paths);
+            string rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+                return p.callFunction("op", what, path);
+            });
+            assertEq("ok", rv, sprintf("unsandboxed %s with an unresolved policy %s", what, mode));
+        }
+    }
+}

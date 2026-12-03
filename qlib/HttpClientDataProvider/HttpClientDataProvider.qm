@@ -120,6 +120,9 @@ module HttpClientDataProvider {
     @section httpclientdataprovider_relnotes Release Notes
 
     @subsection httpclientdataprovider_v1_2 HttpClientDataProvider v1.2
+    - @ref HttpClientDataProvider::HttpClientDataProvider::getHttpConnection() "getHttpConnection()" is in the
+      @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network cannot call it
+      (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - fixed the \c headers option with values that all have the same type, such as a literal
       <tt>{"X-Count": 1}</tt>: basic authentication, a request body and request headers of another type raised
       \c RUNTIME-TYPE-ERROR

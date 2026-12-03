@@ -137,14 +137,12 @@ public namespace CallableOriginProbe {
         HostClass lent();
         hash<auto> h = tenant.callFunction("make", lent);
         int expected = PO_NO_FILESYSTEM | PO_NO_NETWORK;
-        # an object of a builtin class that module code created for the tenant records nothing yet: its creating
-        # Program is the module's (issue #7039)
-        assertEq(0, cpp_api_callable_origin_restrictions(remove h.module_made_builtin_object),
-            "module_made_builtin_object (issue #7039)");
+        # also an object of a builtin class that module code created for the tenant: it records the restrictions of
+        # the code that created it (issue #7039)
         foreach hash<auto> i in (h.pairIterator()) {
             assertEq(expected, cpp_api_callable_origin_restrictions(i.value) & expected, i.key);
         }
-        assertEq(17, h.size());
+        assertEq(18, h.size());
         # the object that the host lent is the host's
         assertEq(0, cpp_api_callable_origin_restrictions(lent));
     }

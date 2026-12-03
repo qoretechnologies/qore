@@ -70,13 +70,14 @@ public class FileGetDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
-        if (root.val() && lock) {
+        if (isConfined()) {
             checkPath(\req.path);
         }
         # the file read must be under the root directory, also if the path changes after it was checked (qore#7821)
         return runConfined(hash<auto> sub () {
             return {
-                "path": req.path,
+                # relative to the root directory for code restricted from external information (qore#7954)
+                "path": getResponsePath(req.path),
                 "data": req.text
                     ? ReadOnlyFile::readTextFile(req.path, req.encoding, req.max_len, req.encoding_errors)
                     : ReadOnlyFile::readBinaryFile(req.path, req.max_len),

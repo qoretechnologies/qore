@@ -1,0 +1,15 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a separated module of callref-closure-entry.qtest, which qcc compiles in parts (a split module compilation, whose
+# metadata-only part must decide the closures' native bodies as the parts that lower them do; qore#5578 A2)
+
+%modern
+
+module CallRefClosureEntrySplit {
+    version = "1.0";
+    desc = "closures with call-reference entries in a separated module for the tests of qore#5578";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}

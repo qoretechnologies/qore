@@ -19,8 +19,9 @@
 #! Tests method calls that another thread makes on an object while its destructor runs
 /** The child script (weak-call-during-destructor/weak-call-during-destructor.q) releases the last reference to an
     object in another thread (or collects it with a cycle, or deletes it explicitly) and calls methods of the object
-    while the destructor runs: through a weak reference, a value read from one, an argument, and setter and compound
-    assignment methods called with a receiver of the object's exact class.  Once the last reference has been released,
+    while the destructor runs: through a weak reference (also of methods that use neither the object nor argv, whose AOT
+    fast entries are called without its context, qore#8027), a value read from one, an argument, and setter and
+    compound assignment methods called with a receiver of the object's exact class.  Once the last reference has been released,
     the calls are refused with \c OBJECT-ALREADY-DELETED, so they never run while the object's members are deleted;
     the destructor's own calls are made, and so are the calls made while an explicit delete runs the destructor
     (qore#7509).  It also runs the two reproductions of the issue.  It runs in every execution mode, and compiled with
@@ -57,8 +58,11 @@ class WeakCallDuringDestructorTest inherits QUnit::Test {
         foreach string how in ("last", "cycle") {
             rv += sprintf("%s: weak call: OBJECT-ALREADY-DELETED: cannot call T::work() on an object that has "
                 "already been deleted\n", how);
+            rv += sprintf("%s: context-independent call: OBJECT-ALREADY-DELETED\n", how);
+            rv += sprintf("%s: context-independent final call: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: call through a value: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: call with an argument: OBJECT-ALREADY-DELETED\n", how);
+            rv += sprintf("%s: context-independent calls with an argument: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: setter call: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: compound call: OBJECT-ALREADY-DELETED\n", how);
             rv += sprintf("%s: %s: destructor calls: %s %s\n", how, how, how, how);
@@ -66,8 +70,11 @@ class WeakCallDuringDestructorTest inherits QUnit::Test {
         }
         # while an explicit delete runs the destructor, the holders of strong references can call the object
         rv += "delete: weak call: \"delete\"
+delete: context-independent call: 2
+delete: context-independent final call: 11
 delete: call through a value: \"delete\"
 delete: call with an argument: \"delete\"
+delete: context-independent calls with an argument: \"13 4\"
 delete: setter call: \"changed\"
 delete: compound call: 1
 delete: delete: destructor calls: delete delete

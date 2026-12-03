@@ -1,0 +1,240 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - ml module native neighbor selection code as built with the platform's C++ library
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlLofTiesTest
+
+#! LOF selects its neighbors deterministically (qore#7845)
+/** Neighbors at the same distance are taken and ordered in the order of the reference data, and a NaN distance (from
+    a NaN value) is infinite, the farthest, both when fitting (the neighbors of each reference point) and when scoring.
+    The neighbors of the reference points are read from the model's serialized state.
+*/
+class MlLofTiesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml LOF neighbor ties", "1.0", \ARGV) {
+        addTestCase("LOF fit: neighbors at the same distance are taken in the order of the data", \fitTieTest());
+        addTestCase("LOF fit: a NaN distance is the farthest", \fitNanTest());
+        addTestCase("LOF score: neighbors at the same distance are taken in the order of the data", \scoreTieTest());
+        addTestCase("LOF score: a NaN distance is the farthest", \scoreNanTest());
+        set_return_value(main());
+    }
+
+    #! a grid of points with integer coordinates: many reference points have neighbors at the same distance
+    static list<list<float>> grid(int n) {
+        list<list<float>> rv;
+        for (int x = 0; x < n; ++x) {
+            for (int y = 0; y < n; ++y) {
+                push rv, (float(x), float(y));
+            }
+        }
+        return rv;
+    }
+
+    #! the squared distance of two points, or NaN; exact for integer coordinates
+    static float dist2(list<float> a, list<float> b) {
+        float s = 0.0;
+        for (int i = 0; i < a.size(); ++i) {
+            s += (a[i] - b[i]) * (a[i] - b[i]);
+        }
+        return s;
+    }
+
+    #! the k nearest of the points to @p p (without @p self), by distance and then index; NaN is infinite
+    static list<int> expectedNeighbors(list<list<float>> data, list<float> p, int k, int self = -1) {
+        list<hash<auto>> l;
+        for (int i = 0; i < data.size(); ++i) {
+            if (i == self) {
+                continue;
+            }
+            float d = dist2(p, data[i]);
+            l += {"i": i, "d": d != d ? @inf@ : d};
+        }
+        l = sort(l, int sub (hash<auto> a, hash<auto> b) {
+            return (a.d <=> b.d) ?: (a.i <=> b.i);
+        });
+        return map $1.i, l[0..k - 1];
+    }
+
+    #! a little-endian unsigned integer of @p n bytes at @p off
+    static int le(binary b, int off, int n) {
+        int v = 0;
+        for (int i = 0; i < n; ++i) {
+            v |= get_byte(b, off + i) << (8 * i);
+        }
+        return v;
+    }
+
+    #! the offset of the state in a serialized model
+    static int stateOffset(binary b) {
+        # header: magic (4), format version (2), algorithm, hyperparameters, field names, state length (8)
+        int off = 6;
+        off += 4 + le(b, off, 4);
+        off += 4 + le(b, off, 4);
+        int nfn = le(b, off, 4);
+        off += 4;
+        for (int i = 0; i < nfn; ++i) {
+            off += 4 + le(b, off, 4);
+        }
+        return off + 8;
+    }
+
+    #! the neighbors of each reference point from the serialized state of a LOF model fitted on a matrix
+    static list<list<int>> serializedNeighbors(ML::LOF lof) {
+        binary b = ML::ml_serialize(lof);
+        # state: k, threshold, n_features, reference data, k-distances, local reachability densities, neighbors
+        int off = stateOffset(b) + 4 + 8 + 4;
+        int rows = le(b, off, 4);
+        int cols = le(b, off + 4, 4);
+        off += 8 + rows * cols * 8;
+        off += 4 + le(b, off, 4) * 8;
+        off += 4 + le(b, off, 4) * 8;
+        int n = le(b, off, 4);
+        off += 4;
+        list<list<int>> rv;
+        for (int i = 0; i < n; ++i) {
+            int c = le(b, off, 4);
+            off += 4;
+            list<int> l;
+            for (int j = 0; j < c; ++j) {
+                l += le(b, off, 4);
+                off += 4;
+            }
+            push rv, l;
+        }
+        return rv;
+    }
+
+    checkFit(list<list<float>> data, int k, string what) {
+        ML::LOF lof({"k": k});
+        lof.fitMatrix(data);
+        list<list<int>> nb = serializedNeighbors(lof);
+        assertEq(data.size(), nb.size(), what + ": one neighbor list per point");
+        for (int i = 0; i < data.size(); ++i) {
+            assertEq(expectedNeighbors(data, data[i], k, i), nb[i], sprintf("%s: the neighbors of point %d", what, i));
+        }
+    }
+
+    #! the distance of two points; NaN is infinite
+    static float dist(list<float> a, list<float> b) {
+        float d = sqrt(dist2(a, b));
+        return d != d ? @inf@ : d;
+    }
+
+    #! the local reachability density of @p p from its neighbors @p nb, as LOF computes it
+    static float lrd(list<list<float>> data, list<float> kd, list<float> p, list<int> nb) {
+        float sum_reach = 0.0;
+        foreach int i in (nb) {
+            sum_reach += max(dist(p, data[i]), kd[i]);
+        }
+        return sum_reach < 1e-10 ? 1.7976931348623157e308 : nb.size() / sum_reach;
+    }
+
+    #! the k-distances and local reachability densities of the reference points, from their expected neighbors
+    static hash<auto> expectedDensities(list<list<float>> data, int k) {
+        list<list<int>> nbs = map expectedNeighbors(data, $1, k, $#), data;
+        list<float> kd = map dist(data[$#], data[$1.last()]), nbs;
+        list<float> lrds = map lrd(data, kd, data[$#], $1), nbs;
+        return {"kd": kd, "lrd": lrds};
+    }
+
+    #! the score of the query @p q from its expected neighbors and the expected reference densities, as LOF computes
+    #! it
+    static float expectedScore(list<list<float>> data, hash<auto> dens, list<float> q, int k) {
+        list<int> nb = expectedNeighbors(data, q, k);
+        float lrd_q = lrd(data, dens.kd, q, nb);
+        float lof_sum = 0.0;
+        foreach int i in (nb) {
+            lof_sum += lrd_q < 1e-10 ? 1.0 : dens.lrd[i] / lrd_q;
+        }
+        return lof_sum / nb.size();
+    }
+
+    checkScores(list<list<float>> data, int k, list<list<float>> queries, string what) {
+        ML::LOF lof({"k": k});
+        lof.fitMatrix(data);
+        hash<auto> dens = expectedDensities(data, k);
+        foreach list<float> q in (queries) {
+            float score = lof.scoreMatrix((q,))[0].lof_score;
+            float expected = expectedScore(data, dens, q, k);
+            if (expected == @inf@ || expected != expected) {
+                assertEq(expected.toString(), score.toString(), sprintf("%s: query %y", what, q));
+            } else {
+                # a NaN score is a mismatch too
+                assertTrue(abs(expected - score) <= 1e-9 * max(1.0, abs(expected)),
+                    sprintf("%s: query %y: expected %y, got %y", what, q, expected, score));
+            }
+        }
+    }
+
+    #! queries with integer coordinates around a grid of @p n x @p n: many are at the same distance from several points
+    static list<list<float>> gridQueries(int n) {
+        list<list<float>> rv;
+        for (int x = -1; x <= n; ++x) {
+            for (int y = -1; y <= n; ++y) {
+                push rv, (float(x), float(y));
+            }
+        }
+        return rv;
+    }
+
+    fitTieTest() {
+        foreach int k in ((1, 2, 3, 5)) {
+            checkFit(grid(4), k, sprintf("a 4 x 4 grid, k = %d", k));
+        }
+        # two points at the same distance, and a nearer one after them
+        checkFit(((5.0, 0.0), (-5.0, 0.0), (0.0, 1.0), (0.0, 0.0), (6.0, 0.0), (-9.0, 0.0)), 2,
+            "a tie after a nearer point");
+    }
+
+    fitNanTest() {
+        # a NaN value, and infinite values, whose distances to each other are NaN and to the others infinite
+        list<list<float>> data = (list(@nan@, 0.0),) + grid(3) + (list(1.0, @nan@), list(@inf@, 0.0), list(@inf@, 1.0));
+        foreach int k in ((1, 2, 4)) {
+            checkFit(data, k, sprintf("a grid with NaN values, k = %d", k));
+        }
+    }
+
+    scoreTieTest() {
+        foreach int k in ((1, 2, 3, 5)) {
+            checkScores(grid(4), k, gridQueries(4), sprintf("a 4 x 4 grid, k = %d", k));
+        }
+
+        # the query is at distance 5 from points 0 and 1 and at distance 1 from point 2; point 0 has neighbors nearer
+        # than point 1, so the score depends on which of the two is the second neighbor
+        list<list<float>> data = ((5.0, 0.0), (-5.0, 0.0), (1.0, 0.0), (6.0, 0.0), (-9.0, 0.0));
+        ML::LOF lof({"k": 2});
+        lof.fitMatrix(data);
+        float tied = lof.scoreMatrix(((0.0, 0.0),))[0].lof_score;
+        # moved by a tiny distance toward point 0 or point 1, the query has one second neighbor
+        float near0 = lof.scoreMatrix(((1e-9, 0.0),))[0].lof_score;
+        float near1 = lof.scoreMatrix(((-1e-9, 0.0),))[0].lof_score;
+        assertGt(1e-3, abs(near0 - near1), "the two second neighbors give different scores");
+        assertNumberEq(near0, tied, 1e-6, "the tie goes to the first point at that distance");
+    }
+
+    scoreNanTest() {
+        list<list<float>> data = (list(@nan@, 0.0),) + grid(3) + (list(1.0, @nan@), list(@inf@, 0.0));
+        foreach int k in ((1, 2, 4)) {
+            checkScores(data, k, gridQueries(3), sprintf("a grid with NaN values, k = %d", k));
+        }
+
+        # a point with a NaN value is the farthest from every query, so it changes no score while there are enough
+        # other points
+        list<list<float>> finite = grid(3);
+        ML::LOF lof({"k": 2});
+        lof.fitMatrix(finite);
+        ML::LOF lof_nan({"k": 2});
+        lof_nan.fitMatrix((list(@nan@, 0.0),) + finite);
+        foreach list<float> q in (((0.5, 0.5), (2.0, 2.0), (1.0, 0.0), (10.0, 10.0))) {
+            assertNumberEq(lof.scoreMatrix((q,))[0].lof_score, lof_nan.scoreMatrix((q,))[0].lof_score, 1e-12,
+                sprintf("query %y", q));
+        }
+    }
+}

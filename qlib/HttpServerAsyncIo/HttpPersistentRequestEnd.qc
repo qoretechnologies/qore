@@ -61,9 +61,10 @@ public class HttpPersistentRequestEnd {
         a caller can hold locks of its own.  It never raises an exception.
     */
     setEnded() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         {
-            m.lock();
-            on_exit m.unlock();
+            AutoLock m_al(m);
             if (ended) {
                 return;
             }
@@ -89,9 +90,10 @@ public class HttpPersistentRequestEnd {
     */
     requestReturned(HttpAsyncTarget target, hash<HttpConnectionInfo> info,
             code<nothing(code<nothing()>)> runner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         {
-            m.lock();
-            on_exit m.unlock();
+            AutoLock m_al(m);
             if (self.runner) {
                 return;
             }
@@ -108,19 +110,21 @@ public class HttpPersistentRequestEnd {
 
     #! Returns @ref True if the notification has been made or is being made
     bool isNotified() {
-        m.lock();
-        on_exit m.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        AutoLock m_al(m);
         return notified;
     }
 
     #! Makes the notification once; called without the lock held when the request has returned and ended
     private:internal notify() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
         HttpAsyncTarget t;
         hash<HttpConnectionInfo> i;
         code<nothing(code<nothing()>)> r;
         {
-            m.lock();
-            on_exit m.unlock();
+            AutoLock m_al(m);
             if (notified) {
                 return;
             }
@@ -133,12 +137,22 @@ public class HttpPersistentRequestEnd {
         # the notification does not refer to this object, which the caller can release before the notification runs;
         # work of the module cleanup that makes it hands itself over to the thread that runs it, also if the runner
         # fails (qore#7339)
-        code<nothing()> c = AsyncIoController::wrapModuleCleanupWork(getNotification(t, i));
+        # the notification is handed over to the thread that runs it, so that it, and the target and the information
+        # when only it keeps them (a request that ended after it returned; when requestReturned() notifies, its
+        # caller still has them), are released there, not in this thread (qore#7986): the runner gets a closure
+        # that takes it from a work item, which gives it back here only if the runner fails before a thread took it
+        Priv::HttpHandlerWorkItem item(AsyncIoController::wrapModuleCleanupWork(getNotification(remove t,
+            remove i)));
         try {
-            r(c);
+            r(Priv::HttpHandlerWorkItem::getRunner(item));
         } catch (hash<ExceptionInfo> ex) {
             # the runner failed (the async I/O controller has been deleted): the notification is still made, on a
             # thread of its own, or, if no thread can be started, in this thread
+            *code<nothing()> c = item.take();
+            if (!c) {
+                # a thread took the notification: it is made there
+                return;
+            }
             try {
                 background c();
             } catch () {

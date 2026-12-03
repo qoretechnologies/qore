@@ -34,7 +34,7 @@ wrong type: generic
 NOTHING arg: generic
 float arg to int: generic
 default argument: generic
-closure: generic
+closure: native
 runtime reference: native
 reference in a hash: generic
 recursion: fast

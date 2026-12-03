@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - every check runs the probe script in a child process that sets its own --exec-mode, or AOT
-# test-platform: macos - threads started by the asynchronous I/O controller and thread pools for restricted callables
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

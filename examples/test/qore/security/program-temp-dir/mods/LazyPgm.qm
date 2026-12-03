@@ -1,8 +1,10 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# a module that creates a Program when it is first called and keeps it for all of its callers (see
-# ../program-temp-dir.q): the Program takes no temporary directory from the caller that created it (qore#7656)
+# a module that creates a Program when it is loaded and keeps it for all of its callers (see ../program-temp-dir.q):
+# the Program takes no temporary directory from the code that loaded the module (qore#7656); a Program that it sets up
+# lazily, during the call of a caller restricted from external information, takes that caller's restrictions
+# (qore#7039), so the module may compile code into it (qore#7693)
 
 %modern
 
@@ -12,18 +14,55 @@ module LazyPgm {
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
     license = "MIT";
+    init = \LazyPgm::init();
 }
 
+our *Program shared_pgm;
 our *Program lazy_pgm;
+our *Program trusted_lazy_pgm;
+#! builds the module's Program without its caller's restrictions; created at module initialization, before any caller
+our *code trusted_build;
+
+#! sets up a Program with the code of the module, which it loads and parses
+Program sub make_pgm() {
+    Program p();
+    p.loadModule("Util");
+    p.parse("%modern\nstring sub w() { return tmp_location(); }", "shared");
+    return p;
+}
 
 public namespace LazyPgm {
-    #! returns tmp_location() of the module's Program, which it creates when it is first called
+    #! creates the module's shared Program when the module is loaded, outside any caller's restrictions
+    sub init() {
+        shared_pgm = make_pgm();
+        trusted_build = SandboxManager::createTrustedBuildCall(\make_pgm());
+    }
+
+    #! returns tmp_location() of the module's shared Program, which it created when it was loaded
     public string sub location() {
+        return shared_pgm.callFunction("w");
+    }
+
+    #! returns tmp_location() of a Program that the module creates when this function is first called
+    /** If the first caller is restricted from external information, the Program is created with its restrictions
+        (qore#7039), so its module load and parse are allowed: code is refused only in a Program that may read external
+        information (qore#7693)
+    */
+    public string sub lazy_location() {
         if (!lazy_pgm) {
-            lazy_pgm = new Program();
-            lazy_pgm.loadModule("Util");
-            lazy_pgm.parse("%modern\nstring sub w() { return tmp_location(); }", "lazy");
+            lazy_pgm = make_pgm();
         }
         return lazy_pgm.callFunction("w");
+    }
+
+    #! returns tmp_location() of a Program that the module creates in a trusted build when this function is first called
+    /** The build takes no input of its caller, and its barrier hides the caller: the Program is set up for any first
+        caller, also one restricted from external information (qore#7693)
+    */
+    public string sub trusted_lazy_location() {
+        if (!trusted_lazy_pgm) {
+            trusted_lazy_pgm = trusted_build();
+        }
+        return trusted_lazy_pgm.callFunction("w");
     }
 }

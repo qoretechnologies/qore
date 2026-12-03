@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - file-system policy of a sandbox and the file-system restrictions of lent objects' callers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -114,6 +113,16 @@ string sub use(AbstractDataProvider dp, string op, hash<auto> req) {
 string sub lent_copy(AbstractDataProvider dp, hash<auto> req) {
     try {
         AbstractDataProvider copy = Serializable::deserialize(Serializable::serialize(dp));
+        copy.doRequest(req);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# makes the request with a provider that restricted code deserializes from data that it was given
+string sub data_copy(hash<SerializationInfo> data, hash<auto> req) {
+    try {
+        AbstractDataProvider copy = Serializable::deserialize(data);
         copy.doRequest(req);
         return \"ok\";
     } catch (hash<ExceptionInfo> ex) {
@@ -359,10 +368,14 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
         assertEq("PERMISSION-DENIED", p.callFunction("direct", "FileDataProvider::FileGetDataProvider",
             {"root": "/"}, NOTHING, {"path": system_file}), "child confined by restricted code " + mode);
 
-        # a copy of a confined provider that restricted code makes by serialization is not confined by the host
+        # restricted code cannot copy a confined provider by serialization: the non-public state of the lent object
+        # is withheld from it (qore#7983)
         AbstractDataProvider confined = (new FileDataProvider({"root": d})).getChildProviderEx("get");
-        assertEq("PERMISSION-DENIED", p.callFunction("lent_copy", confined, {"path": secret}),
+        assertEq("SERIALIZATION-ERROR", p.callFunction("lent_copy", confined, {"path": secret}),
             "deserialized copy " + mode);
+        # a copy that restricted code deserializes from the host's serialization is not confined by the host
+        assertEq("PERMISSION-DENIED", p.callFunction("data_copy", Serializable::serializeToData(confined),
+            {"path": secret}), "copy deserialized from the host's data " + mode);
         # a confined read-only provider gives no writable child, and restricted code cannot confine one itself
         AbstractDataProvider ro = new FileDataProvider({"root": d, "readonly": True});
         assertEq("READONLY-ERROR", p.callFunction("lent_child", ro, "create", {"path": d + "/created", "data": "x"}),

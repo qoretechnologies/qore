@@ -95,19 +95,31 @@ QoreSandboxContext::budgets         budgets captured for a continuation (referen
 
 ### The watchdog
 
-One process-wide thread (named `qore-sb-watchdog`, within the 15-character thread name limit), started on the first
-timed call:
+One process-wide thread (`QoreWatchdog` in `lib/QoreWatchdog.cpp`, named `qore-watchdog`), started on the first
+timed event. It handles every timed event of the library: the budgets of sandbox calls and the deadlines of
+cancellation scopes (see "Cancellation scopes" in design/cooperative-cancellation.md). Each implements
+`QoreTimedEvent`:
 
-- it waits on a condition for the earliest deadline in a `std::multimap<int64, budget*>`; a new earliest deadline
-  signals it. This is event-driven: there is no polling interval;
-- at expiry it sets `expired`, copies the attached TIDs under the watchdog lock, and then, under `thread_list.lck`,
-  sets the **limit bit** in each thread's cancellation word and wakes the thread with the existing per-thread wake
-  paths (`wakeCondWaiter()`, `signalWaitingFd()`);
+- the thread waits on a condition for the earliest event in a `std::multimap<int64, QoreTimedEvent*>`; a new earliest
+  event signals it. This is event-driven: there is no polling interval;
+- the map holds no reference: at an event's time the thread references it with `tryRefEvent()` (an event whose last
+  reference is gone waits in its destructor for the lock to remove itself, and is skipped), calls `onEvent(now)` under
+  the lock, which returns the time of the next event or 0 for none, then releases the lock and calls `fireEvent()`,
+  in the order of the events' times;
+- the references that the thread holds are always in `firing` (handled, not fired yet) or `in_flight` (being fired),
+  both changed under the lock, so that `afterFork()` drops them in a child created with `fork()`; a reference that is
+  not the event's last is dropped under the lock (`derefEventNotLast()`, an atomic decrement that takes no lock), the
+  last one without it (`derefEvent()`, as the destructor takes the lock), so only an event that nothing else
+  references can be left unfreed in a child created in that window;
+- a budget's `onEvent()` measures the CPU time of its threads (a CPU check that finds time left returns the next
+  check), or at expiry sets `expired` and copies the attached TIDs under the watchdog lock; its `fireEvent()` then,
+  under `thread_list.lck`, sets the **limit bit** in each thread's cancellation word and wakes the thread with the
+  existing per-thread wake paths (`wakeCondWaiter()`, `signalWaitingFd()`);
 - it is stopped by `qore_cleanup()`, and in a child created with `fork()` it is started again on demand, like the
   condition waker. The Qore `fork()` function restarts it at once in the child if calls are pending, so that a call in
   progress in the forking thread stays bounded;
 - lock order: the watchdog lock is a leaf (nothing is acquired while it is held). Expiry releases it before taking
-  `thread_list.lck`. Fork handler: `QFLM_ACQUIRE` at `QFLR_LEAF`.
+  `thread_list.lck`. Fork handler (`watchdog`): `QFLM_ACQUIRE` at `QFLR_LEAF`.
 
 ### Reason codes
 
@@ -117,6 +129,7 @@ timed call:
 |---|---|---|---|
 | `QCR_THREAD_CANCEL` | `cancel_thread()` | `clear_thread_cancel()`, an out-of-scope drop | `THREAD-CANCELLED` |
 | `QCR_SANDBOX_LIMIT` | the watchdog | the thread itself, when it has no expired budget left | `SANDBOX-TIMEOUT` |
+| `QCR_SCOPE_CANCEL` | a cancellation scope's deadline (the watchdog) or `CancellationScope::cancel()` | the thread itself, when none of its scopes is requested | `THREAD-CANCELLED` (`arg.source` `"scope"`) |
 
 - The hot path is unchanged: one seq_cst load of the word; waits that registered for a wakeup see any bit.
 - `clear_thread_cancel()` clears only `QCR_THREAD_CANCEL`, so sandboxed code cannot clear a timeout. Catching
@@ -130,7 +143,11 @@ timed call:
   (`interrupt_flags`, with `QSB_INTR_REQUESTED`), and `checkIOInterrupt()` maps its bits to the exception, so phase 4
   can add the memory over-limit bit to the same word as the issue proposes.
 - Order in `qore_check_cancel()`: the limit bit first (it cannot be cleared and ends the whole call), then a thread
-  cancellation, then a sandbox-wide interrupt.
+  cancellation, then a sandbox-wide interrupt, then the request of the outermost requested cancellation scope (see
+  "Cancellation Scopes" in [cooperative-cancellation.md](cooperative-cancellation.md#cancellation-scopes)): a scope,
+  which sandboxed code can create without `THREAD_CONTROL`, never hides a limit, an interrupt or a host request.
+  `clear_thread_cancel()` does not clear `QCR_SCOPE_CANCEL`; a scope's memory is charged to the memory limit of the
+  call that creates it, and a thread can have at most 1024 scopes.
 - Cancellation deferral in trusted code (`defer_thread_cancel()`, `QoreCancelDeferralHelper`, thread teardown)
   defers `SANDBOX-TIMEOUT` like the other reasons, so trusted cleanup code can finish.  Sandboxed code never runs
   under a deferral (qore#5634): entering a sandboxed Program suspends it, and `defer_thread_cancel()` called by
@@ -175,7 +192,12 @@ every fail-closed path deterministically (`testFailClosed()` in `sandbox-limits.
 ### Limitations (documented)
 
 - Native code that never reaches a cancellation point (a long regex, a sort of a huge list, a blocking third-party
-  call that is not a cancellable wait) is stopped when it returns, as with `requestInterrupt()`.
+  call that is not a cancellable wait, a password hash or KDF derivation) is stopped when it returns, as with
+  `requestInterrupt()`.  The password hashing functions and `scrypt()`, `argon2id()` and `pbkdf2()` check before they
+  start a derivation, and their parameter caps bound one (see `design/password-hashing.md`).
+- Memory that a library allocates itself for the duration of a call is charged with a `QoreSandboxMemoryReservation`
+  (QoreSandboxMemory.h), which checks it against the limit like an allocation and releases it at its end: the memory
+  that scrypt and Argon2 allocate inside OpenSSL is charged so (issue #8191).
 - Cancel callbacks (`registerCancelCallback()`, used by database drivers to cancel a running query) are registered
   per manager, and a timeout targets threads, so a timeout does not invoke them; a thread blocked in such a query
   sees the timeout when the query returns. Thread-targeted cancel callbacks would serve `cancel_thread()` as well and

@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# JitStaticMethodFastEntry.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+# a call of a static method of the same Program from native code (JIT, tiered) must call the fast entry of the method
+# like the call of a function does, not the runtime helper that builds the call context on every call (qore#5697).
+#
+# The test checks, in a child process of each execution mode:
+# - that the results of the calls are the same in every execution mode (ast, ir, tiered, jit)
+# - with library debugging, that in the jit mode (synchronous compilation of every function: see ExecModeHarness) the
+#   calls of the static methods whose arguments need no binding make no call of the runtime helper
+#   (dbg_get_static_method_runtime_call_count() counts the calls of qore_rt_call_static_method_direct_impl() that the
+#   current thread made); the Linux CI jobs build libqore with CMAKE_BUILD_TYPE=debug, so they count; without library
+#   debugging nothing is counted (-1)
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+# the test's files are in a temporary directory of its own, which is removed also when a check fails, as exit()
+# runs no destructors (qore#7817)
+TmpDir tmp("qore-jit-static-method-fast-entry-");
+
+sub test_exit(int rc) {
+    remove_tree(tmp.path);
+    exit(rc);
+}
+
+string qore_bin = TestInterpreter::qore_interpreter();
+string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+string code = "%modern
+
+class Calc {
+    static int add1(int x) {
+        return x + 1;
+    }
+
+    static int add2(int a, int b) {
+        return a + b;
+    }
+
+    static string cat(string a, string b) {
+        return a + b;
+    }
+
+    static float scale(float f, int n) {
+        return f * n;
+    }
+
+    static int untyped(auto a, auto b) {
+        return a + b;
+    }
+
+    static int constant() {
+        return 42;
+    }
+}
+
+const N = 200;
+
+# the calls of the runtime helper that this thread made so far, or -1 without library debugging
+int sub count() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return -1;
+    }
+    return call_function(\"dbg_get_static_method_runtime_call_count\");
+}
+
+int sub case_add1() {
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::add1(i);
+    }
+    return sum;
+}
+
+int sub case_add2() {
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::add2(i, 2);
+    }
+    return sum;
+}
+
+int sub case_cat() {
+    int len = 0;
+    for (int i = 0; i < N; ++i) {
+        len += Calc::cat(\"a\", \"b\").size();
+    }
+    return len;
+}
+
+float sub case_scale() {
+    float sum = 0.0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::scale(1.5, 2);
+    }
+    return sum;
+}
+
+int sub case_untyped() {
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::untyped(i, 1);
+    }
+    return sum;
+}
+
+int sub case_constant() {
+    int sum = 0;
+    for (int i = 0; i < N; ++i) {
+        sum += Calc::constant();
+    }
+    return sum;
+}
+
+sub report(string name, auto result, int before) {
+    # the calls of the runtime helper that the case made, -1 without library debugging
+    int calls = Option::HAVE_LIBRARY_DEBUGGING ? count() - before : -1;
+    printf(\"%s:%y:%d\\n\", name, result, calls);
+}
+
+int b = count();
+report(\"add1\", case_add1(), b);
+b = count();
+report(\"add2\", case_add2(), b);
+b = count();
+report(\"cat\", case_cat(), b);
+b = count();
+report(\"scale\", case_scale(), b);
+b = count();
+report(\"untyped\", case_untyped(), b);
+b = count();
+report(\"constant\", case_constant(), b);
+";
+
+string script_path = tmp.path + "/script.qr";
+File f();
+f.open2(script_path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+f.write(code);
+f.close();
+
+int failures = 0;
+
+# the results of every execution mode, with the calls of the runtime helper that each case made
+string results = "add1:20100:%d\nadd2:20300:%d\ncat:400:%d\nscale:600.0:%d\nuntyped:20100:%d\nconstant:8400:%d\n";
+
+# the calls of the runtime helper made by the cases: none in the jit mode, where the static methods are called
+# through their fast entries; nothing is counted without library debugging
+int jit_calls = Option::HAVE_LIBRARY_DEBUGGING ? 0 : -1;
+string expected_jit = sprintf(results, jit_calls, jit_calls, jit_calls, jit_calls, jit_calls, jit_calls);
+
+foreach string mode in ("ast", "ir", "tiered", "jit") {
+    string actual = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+        libqore_dir, qore_bin, mode, script_path));
+    if (mode == "jit") {
+        if (actual != expected_jit) {
+            printf("mismatch in jit (the static methods must be called through their fast entries)\nexpected:\n%sactual:\n"
+                "%s", expected_jit, actual);
+            ++failures;
+        }
+        continue;
+    }
+    # the results of the other modes are the same; the calls of the runtime helper are not compared, as the
+    # interpreters call the methods without it, and tiered execution compiles what is hot
+    list<string> expected_lines = expected_jit.split("\n");
+    list<string> actual_lines = actual.split("\n");
+    if (expected_lines.size() != actual_lines.size()) {
+        printf("mismatch in %s\nexpected:\n%sactual:\n%s", mode, expected_jit, actual);
+        ++failures;
+        continue;
+    }
+    for (int i = 0; i < expected_lines.size(); ++i) {
+        # the name and the result, without the count
+        list<string> e = expected_lines[i].split(":");
+        list<string> a = actual_lines[i].split(":");
+        if (e.size() < 2 || a.size() < 2 || e[0] != a[0] || e[1] != a[1]) {
+            printf("mismatch in %s\nexpected:\n%sactual:\n%s", mode, expected_jit, actual);
+            ++failures;
+            break;
+        }
+    }
+}
+
+if (failures) {
+    printf("%d check(s) failed\n", failures);
+    test_exit(1);
+}
+printf("OK\n");
+test_exit(0);

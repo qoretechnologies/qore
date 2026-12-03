@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes: the AST interpreter, qcc executables and a native test
-# test-platform: macos - native AOT IR serialization and the IR of closure bodies that qcc executables run
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
@@ -50,10 +49,12 @@ class AOTLValuePathRefRvTest inherits QUnit::Test {
             testSkip("the native AOT LValuePath ref_rv test executable is not available");
             return;
         }
-        int rc;
-        string output = backquote(prefix + shellQuote(native) + " 2>&1", \rc);
-        assertEq(0, rc, output);
-        assertEq("PASS: 12 AOT LValuePath ref_rv checks\n", output);
+        # a warning of the module loader on stderr is not output of the program
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + shellQuote(native), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("PASS: 12 AOT LValuePath ref_rv checks\n", r.stdout);
+        assertEq("", r.stderr, "stderr");
     }
 
     compiledClosures() {

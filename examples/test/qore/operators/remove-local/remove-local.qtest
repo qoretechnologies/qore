@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class RemoveLocalTest
+
+#! The remove operator on a local variable itself, in every execution mode and in qcc executables (qore#7791)
+/** The native code and the IR interpreter move the value of a body local that keeps its value in IR storage out of
+    that storage and leave the local without a value, instead of resolving the variable on the runtime stack with the
+    generic lvalue helper.  remove-local.q removes untyped, typed (including non-nullable and scalar types), object,
+    weak, reference and closure-captured locals, as statements, as values and as call arguments (to functions,
+    methods, closures and call references), in loops that assign the local again, and with exceptions raised by the
+    call that takes the value and by the destructor of the value.  Its objects print their destruction, so that the
+    output shows when each value is released; every mode and the qcc executables at -O0 and -O3 must print the AST
+    interpreter's output (remove-local.expected).  remove-local-debugger.q runs the same code in a Program that allows
+    a debugger, whose functions keep their locals on the runtime stack and whose qcc code has no private root scope.
+*/
+class RemoveLocalTest inherits QUnit::Test {
+    public {
+        #! the optimization levels of the AOT compiles
+        const OptLevels = ("0", "3");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir();
+        #! the scripts, which print the same output
+        list<string> srcs = (dir + "/remove-local.q", dir + "/remove-local-debugger.q");
+        string libdir;
+        string env;
+    }
+
+    constructor() : QUnit::Test("RemoveLocalTest", "1.0", \ARGV) {
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libdir, libdir, libdir);
+        addTestCase("the AST interpreter prints the expected output", \testAst());
+        addTestCase("IR, JIT and tiered execution print the output of the AST", \testModes());
+        addTestCase("qcc executables print the output of the AST", \testCompiled());
+        set_return_value(main());
+    }
+
+    private string expected() {
+        return ReadOnlyFile::readTextFile(dir + "/remove-local.expected");
+    }
+
+    private string run(string mode, string src) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b --enable-debug "
+            "--exec-mode=%s %s", env, qore_bin, mode, src));
+        assertEq(0, r.rc, sprintf("%s %s: exit status (output: %y)", mode, basename(src), r.out));
+        return r.stdout;
+    }
+
+    testAst() {
+        foreach string src in (srcs) {
+            assertEq(expected(), run("ast", src), basename(src));
+        }
+    }
+
+    testModes() {
+        foreach string src in (srcs) {
+            foreach string mode in (("ir", "jit", "tiered")) {
+                assertEq(expected(), run(mode, src), mode + " " + basename(src));
+            }
+        }
+    }
+
+    testCompiled() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-remove-local-");
+        foreach string src in (srcs) {
+            string name = basename(src).substr(0, -2);
+            foreach string opt in (OptLevels) {
+                string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);
+                int rc;
+                string out = backquote(sprintf("%s %s -O%s -o %s %s 2>&1", env, qcc_bin, opt, exe, src), \rc);
+                assertEq(0, rc, sprintf("qcc -O%s %s: %s", opt, name, out));
+                assertTrue(is_file(exe), sprintf("qcc -O%s %s made no executable: %s", opt, name, out));
+                # -b must be the first argument of a compiled program
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
+                assertEq(0, r.rc, sprintf("-O%s %s: exit status (output: %y)", opt, name, r.out));
+                assertEq(expected(), r.stdout, sprintf("-O%s %s", opt, name));
+            }
+        }
+    }
+}

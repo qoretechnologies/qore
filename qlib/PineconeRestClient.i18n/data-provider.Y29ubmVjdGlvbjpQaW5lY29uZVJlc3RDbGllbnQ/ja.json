@@ -24,7 +24,7 @@
           "message": "サービスアカウントの作成またはローテーション時に発行されたシークレットです。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "クライアントシークレット"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -48,7 +48,7 @@
           "message": "Pinecone API キー。`Api-Key` ヘッダー（`Authorization: Bearer` ではありません）として送信されます。\n\n[Pinecone コンソール](https://app.pinecone.io/) の **API キー** で作成してください。キーは1つのプロジェクトに属し、そのプロジェクトの権限を持ちます。読み取りが可能なキーであっても、インデックスの作成や削除はできない場合があります。"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

@@ -479,18 +479,17 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
     #! Constructor.
     /** @param obj_type the type of object
         @param oh deserialized hash from the source schema description
+        @param keywords the names of all declared keywords
      */
-    public constructor(string obj_type, hash<auto> oh) {
-        # Most schemas declare few constraints. Only prepare a target reference or validate a value for a
-        # keyword the schema actually declares; hasKey also retains explicitly null values for validation.
-        if (oh.hasKey("minimum") || oh.hasKey("maximum")) {
+    public constructor(string obj_type, hash<auto> oh, hash<string, bool> keywords) {
+        if (keywords.minimum || keywords.maximum) {
             optional_field(obj_type, oh, "maximum", (NT_FLOAT: True, NT_INT: True, NT_NUMBER: True), \maximum);
             optional_field(obj_type, oh, "minimum", (NT_FLOAT: True, NT_INT: True, NT_NUMBER: True), \minimum);
             normalizeNumericBounds(oh);
         }
 
         # Handle exclusiveMaximum - can be boolean (3.0) or numeric (3.1)
-        if (oh.hasKey("exclusiveMaximum")) {
+        if (keywords.exclusiveMaximum) {
             int tc = oh.exclusiveMaximum.typeCode();
             if (tc == NT_BOOLEAN) {
                 exclusiveMax = oh.exclusiveMaximum;
@@ -503,7 +502,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
         }
 
         # Handle exclusiveMinimum - can be boolean (3.0) or numeric (3.1)
-        if (oh.hasKey("exclusiveMinimum")) {
+        if (keywords.exclusiveMinimum) {
             int tc = oh.exclusiveMinimum.typeCode();
             if (tc == NT_BOOLEAN) {
                 exclusiveMin = oh.exclusiveMinimum;
@@ -515,27 +514,27 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
             }
         }
 
-        if (oh.hasKey("maxLength")) {
+        if (keywords.maxLength) {
             maxLength = checked_field_value(obj_type, oh, "maxLength", NT_INT);
         }
-        if (oh.hasKey("minLength")) {
+        if (keywords.minLength) {
             minLength = checked_field_value(obj_type, oh, "minLength", NT_INT);
         }
-        if (oh.hasKey("pattern")) {
+        if (keywords.pattern) {
             pattern = checked_field_value(obj_type, oh, "pattern", NT_STRING);
             # a pattern that is not valid is an error of the schema, not of each request (qore#6603)
             checkPattern();
         }
-        if (oh.hasKey("maxItems")) {
+        if (keywords.maxItems) {
             maxItems = checked_field_value(obj_type, oh, "maxItems", NT_INT);
         }
-        if (oh.hasKey("minItems")) {
+        if (keywords.minItems) {
             minItems = checked_field_value(obj_type, oh, "minItems", NT_INT);
         }
-        if (oh.hasKey("uniqueItems")) {
+        if (keywords.uniqueItems) {
             uniqueItems = checked_field_value(obj_type, oh, "uniqueItems", NT_BOOLEAN);
         }
-        if (oh.hasKey("enum")) {
+        if (keywords."enum") {
             optional_field(obj_type, oh, "enum", OpenApi3ListToAnySet, \enumValues);
             # the values of an enumeration can be of any type; one that is a list or a hash cannot be a key of
             # enumValues, so the enumeration is kept as declared too
@@ -544,7 +543,7 @@ class SchemaBase inherits RestSchemaValidator::AbstractSchemaBaseValidator {
                 enumValueList = select oh."enum", exists $1;
             }
         }
-        if (oh.hasKey("multipleOf")) {
+        if (keywords.multipleOf) {
             optional_field(obj_type, oh, "multipleOf", (NT_FLOAT: True, NT_INT: True), \multipleOf);
         }
     }
@@ -611,6 +610,10 @@ public class OpenApi3Loader {
 
         @note a tenant that calls it owns the new schema (see
         @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
+            one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static OpenApi3Schema fromString(string openapi3Specification, *bool json, *hash<auto> opts) {
         string ser;
@@ -645,8 +648,13 @@ public class OpenApi3Loader {
 
         @note a tenant that calls it owns the new schema (see
         @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
+            one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static OpenApi3Schema fromFile(string filepath, *hash<auto> opts) {
+        check_caller_file_access(sprintf("the OpenAPI file %y", filepath));
         string file_data = ReadOnlyFile::readTextFile(filepath);
         OpenApi3Schema rv(file_data, OpenApi3Loader::parseSchemaContent(filepath, file_data), opts);
         if (!SandboxManager::createsSharedObjects()) {
@@ -854,6 +862,46 @@ public hashdecl ComponentInfo {
 
 #! This is the root document object for the API specification. It combines what previously was the Resource Listing and API Declaration (version 1.2 and earlier) together into one document.
 public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
+    private:internal {
+        #! True if the code that created the schema may read local files (qore#6980): the files of the external
+        #! references of the schema are read only then, also when a reference is resolved later for other code, such
+        #! as the code that the host lends the schema to; transient: the code that deserializes the schema decides
+        transient bool ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+
+        #! The external references that the document itself names (qore#6980), also in the files of its external
+        #! references: only they are read with the access of the code that created the schema; a reference that
+        #! other code gives to a method of the schema is read only if that code may read the file itself; serialized
+        #! with the document, which a deserialized schema does not parse again
+        hash<string, bool> own_ext_refs = {};
+    }
+
+    #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
+    private:internal static addExtRefs(auto v, reference<hash<string, bool>> refs) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                foreach hash<auto> i in (v.pairIterator()) {
+                    if (i.key == "$ref") {
+                        if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
+                            refs{i.value} = True;
+                        }
+                    } else {
+                        # a mapping value that is a reference (a bare name is a schema of the document); the key may
+                        # also be the name of a property
+                        if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
+                            && i.value.mapping.typeCode() == NT_HASH) {
+                            map refs{$1} = True, i.value.mapping.iterator(),
+                                $1.typeCode() == NT_STRING && $1 =~ /[\/#:]/ && $1 !~ /^#/;
+                        }
+                        OpenApi3Schema::addExtRefs(i.value, \refs);
+                    }
+                }
+                break;
+            case NT_LIST:
+                map OpenApi3Schema::addExtRefs($1, \refs), v;
+                break;
+        }
+    }
+
     private {
         #! The number of types built from a sandboxed caller's data that a shared document keeps for a Program
         /** see getType() */
@@ -1082,6 +1130,11 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
 
     #! common constructor implementation
     private constructorIntern(string schema_source, hash<auto> oh, *hash<auto> opts) {
+        {
+            hash<string, bool> refs = {};
+            OpenApi3Schema::addExtRefs(oh, \refs);
+            own_ext_refs = refs;
+        }
         hash_str = schema_source.toSHA256();
 
         # process options
@@ -1907,6 +1960,13 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         #! get file content
         string content;
 
+        # a reference that the document does not name is the calling code's input (qore#6980), also for an
+        # import callback, which reads it with the access of the code that gave the callback
+        bool own_ref = own_ext_refs{refstr} ?? False;
+        if (!own_ref) {
+            check_caller_file_access(sprintf("the external reference %y", refstr));
+        }
+
         if (try_import)
             content = call_function(try_import, ext_ref);
         else {
@@ -1918,10 +1978,23 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             # derive target file name if def_path is set and the reference is not an absolute path
             if (def_path && !absolute_path(ext_ref))
                 ext_ref = def_path + DirSep + ext_ref;
+            # the code that created the schema decides (qore#6980): its content may come from the calling code
+            # through other library code, and a schema that the host created and lent reads its own references
+            if (!ext_files_allowed) {
+                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the code "
+                    "that created the schema is restricted from the FILESYSTEM functional domain", ext_ref);
+            }
             content = ReadOnlyFile::readTextFile(ext_ref);
         }
 
         hash<auto> h = OpenApi3Loader::parseSchemaContent(ext_ref, content);
+        # the references of the file of a reference of the document are the document's as well
+        if (own_ref) {
+            hash<string, bool> refs = {};
+            OpenApi3Schema::addExtRefs(h, \refs);
+            # one key at a time: a concurrent resolution adds its own
+            map own_ext_refs{$1} = True, keys refs;
+        }
         if (int_ref) {
             if (!h.hasKey(int_ref))
                 throw "INVALID-REFERENCE", sprintf("%y: external reference %y loaded (%d bytes) and parsed, but "
@@ -2182,6 +2255,9 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
+        # a transient member is initialized here, after the members, as this method is defined: the code that
+        # deserializes the schema decides whether the files of its references are read (qore#6980)
+        ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
         if (SandboxManager::createsSharedObjects()) {
             remove typemap;
         }
@@ -6026,6 +6102,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         names
         @param location the location of the schema in its document, if known; see
         @ref RestSchemaValidator::AbstractRestSchemaObject::getSchemaIdentity() "getSchemaIdentity()"
+        @param keywords the names of all declared keywords, including keywords with null values
 
         @throws INVALID-FIELD-FORMAT field has invalid format
         @throws INVALID-FIELD-TYPE field has invalid type
@@ -6034,13 +6111,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @throws REQUIRED-FIELD-MISSING required field is missing
     */
     private constructor(string name, hash<auto> oh, OpenApi3Schema openapi3, *string hash_str, *bool require_items,
-            *bool composed, *string location)
-            : ObjectBase(oh), SchemaBase("Schema", oh) {
+            *bool composed, *string location, hash<string, bool> keywords)
+            : ObjectBase(oh), SchemaBase("Schema", oh, keywords) {
         self.name = name;
         self.openapi3 := openapi3;
         # set before any schema it declares is parsed, which can refer back to it
         schema_identity = location;
-        has_const = oh.hasKey("const");
+        has_const = exists keywords."const";
         if (has_const) {
             const_value = oh."const";
             # Scalar constants also supply field dropdowns through the existing enum metadata.
@@ -6057,7 +6134,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         string obj_type = "Schema";
 
         # Parse type - supports both string (3.0) and array (3.1) formats
-        if (oh.hasKey("type")) {
+        if (keywords.type) {
             own_type = True;
             if (oh.type.typeCode() == NT_LIST) {
                 # OpenAPI 3.1 style: type: ["string", "null"]
@@ -6100,7 +6177,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
 
             if (type == "array") {
-                if (oh.hasKey("prefixItems")) {
+                if (keywords.prefixItems) {
                     if (!openapi3.is31OrLater() || oh.prefixItems.typeCode() != NT_LIST) {
                         throw "INVALID-FIELD-FORMAT", "prefixItems requires an OpenAPI 3.1 schema array";
                     }
@@ -6116,7 +6193,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
             }
 
-            if (oh.hasKey("default")) {
+            if (keywords."default") {
                 defaultVal = oh."default";
                 SchemaObject::checkValueType(\defaultVal, type, items);
             }
@@ -6127,15 +6204,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         # check for x-nullable (3.0 style) and nullable (standard)
-        if (oh.hasKey("x-nullable")) {
+        if (keywords."x-nullable") {
             nullable = checked_field_value(obj_type, oh, "x-nullable", NT_BOOLEAN);
         }
         # Also support standard nullable keyword (OpenAPI 3.0)
-        if (!nullable && oh.hasKey("nullable")) {
+        if (!nullable && keywords.nullable) {
             nullable = checked_field_value(obj_type, oh, "nullable", NT_BOOLEAN);
         }
 
-        if (oh.hasKey("format")) {
+        if (keywords.format) {
             format = checked_field_value(obj_type, oh, "format", NT_STRING);
             # unrecognized format values should be ignored
             if (!format.val()) {
@@ -6144,10 +6221,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        if (oh.hasKey("title")) {
+        if (keywords.title) {
             title = checked_field_value(obj_type, oh, "title", NT_STRING);
         }
-        if (oh.hasKey("description")) {
+        if (keywords.description) {
             optional_field(obj_type, oh, "description", (NT_STRING: True, NT_NOTHING: True), \desc);
         }
 
@@ -6159,20 +6236,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return;
         }
 
-        if (oh.hasKey("maxProperties")) {
+        if (keywords.maxProperties) {
             maxProperties = checked_field_value(obj_type, oh, "maxProperties", NT_INT);
             checkObjectProperty(name, "maxProperties");
             if (maxProperties < 0)
                 throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: 'maxProperties' field less than 0", name);
         }
-        if (oh.hasKey("minProperties")) {
+        if (keywords.minProperties) {
             minProperties = checked_field_value(obj_type, oh, "minProperties", NT_INT);
             checkObjectProperty(name, "minProperties");
             if (minProperties < 0)
                 throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: 'minProperties' field less than 0", name);
         }
 
-        if (oh.hasKey("properties")) {
+        if (keywords.properties) {
             hash props = checked_field_value(obj_type, oh, "properties", NT_HASH);
             checkObjectProperty(name, "properties");
             *string props_location = AbstractRestSchemaObject::childSchemaIdentity(location, "properties");
@@ -6191,7 +6268,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             additionalProperties = True;
         }
 
-        if (oh.hasKey("additionalProperties") && optional_field(obj_type, oh, "additionalProperties",
+        if (keywords.additionalProperties && optional_field(obj_type, oh, "additionalProperties",
                 (NT_BOOLEAN: True, NT_HASH: True), \additionalProperties)) {
             checkObjectProperty(name, "additionalProperties");
             if (additionalProperties.typeCode() == NT_HASH)
@@ -6201,7 +6278,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         # process "required"
-        if (oh.hasKey("required") && optional_field(obj_type, oh, "required", OpenApi3ListToStringSet, \required)) {
+        if (keywords.required && optional_field(obj_type, oh, "required", OpenApi3ListToStringSet, \required)) {
             # JSON Schema 2020-12 allows an empty required array, equivalent to omitting the keyword.
             # OpenAPI 3.0 retains the older non-empty array constraint.
             if (!required && !openapi3.is31OrLater()) {
@@ -6239,33 +6316,33 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             # NOTE: OpenAPI 3.x says the discriminator property SHOULD be in the "required" list, not MUST, so no
             # exception is thrown here if it's missing; the Swagger 2.0 string form below requires it (MUST)
-        } else if (oh.hasKey("discriminator")) {
+        } else if (keywords.discriminator) {
             discriminator = checked_field_value(obj_type, oh, "discriminator", NT_STRING);
             if (!required{discriminator})
                 throw "INVALID-FIELD-VALUE", sprintf("Schema Object %y: 'discriminator' field value not in the "
                     "'required' list", name);
         }
 
-        if (oh.hasKey("readOnly")) {
+        if (keywords.readOnly) {
             readOnly = checked_field_value(obj_type, oh, "readOnly", NT_BOOLEAN);
         }
-        if (oh.hasKey("writeOnly")) {
+        if (keywords.writeOnly) {
             writeOnly = checked_field_value(obj_type, oh, "writeOnly", NT_BOOLEAN);
         }
-        if (oh.hasKey("deprecated")) {
+        if (keywords.deprecated) {
             deprec = checked_field_value(obj_type, oh, "deprecated", NT_BOOLEAN);
         }
 
         # OpenAPI 3.1+: contentEncoding and contentMediaType for binary data
-        if (oh.hasKey("contentEncoding")) {
+        if (keywords.contentEncoding) {
             contentEncoding = checked_field_value(obj_type, oh, "contentEncoding", NT_STRING);
         }
-        if (oh.hasKey("contentMediaType")) {
+        if (keywords.contentMediaType) {
             contentMediaType = checked_field_value(obj_type, oh, "contentMediaType", NT_STRING);
         }
 
         {
-            if (oh.hasKey("allOf")) {
+            if (keywords.allOf) {
                 list allOfList = checked_field_value(obj_type, oh, "allOf", NT_LIST);
                 if (allOfList.size() < 1)
                     throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: field 'allOf' is an empty list", name);
@@ -6326,7 +6403,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 if (type == "any" && properties) {
                     type = "object";
-                } else if (type == "any" && !oh.hasKey("type")) {
+                } else if (type == "any" && !keywords.type) {
                     # "allOf" is an intersection, so a member's type constrains the composition as a whole.  A
                     # one-member "allOf" wrapping a scalar $ref -- the standard way to attach a description or
                     # an example to a reusable scalar type -- would otherwise leave the schema unconstrained,
@@ -6360,7 +6437,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        if (oh.hasKey("oneOf")) {
+        if (keywords.oneOf) {
             list oneOfList = checked_field_value(obj_type, oh, "oneOf", NT_LIST);
             if (oneOfList.size() < 1)
                 throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: field 'oneOf' is an empty list", name);
@@ -6379,7 +6456,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        if (oh.hasKey("anyOf")) {
+        if (keywords.anyOf) {
             list anyOfList = checked_field_value(obj_type, oh, "anyOf", NT_LIST);
             if (anyOfList.size() < 1)
                 throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: field 'anyOf' is an empty list", name);
@@ -6398,7 +6475,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        if (oh.hasKey("not")) {
+        if (keywords."not") {
             hash notObj = checked_field_value(obj_type, oh, "not", NT_HASH);
             notSchema = SchemaObject::newSchemaObject(name + "Not", notObj, openapi3, NOTHING, True,
                 AbstractRestSchemaObject::childSchemaIdentity(location, "not"));
@@ -6409,18 +6486,18 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             inheritDescriptionFromWrapper();
         }
 
-        if (oh.hasKey("xml")) {
+        if (keywords.xml) {
             xml = new XmlObject(checked_field_value(obj_type, oh, "xml", NT_HASH));
         }
 
-        if (oh.hasKey("externalDocs")) {
+        if (keywords.externalDocs) {
             externalDocs = new ExternalDocumentationObject(checked_field_value(obj_type, oh, "externalDocs", NT_HASH));
         }
 
         # Parse example (3.0 style) and examples (3.1 style)
-        if (oh.hasKey("example"))
+        if (keywords.example)
             example = oh.example;
-        if (oh.hasKey("examples")) {
+        if (keywords.examples) {
             if (oh.examples.typeCode() == NT_LIST) {
                 examples = oh.examples;
             } else {
@@ -7705,11 +7782,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (rv) {
             return rv;
         }
-        return new SchemaObject(name, oh, openapi3, hash_str, require_items, composed, location);
+        # Record presence once for both constructors. A declared null keyword still requires validation.
+        hash<string, bool> keywords = map {$1: True}, keys oh;
+        return new SchemaObject(name, oh, openapi3, hash_str, require_items, composed, location, keywords);
     }
 
-    #! throws an \c "INVALID-FIELD-TYPE" exception
-    /** @throws INVALID-FIELD-TYPE due to a type error in the call
+    #! Throws an \c "INVALID-FIELD-TYPE" exception for a non-hash schema definition
+    /** @param name the name of the object
+        @param error the invalid schema definition to identify in the exception
+        @param openapi3 the REST schema; unused because this overload always throws
+        @param require_items the array-item requirement; unused because this overload always throws
+        @param composed the composition context; unused because this overload always throws
+        @param location the schema location; unused because this overload always throws
+
+        @throws INVALID-FIELD-TYPE the schema definition is not a hash
     */
     static SchemaObject newSchemaObject(string name, auto error, OpenApi3Schema openapi3, *bool require_items,
             *bool composed, *string location) {
@@ -8742,8 +8828,13 @@ public class OpenApi3SchemaTokenizer {
     #! Parse all \@SCHEMA blocks from a source file
     /** @param filepath path to the Qore source file
         @return list of REST method info with parsed schemas
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
+            the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static list<hash<RestMethodInfo>> parseSourceFile(string filepath) {
+        check_caller_file_access(sprintf("the source file %y", filepath));
         string content = File::readTextFile(filepath);
         return parseSourceContent(content);
     }

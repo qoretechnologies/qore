@@ -1,0 +1,62 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class ProgramFunctionNamespaceTest
+
+int sub supplyLookupValue(int n) { return n + 100; }
+
+class ProgramFunctionNamespaceTest inherits QUnit::Test {
+    private {
+        const Base = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_CHILD_PO_RESTRICTIONS;
+    }
+
+    constructor() : QUnit::Test("Program function namespace lookup", "1.0", \ARGV) {
+        addTestCase("builtin and qualified calls use the caller's namespace policy", \policy());
+        addTestCase("parsed local lookup and program-wide lookup of imports", \imports());
+        set_return_value(main());
+    }
+
+    private policy() {
+        foreach bool legacy_target in ((False, True)) {
+            Program target(Base | (legacy_target ? PO_BROKEN_NAMESPACE_RESOLUTION : 0));
+            target.parse("int sub abs(int n) { return 123; }
+                namespace App { int sub abs(int n) { return 456; } }
+                int sub parsed() { return abs(-7); }", "target");
+            assertEq(legacy_target ? 123 : 7, target.callFunction("parsed"), "target's parsed call");
+
+            foreach bool legacy_caller in ((False, True)) {
+                Program caller(Base | (legacy_caller ? PO_BROKEN_NAMESPACE_RESOLUTION : 0));
+                caller.parse('list sub callBoth(Program target, string name) {
+                    return (target.callFunction(name, -7), target.callFunctionArgs(name, (-7,)));
+                }', "caller");
+                int expected = legacy_caller ? 123 : 7;
+                assertEq((expected, expected), caller.callFunction("callBoth", target, "abs"),
+                    sprintf("unqualified call, legacy caller %y, legacy target %y", legacy_caller, legacy_target));
+                assertEq((123, 123), caller.callFunction("callBoth", target, "::abs"), "qualified root function");
+                assertEq((456, 456), caller.callFunction("callBoth", target, "App::abs"), "qualified user function");
+                assertEq((7, 7), caller.callFunction("callBoth", target, "Qore::abs"), "qualified builtin");
+            }
+        }
+    }
+
+    private imports() {
+        Program target(Base);
+        target.importFunction("supplyLookupValue", "Imported::valueForLookup");
+        target.parse("namespace Outer { namespace Inner {
+                int sub valueForLookup(int n) { return n + 200; }
+                int sub localCall(int n) { return valueForLookup(n); }
+            } }
+            int sub rootCall(int n) { return valueForLookup(n); }", "imports");
+        assertEq(203, target.callFunction("Outer::Inner::localCall", 3), "parsed call finds the local function");
+        assertEq(103, target.callFunction("rootCall", 3), "parsed root call finds the shallower import");
+        foreach string name in (("valueForLookup", "Imported::valueForLookup")) {
+            assertEq(103, target.callFunction(name, 3), name);
+            assertEq(103, target.callFunctionArgs(name, (3,)), name);
+        }
+    }
+}

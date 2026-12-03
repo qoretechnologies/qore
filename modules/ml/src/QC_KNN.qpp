@@ -28,6 +28,8 @@
 #include "qore/Qore.h"
 #include "QC_KNN.h"
 
+#include <limits>
+
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclKNNClassificationResult;
 extern const TypedHashDecl* hashdeclKNNRegressionResult;
@@ -66,7 +68,7 @@ qclass KNN [arg=QoreKNN* knn; ns=Qore::ML; vparent=AbstractMLClassifier];
 
 //! Creates a KNN instance with the given options
 /** @param options a hash with the following keys:
-    - \c k (int, required): number of nearest neighbors to use; must be >= 1
+    - \c k (int, required): number of nearest neighbors to use; 1 to 2147483647
     - \c metric (string, default "euclidean"): distance metric; allowed values: "euclidean", "manhattan", "cosine"
     - \c task (string, default "classification"): prediction task; allowed values: "classification", "regression"
     - \c weight_func (string, default "uniform"): neighbor weighting; allowed values: "uniform", "distance"
@@ -110,9 +112,10 @@ KNN::constructor(hash<auto> options) {
         weight_func = mlStdString(**weight);
     }
 
-    if (k < 1) {
+    // k is checked as a 64-bit value before it is stored as an int (qore#7853)
+    if (k < 1 || k > std::numeric_limits<int>::max()) {
         xsink->raiseException("ML-KNN-ERROR",
-            "k must be >= 1; got " QLLD, k);
+            "k must be 1 to %d; got " QLLD, std::numeric_limits<int>::max(), k);
         return;
     }
 
@@ -159,7 +162,8 @@ knn.fit(training_data, "species");
     @endcode
 
     @throw ML-DATA-ERROR if data is empty or has no numeric fields, or the first record has no target field
-    @throw ML-KNN-ERROR if fitting fails
+    @throw ML-KNN-ERROR if fitting fails, or a class label of a classification model is not a number in the range of
+    a 64-bit integer
 */
 nothing KNN::fit(list<hash<auto>> data, string target_field) {
     // Extract field names from first record, excluding target
@@ -226,9 +230,8 @@ nothing KNN::fit(list<hash<auto>> data, string target_field) {
         y(i) = target_v.getAsFloat();
     }
 
-    knn->setFieldNames(feat_names);
-    knn->setTargetField(target);
-    knn->fit(X, y, xsink);
+    // the field names and the target field are the model's only when the fit succeeds (qore#7854)
+    knn->fit(X, y, xsink, &feat_names, &target);
 }
 
 //! Trains the model on a numeric feature matrix and target vector
@@ -241,7 +244,8 @@ knn.fitMatrix(((1.0, 2.0), (3.0, 4.0), (5.0, 6.0)), (0, 1, 0));
     @endcode
 
     @throw ML-DATA-ERROR if the matrix is empty or malformed
-    @throw ML-KNN-ERROR if fitting fails
+    @throw ML-KNN-ERROR if fitting fails, or a class label of a classification model is not a number in the range of
+    a 64-bit integer
 */
 nothing KNN::fitMatrix(list<auto> matrix, list<auto> target) {
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
@@ -268,15 +272,14 @@ printf("Predicted class: %d, Confidence: %.2f\n", result.predicted_class, result
     @throw ML-KNN-ERROR if the model is not fitted, not a classification model, or features don't match
 */
 hash<KNNClassificationResult> KNN::predictClassification(hash<auto> record) {
-    const std::vector<std::string>& field_names = knn->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-KNN-ERROR",
-            "model was trained with matrix API; use predictClassificationMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*knn);
+    RowVectorXd point;
+    if (knn->getRecordRow(lk, record, point, "ML-KNN-ERROR",
+            "model was trained with matrix API; use predictClassificationMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return knn->predictClassification(point, xsink);
+    return knn->predictClassificationLocked(lk, point, xsink);
 }
 
 //! Predicts a regression value for a single record hash
@@ -292,15 +295,14 @@ printf("Predicted price: %.2f\n", result.prediction);
     @throw ML-KNN-ERROR if the model is not fitted, not a regression model, or features don't match
 */
 hash<KNNRegressionResult> KNN::predictRegression(hash<auto> record) {
-    const std::vector<std::string>& field_names = knn->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-KNN-ERROR",
-            "model was trained with matrix API; use predictRegressionMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*knn);
+    RowVectorXd point;
+    if (knn->getRecordRow(lk, record, point, "ML-KNN-ERROR",
+            "model was trained with matrix API; use predictRegressionMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return knn->predictRegression(point, xsink);
+    return knn->predictRegressionLocked(lk, point, xsink);
 }
 
 //! Classifies multiple rows in matrix form

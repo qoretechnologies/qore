@@ -171,9 +171,15 @@ hash<QoreOnnxTools::OnnxPackageResult> package =
         <QoreOnnxTools::OnnxPackageOptions>{"task": "regression"});
 log(LL_INFO, "package diagnostics: %y", package.diagnostics);
         @endcode
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<OnnxPackageResult> createPackage(string source_path, string output_dir,
             *hash<OnnxPackageOptions> options) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the model %y", source_path));
+        check_caller_file_access(sprintf("the output directory %y", output_dir));
         hash<OnnxPackageOptions> opts = options ?? <OnnxPackageOptions>{};
         validateSource(source_path);
         validateOutputDir(output_dir);

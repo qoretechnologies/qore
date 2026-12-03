@@ -112,25 +112,7 @@ QoreValue::QoreValue(const AbstractQoreNode* n) {
 // Type checking
 // ============================================================================
 
-bool QoreValue::isNothing() const {
-    if (bits == VAL_NOTHING) {
-        return true;
-    }
-    if (isPointer()) {
-        return is_nothing(getPointerUnsafe());
-    }
-    return false;
-}
-
-bool QoreValue::isNull() const {
-    if (bits == VAL_NULL) {
-        return true;
-    }
-    if (isPointer()) {
-        return is_null(getPointerUnsafe());
-    }
-    return false;
-}
+// isNothing() and isNull() are defined with getType() below (qore/intern/QoreValueBound.h)
 
 bool QoreValue::isNullOrNothing() const {
     if (bits == VAL_NOTHING || bits == VAL_NULL) {
@@ -377,11 +359,7 @@ QoreListNode* QoreValue::getOpaqueList() const {
 }
 
 QoreValue QoreValue::resolveIndirect() const {
-    // An opaque reference reports its target's type through getType(), but it is not a plain
-    // pointer value.  A caller doing what this accessor is for -- dispatch on getType(), then read
-    // the node with get<T>() -- would get the type of a list and a null QoreListNode* back, and
-    // dereference it.  Hand back the target as an ordinary value instead, so that no caller has to
-    // know that opaque references exist at all.
+    // The result of resolving an opaque reference is an ordinary borrowed value.
     if (isOpaqueObject()) {
         return QoreValue(getOpaqueObject());
     }
@@ -643,49 +621,12 @@ bool LexicalSemanticPolicy::getAsBool(const QoreValue& value) const {
 // QoreValue API
 // ============================================================================
 
-qore_type_t QoreValue::getType() const {
-    // the tags of a node and an integer first, the types of most of the values that the runtime checks (#7006): no
-    // other kind of value has either tag (an encoded double, a special value, a short string, an opaque value and an
-    // enum have tags of their own), so the type is the one that the tests below give
-    const uint64_t t = tag();
-    if (t == TAG_POINTER) {
-        AbstractQoreNode* n = getPointerUnsafe();
-        return n ? n->getType() : NT_NOTHING;
-    }
-    if (t == TAG_INT48) {
-        return NT_INT;
-    }
-    if (isFloat()) {
-        return NT_FLOAT;
-    }
-    if (isInt()) {
-        return NT_INT;
-    }
-    if (isBool()) {
-        return NT_BOOLEAN;
-    }
-    if (isChar()) {
-        return NT_CHAR;
-    }
-    if (isEnum()) {
-        // Return the base type for C++ dispatch compatibility
-        return getEnumMember()->getValue().getType();
-    }
-    if (isNothing()) {
-        return NT_NOTHING;
-    }
-    if (isNull()) {
-        return NT_NULL;
-    }
-    if (isShortString()) {
-        return NT_STRING;
-    }
-    if (isPointer()) {
-        AbstractQoreNode* n = getPointerUnsafe();
-        return n ? n->getType() : NT_NOTHING;
-    }
-    return NT_NOTHING;
-}
+// isNothing(), isNull() and getType(), which libqore's code inlines (DLLEXPORT_BOUND), and the helper of getType() are
+// defined in qore/intern/QoreValueBound.h, which the sources compiled outside the single compilation unit include for
+// inlining
+#define QORE_VALUE_BOUND_DEFINE 1
+#include "qore/intern/QoreValueBound.h"
+#undef QORE_VALUE_BOUND_DEFINE
 
 const char* QoreValue::getTypeName() const {
     if (isFloat()) {
@@ -1160,11 +1101,16 @@ int QoreValue::getAsString(QoreString& str, int format_offset, ExceptionSink* xs
     } else if (isBool()) {
         qore_string_private::get(str)->concatAsciiName(getBool() ? TrueString : FalseString);
     } else if (isChar()) {
-        str.concat("c'");
         SimpleRefHolder<QoreStringNode> ch(makeCharString(getChar(), QCS_UTF8, xsink));
         if (!ch) {
             return -1;
         }
+        // the YAML formats also escape control characters (qore#301)
+        if (q_yaml_format(format_offset)) {
+            str.concat('c');
+            return q_concat_yaml_quoted(str, **ch, '\'', xsink);
+        }
+        str.concat("c'");
         str.concatEscape(*ch, '\'', '\\', xsink);
         if (xsink && *xsink) {
             return -1;
@@ -1182,6 +1128,10 @@ int QoreValue::getAsString(QoreString& str, int format_offset, ExceptionSink* xs
         char buf[8];
         getShortString(buf);
         QoreString tmp(buf, shortStringLen(), QCS_UTF8);
+        // the YAML formats also escape control characters (qore#301)
+        if (q_yaml_format(format_offset)) {
+            return q_concat_yaml_quoted(str, tmp, '"', xsink);
+        }
         str.concat('"');
         str.concatEscape(&tmp, '\"', '\\', xsink);
         if (xsink && *xsink) {
@@ -1221,6 +1171,14 @@ QoreString* QoreValue::getAsString(bool& del, int format_offset, ExceptionSink* 
     }
     if (isChar()) {
         del = true;
+        // the YAML formats render a char as an escaped char literal, as they do when it is in a container (qore#301)
+        if (q_yaml_format(format_offset)) {
+            std::unique_ptr<QoreString> rv(new QoreString(QCS_UTF8));
+            if (getAsString(*rv, format_offset, xsink)) {
+                return nullptr;
+            }
+            return rv.release();
+        }
         QoreString* rv = new QoreString("", QCS_UTF8);
         if (rv->concatUnicode(getChar(), xsink)) {
             delete rv;
@@ -1494,9 +1452,7 @@ QoreValue ValueHolder::getReferencedValue() {
 }
 
 QoreValue ValueHolder::release() {
-    if (v.isPointer()) {
-        return QoreValue(v.takeNodeIntern());
-    }
+    // Transfer the ownership of the whole value, including an opaque target's registration.
     QoreValue rv = v;
     v.clear();
     return rv;
@@ -1524,23 +1480,11 @@ QoreValue ValueOptionalRefHolder::getReferencedValue() {
 }
 
 QoreValue ValueOptionalRefHolder::takeReferencedValue() {
+    QoreValue rv = getReferencedValue();
     if (v.isPointer()) {
-        if (needs_deref) {
-            needs_deref = false;
-            return QoreValue(v.takeNodeIntern());
-        }
-        AbstractQoreNode* n = v.getPointerUnsafe();
-        if (n) {
-            n->ref();
-        }
-        return QoreValue(v.takeNodeIntern());
+        v.clear();
     }
-    if (needs_deref) {
-        needs_deref = false;
-    } else {
-        v.ref();
-    }
-    return v;
+    return rv;
 }
 
 ValueEvalRefHolder::ValueEvalRefHolder(ExceptionSink* xs)

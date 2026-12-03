@@ -1,0 +1,398 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires FsUtil
+%requires Swagger
+%requires OpenApi3
+%requires AsyncApi
+%requires RestSchemaValidator
+%requires YamlSchema
+%requires Schema
+%requires RestSchemaActions
+%requires Hl7v2Util
+%requires EdifactUtil
+%requires JsonLd
+%requires OpenApi3DataProvider
+%requires StripeDataProvider
+%requires FireworksDataProvider
+
+%try-module xml
+%define NoXml
+%endtry
+
+%exec-class FileApisRestrictedLoadersTest
+
+#! Tests that the library schema and document loaders refuse the files of a caller restricted from the file system
+#! (qore#6980, part 4: Swagger, OpenApi3, AsyncApi, RestSchemaValidator, YamlSchema, Schema, RestSchemaActions,
+#! Hl7v2Util, EdifactUtil, JsonLd)
+/** A loader that reads a file at a path that its caller gives refuses code restricted from the file system with
+    PERMISSION-DENIED before the file is read, also in a method of an object that the host lent to such code; a
+    REST client module still loads the schema that it delivers for such code, as it builds it as a lazy shared value
+    (a trusted build).  A file that an external reference of a schema names is refused for such code whatever library
+    code the schema reached the loader through, also when the reference is resolved later, for the code that the
+    schema is lent to, unless the host created the schema.
+*/
+class FileApisRestrictedLoadersTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Source = "%modern
+%requires Swagger
+%requires OpenApi3
+%requires AsyncApi
+%requires RestSchemaValidator
+%requires YamlSchema
+%requires Schema
+%requires RestSchemaActions
+%requires Hl7v2Util
+%requires EdifactUtil
+%requires JsonLd
+%requires OpenApi3DataProvider
+%requires StripeDataProvider
+%requires FireworksDataProvider
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub load(string what, string path) {
+    switch (what) {
+        case \"swagger\": return run(sub () { Swagger::SwaggerLoader::fromFile(path); });
+        case \"openapi3\": return run(sub () { OpenApi3::OpenApi3Loader::fromFile(path); });
+        case \"asyncapi\": return run(sub () { AsyncApi::AsyncApi3Loader::fromFile(path); });
+        case \"restschema\": return run(sub () { RestSchemaValidator::RestSchemaLoader::fromFile(path); });
+        case \"yaml-load\": return run(sub () { YamlSchema::YamlSchemaValidator::load(path); });
+        case \"yaml-loadYaml\": return run(sub () { YamlSchema::YamlSchemaValidator::loadYaml(path); });
+        case \"dataschema\": return run(sub () { Schema::DataSchemaLoader::loadFile(path, False); });
+        case \"tokenizer\": return run(sub () { OpenApi3::OpenApi3SchemaTokenizer::parseSourceFile(path); });
+        case \"provenance\": return run(sub () { RestSchemaActions::RestSchemaImporter::updateProvenanceFile(path,
+            {\"source\": \"x\"}); });
+        case \"edifact-dir\": return run(sub () { EdifactUtil::EdifactDirectoryLoader l();
+            l.loadFromFlatDir(path, \"D96A\"); });
+        case \"edifact-cache\": return run(sub () { EdifactUtil::EdifactDirectoryCache c(path); });
+        case \"jsonld\": return run(sub () { JsonLd::FileJsonLdDocumentLoader l(); l.loadDocument(path); });
+        case \"hl7v2-schema-dp\": return run(sub () { Hl7v2Util::Hl7v2SchemaDataProvider dp({\"path\": path}); });
+%ifndef NoXml
+        case \"hl7v2-xsd-dir\": return run(sub () { Hl7v2Util::Hl7v2XmlSchemaPackageGenerator g();
+            g.generateSchemaFromDirectory(path); });
+%endif
+    }
+    throw \"TEST-ERROR\", what;
+}
+# a schema with an external reference
+string sub from_string(string kind, string spec) {
+    return run(sub () {
+        if (kind == \"swagger\") {
+            Swagger::SwaggerLoader::fromString(spec, True);
+        } else {
+            OpenApi3::OpenApi3Loader::fromString(spec, True);
+        }
+    });
+}
+# a data provider (other library code) given a schema with an external reference
+string sub dp_from_string(string spec) {
+    return run(sub () { OpenApi3DataProvider::OpenApi3DataProvider dp({\"schema\": spec}); });
+}
+# resolves the discriminator branches of a schema
+string sub discriminate(OpenApi3::OpenApi3Schema s) {
+    return run(sub () { s.getSchemaObjectAt(\"#/components/schemas/Pet\").getDataType(); });
+}
+# resolves a reference that the caller gives with a schema that the host lent
+string sub resolve(object s, string ref) {
+    return run(sub () { s.resolveSchemaObject(\"x\", ref, {}); });
+}
+# deserializes a schema and resolves its discriminator branches
+string sub deserialize_discriminate(binary data) {
+    return run(sub () {
+        OpenApi3::OpenApi3Schema s = Serializable::deserialize(data);
+        s.getSchemaObjectAt(\"#/components/schemas/Pet\").getDataType();
+    });
+}
+string sub discriminate_own(string spec) {
+    return run(sub () {
+        OpenApi3::OpenApi3Schema s = OpenApi3::OpenApi3Loader::fromString(spec, True);
+        s.getSchemaObjectAt(\"#/components/schemas/Pet\").getDataType();
+    });
+}
+# a document loader that the host lent
+string sub lent_jsonld(JsonLd::FileJsonLdDocumentLoader l, string path) {
+    return run(sub () { l.loadDocument(path); });
+}
+# the schemas that REST client modules deliver
+string sub stripe() {
+    return run(sub () { StripeDataProvider::StripeSchema::getSchema(); });
+}
+string sub fireworks() {
+    return run(sub () { FireworksDataProvider::FireworksSchema::getActionSets(); });
+}
+# an EDIFACT cache that the host lent
+string sub lent_cache(EdifactUtil::EdifactDirectoryCache c) {
+    return run(sub () { c.loadSchema(\"D96A\"); });
+}
+string sub cache_release(string root, string release) {
+    return run(sub () { EdifactUtil::EdifactDirectoryCache c(root); c.getReleaseRoot(release); });
+}
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-6980-loaders-");
+    }
+
+    constructor() : QUnit::Test("FileApisRestrictedLoaders", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("loaders called by restricted code, " + m, sub () { directTest(m); });
+            addTestCase("external references, " + m, sub () { refTest(m); });
+            addTestCase("objects of the host and module files, " + m, sub () { lentTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! writes a file with the given content
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+    }
+
+    #! the loaders and the file or directory that each one reads
+    private hash<string, string> getLoaders(string dir) {
+        hash<string, string> rv = {
+            "swagger": dir + "/swagger.json",
+            "openapi3": dir + "/openapi3.json",
+            "asyncapi": dir + "/asyncapi.json",
+            "restschema": dir + "/openapi3.json",
+            "yaml-load": dir + "/schema.yaml",
+            "yaml-loadYaml": dir + "/schema.yaml",
+            "dataschema": dir + "/data.ysm",
+            "tokenizer": dir + "/source.qc",
+            "provenance": dir + "/source.qc",
+            "edifact-dir": dir,
+            "edifact-cache": dir + "/cache",
+            "jsonld": dir + "/doc.jsonld",
+            "hl7v2-schema-dp": dir + "/hl7.qv",
+        };
+%ifndef NoXml
+        rv."hl7v2-xsd-dir" = dir;
+%endif
+        return rv;
+    }
+
+    #! creates the files of a case in a new directory
+    private string setUp(string name) {
+        string dir = tmp.path + "/" + name;
+        mkdir(dir);
+        FileApisRestrictedLoadersTest::writeFile(dir + "/swagger.json", make_json({"swagger": "2.0",
+            "info": {"title": "t", "version": "1"}, "paths": {}}));
+        FileApisRestrictedLoadersTest::writeFile(dir + "/openapi3.json", make_json({"openapi": "3.0.0",
+            "info": {"title": "t", "version": "1"}, "paths": {}}));
+        FileApisRestrictedLoadersTest::writeFile(dir + "/asyncapi.json", make_json({"asyncapi": "3.0.0",
+            "info": {"title": "t", "version": "1"}}));
+        FileApisRestrictedLoadersTest::writeFile(dir + "/schema.yaml", "type: object\n");
+        FileApisRestrictedLoadersTest::writeFile(dir + "/data.ysm", "type: object\n");
+        FileApisRestrictedLoadersTest::writeFile(dir + "/source.qc", "# source\n");
+        FileApisRestrictedLoadersTest::writeFile(dir + "/doc.jsonld", "{}");
+        FileApisRestrictedLoadersTest::writeFile(dir + "/hl7.qv", "x");
+        return dir;
+    }
+
+    #! Code restricted from the file system that calls a loader with a path is refused before the file is read
+    private directTest(string mode) {
+        string dir = setUp("direct-" + mode);
+        string before = ReadOnlyFile::readTextFile(dir + "/source.qc");
+        Program nofs = getProgram("nofs", mode);
+        foreach hash<auto> i in (getLoaders(dir).pairIterator()) {
+            assertEq("PERMISSION-DENIED", nofs.callFunction("load", i.key, i.value), "nofs " + i.key + " " + mode);
+        }
+        # nothing was written or created
+        assertEq(before, ReadOnlyFile::readTextFile(dir + "/source.qc"), "nofs provenance: unchanged " + mode);
+        assertFalse(path_exists(dir + "/cache"), "nofs EDIFACT cache: nothing created " + mode);
+
+        # an unrestricted caller is not refused
+        Program unr = getProgram("unrestricted", mode);
+        foreach string what in (("swagger", "openapi3", "asyncapi", "restschema", "yaml-load", "yaml-loadYaml",
+                "tokenizer", "jsonld")) {
+            assertEq("ok", unr.callFunction("load", what, getLoaders(dir){what}), "unrestricted " + what + " "
+                + mode);
+        }
+        # the file is read: the errors of the content of the test files
+        hash<string, string> errs = {
+            "dataschema": "DATA-SCHEMA-ERROR",
+            "provenance": "REST-SCHEMA-IMPORT-ERROR",
+            "edifact-dir": "ok",
+            "edifact-cache": "ok",
+            "hl7v2-schema-dp": "RUNTIME-CAST-ERROR",
+        };
+%ifndef NoXml
+        # a directory with no schema files
+        errs."hl7v2-xsd-dir" = "HL7V2-SCHEMA-GEN-ERROR";
+%endif
+        foreach hash<auto> i in (errs.pairIterator()) {
+            assertEq(i.value, unr.callFunction("load", i.key, getLoaders(dir){i.key}), "unrestricted " + i.key
+                + " " + mode);
+        }
+        # a release names one directory of an EDIFACT cache
+        foreach string release in (("../x", "a/b", "..", "")) {
+            assertEq("EDIFACT-CACHE-ERROR", unr.callFunction("cache_release", dir + "/cache", release),
+                sprintf("EDIFACT release %y %s", release, mode));
+        }
+    }
+
+    #! A file that an external reference names is refused for code restricted from the file system, also when the
+    #! schema reaches the loader through other library code
+    private refTest(string mode) {
+        string dir = tmp.path + "/ref-" + mode;
+        mkdir(dir);
+        FileApisRestrictedLoadersTest::writeFile(dir + "/ext.json", make_json({"Thing": {"type": "object",
+            "properties": {"a": {"type": "string"}}}}));
+        string ref = dir + "/ext.json#/Thing";
+        string swagger = make_json({"swagger": "2.0", "info": {"title": "t", "version": "1"}, "paths": {
+            "/x": {"get": {"responses": {"200": {"description": "ok", "schema": {"$ref": ref}}}}},
+        }});
+        string openapi3 = make_json({"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {
+            "/x": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {
+                "schema": {"$ref": ref}}}}}}},
+        }});
+        Program nofs = getProgram("nofs", mode);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("from_string", "swagger", swagger), "nofs swagger $ref "
+            + mode);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("from_string", "openapi3", openapi3), "nofs openapi3 $ref "
+            + mode);
+        # through a data provider: the provider's module is the immediate caller of the loader
+        assertEq("PERMISSION-DENIED", nofs.callFunction("dp_from_string", openapi3), "nofs data provider $ref "
+            + mode);
+        Program unr = getProgram("unrestricted", mode);
+        assertEq("ok", unr.callFunction("from_string", "swagger", swagger), "unrestricted swagger $ref " + mode);
+        assertEq("ok", unr.callFunction("from_string", "openapi3", openapi3), "unrestricted openapi3 $ref " + mode);
+        assertEq("ok", unr.callFunction("dp_from_string", openapi3), "unrestricted data provider $ref " + mode);
+
+        # a discriminator mapping that names a file is resolved when the schema is used
+        string disc = getDiscriminatorSchema(dir);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("discriminate_own", disc), "nofs discriminator " + mode);
+        assertEq("ok", unr.callFunction("discriminate_own", disc), "unrestricted discriminator " + mode);
+        # the schema of the host, lent to restricted code
+        OpenApi3::OpenApi3Schema s = OpenApi3::OpenApi3Loader::fromString(disc, True);
+        # the host's schema reads its references for the code that it is lent to
+        assertEq("ok", nofs.callFunction("discriminate", s), "lent schema discriminator " + mode);
+        OpenApi3::OpenApi3Schema s2 = OpenApi3::OpenApi3Loader::fromString(disc, True);
+        assertEq("ok", unr.callFunction("discriminate", s2), "unrestricted host schema discriminator " + mode);
+
+        # a reference that the code that the schema is lent to gives is that code's input: a file that the document
+        # does not name is refused for it
+        FileApisRestrictedLoadersTest::writeFile(dir + "/secret.json", make_json({"Secret": {"type": "string"}}));
+        OpenApi3::OpenApi3Schema s3 = OpenApi3::OpenApi3Loader::fromString(openapi3, True);
+        Swagger::SwaggerSchema w3 = Swagger::SwaggerLoader::fromString(swagger, True);
+        foreach object o in ((s3, w3)) {
+            string k = get_class_name(o) + " " + mode;
+            assertEq("PERMISSION-DENIED", nofs.callFunction("resolve", o, dir + "/secret.json#/Secret"),
+                "lent schema: a reference of the borrower " + k);
+            # the document's own reference
+            assertEq("ok", nofs.callFunction("resolve", o, ref), "lent schema: a reference of the document " + k);
+            assertEq("ok", unr.callFunction("resolve", o, dir + "/secret.json#/Secret"),
+                "unrestricted: a reference of the caller " + k);
+        }
+
+        # a reference of the document under a property whose name is that of an extension or example keyword
+        {
+            FileApisRestrictedLoadersTest::writeFile(dir + "/ext2.json", make_json({"Other": {"type": "string"}}));
+            string ref2 = dir + "/ext2.json#/Other";
+            OpenApi3::OpenApi3Schema sx = OpenApi3::OpenApi3Loader::fromString(make_json({"openapi": "3.0.0",
+                "info": {"title": "t", "version": "1"}, "paths": {}, "components": {"schemas": {"Holder": {
+                    "type": "object", "properties": {"x-holder": {"$ref": ref2}, "example": {"$ref": ref2}},
+                }}},
+            }), True);
+            assertEq("ok", nofs.callFunction("resolve", sx, ref2), "lent schema: a reference under an x- property "
+                + mode);
+        }
+
+        # an import callback of the host is given only the references of the document for the code that the schema is
+        # lent to
+        {
+            list<string> imported = ();
+            code imp = string sub (string name) {
+                push imported, name;
+                return make_json({"Thing": {"type": "object"}, "Secret": {"type": "string"}});
+            };
+            OpenApi3::OpenApi3Schema si = OpenApi3::OpenApi3Loader::fromString(openapi3, True, {"try_import": imp});
+            int n = imported.size();
+            assertEq("PERMISSION-DENIED", nofs.callFunction("resolve", si, "other.json#/Secret"),
+                "lent schema with an import callback: a reference of the borrower " + mode);
+            assertEq(n, imported.size(), "lent schema with an import callback: nothing imported " + mode);
+            assertEq("ok", nofs.callFunction("resolve", si, ref), "lent schema with an import callback: a reference "
+                "of the document " + mode);
+        }
+
+        # a schema of the host that was serialized and deserialized keeps the references of its document
+        {
+            OpenApi3::OpenApi3Schema sd = Serializable::deserialize(Serializable::serialize(
+                OpenApi3::OpenApi3Loader::fromString(disc, True)));
+            assertEq("ok", nofs.callFunction("discriminate", sd), "deserialized lent schema discriminator " + mode);
+            # the code that deserializes a schema decides
+            binary data = Serializable::serialize(OpenApi3::OpenApi3Loader::fromString(disc, True));
+            assertEq("PERMISSION-DENIED", nofs.callFunction("deserialize_discriminate", data),
+                "schema deserialized by restricted code " + mode);
+            assertEq("ok", unr.callFunction("deserialize_discriminate", data),
+                "schema deserialized by unrestricted code " + mode);
+        }
+    }
+
+    #! returns a schema whose discriminator maps a value to a schema in a file
+    private string getDiscriminatorSchema(string dir) {
+        FileApisRestrictedLoadersTest::writeFile(dir + "/cat.json", make_json({"Cat": {"type": "object",
+            "properties": {"kind": {"type": "string"}, "meow": {"type": "string"}}}}));
+        return make_json({"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {},
+            "components": {"schemas": {
+                "Pet": {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}},
+                    "required": ("kind",),
+                    "discriminator": {"propertyName": "kind", "mapping": {"cat": dir + "/cat.json#/Cat"}},
+                },
+            }},
+        });
+    }
+
+    #! Objects of the host refuse the paths of the code that they are lent to; a module loads its own files
+    private lentTest(string mode) {
+        string dir = setUp("lent-" + mode);
+        Program nofs = getProgram("nofs", mode);
+        JsonLd::FileJsonLdDocumentLoader l();
+        assertEq("PERMISSION-DENIED", nofs.callFunction("lent_jsonld", l, dir + "/doc.jsonld"),
+            "lent JSON-LD document loader " + mode);
+        assertEq("ok", getProgram("unrestricted", mode).callFunction("lent_jsonld", l, dir + "/doc.jsonld"),
+            "unrestricted JSON-LD document loader " + mode);
+        # REST client modules load the schemas that they deliver for restricted code (in trusted builds: a value of
+        # the action catalog, and a LazySharedValue)
+        assertEq("ok", nofs.callFunction("stripe"), "the schema of a REST client module for restricted code "
+            + mode);
+        assertEq("ok", nofs.callFunction("fireworks"), "the schemas of a REST client module for restricted code "
+            + mode);
+        # an EDIFACT cache that the host created with its own root
+        EdifactUtil::EdifactDirectoryCache c(dir + "/host-cache");
+        assertEq("ok", nofs.callFunction("lent_cache", c), "lent EDIFACT cache " + mode);
+    }
+
+    #! returns a Program of the given kind
+    private Program getProgram(string kind, string mode) {
+        Program p(PO_NEW_STYLE | (kind == "nofs" ? PO_NO_FILESYSTEM : 0));
+        p.setExecMode(Modes{mode});
+%ifdef NoXml
+        p.define("NoXml", True);
+%endif
+        p.parse(Source, kind);
+        return p;
+    }
+}

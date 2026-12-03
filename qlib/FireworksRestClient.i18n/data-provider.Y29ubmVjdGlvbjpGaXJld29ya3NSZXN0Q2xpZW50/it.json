@@ -16,7 +16,7 @@
           "message": "Il modello di chat di Fireworks utilizzato dai client LLM quando questa connessione viene selezionata per la chat.\n\nI modelli di chat costituiscono una famiglia separata rispetto ai modelli di embedding e non possono essere usati in modo intercambiabile.\n\nValori di esempio: `accounts/fireworks/models/gpt-oss-120b` (il valore predefinito)"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Modello di chat"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -32,7 +32,7 @@
           "message": "La versione dell'API da utilizzare."
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Versione API"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -44,7 +44,7 @@
           "message": "La chiave API di Fireworks AI usata per l'autenticazione Bearer.\n\nOttieni la tua chiave API dal [Dashboard di Fireworks](https://fireworks.ai/account/api-keys)."
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.RmlyZXdvcmtzUmVzdENsaWVudA.scheme.RmlyZXdvcmtzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

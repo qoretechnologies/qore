@@ -236,9 +236,22 @@ const SEEK_END = SEEK_END;
     object that trusted code marked with @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()": code
     that a sandbox governs, or that acts for sandboxed code, can read and write through them as its
     @ref no-terminal-io "terminal I/O" permission allows, but cannot change their state (the methods that open or close
-    them, redirect them, or change their encoding, position, locks, terminal attributes, owner or event queue raise
-    \c SHARED-OBJECT-ERROR for it); code that no sandbox governs can still change them (see
-    <a href="https://github.com/qoretechnologies/qore/issues/7670">issue #7670</a>)
+    them, redirect them, or change their encoding, position, locks, terminal attributes, owner, mode or event queue
+    raise \c SHARED-OBJECT-ERROR for it); code that no sandbox governs can still change them (see
+    <a href="https://github.com/qoretechnologies/qore/issues/7670">issue #7670</a>).  The rule follows the descriptor:
+    such code cannot redirect a %File onto a standard I/O object, or onto a %File whose descriptor shares the open file
+    description of one, and the methods that act on what the descriptor refers to (ReadOnlyFile::setPos(), lock(),
+    lockBlocking(), chown(), chmod(), linkUnnamed(), setTerminalAttributes()) raise \c SHARED-OBJECT-ERROR for it
+    also with a %File whose descriptor shares the open file description of a standard I/O object after
+    File::redirect() (see <a href="https://github.com/qoretechnologies/qore/issues/8338">issue #8338</a>).  A
+    descriptor numbered 0, 1 or 2 is a standard stream whatever object holds it: a descriptor that such code opens
+    (also with File::getPipe() or a file stream) never takes one of these numbers when the process has it closed, and a
+    %File whose descriptor has one is refused to such code as the standard I/O objects are, also for the methods that
+    close or replace its descriptor (open(), open2(), close(), redirect(), ReadOnlyFile::startPollRead()) (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8347">issue #8347</a>).  A %File that shared the open
+    file description of a standard stream stays refused until its own descriptor is closed or replaced, also when the
+    standard stream was redirected elsewhere since: the description may still be a standard stream's through a
+    descriptor that the %File cannot see
 
     The events raised by this object are listed in the following table:
 
@@ -255,7 +268,7 @@ const SEEK_END = SEEK_END;
     @since %Qore 3.0 writes to a nonblocking descriptor wait for room instead of failing with a
     \c FILE-WRITE-ERROR exception (\c EAGAIN)
  */
-qclass File [system_constructor=FILE_system_constructor; arg=File* f; vparent=ReadOnlyFile; dom=FILESYSTEM];
+qclass File [system_constructor=FILE_system_constructor; arg=File* f; vparent=ReadOnlyFile; dom=FILESYSTEM; values_visitor=qore_file_check_values];
 
 //! Creates the %File object
 /** It accepts one optional argument that will set the default @ref character_encoding "character encoding" for the file (only affects reading and writing string data)
@@ -349,7 +362,7 @@ int File::open(string path, softint flags = O_RDONLY, softint mode = 0666, *stri
    if (check_terminal_io(self, "File::open", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::open", xsink))
+   if (check_standard_descriptor_change(self, *f, "File::open", xsink))
       return QoreValue();
 
    // a path with a NUL character names no file; the open fails with EINVAL before the sandbox check
@@ -399,7 +412,7 @@ nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, 
    if (check_terminal_io(self, "File::open2", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::open2", xsink))
+   if (check_standard_descriptor_change(self, *f, "File::open2", xsink))
       return QoreValue();
 
    if (q_check_path(*path, "FILE-OPEN2-ERROR", xsink)) {
@@ -408,6 +421,199 @@ nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, 
 
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
    f->open2(xsink, path->getBuffer(), flags, mode, qe);
+}
+
+//! Creates and opens an unnamed file in a directory; throws an exception on failure
+/** The file is created in the directory given without a name (Linux \c O_TMPFILE): it can be written (and read with
+    \c O_RDWR) like any open file, but it is not visible in the directory, and it disappears when it is closed, also
+    when the object is destroyed, unless File::linkUnnamed() gave it a name.  Code that must publish a file only when it
+    is complete, and never leave anything behind if it cannot, creates it here, writes it and links it to its path.
+    No name has to be removed for that, so a @ref Qore::SandboxManager "sandbox" filesystem policy that allows creating
+    files in the directory, but not deleting them, is enough (see @ref sandbox_unnamed_files).
+
+    If the %File was open, it is closed only once the unnamed file has been created: an error or a refusal leaves it
+    open.  The file has no name until it is linked:
+    ReadOnlyFile::getFileName() returns @ref nothing for it.
+
+    @par Example:
+    @code{.py}
+File f();
+f.openUnnamed("/var/spool/out", 0640);
+f.write(data);
+f.linkUnnamed("/var/spool/out/invoice.pdf");
+    @endcode
+
+    @par Events:
+    @ref EVENT_OPEN_FILE, @ref EVENT_FILE_OPENED, with the directory as the file name
+
+    @param dir the directory to create the file in
+    @param mode permission bits of the file, to which the process's umask is applied (as with File::open2()); see
+    File::chmod() to set them exactly
+    @param flags the access of the file: \c O_WRONLY (the default) or \c O_RDWR; no other flags are accepted
+    @param encoding the name of the @ref character_encoding "character encoding" for the %File; if this argument is
+    not given, the %File will be tagged with the @ref character_encoding "character encoding" given in the
+    @ref File::constructor() "constructor"
+
+    @throw UNNAMED-FILE-UNSUPPORTED the system or the file system of the directory cannot create unnamed files: they
+    are supported only on Linux (since 3.11), on the file systems that support \c O_TMPFILE (such as ext4, XFS, Btrfs
+    and tmpfs, but not NFS); nothing was created
+    @throw FILE-OPEN2-ERROR the file cannot be created in the directory (ex: it does not exist, or it cannot be
+    written), or \a flags is not \c O_WRONLY or \c O_RDWR; the path contains a NUL character (see
+    @ref path_nul_characters)
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow creating
+    and writing (with \c O_RDWR also reading) in the directory
+    @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
+    @ref stdout, @ref stderr) when @ref no-terminal-io is set
+
+    @note
+    - the method is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain, as is the whole class
+    - under a sandbox filesystem policy, the directory is opened along the path that the policy checked, without
+      following a symbolic link that replaced a component of it afterwards
+
+    @see File::linkUnnamed()
+
+    @since %Qore 3.0
+ */
+nothing File::openUnnamed(string dir, softint mode = 0666, softint flags = O_WRONLY, *string encoding)
+        [flags=NAMED_ARGS] {
+   if (check_terminal_io(self, "File::openUnnamed", xsink))
+      return QoreValue();
+
+   if (check_system_object_change(self, "File::openUnnamed", xsink))
+      return QoreValue();
+
+   if (q_check_path(*dir, "FILE-OPEN2-ERROR", xsink)) {
+      return QoreValue();
+   }
+
+   qore_qf_private* priv = qore_qf_private::get(*f);
+   if (priv->special_file) {
+      xsink->raiseException("FILE-OPEN2-ERROR", "system files cannot be reopened");
+      return QoreValue();
+   }
+
+   const QoreEncoding* qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
+   priv->openUnnamed(dir->c_str(), (int)flags, (int)mode, qe, xsink);
+}
+
+//! Gives the unnamed file opened with File::openUnnamed() a name, which must not exist
+/** The file appears at \a path, with all the data written to it, in one atomic step that never replaces an entry at
+    \a path: an existing file, directory or symbolic link (also a dangling one, which is not followed), also one
+    created concurrently, makes the call fail with \c PATH-EXISTS-ERROR, and nothing is changed.  The %File stays open;
+    ReadOnlyFile::getFileName() returns \a path afterwards.
+
+    The file can be given a name only once, and only in the file system of the directory that it was created in.
+
+    On Linux before 6.10, a process without the \c CAP_DAC_READ_SEARCH capability cannot link a file by its
+    descriptor; the file is then linked through its \c /proc/self/fd entry, which reaches the open file itself, as the
+    Linux documentation of \c O_TMPFILE describes.
+
+    @par Example:
+    @code{.py}
+File f();
+f.openUnnamed("/var/spool/out");
+f.write(data);
+try {
+    f.linkUnnamed("/var/spool/out/invoice.pdf");
+} catch (hash<ExceptionInfo> ex) {
+    if (ex.err == "PATH-EXISTS-ERROR") {
+        # another process delivered the invoice first; the unnamed file disappears when it is closed
+        f.close();
+    }
+    rethrow;
+}
+    @endcode
+
+    @param path the path of the file, which must not exist
+
+    @throw PATH-EXISTS-ERROR an entry exists at \a path; nothing was changed
+    @throw FILE-LINK-ERROR the %File is not open, it is not an unnamed file opened with File::openUnnamed(), it has
+    been linked already, \a path is on another file system (\c EXDEV), its directory does not exist, or the link
+    failed for another reason given in the message; the path contains a NUL character (see @ref path_nul_characters)
+    @throw UNNAMED-FILE-UNSUPPORTED the system requires a privilege to link the file by its descriptor, and
+    \c /proc/self/fd is not available to link it; nothing was created
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow creating
+    and writing a file at \a path (and reading it, for a file opened for reading and writing); or a policy governs the
+    calling code, and the file was created by code that no policy governed, or in a directory where the policy of the
+    calling code does not allow creating and writing files (the file must have been created where the calling code could
+    have created it)
+    @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
+    @ref stdout, @ref stderr) when @ref no-terminal-io is set
+
+    @note
+    - the link is a creation of \a path: a sandbox filesystem policy must allow creating and writing it, but not
+      deleting anything; the directory of \a path is pinned along the path that the policy checked, so that the file
+      is linked in the directory that the policy allowed, also if a component of the path is replaced afterwards
+    - the method is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain, as is the whole class
+
+    @see File::openUnnamed()
+
+    @since %Qore 3.0
+ */
+nothing File::linkUnnamed(string path) [flags=NAMED_ARGS] {
+   if (check_terminal_io(self, "File::linkUnnamed", xsink))
+      return QoreValue();
+
+   // it acts on the file behind the descriptor, as chown() does (qore#8338)
+   if (check_standard_stream_change(self, *f, "File::linkUnnamed", xsink))
+      return QoreValue();
+
+   if (q_check_path(*path, "FILE-LINK-ERROR", xsink)) {
+      return QoreValue();
+   }
+
+   qore_qf_private::get(*f)->linkUnnamed(path->c_str(), xsink);
+}
+
+//! Changes the permission bits of the open file
+/** The mode is set exactly, without the process's umask, through the open descriptor (\c fchmod()), so that it
+    changes the file that is open, whatever its path names now; also an unnamed file opened with
+    File::openUnnamed() before it is linked.
+
+    @par Platform Availability:
+    @ref Qore::Option::HAVE_UNIX_FILEMGT
+
+    @par Example:
+    @code{.py}
+f.chmod(0640);
+    @endcode
+
+    @param mode the permission bits of the file
+
+    @throw FILE-CHMOD-ERROR the %File is not open, or the operation failed
+    @throw MISSING-FEATURE-ERROR this method is not supported on this platform; check Option::HAVE_UNIX_FILEMGT
+    before calling this method to avoid this exception
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow writing
+    the file: both its name and the file that it is open on, which the name may no longer reach (a link that it was
+    opened through, or a directory of its path renamed since), must allow writing, and a file whose name was removed
+    since it was opened is refused; for an unnamed file, a policy that restricts the filesystem governs the calling
+    code, and the file was created
+    by code that no policy governed, or in a directory where the policy of the calling code does not allow creating
+    and writing files (as for File::linkUnnamed()); or a policy that restricts the filesystem governs the calling
+    code, and the file has no name that the policy can be applied to (ex: a standard stream that another file was
+    redirected to, a pipe, or an unnamed file that was linked through another object that shares its descriptor)
+    @throw SHARED-OBJECT-ERROR code that a restricting sandbox or a sandbox with an isolation domain governs called it
+    on a standard I/O object, or on a %File whose descriptor shares the open file description of one (see
+    @ref Qore::File "File")
+    @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin,
+    @ref stdout, @ref stderr) when @ref no-terminal-io is set
+
+    @since %Qore 3.0
+ */
+nothing File::chmod(softint mode) [flags=NAMED_ARGS] {
+#ifndef _Q_WINDOWS
+   if (check_terminal_io(self, "File::chmod", xsink))
+      return QoreValue();
+
+   // it acts on the file behind the descriptor, as chown() does (qore#8338)
+   if (check_standard_stream_change(self, *f, "File::chmod", xsink))
+      return QoreValue();
+
+   qore_qf_private::get(*f)->chmod((int)mode, xsink);
+   return QoreValue();
+#else
+   return missing_method_error("File::chmod", "UNIX_FILEMGT", xsink);
+#endif
 }
 
 //! Flushes the file's buffer to disk
@@ -911,7 +1117,7 @@ int File::lock(softint[doc] lock_type = F_RDLCK, softint[doc] start = 0, softint
    if (check_terminal_io(self, "lock", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "lock", xsink))
+   if (check_standard_stream_change(self, *f, "lock", xsink))
       return QoreValue();
 
    struct flock fl;
@@ -959,7 +1165,7 @@ nothing File::lockBlocking(softint[doc] lock_type = F_RDLCK, softint[doc] start 
    if (check_terminal_io(self, "File::lockBlocking", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::lockBlocking", xsink))
+   if (check_standard_stream_change(self, *f, "File::lockBlocking", xsink))
       return QoreValue();
 
    struct flock fl;
@@ -1032,15 +1238,19 @@ f.chown(0, 0);
     @throw FILE-CHOWN-ERROR %File is not open or the chown operation failed
     @throw MISSING-FEATURE-ERROR this method is not supported on this platform; check Option::HAVE_UNIX_FILEMGT before calling this method to avoid this exception
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin, @ref stdout, @ref stderr) when @ref no-terminal-io is set
-    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow
-    the file to be written
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow writing
+    the file, as for File::chmod(): both its name and the file that it is open on must allow writing, and a file whose
+    name was removed since it was opened is refused; for an unnamed file, the policy of the calling code must allow
+    creating and writing files in the directory where code that a policy governed created it; a file without a name
+    that the policy can be applied to (ex: a standard stream that another file was redirected to, or a pipe from
+    File::getPipe()) is refused when the policy restricts the filesystem
  */
 nothing File::chown(softint owner, softint group = -1) [flags=NAMED_ARGS] {
 #ifdef HAVE_CHOWN
    if (check_terminal_io(self, "File::chown", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::chown", xsink))
+   if (check_standard_stream_change(self, *f, "File::chown", xsink))
       return QoreValue();
 
    f->chown((uid_t)owner, (gid_t)group, xsink);
@@ -1157,7 +1367,7 @@ nothing File::setTerminalAttributes(softint action = TCSANOW, TermIOS[QoreTermIO
    if (check_terminal_io(self, "File::setTerminalAttributes", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::setTerminalAttributes", xsink))
+   if (check_standard_stream_change(self, *f, "File::setTerminalAttributes", xsink))
       return QoreValue();
 
    qore_file_ops(f).setTerminalAttributes(action, *termios, xsink);
@@ -1179,11 +1389,22 @@ stderr.redirect(my_file);
     @throw FILE-REDIRECT-ERROR the underlying call to \c dup2() failed
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called on or with a system constant object (@ref stdin,
     @ref stdout, @ref stderr) when @ref no-terminal-io is set
+    @throw SANDBOX-OBJECT-ACCESS-ERROR the calling code is sandboxed at the enforcement level of tenant isolation (or
+    acts for such code), and its sandbox did not create the current object or \a target_file (see
+    @ref sandbox_file_redirect)
+    @throw SHARED-OBJECT-ERROR code that a restricting sandbox or a sandbox with an isolation domain governs called it
+    on or with a standard I/O object, or with a %File whose descriptor shares the open file description of one (see
+    @ref Qore::File "File")
 
     @note Once this method has been successfully executed, the file descriptor of the current object mirrors all
     operations of the argument's file descriptor and vice-versa, however the internal state and file path information
     is not kept synchronized between the linked objects in %Qore, which must be taken into consideration when
     performing operations on objects linked through calls to this method.
+
+    @note The current object refers to the descriptor of \a target_file afterwards, with the provenance of the current
+    object (the code that created it), not that of \a target_file: sandboxed code at the enforcement level of tenant
+    isolation therefore redirects only between files that its sandbox created, in either direction, and a file that
+    the host or another tenant lends it cannot be redirected to or from (see @ref sandbox_file_redirect)
 
     @note The method holds the locks of both files while it redirects the descriptor; they are taken in the same order
     whichever of the two files is redirected to the other, so that redirects in opposite directions between the same
@@ -1196,10 +1417,16 @@ nothing File::redirect(Qore::File[File] target_file) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "File::redirect", xsink) || check_terminal_io(obj_target_file, "File::redirect", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "File::redirect", xsink))
+    // the standard I/O objects: the object and the target (a File redirected onto a standard stream would share its
+    // open file description; qore#8338)
+    if (check_system_object_change(self, "File::redirect", xsink)
+        || check_system_object_change(obj_target_file, "File::redirect", xsink))
         return QoreValue();
 
-    f->redirect(**target_file, xsink);
+    // a File whose own descriptor is a standard descriptor would replace the process's standard stream, and a target
+    // that is or shares a standard stream would be shared (qore#8338, qore#8347): checked with both files locked
+    // the calling code must own both objects (qore#8356): checked after the standard-stream rule
+    qore_file_redirect_guarded(*f, **target_file, *self, *obj_target_file, xsink);
 }
 
 //! Returns a hash with read and write files on an internal FIFO pipe
@@ -1227,6 +1454,19 @@ static hash<PipeInfo> File::getPipe() {
     if (prc) {
         xsink->raiseErrnoException("PIPE-ERROR", errno, "failed to create pipe");
         return QoreValue();
+    }
+    // for code that the standard-stream rule restricts, an end never takes the number of a standard descriptor that
+    // the process has closed (qore#8347)
+    for (int i = 0; i < 2; ++i) {
+        int nfd = qore_qf_private::moveFromStandardDescriptor(pipefd[i]);
+        if (nfd < 0) {
+            int err = errno;
+            // the end that failed is closed already
+            ::close(pipefd[1 - i]);
+            xsink->raiseErrnoException("PIPE-ERROR", err, "failed to create pipe");
+            return QoreValue();
+        }
+        pipefd[i] = nfd;
     }
 
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclPipeInfo, xsink), xsink);

@@ -96,8 +96,9 @@ class T {
     reference to the object alive for at least as long as the thread, or pass the object itself as an argument.
 
     The @ref delete "delete operator" destroys an object unconditionally and is not deferred by a running background
-    thread; a thread still executing a method of a deleted object throws \c OBJECT-ALREADY-DELETED on its next member
-    or method access.
+    thread; a thread still executing a method of a deleted object throws \c OBJECT-ALREADY-DELETED on its next access
+    of a member of \c self (a read, also as <tt>self.</tt><em>member</em>, or a write) or method call, while other code
+    reads no value from a member of the deleted object (see @ref deleted_object_member_reads).
 
     @section threading_and_variables Threading and Variables
 
@@ -379,24 +380,41 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
 
     @subsection cancel_api Cancellation API
 
-    The thread cancellation API consists of three functions:
+    The thread cancellation API consists of these functions and of the
+    @ref Qore::Thread::CancellationScope "CancellationScope" class (see @ref cancel_scopes):
 
     |!Function|!Description
     |@ref Qore::cancel_thread() "cancel_thread(int tid, *string reason)"|Sets the cancellation flag on the target \
         thread identified by TID; an optional reason string is included in the \c THREAD-CANCELLED exception; returns \
         @ref True if the thread was found and the flag was set, @ref False if the thread has already exited
     |@ref Qore::thread_cancelled() "thread_cancelled()"|Returns @ref True if cancellation has been requested for the \
-        current thread; this is a lightweight check (one atomic load) that does not raise an exception
-    |@ref Qore::clear_thread_cancel() "clear_thread_cancel()"|Clears the cancellation flag for the current thread, \
-        allowing the thread to continue running and pass through check points without triggering the exception again
+        current thread (an external request or the request of an active scope); this is a lightweight check (one \
+        atomic load) that does not raise an exception
+    |@ref Qore::thread_cancel_info() "thread_cancel_info()"|Returns the request that the next check point would \
+        raise, as a @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash, or @ref nothing
+    |@ref Qore::clear_thread_cancel() "clear_thread_cancel()"|Discards the external requests of the current thread \
+        (those of @ref Qore::cancel_thread() "cancel_thread()"), allowing the thread to continue running and pass \
+        through check points without triggering the exception again; never the request of a scope
+    |@ref Qore::Thread::CancellationScope "CancellationScope"|Bounds the code that the current thread runs with a \
+        request of its own (a deadline or \c cancel()), which only its release withdraws
     |@ref Qore::defer_thread_cancel() "defer_thread_cancel(code cleanup, ...)"|Calls \a cleanup with cancellation and \
         program interruption deferred, so that a @ref cancel_cleanup "cleanup critical section" can complete; the \
         request is left pending and is raised again at the first check point after the call returns
 
     @ref Qore::cancel_thread() "cancel_thread()", @ref Qore::clear_thread_cancel() "clear_thread_cancel()", and
     @ref Qore::defer_thread_cancel() "defer_thread_cancel()" require the \c THREAD_CONTROL functional domain.
-    @ref Qore::thread_cancelled() "thread_cancelled()" only requires \c THREAD_INFO, so any code can poll its own
-    cancellation status.
+    @ref Qore::thread_cancelled() "thread_cancelled()" and @ref Qore::thread_cancel_info() "thread_cancel_info()"
+    only require \c THREAD_INFO, so any code can poll its own cancellation status.  A
+    @ref Qore::Thread::CancellationScope "CancellationScope" needs no domain on its own thread; requesting the scope
+    of another thread needs thread control.
+
+    The argument (\c arg) of every \c THREAD-CANCELLED exception is a hash with the keys of a
+    @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash, which tells the request's \c source (\c "thread" for an
+    external request, \c "scope" for the request of a scope), its \c reason and, for a scope, its \c scope_id.  It is
+    an untyped hash (\c hash<auto>), so that a handler of any exception can read a key that the arguments of other
+    errors have, such as the \c status_code of an HTTP error, and get @ref nothing instead of an \c INVALID-MEMBER
+    exception; @ref Qore::thread_cancel_info() "thread_cancel_info()" returns the same keys as a
+    @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash.
 
     @note Attempting to cancel the current thread raises a \c THREAD-CANCEL-ERROR exception. Cancelling an
     already-cancelled thread updates the reason string.
@@ -471,14 +489,79 @@ done.waitForZero();
 try {
     process_data();
 } catch (hash<auto> ex) {
-    if (ex.err == "THREAD-CANCELLED") {
-        # clear the flag so this thread can continue; the request is discarded and cannot be restored
+    if (ex.err == "THREAD-CANCELLED" && ex.arg.source == "thread") {
+        # clear the external requests so this thread can continue; they are discarded and cannot be restored
         clear_thread_cancel();
         save_partial_results();
         close_connections();
     }
 }
     @endcode
+
+    @ref Qore::clear_thread_cancel() "clear_thread_cancel()" discards every external request of the thread, also
+    those of other requesters (code with a sandbox scope discards only the request of its own %Program).  Code that
+    bounds its own work, such as a deadline or a retry budget, withdraws only its own request by making it through
+    a @ref cancel_scopes "cancellation scope", so that a shutdown requested meanwhile is never lost.
+
+    @anchor cancel_scopes
+    @subsection cancel_scopes_section Cancellation Scopes
+
+    A @ref Qore::Thread::CancellationScope "CancellationScope" bounds the code that the current thread runs while the
+    scope is active with a cancellation request of its own, made by its deadline or by
+    @ref Qore::Thread::CancellationScope::cancel() "CancellationScope::cancel()" from any thread.  The request is
+    raised as \c THREAD-CANCELLED at every check point of the thread until the scope is released, and never after;
+    releasing the scope withdraws only its own request.  Every other request (an external request, the request of
+    another scope, a @ref sandbox_resources "sandbox limit", a @ref sandbox_interrupt "program interrupt") stays
+    pending and is raised at the next check point.
+
+    @par Example: A step with a deadline of its own
+    @code{.py}
+%modern
+hash<auto> sub mount_step(int budget_ms) {
+    CancellationScope scope(budget_ms, "mount budget");
+    try {
+        return step();
+    } catch (hash<ExceptionInfo> ex) {
+        if (!scope.isOwn(ex)) {
+            # someone else's request (a shutdown, an outer deadline): still pending, handled outside
+            rethrow;
+        }
+        # withdraw our own request first: inside an active requested scope every check point raises it again
+        scope.release();
+        throw "MOUNT-BUDGET-EXCEEDED", ex.desc;
+    }
+}
+    @endcode
+
+    @ref Qore::Thread::CancellationScope::run() "CancellationScope::run()" runs code in a scope that is released
+    however the code ends.
+
+    |!Rule|!Behavior
+    |Delivery order|The broadest request pending is raised first: a sandbox limit, an external request, a %Program \
+        interrupt, then the outermost requested scope; an inner deadline handler therefore never starts another \
+        attempt while a shutdown or an outer deadline is pending: it sees a request that is not its own and rethrows
+    |Stickiness|The request of a scope is raised at every check point (outside a deferral) until the scope is \
+        released; the first request of a scope wins (a later \c cancel() returns @ref False, a later deadline does \
+        nothing)
+    |Nesting|Scopes nest and may be released in any order; an inner scope cannot extend an outer deadline
+    |Deferral|The request of a scope is deferred by @ref Qore::defer_thread_cancel() "defer_thread_cancel()" and in \
+        the @ref cancel_destructors "destructor of a trusted class" like an external request; a scope released \
+        during the deferral delivers nothing; a wait in a trusted destructor is not woken by it
+    |Withdrawal|Only the scope's release withdraws its request; @ref Qore::clear_thread_cancel() \
+        "clear_thread_cancel()" never does
+    |Threads|A scope covers only the code of the thread that created it; threads started inside it are not covered
+    |Lifetime|A scope is released by \c release(), by the destruction of its object (in any thread), and when its \
+        thread or the @ref Qore::Thread::ThreadPool "ThreadPool" task that created it ends, so a scope that outlives \
+        its task never cancels a later task on the same worker; a scope that the code of a sandboxed %Program \
+        creates is released when the call into that %Program returns, so it never bounds its caller's code
+    |Visibility|The reason and the ID of a scope (in the exception's \c arg and description, and in \
+        @ref Qore::thread_cancel_info() "thread_cancel_info()") are given only where the code of the %Program that \
+        created the scope runs; other code sees only that a scope was requested, and whether by its deadline
+    |Limits|A thread can have at most 1024 active scopes; in a sandbox call with a memory limit, the memory of a \
+        scope is charged to the limit
+
+    A blocked wait is woken by the request of a scope as by any other request.  The deadlines of all scopes are
+    handled by one process-wide watchdog thread, without polling.
 
     @anchor cancel_cleanup
     @subsection cancel_cleanup_section Cleanup Critical Sections
@@ -525,7 +608,9 @@ release() {
     runs after that code has returned - thread-resource cleanup, object destructors, and thread-local data deletion at
     thread teardown, and the same work when a @ref Qore::Thread::ThreadPool "ThreadPool" or async I/O worker finishes a
     task - runs with the request already ended, so it cannot be aborted part-way through, and a request aimed at one
-    pooled task never cancels an unrelated later task on the same worker thread.
+    pooled task never cancels an unrelated later task on the same worker thread.  A request made for a
+    @ref Qore::Thread::ThreadPool "ThreadPool" worker or an async I/O callback worker while it runs no task applies to
+    no task, and is discarded when its next task starts.
 
     @anchor cancel_destructors
     @subsection cancel_destructors_section Destructors on a Cancelled Thread
@@ -609,6 +694,22 @@ background sub () {
     @ref Qore::defer_thread_cancel() "defer_thread_cancel()", making cancellation effectively unavoidable. This is intentional: it ensures that
     untrusted code cannot ignore cancellation requests from the host environment.  Trusted code that can defer still
     cannot make a thread permanently uncancellable, because the deferral ends when the cleanup call returns.
+
+    Code of a sandboxed %Program can create and use @ref cancel_scopes "cancellation scopes" on its own thread without
+    the \c THREAD_CONTROL domain: a scope only adds a request against its own code, and it cannot withdraw, reorder
+    or defer any other request; a sandbox limit, a program interrupt and the requests of the host are raised before
+    the request of a scope.  Requesting the scope of another thread with
+    @ref Qore::Thread::CancellationScope::cancel() "CancellationScope::cancel()" needs thread control, as
+    @ref Qore::cancel_thread() "cancel_thread()" does.
+
+    A scope that the code of a sandboxed %Program creates is released when the call into that %Program returns, also
+    when the code runs in another %Program (a method of its class imported there, for example).  During that call
+    the scope bounds all the code that the call runs, including host and module code that the sandboxed code calls,
+    so its request can be raised in that code (without the scope's reason and ID).  A
+    @ref Qore::cancel_thread() "cancel_thread()" request of a sandboxed %Program is raised in the same code, as it
+    applies to the threads in any call that originated in the %Program; it is bound to the %Program, while the
+    request of a scope is bound to the call that created the scope and ends with it.  Host code that sandboxed code
+    can call must therefore be exception-safe at its cancellation points, as it must be for any cancellation.
 
     Sandboxed code never runs with cancellation deferred: @ref Qore::defer_thread_cancel() "defer_thread_cancel()"
     called by sandboxed code only calls its code, and when trusted code defers cancellation (in

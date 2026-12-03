@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - AOT code generation and linking, and the reader of the AOT image
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -10,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTMethodDefaultNewlineTest
@@ -53,9 +54,9 @@ class AOTMethodDefaultNewlineTest inherits QUnit::Test {
     return (c.m(), c.tricky(), C::s(), c.self_call(), c.m(\"given\"));
 }
 ";
-        #! the output of calls(): %y prints the newlines of the strings as they are
-        const Expected = "m(\"c\nfoo\")\ntricky(\"x\n@qore-module:Fake\nC\n\")\ns(\"s\nbar\n\")\nm(\"c\nfoo\")\n"
-            "m(\"given\")\n";
+        #! the output of calls(): %y prints the newlines of the strings as escapes (qore#301)
+        const Expected = "m(\"c\\nfoo\")\ntricky(\"x\\n@qore-module:Fake\\nC\\n\")\ns(\"s\\nbar\\n\")\n"
+            "m(\"c\\nfoo\")\nm(\"given\")\n";
     }
 
     constructor() : QUnit::Test("AOTMethodDefaultNewlineTest", "1.0", \ARGV) {
@@ -81,8 +82,18 @@ class AOTMethodDefaultNewlineTest inherits QUnit::Test {
         return path;
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     #! the parts of encoded method variant references, as the AOT loader reads them
@@ -120,14 +131,15 @@ class AOTMethodDefaultNewlineTest inherits QUnit::Test {
             + "C c();\n"
             + "printf(\"%s\\n\", c.m());\n"
             + "map printf(\"%s\\n\", $1), calls();\n");
-        string expected = "m(\"c\nfoo\")\n" + Expected;
-        assertEq(expected, run(sprintf("%s -b %s", qore_bin, src)), "interpreter baseline");
+        string expected = "m(\"c\\nfoo\")\n" + Expected;
+        assertEq(expected, runProgram(sprintf("%s -b %s", qore_bin, src), "interpreter baseline"),
+            "interpreter baseline");
 
         string bin = tmp.path + "/t";
         string out = run(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -o %s %s", libqore_dir, libqore_dir, qcc_bin,
             bin, src));
         assertTrue(is_file(bin), "compiled: " + out);
-        assertEq(expected, run(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, bin)),
+        assertEq(expected, runProgram(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, bin), "compiled program"),
             "the compiled program prints what the interpreter prints");
     }
 
@@ -155,7 +167,7 @@ printf(\"%s\\n\", c.m());
 printf(\"%s\\n\", AOTDefNl::C::s());
 map printf(\"%s\\n\", $1), AOTDefNl::calls();
 ");
-        string expected = "m(\"c\nfoo\")\ns(\"s\nbar\n\")\n" + Expected;
+        string expected = "m(\"c\\nfoo\")\ns(\"s\\nbar\\n\")\n" + Expected;
 
         string qmod = qmod_dir + "/AOTDefNl.qmod";
         string out = run(sprintf("QORE_LIBDIR=%s %s -b --compile-module --output %s %s", libqore_dir, qore_bin, qmod,
@@ -163,7 +175,9 @@ map printf(\"%s\\n\", $1), AOTDefNl::calls();
         assertTrue(is_file(qmod), "compiled the module: " + out);
 
         string cmd = "LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b --enable-debug %s";
-        assertEq(expected, run(sprintf(cmd, libqore_dir, src_dir, qore_bin, script)), "source module");
-        assertEq(expected, run(sprintf(cmd, libqore_dir, qmod_dir, qore_bin, script)), "AOT module");
+        assertEq(expected, runProgram(sprintf(cmd, libqore_dir, src_dir, qore_bin, script), "source module"),
+            "source module");
+        assertEq(expected, runProgram(sprintf(cmd, libqore_dir, qmod_dir, qore_bin, script), "AOT module"),
+            "AOT module");
     }
 }

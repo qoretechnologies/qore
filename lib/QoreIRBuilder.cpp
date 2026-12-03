@@ -163,9 +163,26 @@ static void qore_ir_refine_binary_int_range(QoreIRFunction* func,
     func->setValueFacts(result, facts);
 }
 
+bool qore_ir_method_call_may_run_override(const QoreMethod* method, const AbstractQoreFunctionVariant* variant) {
+    if (method && (method->isStatic() || method->getClass()->isFinal())) {
+        return false;
+    }
+    const MethodVariantBase* mvb = variant ? variant->getMethodVariantBase() : nullptr;
+    if (!mvb) {
+        return true;
+    }
+    if (mvb->isNonOverridable()) {
+        return false;
+    }
+    const QoreClass* qc = mvb->getClass();
+    return !qc || !qc->isFinal();
+}
+
 void QoreIRBuilder::setCallResultOwnership(QoreIRValue value,
-        const AbstractQoreFunctionVariant* variant) {
-    const QoreTypeInfo* type_info = variant ? variant->getReturnTypeInfo() : nullptr;
+        const AbstractQoreFunctionVariant* variant, const QoreMethod* method) {
+    // the declared return type of a method does not bind an override, which can return any value (qore#8037)
+    const QoreTypeInfo* type_info = variant && !(method && qore_ir_method_call_may_run_override(method, variant))
+        ? variant->getReturnTypeInfo() : nullptr;
     const QoreTypeInfo* value_type = type_info ? qore_get_value_type(type_info) : nullptr;
     QoreIRValueFacts facts;
     facts.type_info = type_info;
@@ -173,6 +190,38 @@ void QoreIRBuilder::setCallResultOwnership(QoreIRValue value,
     facts.ownership = QoreTypeInfo::isType(value_type, NT_BOOLEAN)
         ? QoreIRValueOwnership::ReferenceFree
         : QoreIRValueOwnership::Owned;
+    func->setValueFacts(value, facts);
+}
+
+bool qore_ir_store_type_is_exact(const QoreTypeInfo* ti) {
+    // a type that NOTHING passes unchanged, as a member can have no value whatever its type
+    if (!QoreTypeInfo::hasType(ti) || !QoreTypeInfo::parseAcceptsReturns(ti, NT_NOTHING)
+            || QoreTypeInfo::mayRequireFilter(ti, QoreValue()) || QoreTypeInfo::isReference(ti)
+            || QoreTypeInfo::isSoftListType(ti) || qore_type_contains_type_parameter(ti)) {
+        return false;
+    }
+    const QoreTypeInfo* value_type = qore_get_value_type(ti);
+    if (value_type == objectTypeInfo) {
+        return true;
+    }
+    // a class type is not one: an assignment checks the access of the class of the object from the class context
+    // of the assignment (private inheritance), which can differ from that of the member's assignment
+    return QoreTypeInfo::getUniqueReturnHashDecl(value_type)
+        || QoreTypeInfo::getUniqueReturnComplexHash(value_type)
+        || QoreTypeInfo::getUniqueReturnComplexList(value_type);
+}
+
+void QoreIRBuilder::setSelfMemberFacts(QoreIRValue value, const QoreTypeInfo* member_type) {
+    if (!value.isValid() || QORE_ENV_IS_SET("QORE_DISABLE_IR_EXACT_SELF_MEMBER_STORE")
+            || !qore_ir_store_type_is_exact(member_type)) {
+        return;
+    }
+    QoreIRValueFacts facts;
+    if (const QoreIRValueFacts* old = func->getValueFacts(value)) {
+        facts = *old;
+    }
+    facts.representation = QoreIRValueRepresentation::Boxed;
+    facts.exact_lvalue_type = member_type;
     func->setValueFacts(value, facts);
 }
 
@@ -1099,9 +1148,12 @@ QoreIRInstruction* QoreIRBuilder::createHashSetKeyValue(QoreIRValue hash, QoreIR
     return inst;
 }
 
-QoreIRInstruction* QoreIRBuilder::createIteratorCreateReverse(QoreIRValue iterable,
+QoreIRIteratorCreateInstruction* QoreIRBuilder::createIteratorCreateReverse(QoreIRValue iterable,
         const QoreProgramLocation* loc) {
-    auto inst = append<QoreIRInstruction>(QoreIROpcode::IteratorCreateReverse);
+    // an iterator-create instruction, so that a foldr has the exit lists of a fold (qore#8076); its iterable is its
+    // operand, as before, not QoreIRIteratorCreateInstruction::iterable
+    auto inst = append<QoreIRIteratorCreateInstruction>(QoreIRValue());
+    inst->opcode = QoreIROpcode::IteratorCreateReverse;
     inst->loc = loc;
     inst->operands.push_back(iterable);
     inst->result = func->createValue();
@@ -1141,6 +1193,16 @@ QoreIRInstruction* QoreIRBuilder::createSetImplicitArgv(QoreIRValue argv_list, c
     auto inst = append<QoreIRInstruction>(QoreIROpcode::SetImplicitArgv);
     inst->loc = loc;
     inst->operands.push_back(argv_list);
+    inst->result = func->createValue();  // Result is old context for later restoration
+    return inst;
+}
+
+QoreIRInstruction* QoreIRBuilder::createSetImplicitArgs(QoreIRValue value0, QoreIRValue value1,
+        const QoreProgramLocation* loc) {
+    auto inst = append<QoreIRInstruction>(QoreIROpcode::SetImplicitArgv);
+    inst->loc = loc;
+    inst->operands.push_back(value0);
+    inst->operands.push_back(value1);
     inst->result = func->createValue();  // Result is old context for later restoration
     return inst;
 }
@@ -1321,7 +1383,7 @@ QoreIRCallMethodDirectInstruction* QoreIRBuilder::createCallMethodDirect(const Q
     inst->loc = loc;
     inst->result = func->createValue();
     inst->operands = args;
-    setCallResultOwnership(inst->result, variant);
+    setCallResultOwnership(inst->result, variant, method);
     // Check if any argument is a reference type (may be modified by callee)
     inst->has_ref_args = checkRefArgs(variant);
     return inst;
@@ -1336,7 +1398,7 @@ QoreIRInvokeMethodDirectInstruction* QoreIRBuilder::createInvokeMethodDirect(con
     inst->loc = loc;
     inst->result = func->createValue();
     inst->operands = args;
-    setCallResultOwnership(inst->result, variant);
+    setCallResultOwnership(inst->result, variant, method);
     // Check if any argument is a reference type (may be modified by callee)
     inst->has_ref_args = checkRefArgs(variant);
     return inst;

@@ -384,7 +384,7 @@ public class ZohoInvoiceRestConnection inherits RestClient::RestConnection {
                     "default_value": ZohoInvoiceRestClientBase::DefaultData,
                 }),
                 "subdomain": <ConnectionOptionInfo>{
-                    "display_name": "Sub Domain",
+                    "display_name": "Sub domain",
                     "short_desc": "Zoho subdomain",
                     "type": "string",
                     "desc": "Select the Zoho subdomain for your account.",

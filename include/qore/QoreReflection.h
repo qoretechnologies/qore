@@ -32,6 +32,22 @@
 
 #define _QORE_QOREREFLECTION_H
 
+#include <qore/QoreParseOptions.h>
+
+class QoreExternalProgramLocation;
+class QoreClass;
+class QoreNamespace;
+class QoreProgram;
+class QoreTypeInfo;
+class QoreValue;
+class QoreString;
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class ExceptionSink;
+
+#include <qore/common.h>
+
 //! external wrapper class for function and call variants
 /** @since %Qore 0.9
 */
@@ -357,12 +373,14 @@ public:
     DLLEXPORT unsigned numVariants() const;
 
     //! evaluates the function with the given variant (which must belong to the function) and program (where the function must be defined) and returns the result
-    /** @note Do not use this function with class methods
+    /** The functional domains of the variant, also of a fixed \a variant, are checked as when the call selects the
+        variant: against the options of the Program that the call runs in (the Program that defines a user variant,
+        otherwise \a pgm), and the domains declared on a user variant against those of the code making the call, which
+        is \a pgm if the call enters it first (a function that another Program defines, called in a \a pgm that is not
+        the current Program), otherwise the calling code.  The check of a builtin variant of an uncontrolled API
+        includes the restriction classes that its runtime does not enforce (qore#7832), as that of a call does.
 
-        @note A fixed variant is run without any check of its functional domains (also not of the restriction
-        classes of an uncontrolled API, qore#7832): trusted C++ code that runs it for other code checks them itself
-        (QoreExternalVariant::getDomain(), qore_variant_uncontrolled_api_refused_classes()), or uses the form that
-        takes a QoreReflectionCaller
+        @note Do not use this function with class methods
     */
     DLLEXPORT QoreValue evalFunction(const QoreExternalVariant* variant, const QoreListNode* args, QoreProgram* pgm,
             ExceptionSink* xsink) const;
@@ -427,6 +445,17 @@ public:
     */
     DLLEXPORT int64 getCodeFlags() const;
 
+    //! returns flags common to the variants that a caller may see
+    /** As getCodeFlags(), but a user variant that a user module does not export is excluded when the export
+        boundary of \a pgm applies to \a caller (see QoreReflectionCaller::canSeeVariant()).
+
+        @param pgm the Program where the function is defined
+        @param caller the code inspecting the function
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int64 getCodeFlags(const QoreProgram* pgm, const class QoreReflectionCaller& caller) const;
+
 private:
     //! not implemented
     DLLLOCAL QoreExternalFunction();
@@ -452,10 +481,31 @@ public:
     DLLEXPORT const QoreMethod* getMethod() const;
 
     //! evaluates the function with the given variant (which must belong to the method) and program (where the method must be defined) and returns the result
+    /** The call is decided as a direct call of the method from the calling code: if the class of the method has a
+        Program of its own (its source Program, or the Program of the namespace that a builtin class without one was
+        added to) and the calling code runs in another Program than \a pgm, \a pgm is not entered, the method call
+        enters the Program of the class, and the functional domains of the variant are checked against the options of
+        that Program and, for a builtin method, against those of the calling code; otherwise \a pgm is entered and
+        the domains are checked against the options of the calling code.  A fixed \a variant is checked in the same
+        way (see QoreObject::evalMethodVariant()).
+
+        @param obj the object to call the method on
+        @param variant the variant to call, or nullptr to select it for the arguments
+        @param args the arguments
+        @param pgm the Program where the method is defined
+        @param xsink raises \c INVALID-FUNCTION-ACCESS if the call is not allowed
+    */
     DLLEXPORT QoreValue evalNormalMethod(QoreObject* obj, const QoreExternalMethodVariant* variant,
             const QoreListNode* args, QoreProgram* pgm, ExceptionSink* xsink) const;
 
     //! evaluates the method as a static method with the given variant (which must belong to the method) and program (where the method must be defined) and returns the result
+    /** The call is decided as by evalNormalMethod().
+
+        @param variant the variant to call, or nullptr to select it for the arguments
+        @param args the arguments
+        @param pgm the Program where the method is defined
+        @param xsink raises \c INVALID-FUNCTION-ACCESS if the call is not allowed
+    */
     DLLEXPORT QoreValue evalStaticMethod(const QoreExternalMethodVariant* variant, const QoreListNode* args,
             QoreProgram* pgm, ExceptionSink* xsink) const;
 
@@ -760,6 +810,34 @@ DLLEXPORT type_vec_t* qore_type_get_union_member_types(const QoreTypeInfo* ti);
 */
 DLLEXPORT bool qore_parse_options_allow_domain(const QoreParseOptions& po, int64 domain);
 
+//! Refuses a call of code in a functional domain of a class whose owning Program has been deleted
+/** A class without a source Program (as a builtin class that was added to the namespace of a Program at run time)
+    is owned by the Program of the namespace that declared it, whose options apply to the calls of its code.  Once
+    that namespace is destroyed with the Program, the class has no Program to decide such a call against: a call of
+    code of the class that has a functional domain is refused, as a direct call of a method of the class is
+    (\c PROGRAM-ERROR; see also a class copied into another namespace, which keeps the namespace that declared it).
+
+    @param cls the class whose code is called
+    @param domain the functional domains of the code called; nothing is refused if 0
+    @param xsink raises \c PROGRAM-ERROR if the call is refused
+
+    @return 0 if the call is not refused, -1 if it is (exception raised)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, ExceptionSink* xsink);
+
+//! Returns the description of functional domains for the error of code that may not use them
+/** Each domain is named with the parse option that restricts it, or that has to allow it, for example
+    \c "FILESYSTEM (restricted by PO_NO_FILESYSTEM)" or \c "DEBUGGER (requires PO_ALLOW_DEBUGGER)", as the errors of
+    the sandboxing restrictions name them (qore#152)
+
+    @param domain the functional domain bits (\c QDOM_*) to describe, normally those that the code may not use
+
+    @since %Qore 3.0
+*/
+DLLEXPORT std::string qore_describe_functional_domains(int64 domain);
+
 //! Returns the namespace in a Program's namespace tree that corresponds to a namespace, or nullptr if there is none
 /** A class, typed hash or enum declared in one Program and inherited by or imported into another keeps referring
     to the namespace where it was declared, which belongs to the declaring Program (or to the system namespace).
@@ -819,6 +897,26 @@ public:
         the target Program's restrictions do (only meaningful when the function returns false)
     */
     DLLEXPORT bool allowsDomain(int64 domain, const QoreProgram* target, bool* caller_refused = nullptr) const;
+
+    //! Returns true if the caller, the target Program and the Program that owns a class allow a functional domain
+    /** As allowsDomain(), for the code of a class: the Program that owns the class (its source Program, or the
+        Program whose namespace a builtin class without one was added to) runs the code of the class, and its options
+        apply to a call of it as well, also when it is not the target Program (the class of an object reached through
+        a reflection object of another Program, or of no Program).  A class that no Program owns (a builtin class of
+        the library or of a binary module) is checked as by allowsDomain().
+
+        @param domain the functional domain bits (\c QDOM_*)
+        @param cls the class whose code is called
+        @param target the Program the reflection object belongs to, or nullptr
+        @param caller_refused if non-null, set as by allowsDomain() (only meaningful when the function returns false)
+        @param xsink for the release of the reference to the class's source Program, if one was taken; raises
+        \c PROGRAM-ERROR if the Program that owned the class through its namespace has been deleted and \a domain is
+        not 0 (see qore_class_check_deleted_owner()); must not be nullptr
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool allowsClassDomain(int64 domain, const QoreClass* cls, const QoreProgram* target,
+            bool* caller_refused, ExceptionSink* xsink) const;
 
     //! Returns the runtime parse-option override that forces the caller's restrictions through a call
     /** The mask covers every functional domain the caller restricts and every explicitly-allowed domain the caller
@@ -1067,6 +1165,18 @@ class DLLEXPORT QoreReflectionCallCheckHelper {
 public:
     //! Sets the runtime parse options for checking a call into \a target on behalf of \a caller
     DLLEXPORT QoreReflectionCallCheckHelper(const QoreReflectionCaller& caller, const QoreProgram* target);
+
+    //! Sets the runtime parse options for checking a call of the code of the class \a cls into \a target
+    /** As the other constructor; in addition, if \a cls is owned by \a target without a source Program (a builtin
+        class added to the namespace of \a target at run time) and the caller runs in another Program, the runtime
+        parse options are switched to those of \a target, with the caller's restrictions applied, as a direct call of
+        a method of the class from another Program switches them: the reflection API enters \a target before the
+        call, so the call itself makes no such switch.
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreReflectionCallCheckHelper(const QoreReflectionCaller& caller, const QoreProgram* target,
+            const QoreClass* cls);
 
     //! Restores the runtime parse options
     DLLEXPORT ~QoreReflectionCallCheckHelper();

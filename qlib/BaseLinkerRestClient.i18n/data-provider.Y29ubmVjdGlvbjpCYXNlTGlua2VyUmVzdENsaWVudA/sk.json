@@ -24,7 +24,7 @@
           "message": "API token BaseLinker používaný na overenie identity. Odosiela sa na každú požiadavku ako hlavička `X-BLToken` (hrubý token, bez predpony `Bearer`).\n\n**Ako získať váš API token:**\n1. Prihláste sa do vášho panelu BaseLinker\n2. Otvorte **Účet a iné** → **Môj účet**\n3. Otvorte kartu **API**\n4. Vygenerujte nový token a skopírujte jeho hodnotu"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API token"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

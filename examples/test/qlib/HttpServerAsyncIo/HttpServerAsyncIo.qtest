@@ -394,6 +394,7 @@ public class HttpServerAsyncIoTest inherits QUnit::Test {
         addTestCase("Controller start/stop test", \controllerStartStopTest());
         addTestCase("persistent queue close completion signal",
             \persistentQueueCloseCompletionTest());
+        addTestCase("persistent queue header predicate", \persistentQueuePredicateTest());
         addTestCase("persistent queue replacement survives delayed cleanup",
             \persistentQueueReplacementTest());
         addTestCase("HttpAcceptPollOperation HTTP/2 mode test", \acceptPollHttp2ModeTest());
@@ -1244,6 +1245,21 @@ public class HttpServerAsyncIoTest inherits QUnit::Test {
         assertFalse(ctrl.signalPersistentQueuesForConnection(
             "unknown-persistent-close-test", close_ack),
             "unknown persistent queue is reported without blocking");
+    }
+
+    persistentQueuePredicateTest() {
+        AsyncSocketIoController io_ctrl(False);
+        HttpAsyncSocketIoController ctrl(io_ctrl);
+        Queue queue();
+        string key = "filtered-session";
+        ctrl.registerPersistentQueue(key, queue, bool sub (hash<auto> hdr) {
+            return hdr."x-session" == "mine";
+        });
+        on_exit ctrl.deregisterPersistentQueue(key);
+        assertFalse(ctrl.pushPersistentQueue(key, {"x-session": "other"}, {"id": 1}, NOTHING));
+        assertEq(0, queue.size());
+        assertTrue(ctrl.pushPersistentQueue(key, {"x-session": "mine"}, {"id": 2}, NOTHING));
+        assertEq(2, queue.get(1s).id);
     }
 
     persistentQueueReplacementTest() {

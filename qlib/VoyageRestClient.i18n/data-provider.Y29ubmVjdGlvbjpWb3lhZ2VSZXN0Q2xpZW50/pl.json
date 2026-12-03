@@ -16,7 +16,7 @@
           "message": "Wersja API do użycia"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Wersja API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Klucz interfejsu API Voyage AI używany do uwierzytelniania; wysyłany jako nagłówek `Authorization: Bearer`.\n\nPobierz swój klucz interfejsu API z [Panelu Voyager AI](https://dash.voyageai.com/)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Model embeddings Voyage AI używany przez klientów embeddings, gdy to połączenie jest wybrane do embeddings; wysyłany jako parametr `model` do punktu końcowego `/embeddings`.\n\nPrzykładowe wartości: `voyage-4-large` (najwyższa jakość), `voyage-4` (zrównoważone), `voyage-4-lite` (najszybsze; domyślne), `voyage-code-3` (kod źródłowy)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model osadzania"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Maksymalna liczba żądań embeddings na minutę, które klienci embeddings w jednym procesie wysyłają dla klucza interfejsu API i modelu tego połączenia; żądania przekraczające limit czekają zamiast kończyć się błędem HTTP 429.\n\nGdy nie ustawiono, używana jest wartość 95% opublikowanego limitu poziomu 1 (2000 żądań na minutę). Ustaw ją, aby użyć wyższego poziomu limitu, lub aby każdy proces miał swoją część, gdy kilka procesów używa tego samego klucza interfejsu API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.display_name": {
-          "source": "Embedding Requests Per Minute",
+          "source": "Embedding requests per minute",
           "message": "Żądania embeddings na minutę"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Model do rerankingu AI Voyage używany przez klientów rerankingowych, gdy ta połączenie jest wybrane do rerankingowania; wysyłany jako parametr `model` do punktu końcowego `/rerank`.\n\nModele rerankingowe to osobna rodzina w porównaniu do modeli embeddingowych i nie mogą być wymieniane między sobą.\n\nPrzykładowe wartości: `rerank-2.5` (najwyższa jakość), `rerank-2.5-lite` (najszybszy; domyślny), `rerank-2` (poprzednia generacja)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Model rerankingowy"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Maksymalna liczba żądań rerankingowych na minutę, które klienci rerankingowi w jednym procesie wysyłają dla klucza API i modelu rerankingowego tej połączenia; żądania przekraczające limit czekają zamiast kończyć się błędem HTTP 429.\n\nGdy nie ustawione, używana jest wartość 95% opublikowanego limitu poziomu 1 Voyage (2000 żądań na minutę). Modele rerankingowe są limitowane osobno od modeli embeddingowych"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.display_name": {
-          "source": "Reranking Requests Per Minute",
+          "source": "Reranking requests per minute",
           "message": "Żądania rerankingowe na minutę"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Maksymalna liczba tokenów rerankingowych na minutę, które klienci rerankingowi w jednym procesie wysyłają dla klucza API i modelu rerankingowego tej połączenia.\n\nGdy nie ustawione, używana jest wartość 95% opublikowanego limitu poziomu 1 dla modelu (4 miliony tokenów na minutę dla modeli `-lite`, 2 miliony dla pozostałych)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.display_name": {
-          "source": "Reranking Tokens Per Minute",
+          "source": "Reranking tokens per minute",
           "message": "Tokeny rerankingowe na minutę"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Maksymalna liczba tokenów embeddingowych na minutę, które klienty embeddingowe w jednym procesie wysyłają dla klucza API i modelu tej połączenia; żądania przekraczające limit czekają, zamiast kończyć się błędem HTTP 429.\n\nGdy nie ustawione, używana jest wartość 95% opublikowanego limitu poziomu 1 dla modelu (np. 16 milionów tokenów na minutę dla `voyage-4-lite`, 8 milionów dla `voyage-4` i 3 miliony dla `voyage-4-large`). Ustaw ją, aby użyć wyższego poziomu limitu, lub aby każdy proces miał swoją część, gdy kilka procesów używa tego samego klucza API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.display_name": {
-          "source": "Embedding Tokens Per Minute",
+          "source": "Embedding tokens per minute",
           "message": "Tokeny embeddingowe na minutę"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.short_desc": {

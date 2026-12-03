@@ -67,30 +67,30 @@ cast<hash<string, int>> of hash<HD>: changed {a: 5} type hash<string, int>
 new hash<string, int>: changed {a: 5} type hash<string, int>
 new hash<string, softint>: changed {a: 5} type hash<string, softint>
 new hash<HD>: changed {a: 5} type hash<HD>
-hash var: changed {a: 5} type hash
-hash<string, softint> var: changed {a: 5} type hash<string, softint>
-list var: changed [9] type list
-list<softint> var: changed [9] type list<softint>
+hash var: RUNTIME-TYPE-ERROR
+hash<string, softint> var: RUNTIME-TYPE-ERROR
+list var: RUNTIME-TYPE-ERROR
+list<softint> var: RUNTIME-TYPE-ERROR
 softlist<softint> var: changed [9] type list<softint>
-hash<auto> var: HASH-ERROR type hash<string, int>
+hash<auto> var: RUNTIME-TYPE-ERROR
 auto var (hash): HASH-ERROR type hash<string, int>
-list<auto> var: LIST-ERROR type list<int>
-*list<int> var: LIST-ERROR type list<int>
-hash<string, softint> var of plain hash: changed {a: 5} type hash<string, softint>
-list<softint> var of plain list: changed [9] type list<softint>
-return hash: changed {a: 5} type hash
-return list<softint>: changed [9] type list<softint>
-return list<auto>: LIST-ERROR type list<int>
-member hash: changed {a: 5} type hash
-member hash<auto>: HASH-ERROR type hash<string, int>
-member list<softint>: changed [9] type list<softint>
-element list<softint>: changed [9] type list<softint>
-param hash: changed {a: 5} type hash
-param hash<string, softint>: changed {a: 5} type hash<string, softint>
-param hash<auto>: HASH-ERROR type hash<string, int>
-param list: changed [9] type list
-param list<softint>: changed [9] type list<softint>
-param list<auto>: LIST-ERROR type list<int>
+list<auto> var: RUNTIME-TYPE-ERROR
+*list<int> var: no value
+hash<string, softint> var of plain hash: RUNTIME-TYPE-ERROR
+list<softint> var of plain list: RUNTIME-TYPE-ERROR
+return hash: RUNTIME-OVERLOAD-ERROR
+return list<softint>: RUNTIME-OVERLOAD-ERROR
+return list<auto>: RUNTIME-OVERLOAD-ERROR
+member hash: RUNTIME-TYPE-ERROR
+member hash<auto>: RUNTIME-TYPE-ERROR
+member list<softint>: RUNTIME-TYPE-ERROR
+element list<softint>: RUNTIME-TYPE-ERROR
+param hash: RUNTIME-OVERLOAD-ERROR
+param hash<string, softint>: RUNTIME-OVERLOAD-ERROR
+param hash<auto>: RUNTIME-OVERLOAD-ERROR
+param list: RUNTIME-OVERLOAD-ERROR
+param list<softint>: RUNTIME-OVERLOAD-ERROR
+param list<auto>: RUNTIME-OVERLOAD-ERROR
 weak hash: HASH-ERROR
 weak list: LIST-ERROR
 weak hashdecl hash: HASH-ERROR

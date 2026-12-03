@@ -21,6 +21,12 @@ class Test inherits QUnit::Test {
         addTestCase("GetOpt::parse(list)", \parseList());
         addTestCase("GetOpt named calls", \namedCallTest());
         addTestCase("leading wrapper options", \leadingTest());
+        addTestCase("options with descriptions", \descriptionTest());
+        addTestCase("invalid option hashes", \descriptionErrorTest());
+        addTestCase("usage text", \usageTest());
+        addTestCase("usage text wrapping", \usageWrapTest());
+        addTestCase("usage text width", \usageWidthTest());
+        addTestCase("a short string as a description", \shortStringDescriptionTest());
         set_return_value(main());
     }
 
@@ -94,5 +100,141 @@ class Test inherits QUnit::Test {
         h = GetOpt::parseExit(options: O, arguments: \l);
         assertEq("ooo", h.outd);
         assertEq((), l);
+    }
+
+    #! options given as a hash with a description parse as the same options given as a string (qore#1664)
+    descriptionTest() {
+        hash<auto> plain = {
+            "url": "u,url=s",
+            "verbose": "v,verbose:i+",
+            "list": "l,list=s@",
+            "help": "h,help",
+        };
+        hash<auto> described = {
+            "url": <GetOptOptionInfo>{"spec": "u,url=s", "description": "the URL"},
+            "verbose": {"spec": "v,verbose:i+", "description": "more output"},
+            # no description
+            "list": {"spec": "l,list=s@"},
+            "help": "h,help",
+        };
+        list<string> args = ("-u", "http://x", "-vv", "--list=a", "-l", "b", "file", "--help");
+        list<string> a1 = args;
+        list<string> a2 = args;
+        GetOpt g1(plain);
+        GetOpt g2(described);
+        hash<auto> h1 = g1.parse2(\a1);
+        assertEq(h1, g2.parse2(\a2));
+        assertEq({"url": "http://x", "verbose": 2, "list": ("a", "b"), "help": True}, h1);
+        assertEq(("file",), a2);
+        # the static methods take the hash too
+        a2 = args;
+        assertEq(h1, GetOpt::parseEx(described, \a2));
+        a2 = args;
+        assertEq(h1, GetOpt::parse(described, \a2));
+    }
+
+    #! an option hash without a valid option specification string or with an invalid key is refused
+    descriptionErrorTest() {
+        assertThrows("GETOPT-PARAMETER-ERROR", "no 'spec' string", sub () { GetOpt g({"a": {"description": "x"}}); });
+        assertThrows("GETOPT-PARAMETER-ERROR", "no 'spec' string", sub () { GetOpt g({"a": {"spec": 1}}); });
+        assertThrows("GETOPT-PARAMETER-ERROR", "description of option key 'a' is not a string",
+            sub () { GetOpt g({"a": {"spec": "a", "description": 1}}); });
+        assertThrows("GETOPT-PARAMETER-ERROR", "unknown key 'desc'",
+            sub () { GetOpt g({"a": {"spec": "a", "desc": "x"}}); });
+        assertThrows("GETOPT-PARAMETER-ERROR", "not a string or a hash", sub () { GetOpt g({"a": 1}); });
+        # the option specification string of a hash is checked as a string one is
+        assertThrows("GETOPT-OPTION-ERROR", sub () { GetOpt g({"a": {"spec": "a=x", "description": "x"}}); });
+        list<string> none = ();
+        assertThrows("GETOPT-PARAMETER-ERROR", sub () { GetOpt::parseEx({"a": {"spec": 1}}, \none); });
+    }
+
+    #! the usage text lists the options in their order with their names, values and descriptions (qore#1664)
+    usageTest() {
+        GetOpt g({
+            "url": <GetOptOptionInfo>{"spec": "u,url=s", "description": "the URL to connect to"},
+            "verbose": <GetOptOptionInfo>{"spec": "v,verbose:i+", "description": "more output; can be repeated"},
+            "help": "h,help",
+            "inc": {"spec": "I=s@", "description": "an include directory"},
+            "level": {"spec": "L:i", "description": "a level"},
+            "date": {"spec": "date=d", "description": "a date"},
+            "flt": {"spec": "f,factor:f", "description": "a factor"},
+            "bool": {"spec": "b=b", "description": "a flag"},
+            "hash": {"spec": "opt=h", "description": "a key=value pair"},
+        });
+        assertEq("  -u, --url=STRING        the URL to connect to\n"
+            + "  -v, --verbose[=INT]...  more output; can be repeated\n"
+            + "  -h, --help\n"
+            + "  -I STRING...            an include directory\n"
+            + "  -L[INT]                 a level\n"
+            + "  --date=DATE             a date\n"
+            + "  -f, --factor[=FLOAT]    a factor\n"
+            + "  -b BOOL                 a flag\n"
+            + "  --opt=HASH              a key=value pair\n", g.getUsage(80));
+        # the declaration order, not an alphabetical one
+        GetOpt o({"zeta": {"spec": "z", "description": "z"}, "alpha": {"spec": "a", "description": "a"}});
+        assertEq("  -z  z\n  -a  a\n", o.getUsage(20));
+        # no options
+        assertEq("", (new GetOpt({})).getUsage(40));
+        # options without descriptions
+        assertEq("  -x\n  --yy\n", (new GetOpt({"x": "x", "y": "yy"})).getUsage(40));
+        # the text is in UTF-8, also for descriptions in another encoding
+        GetOpt e({"x": {"spec": "x", "description": convert_encoding("caf\u00e9", "ISO-8859-1")}});
+        string u = e.getUsage(40);
+        assertEq("UTF-8", u.encoding());
+        assertEq("  -x  caf\u00e9\n", u);
+    }
+
+    #! descriptions are wrapped at the width, in a column that ends at two fifths of the width
+    usageWrapTest() {
+        GetOpt g({
+            "inc": {"spec": "I,include=s@", "description": "a directory to search for included files, given once "
+                "for each directory"},
+            "long": {"spec": "very-long-option-name=d", "description": "a date"},
+            "nl": {"spec": "n", "description": "first line\nsecond line"},
+            "word": {"spec": "w", "description": "a supercalifragilisticexpialidocious word"},
+            "utf8": {"spec": "u", "description": "\u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9"},
+        });
+        # width 50: the option column ends at 20; an option longer than that has its description on the next line
+        assertEq("  -I, --include=STRING...\n"
+            + "                    a directory to search for\n"
+            + "                    included files, given once for\n"
+            + "                    each directory\n"
+            + "  --very-long-option-name=DATE\n"
+            + "                    a date\n"
+            + "  -n                first line\n"
+            + "                    second line\n"
+            + "  -w                a\n"
+            + "                    supercalifragilisticexpialidocious\n"
+            + "                    word\n"
+            + "  -u                \u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9 \u00e9\u00e9\u00e9\u00e9\n", g.getUsage(50));
+        # every line fits the width, except a word that is longer than the room for the descriptions
+        foreach string line in (g.getUsage(50).split("\n")) {
+            if (line !~ /supercali/) {
+                assertLe(50, line.length(), line);
+            }
+        }
+    }
+
+    #! the width is checked; with no width, code that may not use the terminal gets 80 columns
+    usageWidthTest() {
+        GetOpt g({"x": {"spec": "x", "description": "x"}});
+        assertThrows("GETOPT-PARAMETER-ERROR", "from 20 to 100000", \g.getUsage(), 19);
+        assertThrows("GETOPT-PARAMETER-ERROR", "from 20 to 100000", \g.getUsage(), 0);
+        assertThrows("GETOPT-PARAMETER-ERROR", "from 20 to 100000", \g.getUsage(), -1);
+        assertThrows("GETOPT-PARAMETER-ERROR", "from 20 to 100000", \g.getUsage(), 100001);
+        assertEq("  -x  x\n", g.getUsage(20));
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        p.parse("string sub usage() { GetOpt g({\"x\": {\"spec\": \"x\", \"description\": strmul(\"word \", 30)}}); "
+            "return g.getUsage(); }", "usage-width");
+        GetOpt w({"x": {"spec": "x", "description": strmul("word ", 30)}});
+        assertEq(w.getUsage(80), p.callFunction("usage"));
+    }
+
+    #! a description held as an inline short string (up to 6 bytes, as the JIT and AOT code give a string such as the
+    #! result of type()) is read as a string: it has no string node (qore#7038)
+    shortStringDescriptionTest() {
+        string d = "x".type();
+        GetOpt g({"a": {"spec": "a", "description": d}, "b": {"spec": "b", "description": "abc"}});
+        assertEq("  -a  string\n  -b  abc\n", g.getUsage(40));
     }
 }

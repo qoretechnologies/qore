@@ -151,8 +151,9 @@ static QoreHashNode* socket_exec_poll_operation(QoreObject* self, QoreSocketObje
     key += std::to_string(++socket_qore_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", self->objectRefSelf(), xsink);
-    info->setKeyValue("spop", op_obj->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", self->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", op_obj->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -509,7 +510,7 @@ static int socket_exec_run_http_trailer_callback(const ResolvedCallReferenceNode
         case NT_NOTHING:
             break;
         case NT_HASH:
-            trailer = rv.release().get<QoreHashNode>();
+            trailer = rv.releaseAs<QoreHashNode>();
             break;
         default:
             xsink->raiseException("HTTP-TRAILER-ERROR", "chunked callback returned type '%s'; expecting 'hash' "
@@ -1700,7 +1701,7 @@ static QoreHashNode* socket_exec_read_http_chunked_body(QoreObject* self, QoreSo
                 "expected hash output from async chunked body read operation, got '%s'", rv->getFullTypeName());
             return nullptr;
         }
-        return rv.release().get<QoreHashNode>();
+        return rv.releaseAs<QoreHashNode>();
     }
 
     my_socket_priv* priv = my_socket_priv::getPriv(*s);
@@ -1843,7 +1844,7 @@ static QoreHashNode* socket_exec_read_server_sent_event(QoreObject* self, QoreSo
             "expected hash output from async SSE read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static int check_response_code(int status_code, ExceptionSink* xsink) {
@@ -1991,6 +1992,9 @@ hashdecl Qore::SocketPollInfo {
     int events;
 
     //! the pollable object to monitor
+    /** an object deleted while it is polled has no element in the result of
+        @ref Qore::Socket::poll() "Socket::poll()", as a deleted object is no value for this member
+    */
     Qore::AbstractPollableIoObject socket;
 
     //! Optional poll timeout hint in milliseconds for protocol-level timers (e.g., QUIC retransmission)
@@ -2549,6 +2553,11 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
         about UNIX sockets)
     |\c family|The network address family (see @ref network_address_family_constants)
     |\c familystr|A string describing the network address family (ex: \c "ipv4")
+    |\c v6only|(@ref Qore::Socket::getSocketInfo() "Socket::getSocketInfo()" only, for an IPv6 address) @ref True \
+        "True" if the socket accepts only IPv6 traffic, @ref False "False" if it is a dual-stack socket that also \
+        accepts IPv4 traffic as IPv4-mapped IPv6 addresses (the effective \c IPV6_V6ONLY socket option); not present \
+        for IPv4 and UNIX socket addresses nor in the hash returned by \
+        @ref Qore::Socket::getPeerInfo() "Socket::getPeerInfo()"
 */
 qclass Socket [public_members=*string source,*string source_host; flags=unsetPublicMemberFlag; arg=QoreSocketObject* s; dom=NETWORK; vparent=AbstractPollableIoObjectBase; guard=qore_socket_server_guard];
 
@@ -3057,7 +3066,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseAndReadHeader(int s
     // Compute the idle deadline in milliseconds
     // Note: the 'timeout' parameter type provides values in milliseconds
     // on the monotonic clock, which a step of the system clock does not move (#6150)
-    int64 now_ms = q_get_monotonic_us() / 1000;
+    int64 now_ms = qore_http_idle_clock_ms();
     int64 deadline_ms = now_ms + idle_timeout;
 
     // Create the fused poll operation
@@ -3142,7 +3151,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStreamAndReadHe
 
     // Compute the idle deadline in milliseconds
     // on the monotonic clock, which a step of the system clock does not move (#6150)
-    int64 now_ms = q_get_monotonic_us() / 1000;
+    int64 now_ms = qore_http_idle_clock_ms();
     int64 deadline_ms = now_ms + idle_timeout;
 
     // The InputStream may already be unassigned (from doResponse async capture); reassign it to this thread so
@@ -3242,7 +3251,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeade
     result->append(hdr_str.c_str(), hdr_str.size());
 
     // on the monotonic clock, which a step of the system clock does not move (#6150)
-    int64 now_ms = q_get_monotonic_us() / 1000;
+    int64 now_ms = qore_http_idle_clock_ms();
     int64 deadline_ms = now_ms + idle_timeout;
 
     // The InputStream may already be unassigned (from doResponse async capture); reassign it to this thread so
@@ -3866,6 +3875,8 @@ AbstractPollOperation<auto> Socket::startPollReadServerSentEvent() {
     The poll operation returned will upgrade a client connection to an SSL/TLS connection using any certificate and
     private key set for the socket.
 
+    If the handshake fails or the pending operation is discarded, the socket clears its pending TLS state.
+
     The @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" method returns a hash
     with the following keys:
     - \c secure: True if SSL/TLS is active on the socket
@@ -3876,7 +3887,9 @@ AbstractPollOperation<auto> Socket::startPollReadServerSentEvent() {
 */
 AbstractPollOperation<auto> Socket::startPollUpgradeClientToSSL() {
     s->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(s, xsink);
     ReferenceHolder<SocketPollOperationBase> poller(new SocketUpgradeClientSslPollOperation(xsink, s), xsink);
+    sock_ref.release();
     ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
@@ -3895,6 +3908,8 @@ AbstractPollOperation<auto> Socket::startPollUpgradeClientToSSL() {
     The poll operation returned will upgrade a server connection to an SSL/TLS connection using the certificate and
     private key set on the socket.
 
+    If the handshake fails or the pending operation is discarded, the socket clears its pending TLS state.
+
     The @ref Qore::AbstractPollOperation::getOutput() "AbstractPollOperation::getOutput()" method returns a hash
     with the following keys:
     - \c secure: True if SSL/TLS is active on the socket
@@ -3905,7 +3920,9 @@ AbstractPollOperation<auto> Socket::startPollUpgradeClientToSSL() {
 */
 AbstractPollOperation<auto> Socket::startPollUpgradeServerToSSL() {
     s->ref();
+    ReferenceHolder<QoreSocketObject> sock_ref(s, xsink);
     ReferenceHolder<SocketPollOperationBase> poller(new SocketUpgradeServerSslPollOperation(xsink, s), xsink);
+    sock_ref.release();
     ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
@@ -6743,7 +6760,9 @@ hash<auto> hdr = sock.readHTTPHeader();
     @param top_level @ref True (the default, deprecated) to give the fields at the top level as well, @ref False to
     give them only under \c "headers" and \c "trailers"
 
-    @note the setting is copied to the sockets that @ref accept() returns
+    @note the setting is copied to the sockets that @ref accept() returns; the HttpServer module sets it on its
+    sockets with its option
+    @ref HttpServer::HttpServerOptionInfo::http_fields_at_top_level "http_fields_at_top_level"
 
     @see @ref getHttpFieldsAtTopLevel()
 
@@ -7252,7 +7271,7 @@ AbstractPollOperation<auto> Socket::startPollIdleAndReadHttpHeader(timeout idle_
     SimpleRefHolder<BinaryNode> nothing_to_send(new BinaryNode);
 
     // on the monotonic clock, which a step of the system clock does not move (#6150)
-    int64 deadline_ms = q_get_monotonic_us() / 1000 + idle_timeout;
+    int64 deadline_ms = qore_http_idle_clock_ms() + idle_timeout;
 
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(
@@ -7393,8 +7412,14 @@ hash<auto> h = sock.getSocketInfo();
     @note On a stream socket, an IPv4 node is reported with its IPv4 address and @ref Qore::AF_INET "AF_INET", also
     when a dual-stack IPv6 socket carries the connection with the IPv4-mapped IPv6 address <tt>&#58;&#58;ffff:a.b.c.d</tt>
 
+    @note For an IPv6 address the hash has the \c v6only key, which tells whether the socket also accepts IPv4
+    traffic; a socket bound without a host (ex: with @ref Qore::Socket::bind() "Socket::bind()" and only a port) is a
+    dual-stack socket where the system supports it, and one bound to an explicit IPv6 address such as \c "::" has the
+    system default
+
     @since %Qore 0.8.8 added the \a host_lookup parameter
     @since %Qore 3.0 IPv4-mapped IPv6 addresses of stream sockets are reported as IPv4 addresses
+    @since %Qore 3.0 the \c v6only key is reported for IPv6 addresses
 */
 hash<auto> Socket::getSocketInfo(bool host_lookup = True) [guard=none; flags=NAMED_ARGS] {
     return s->getSocketInfo(xsink, host_lookup);
@@ -7821,7 +7846,11 @@ int Socket::getMaxChunkedBodySize() [guard=none; flags=CONSTANT] {
     of the trailer section of a chunked body (the chunked body readers) and of the size line of a chunk
     (readHTTPChunk() and the chunked body readers) raise an \c HTTP-HEADER-TOO-LARGE exception, and keep no more data
     in memory, if a peer sends more than this limit.  The size is that of the text received, with the line ends; for
-    a trailer section, it is the size of the whole section.
+    a trailer section, it is the size of the whole section.  The limit also applies to the header list of each header
+    block received on an HTTP/2 or HTTP/3 connection of the socket (counted as in RFC 9113 section 6.5.2): a stream
+    whose header list is larger is reset, so that a request is not dispatched and a client's request ends with an
+    error.  The HttpServer module answers an HTTP/1.x request whose header is too large with 431 (see its
+    \c max_header_size option).
 
     @param max_header_size the maximum size in bytes; 0 restores the default of 65536 bytes
 
@@ -7851,8 +7880,9 @@ int Socket::getMaxHeaderSize() [guard=none; flags=CONSTANT] {
     @ref Qore::Socket::startPollRecvUntilBytesString() "startPollRecvUntilBytesString()", the line steps of a
     @ref Qore::PollPipeline "PollPipeline" and the IMAP, POP3, SMTP and FTP clients that are built on them, raise a
     \c SOCKET-LINE-TOO-LARGE exception, and keep no more data in memory, if a peer sends a line larger than this limit.
-    The size is that of the line as received, with the line end.  A read until another pattern, such as the end of a
-    POP3 message, is not limited by this value.
+    The size is that of the line as received, with the line end; the lines of a multi-line reply, such as an SMTP or
+    FTP reply, count together against the limit.  A read until another pattern, such as the end of a POP3 message, is
+    not limited by this value (the \c max_response_size option of the Pop3Client module limits a message).
 
     @param max_line_size the maximum size in bytes; 0 restores the default of 1048576 bytes
 
@@ -7878,8 +7908,9 @@ int Socket::getMaxLineSize() [guard=none; flags=CONSTANT] {
 }
 
 //! Sets the maximum request body size for HTTP/2 streams (0 = unlimited)
-/** When set, HTTP/2 DATA frame accumulation exceeding this limit will cause
-    the stream to be reset with REFUSED_STREAM.
+/** When set, the rest of a request body that exceeds this limit is discarded, and the request is answered with an
+    error (HttpServer answers it with 413); the data of an extended CONNECT tunnel that exceeds it resets the tunnel
+    with \c ENHANCE_YOUR_CALM.
 
     @param max_request_body_size maximum body size in bytes; 0 means unlimited
 
@@ -7988,10 +8019,13 @@ l = Socket::poll(l, 2s);
     @note If a socket being polled is closed or deleted in a background thread, the poll operation is not interrupted
     on Linux; other platforms behave differently (macOS / Darwin interrupts the polling process in this case); for
     proper operation on all platforms, do not assume that the polling operation will return immediately if a socket
-    being polled is deleted in a background thread.
+    being polled is deleted in a background thread.  A socket deleted while it is polled has no element in the list
+    returned, as a deleted object is no value for the \a socket member of @ref Qore::SocketPollInfo "SocketPollInfo"
+    (see @ref type_deleted_values)
 
     @since %Qore 0.9.11
-    @since %Qore 3.0 an element whose object has no descriptor waits for its \c extra_fds and \c poll_timeout_ms
+    @since %Qore 3.0 an element whose object has no descriptor waits for its \c extra_fds and \c poll_timeout_ms, and
+    a socket deleted while it is polled has no element in the result
 */
 static list<hash<SocketPollInfo>> Socket::poll(
         list<hash<SocketPollInfo>> items, timeout timeout_ms) [flags=NAMED_ARGS] {
@@ -8140,6 +8174,16 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2Response(int stream_id, in
     if it was created in a different thread. The poll operation will call reassignThread()
     on the event loop thread.
 
+    While the bounds of the connection are set (see @ref setHttp2InputStreamSendBound()), the response is bounded by
+    the connection's minimum rate, which applies to all its streams together while one of them waits for the client
+    (see @ref checkHttp2StreamSendRate()): when the connection is found below it while the response waits for the
+    client, the stream is reset with \c RST_STREAM (\c CANCEL), the event is logged, and the operation fails with
+    \c STREAM-SEND-TIMEOUT.  The response's progress (the data that the client takes, or that is read from the
+    InputStream) then also renews the timeout of the operation in an I/O controller, which so bounds the time
+    without progress instead of the time of the whole response: a client that progresses slowly is not cut off by it,
+    while one that takes nothing at all still is.  Without the bounds, the response is not bounded by a rate, and the
+    operation's timeout covers the whole response.
+
     @param stream_id the HTTP/2 stream ID
     @param status_code the HTTP status code
     @param headers response headers (optional)
@@ -8150,6 +8194,9 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2Response(int stream_id, in
 
     @throw SOCKET-NOT-OPEN The socket is not connected
     @throw HTTP2-ERROR if no HTTP/2 session is available
+
+    The operation fails with \c STREAM-SEND-TIMEOUT if the client takes less than the connection's minimum rate (see
+    above)
 
     @since %Qore 3.0
 */
@@ -9287,6 +9334,9 @@ sock.sendQuicClientTrailers(stream_id, {"x-checksum": checksum});
     @param trailers the trailer fields; names are sent in lower case
 
     @throw QUIC-ERROR if no QUIC session is active, the stream ID is invalid, or the trailers cannot be sent
+    @throw QUIC-STREAM-RESET if the server reset the stream or stopped reading it with an error
+    @throw QUIC-STREAM-CLOSED if the server stopped reading the stream (STOP_SENDING) or closed it without an error,
+    as after its complete response to a request that it did not read to the end (RFC 9114 section 4.1.2)
 
     @since %Qore 3.0
 */
@@ -9372,6 +9422,12 @@ int Socket::waitForQuicClientStreamFlushed(int stream_id, timeout timeout_ms = 5
     takes nothing of a body for \a stall_timeout, are ended with \c RST_STREAM, and the event is logged.  The rest of a
     body whose \c END_STREAM frame has been sent is in the connection's send buffer, which a reset does not free: the
     connection is then ended instead, with an \c HTTP2-SEND-BOUND-ERROR exception in its operation.
+
+    The minimum rate of the bounds also applies to the responses that
+    @ref startPollSendHttp2StreamingResponse() and <tt>HttpServerAsyncIo::Http2PollOperation::startSendResponse()</tt>
+    send from an InputStream while they wait for the client, and while the bounds are set, the progress of such a
+    response renews the timeout of its operation in an I/O controller, which then bounds the time without progress
+    instead of the time of the whole response.
 
     The bounds of a connection are set once, with its first body; later calls are ignored.  Set on a socket that has
     no HTTP/2 session yet, they apply to the session that it gets; the bodies submitted before the bounds are set are
@@ -9894,6 +9950,17 @@ bool Socket::isQuicGoawayReceived(int session_id) [guard=none; flags=NAMED_ARGS]
     stream using the deferred data reader mechanism. This avoids buffering the
     entire response body in memory.
 
+    While the bounds of the connection are set (see @ref setQuicInputStreamSendBound() and
+    @ref Qore::Http3ServerPollOperation::setStreamSendBound() "Http3ServerPollOperation::setStreamSendBound()"), the
+    response is bounded by the connection's minimum rate, which applies to all its streams together while one of them
+    waits for the client (see @ref checkQuicStreamSendRate()): when the connection is found below it while the
+    response waits for the client, the stream is cancelled (\c H3_REQUEST_CANCELLED), the event is logged, and the
+    operation fails with \c STREAM-SEND-TIMEOUT.  The response's progress (the data that the client acknowledges, or
+    that is read from the InputStream) then also renews the timeout of the operation in an I/O controller, which so
+    bounds the time without progress instead of the time of the whole response: a client that progresses slowly is
+    not cut off by it, while one that acknowledges nothing at all still is.  Without the bounds, the response is not
+    bounded by a rate, and the operation's timeout covers the whole response.
+
     @param session_id the QUIC session ID from the request
     @param stream_id the HTTP/3 stream ID from the request
     @param status_code the HTTP/3 response status code
@@ -9909,7 +9976,8 @@ bool Socket::isQuicGoawayReceived(int session_id) [guard=none; flags=NAMED_ARGS]
     @throw SOCKET-NOT-OPEN if the socket is not open
 
     The operation fails with a \c HASH-SECRET-KEY-ERROR exception if no random source works to create the secret
-    key of the keyed hashes of the process (see @ref keyed_internal_tables)
+    key of the keyed hashes of the process (see @ref keyed_internal_tables), and with \c STREAM-SEND-TIMEOUT if the
+    client takes less than the connection's minimum rate (see above)
 
     @since %Qore 3.0
 */
@@ -10141,6 +10209,13 @@ int Socket::submitQuicStreamData(int session_id, int stream_id, *data body,
     a client that takes less than \a min_rate bytes per second on all its streams together, or that acknowledges
     nothing of a body for \a stall_timeout, are ended with \c RESET_STREAM, and the event is logged.
 
+    The minimum rate of the bounds also applies to the responses that
+    @ref startPollQuicSendStreamingResponse() and
+    @ref Qore::Http3ServerPollOperation::startSendStreamingResponse() "Http3ServerPollOperation::startSendStreamingResponse()"
+    send while they wait for the client, and while the bounds are set, the progress of such a response renews the
+    timeout of its operation in an I/O controller, which then bounds the time without progress instead of the time
+    of the whole response.
+
     The bounds of a connection are set once, with its first body; later calls are ignored.  They replace the default
     of the listener that the connection was accepted on
     (@ref Qore::Http3ServerPollOperation::setStreamSendBound() "Http3ServerPollOperation::setStreamSendBound()"); the
@@ -10353,7 +10428,9 @@ bool Socket::checkQuicStreamSendRate(int session_id, int stream_id, bool waiting
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
 
-    @return the acknowledged byte count, or -1 if the stream has no data record or there is no such QUIC session
+    @return the acknowledged byte count, or -1 if the stream has no data record, if the session's connection has closed
+    or is closing (as for @ref waitForQuicStreamDrain(), its streams are gone, also those that had not closed when the
+    connection closed), or if there is no such QUIC session
 
     @throw QUIC-ERROR the session or stream ID is invalid
     @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
@@ -10718,9 +10795,18 @@ nothing Socket::cleanupQuicStream(int session_id, int stream_id) [flags=NAMED_AR
     immediately.  When END_STREAM arrives, a @ref nothing sentinel is pushed
     and the registration is automatically removed.
 
+    A Queue with a maximum size is pushed to without waiting: the data that it has no room for waits on the
+    connection without the stream's flow-control credit, so that the client sends no more than the stream's window
+    beyond what the Queue holds, and is given to the Queue, in order, as it gets room, when the credit is granted.
+    The end of the stream follows the data; the data that waits then is pushed whatever the Queue's maximum size, as
+    no more data can arrive.  A Queue that is deleted or set to an error state receives no more data, which is
+    discarded, also after Queue::clearError().  The data that waits when the Queue is replaced by another registration
+    goes to the new Queue first; when it is deregistered, the data is kept for the next registration.  The data is
+    moved by the I/O thread of the async I/O controller that serves the QUIC session, as for an HttpServer.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
-    @param queue the Queue for data delivery (must be unlimited, i.e. created with max = -1)
+    @param queue the Queue for data delivery, unlimited or with a maximum size
 
     @throw QUIC-ERROR if session_id or stream_id is invalid
 
@@ -10736,13 +10822,7 @@ nothing Socket::registerQuicConnectStreamQueue(int session_id, int stream_id,
         xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
         return QoreValue();
     }
-    // Queue must be unlimited to ensure pushAndTakeRef() never blocks inside
-    // ngtcp2/nghttp3 callbacks where blocking would stall all QUIC I/O
-    if (queue->getMax() != -1) {
-        xsink->raiseException("QUIC-ERROR", "Queue must be unlimited (max = -1) for "
-            "CONNECT stream data delivery; got max = %lld", (long long)queue->getMax());
-        return QoreValue();
-    }
+    // a bounded Queue is pushed to without waiting, with flow control (issue #5877)
     // Transfer the reference to QuicSession — it will deref() on cleanup
     s->registerQuicConnectStreamQueue(session_id, stream_id, queue.release(), xsink);
 }

@@ -14,11 +14,16 @@
 #   loads TdoDupA at run time: TdoDupA, whose name sorts first, must still be deleted after TdoDupB.  A module
 #   already in a Program is not applied to it again, so that load records nothing; the group guards against a change
 #   that would record the requirement as one at run time only, which would break the cycle at TdoDupA
-# The modules are compiled to AOT modules with qcc while TdoOptional is not on the module path.  Each group then runs
-# in a qore subprocess (in the execution mode of this test) without TdoOptional, when every module is loaded from its
-# AOT module, and with it, when the AOT modules of the modules with the optional module are stale and those modules are
-# loaded from their sources (user modules), while the others are still loaded from their AOT modules.  Each module
-# prints a line when it is deleted (a constant's destructor).  The cycle is broken at the module required only through
+# Each group runs in a qore subprocess (in the execution mode of this test) without TdoOptional, when every module is
+# loaded from its AOT module, and with it, when the AOT modules of the modules with the optional module are stale and
+# those modules are loaded from their sources (user modules), while the others are still loaded from their AOT modules.
+# The modules are compiled to AOT modules with qcc in the state that each run has, in a directory for each run: for the
+# run without TdoOptional, all of them while it is not on the module path; for the run with it, the modules with the
+# optional module while it is not, and the others while it is.  qcc records the optional modules that were not
+# available for the whole dependency closure of a module (qore#6157), so a module that requires a module with the
+# optional module, compiled while it is not available, is stale too once it is: compiled while it is available, such a
+# module loads the module that it requires from its source and records nothing, and stays an AOT module in that run.
+# Each module prints a line when it is deleted (a constant's destructor).  The cycle is broken at the module required only through
 # the run-time load, so every module required with %requires is deleted after the modules requiring it, in both runs:
 # - without the fix, the cycle was broken at the module of the lowest rank, and a user module ranked below an AOT
 #   module: a stale AOT module changed which module was deleted first
@@ -97,8 +102,10 @@ class TeardownOrderTest inherits QUnit::Test {
         string libqore_dir;
         *string exec_mode;
         TmpDir tmp("qore-teardown-order-");
-        #! the directory with the compiled modules and their sources
+        #! the directory with the compiled modules and their sources for the runs without TdoOptional
         string module_dir;
+        #! the directory with the compiled modules and their sources for the runs with TdoOptional
+        string optional_module_dir;
         #! the error compiling the modules, if any
         *string compile_error;
         #! True once the modules have been compiled
@@ -115,6 +122,7 @@ class TeardownOrderTest inherits QUnit::Test {
         qcc_bin = TestInterpreter::qcc_compiler();
         exec_mode = TestInterpreter::exec_mode(get_script_path());
         module_dir = tmp.path + DirSep + "modules";
+        optional_module_dir = tmp.path + DirSep + "modules-optional";
         foreach string group in (keys Groups) {
             foreach bool optional in ((False, True)) {
                 string name = sprintf("%s modules, %s", group, optional
@@ -177,7 +185,7 @@ class TeardownOrderTest inherits QUnit::Test {
         return map $1, out.split("\n"), $1.val();
     }
 
-    #! compiles the modules once, without the optional module on the module path
+    #! compiles the modules once for each run, in the state of the run (see the description of the test)
     private compileModules() {
         if (!compiled) {
             compiled = True;
@@ -185,19 +193,17 @@ class TeardownOrderTest inherits QUnit::Test {
                 compile_error = "no qcc found";
             } else {
                 mkdir(module_dir, 0700);
+                mkdir(optional_module_dir, 0700);
                 foreach hash<TeardownOrderGroup> g in (Groups.iterator()) {
                     foreach string mod in (g.modules) {
-                        string src = module_dir + DirSep + mod + ".qm";
-                        TeardownOrderTest::copyFile(get_script_dir() + mod + ".qm", src);
-                        string qmod = module_dir + DirSep + mod + ".qmod";
-                        string out = backquote(sprintf("env LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
-                            "QORE_MODULE_DIR=%s %s --module -o %s %s 2>&1",
-                            TeardownOrderTest::shellQuote(libqore_dir), TeardownOrderTest::shellQuote(libqore_dir),
-                            TeardownOrderTest::shellQuote(libqore_dir), TeardownOrderTest::shellQuote(module_dir),
-                            TeardownOrderTest::shellQuote(qcc_bin), TeardownOrderTest::shellQuote(qmod),
-                            TeardownOrderTest::shellQuote(src)));
-                        if (!is_file(qmod)) {
-                            compile_error = sprintf("qcc could not compile %s: %s", mod, out);
+                        # for the run without TdoOptional: compiled without it
+                        compile_error = compileModule(module_dir, mod, False);
+                        # for the run with it: the modules with the optional module compiled without it, so that they
+                        # are stale, and the others with it, so that they are not (qore#6157)
+                        if (!compile_error) {
+                            compile_error = compileModule(optional_module_dir, mod, !inlist(mod, g.stale));
+                        }
+                        if (compile_error) {
                             break;
                         }
                     }
@@ -212,6 +218,23 @@ class TeardownOrderTest inherits QUnit::Test {
         }
     }
 
+    #! compiles a module in the given directory, with TdoOptional on the module path or not; returns an error or nothing
+    private *string compileModule(string dir, string mod, bool with_optional) {
+        string src = dir + DirSep + mod + ".qm";
+        TeardownOrderTest::copyFile(get_script_dir() + mod + ".qm", src);
+        string qmod = dir + DirSep + mod + ".qmod";
+        string path = with_optional ? dir + ":" + get_script_dir() + "optional" : dir;
+        string out = backquote(sprintf("env LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+            "QORE_MODULE_DIR=%s %s --module -o %s %s 2>&1",
+            TeardownOrderTest::shellQuote(libqore_dir), TeardownOrderTest::shellQuote(libqore_dir),
+            TeardownOrderTest::shellQuote(libqore_dir), TeardownOrderTest::shellQuote(path),
+            TeardownOrderTest::shellQuote(qcc_bin), TeardownOrderTest::shellQuote(qmod),
+            TeardownOrderTest::shellQuote(src)));
+        if (!is_file(qmod)) {
+            return sprintf("qcc could not compile %s%s: %s", mod, with_optional ? " with TdoOptional" : "", out);
+        }
+    }
+
     #! copies a file
     private static copyFile(string from, string to) {
         File f();
@@ -222,10 +245,7 @@ class TeardownOrderTest inherits QUnit::Test {
     #! runs the child program for a module group, with or without the optional module on the module path
     private hash<TeardownOrderResult> run(string group, bool optional) {
         compileModules();
-        string path = module_dir;
-        if (optional) {
-            path += ":" + get_script_dir() + "optional";
-        }
+        string path = optional ? optional_module_dir + ":" + get_script_dir() + "optional" : module_dir;
         string err_file = tmp.path + DirSep + sprintf("run-%d.err", ++runs);
         on_exit if (is_file(err_file)) {
             unlink(err_file);

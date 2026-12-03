@@ -53,10 +53,13 @@ OS-level POSIX thread support is required to build qore.
 for Perl-Compatible Regular Expressions. Install libpcre2-dev (Debian/Ubuntu), pcre2-devel (RHEL/Fedora), or pcre2-dev (Alpine).
 	https://github.com/PCRE2Project/pcre2
 
-*) OpenSSL (different minimum versions depending on features):
-   - Core/Qore: OpenSSL 0.9.7 or higher (3.0 or better recommended)
-   - QUIC/HTTP/3 support: OpenSSL 3.5 or higher (required for QUIC TLS API)
+*) OpenSSL 3.5 or higher
 	http://www.openssl.org
+Every Qore build has QUIC/HTTP/3 support, which uses ngtcp2's ngtcp2_crypto_ossl backend; that backend needs
+the QUIC TLS API of OpenSSL 3.5.  The configuration fails when the OpenSSL found is older; set
+OPENSSL_ROOT_DIR to the prefix of OpenSSL 3.5 or later in that case.  LibreSSL, BoringSSL and quictls are not
+supported.  Install libssl-dev (Debian/Ubuntu), openssl-devel (RHEL/Fedora), openssl-dev (Alpine), openssl3
+(MacPorts), or openssl@3 (Homebrew).
 The configuration fails, naming both libraries, when a shared library linked into the Qore library, or a
 library of a binary module that links OpenSSL itself, loads another OpenSSL than the one that Qore found:
 two OpenSSL libraries in one process crash when an object of one is used by the other.  Set
@@ -112,13 +115,15 @@ Kerberos headers are not sufficient for building the GSSAPI extension support.
 *) ngtcp2 1.25.0 or higher + ngtcp2_crypto_ossl + nghttp3 1.18.0 or higher
 	https://github.com/ngtcp2/ngtcp2
 	https://github.com/ngtcp2/nghttp3
-Required for QUIC/HTTP/3 support. The ngtcp2_crypto_ossl backend requires OpenSSL 3.5+ (the QUIC TLS API).
+Required for QUIC/HTTP/3 support, which every Qore build has. The ngtcp2_crypto_ossl backend requires
+OpenSSL 3.5+ (the QUIC TLS API).
 Install libngtcp2-dev and libngtcp2-crypto-ossl-dev and libnghttp3-dev (Debian/Ubuntu),
 ngtcp2-devel and ngtcp2-crypto-ossl-devel and nghttp3-devel (RHEL/Fedora),
 or ngtcp2-dev and ngtcp2-crypto-ossl-dev and nghttp3-dev (Alpine).
 
-Note: System packages on Ubuntu 24.04 (OpenSSL 3.0) and macOS Homebrew (OpenSSL 3.x) do not provide
-the OpenSSL QUIC TLS backend. On these platforms, build ngtcp2 and nghttp3 from source with OpenSSL 3.5+:
+Note: Ubuntu 24.04 has OpenSSL 3.0, which Qore cannot be built with, and the ngtcp2 system packages of
+some platforms (ex: macOS Homebrew) do not provide the OpenSSL QUIC TLS backend. On these platforms, build
+ngtcp2 and nghttp3 from source with OpenSSL 3.5+:
 
     # First, build and install OpenSSL 3.5+ if not already available
     # Then build ngtcp2 with the OpenSSL backend:
@@ -162,8 +167,15 @@ Required for the builtin protobuf module.  Install libprotobuf-dev (Debian/Ubunt
 *) ONNX Runtime (optional)
 	https://onnxruntime.ai/
 Enables the OnnxModel class of the ml module, which runs pre-trained ONNX models; without it, OnnxModel
-raises MISSING-FEATURE-ERROR and all native ML algorithms are still available.  Install onnxruntime-dev
-(Alpine) or onnxruntime (Homebrew), or a release from https://github.com/microsoft/onnxruntime/releases.
+raises MISSING-FEATURE-ERROR and all native ML algorithms are still available.
+On Alpine Linux, install the development package from the community repository.
+
+    apk add onnxruntime-dev
+
+On macOS, install the Homebrew formula.
+
+    brew install onnxruntime
+
 -DQORE_WITH_ONNXRUNTIME=OFF disables it, and -DQORE_REQUIRE_ONNXRUNTIME=ON fails the configuration when
 it cannot be enabled.
 
@@ -202,6 +214,25 @@ moved, because its parent directory is not writable or, on systems that need wri
 a directory to rename it, such as macOS 15, the directory itself is not writable, configuration
 stops with a permissions diagnostic.
 
+
+Installing Into Another Prefix
+------------------------------
+
+Every file is installed below the install prefix: "cmake --install build --prefix <dir>" installs
+the whole installation below <dir> instead of the prefix given when the build was configured, and
+DESTDIR stages it as before (for packages).  The installed QoreConfig.cmake takes its paths from its
+own location, so external modules built against the relocated installation find it there, and
+aot-link.conf names the library directory of the install-time prefix.
+
+The paths compiled into the programs and the library (the module directories and the location of
+aot-link.conf) stay those of the configured prefix; a relocated installation runs with them given
+in the environment, for example:
+
+    export LD_LIBRARY_PATH=<dir>/lib/x86_64-linux-gnu
+    export QORE_MODULE_DIR=<dir>/lib/x86_64-linux-gnu/qore-modules/<version>:<dir>/share/qore-modules/<version>
+    export QORE_LIBDIR=<dir>/lib/x86_64-linux-gnu
+
+(with the library directory of the platform: lib64 or lib on other systems).
 
 Downloaded Dependency Sources
 -----------------------------
@@ -381,6 +412,17 @@ The chunks compile concurrently and each needs several GB of memory (about 5 to 
 memory as well as by the cores.  N is limited to 256.  Dynamic initialization of namespace-scope objects is not
 ordered between chunks, as it is not between the translation units of a build with SINGLE_COMPILATION_UNIT=OFF.
 Adding, removing or re-costing a source can move other sources to other chunks, which recompiles those chunks once.
+
+-DSINGLE_COMPILATION_UNIT_SPLIT=ON (with SINGLE_COMPILATION_UNIT and one chunk) compiles libqore as two translation
+units instead, one after the other: the interpreter's call path (the sources of QORE_SCU_CALL_PATH_FILES in
+cmake/QoreScuChunks.cmake: the IR interpreter, the JIT/AOT runtime and the sources of the functions on each level of
+a recursion of interpreted code) and the rest.  Each needs about 9 GB of memory to compile in a debug build, where
+the single unit needs about 16 GB, and the rest is not compiled until the call path is, so a parallel build needs no
+more (qore#7780); the CI build jobs use it.  As the call path is one unit, its inlining and its frames are those of
+the single unit, so the library reports SingleCompilationUnit as True and the stack usage budgets apply to it.  A
+source with a function on that path must be in the list (examples/test/cmake/test_scu_split.py checks the functions
+of tools/stack-usage-budgets.txt).  The option is ignored (with a warning) without SINGLE_COMPILATION_UNIT or with
+SINGLE_COMPILATION_UNIT_CHUNKS > 1.
 
 A source edited while the object that includes it compiles is compiled again by the next build: libqore is
 compiled through tools/compile-race-guard.py, which then makes the object older than the edit

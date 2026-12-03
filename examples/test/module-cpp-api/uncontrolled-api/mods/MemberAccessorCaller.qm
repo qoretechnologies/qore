@@ -1,0 +1,91 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# module code that accesses the members of objects that it is given, for ../member-accessor-domains.qtest
+# (qore#8026): module code takes the network and filesystem options from its own Program, which must not lift those
+# restrictions of the Program that owns the class whose builtin code serves the access; each function returns the
+# result or the error
+
+%modern
+%requires reflection
+
+module MemberAccessorCaller {
+    version = "1.0";
+    desc = "a module for member-accessor-domains.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace MemberAccessorCaller {
+    #! runs the code that it is given and returns its result or its error
+    auto sub run(code c) {
+        try {
+            return c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! reads the declared member held in external storage
+    public auto sub read(object o) {
+        return run(auto sub () { return o.field; });
+    }
+
+    #! writes the declared member held in external storage
+    public auto sub write(object o) {
+        return run(auto sub () { o.field = 10; return "written"; });
+    }
+
+    #! changes the declared member held in external storage with an operator that reads and writes it
+    public auto sub add(object o) {
+        return run(auto sub () { o.field += 5; return "written"; });
+    }
+
+    #! writes the declared member held in external storage with a hash merged into the object
+    public auto sub merge(object o) {
+        return run(auto sub () { o += {"field": 7}; return "written"; });
+    }
+
+    #! writes an undeclared member through the member write gate
+    public auto sub gate(object o) {
+        return run(auto sub () { o.dyn = 20; return "written"; });
+    }
+
+    #! removes an undeclared member through the member write gate
+    public auto sub removeGated(object o) {
+        return run(auto sub () { remove o.dyn; return "removed"; });
+    }
+
+    #! reads the declared member held in external storage through reflection
+    public auto sub reflectRead(object o) {
+        return run(auto sub () {
+            NormalMember m = Class::getClass(o).getMember("field");
+            return m.getValue(o);
+        });
+    }
+
+    #! writes the declared member held in external storage through reflection
+    public auto sub reflectWrite(object o) {
+        return run(auto sub () {
+            NormalMember m = Class::getClass(o).getMember("field");
+            m.setValue(o, 10);
+            return "written";
+        });
+    }
+
+    #! reads the static variable held in external storage of the class of the object (through reflection, as module
+    #! code cannot name the class, which another Program owns)
+    public auto sub readStatic(object o) {
+        return run(auto sub () { return Class::getClass(o).getStaticMember("sfield").getValue(); });
+    }
+
+    #! writes the static variable held in external storage of the class of the object
+    public auto sub writeStatic(object o, int value = 30) {
+        return run(auto sub () {
+            StaticMember m = Class::getClass(o).getStaticMember("sfield");
+            m.setValue(value);
+            return "written";
+        });
+    }
+}

@@ -1,13 +1,14 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - AOT code generation and linking of scoped function calls and their exact symbol binding
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 
 %modern
 %no-child-restrictions
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTScopedFunctionNoFallbackTest
@@ -142,10 +143,12 @@ int sub main() {
     }
 
     #! runs a command and returns its output and exit status
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command, its output on stdout,
+    #! its other output on stderr and its exit status
     private hash<auto> run(string cmd) {
-        int rc;
-        string out = backquote(cmd + " 2>&1", \rc);
-        return {"out": out, "rc": rc};
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        return {"out": r.out, "stdout": r.stdout, "stderr": r.stderr, "rc": r.rc};
     }
 
     #! writes a module into a directory of its own
@@ -178,7 +181,8 @@ int sub main() {
     #! checks that an image runs the function of the namespace with the module it was compiled against
     private checkCompiledAgainst(hash<auto> r, string expected, string label) {
         assertEq(0, r.rc, label + ": " + r.out);
-        assertEq(expected + "\n", r.out, label);
+        assertEq(expected + "\n", r.stdout, label);
+        assertEq("", r.stderr, label + ": stderr");
     }
 
     #! checks that an image fails with a module without the function, and does not run another one

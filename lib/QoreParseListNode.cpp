@@ -33,6 +33,7 @@
 #include "qore/intern/QoreParseListNode.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreAmbientDateLiteral.h"
 
 static bool qore_parse_list_literal_varref_may_be_nothing(const QoreValue& v) {
     if (v.getType() != NT_VARREF) {
@@ -82,6 +83,10 @@ int QoreParseListNode::parseInitIntern(bool& needs_eval, QoreParseContext& parse
             target_elem_type = QoreTypeInfo::getReturnComplexSoftListOrNothing(parse_context.target_type);
         }
     }
+
+    // the date literals without a zone met before the elements: qcc keeps them for the zone of the process that runs
+    // the code (QoreAmbientDateLiteral)
+    unsigned ambient_dates = qore_parse_ambient_date_literals;
 
     for (size_t i = 0; i < values.size(); ++i) {
         bool typed_varref_may_be_nothing = qore_parse_list_literal_varref_may_be_nothing(values[i]);
@@ -143,6 +148,12 @@ int QoreParseListNode::parseInitIntern(bool& needs_eval, QoreParseContext& parse
         if (!needs_eval && values[i].needsEval()) {
             needs_eval = true;
         }
+    }
+
+    // a list with such a literal is made when the code runs, not folded here: a folded list would be a value, and an
+    // operator with it would be folded with the zone of the compiler (qore#8045)
+    if (qore_parse_ambient_date_literals != ambient_dates) {
+        needs_eval = true;
     }
 
     //printd(5, "QoreParseListNode::parseInitIntern() this: %p vcommon: %d vtype: %p '%s'\n", this, vcommon, vtype,

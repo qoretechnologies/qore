@@ -49,6 +49,8 @@
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/ParserSupport.h"
 #include "qore/intern/QoreUtf8.h"
+#include "qore/intern/QoreAmbientDateLiteral.h"
+#include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreParseHashNode.h"
@@ -922,8 +924,12 @@ static DateTimeNode* makeDateTime(YYLTYPE* yylloc, const char* str, bool has_tim
         zone = QTZM.findCreateOffsetZone(p);
     else if ((*p) == 'Z')
         zone = 0;
-    else
+    else {
         zone = currentTZ();
+        if (qore_aot_is_compiler_process() && qore_program_private::get(*getProgram())->time_zone_directive.empty()) {
+            return new QoreAmbientDateLiteral(zone, year, month, day, hour, minute, second, us);
+        }
+    }
 
     return DateTimeNode::makeAbsolute(zone, year, month, day, hour, minute, second, us);
 }
@@ -940,8 +946,12 @@ static inline DateTimeNode *makeTime(char* str) {
         zone = QTZM.findCreateOffsetZone(p);
     else if ((*p) == 'Z')
         zone = 0;
-    else
+    else {
         zone = currentTZ();
+        if (qore_aot_is_compiler_process() && qore_program_private::get(*getProgram())->time_zone_directive.empty()) {
+            return new QoreAmbientDateLiteral(zone, 1970, 01, 01, hour, minute, second, us);
+        }
+    }
 
     return DateTimeNode::makeAbsolute(zone, 1970, 01, 01, hour, minute, second, us);
 }
@@ -2924,8 +2934,11 @@ c\'                                     {
                                               yylval->String->concatUnicode(codepoint);
                                            }
                                         }
+      \\\r?\n                           {
+                                           // a backslash at the end of a line continues the string on the next line:
+                                           // the line break is removed (qore#786)
+                                        }
       \\.                               yylval->String->concat(yytext[1]);
-      \\\n                              yylval->String->concat('\n');
       [^\\\n\"]+                        {
                                            char* yptr = yytext;
                                            while (*yptr)
@@ -3667,6 +3680,7 @@ any/{WS}+{WORD}{WSNL}*\(               {
                                             return TOK_ANY;
                                         }
 any/{WS}+{WORD}{WSNL}*[=,]             { yylval->string = strdup("any"); return IDENTIFIER; }
+any/{WS}+{WORD}{WSNL}*(:=|@=)          { yylval->string = strdup("any"); return IDENTIFIER; }
 any/{WS}+{WORD}{WSNL}*[;\)]            {
                                             if (scanner_should_return_streaming_any()) {
                                                 streaming_any_expression_context = false;

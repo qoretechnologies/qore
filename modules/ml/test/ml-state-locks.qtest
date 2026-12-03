@@ -1,0 +1,215 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# ml-state-locks.qtest
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ml
+
+%exec-class MlStateLocksTest
+
+#! The state of a model or of a validator is read under the lock that its fit or split holds (qore#7893)
+/** A fit on another thread is held by the debug-build hold points of the module, with the model's lock, where it has
+    committed the new model state but not yet the new field names; a split is held after the first number that it
+    draws from the validator's generator.  Then a second thread reads the model or splits with the validator: it must
+    wait for the lock (which releases the hold) and see the whole result of the fit, or draw its numbers only after
+    the first split, so that a seeded validator gives the same splits whatever the threads do.  No timing is involved:
+    the held thread is released when the reader waits for the lock, or by the test when the reader has finished
+    without the lock.
+*/
+class MlStateLocksTest inherits QUnit::Test {
+    public {
+        const Fit1 = (
+            {"a": 1.0, "b": 2.0, "y": 5.0},
+            {"a": 2.0, "b": 1.0, "y": 4.0},
+            {"a": 3.0, "b": 5.0, "y": 13.0},
+            {"a": 4.0, "b": 3.0, "y": 10.0},
+            {"a": 5.0, "b": 4.0, "y": 13.0},
+            {"a": 6.0, "b": 1.0, "y": 8.0},
+        );
+
+        const Fit2 = (
+            {"c": 1.0, "d": 0.0, "e": 2.0, "z": 3.0},
+            {"c": 2.0, "d": 1.0, "e": 0.0, "z": 3.5},
+            {"c": 0.0, "d": 3.0, "e": 1.0, "z": 4.0},
+            {"c": 4.0, "d": 2.0, "e": 3.0, "z": 9.5},
+            {"c": 3.0, "d": 5.0, "e": 2.0, "z": 9.0},
+            {"c": 5.0, "d": 1.0, "e": 4.0, "z": 10.5},
+            {"c": 1.0, "d": 4.0, "e": 5.0, "z": 8.0},
+        );
+
+        const Fit2Names = ("c", "d", "e");
+    }
+
+    constructor() : Test("MlStateLocks", "1.0") {
+        addTestCase("LinearRegression: the field names are read under the lock of a fit", \linearRegressionTest());
+        addTestCase("RandomForest: the field names are read under the lock of a fit", \randomForestTest());
+        addTestCase("KMeans: the field names are read under the lock of a fit", \kmeansTest());
+        addTestCase("ml_serialize() takes the state of one fit", \serializeTest());
+        addTestCase("CrossValidator: concurrent splits of a seeded validator", \splitTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!exists_function("ml_dbg_state_hold_arm")) {
+            testSkip("the hold points of the ml module are only in debug builds");
+        }
+    }
+
+    linearRegressionTest() {
+        ML::LinearRegression lr();
+        lr.fit(Fit1, "y");
+        assertEq(("a", "b"), lr.getFieldNames());
+        hash<auto> r = runHeld("fit-field-names", sub () { lr.fit(Fit2, "z"); }, auto sub () {
+            return lr.getFieldNames();
+        });
+        checkHeld(r);
+        assertEq(Fit2Names, r.result);
+        checkContended(r);
+    }
+
+    randomForestTest() {
+        ML::RandomForest rf({"n_trees": 3, "seed": 1, "task": "regression"});
+        rf.fit(Fit1, "y");
+        assertEq(("a", "b"), rf.getFieldNames());
+        hash<auto> r = runHeld("fit-field-names", sub () { rf.fit(Fit2, "z"); }, auto sub () {
+            return rf.getFieldNames();
+        });
+        checkHeld(r);
+        assertEq(Fit2Names, r.result);
+        checkContended(r);
+    }
+
+    kmeansTest() {
+        ML::KMeans km({"k": 2, "seed": 1});
+        km.fit(map $1 - "y", Fit1);
+        assertEq(("a", "b"), km.getFieldNames());
+        hash<auto> r = runHeld("fit-field-names", sub () { km.fit(map $1 - "z", Fit2); }, auto sub () {
+            return km.getFieldNames();
+        });
+        checkHeld(r);
+        assertEq(Fit2Names, r.result);
+        checkContended(r);
+    }
+
+    serializeTest() {
+        ML::LinearRegression lr();
+        lr.fit(Fit1, "y");
+        hash<auto> r = runHeld("fit-field-names", sub () { lr.fit(Fit2, "z"); }, auto sub () {
+            return ml_serialize(lr);
+        });
+        checkHeld(r);
+        # the serialized model is the whole model of the second fit
+        ML::LinearRegression restored = cast<ML::LinearRegression>(ml_deserialize(r.result));
+        assertEq(Fit2Names, restored.getFieldNames());
+        hash<auto> rec = {"c": 2.0, "d": 3.0, "e": 1.0};
+        assertEq(lr.predict(rec).prediction, restored.predict(rec).prediction);
+        assertEq(lr.getModelInfo(), restored.getModelInfo());
+        checkContended(r);
+    }
+
+    splitTest() {
+        hash<auto> opts = {"n_folds": 3, "shuffle": True, "seed": 7};
+        # the splits of the seeded validator, one after the other
+        ML::CrossValidator ref(opts);
+        list<hash<auto>> first = ref.split(20);
+        list<hash<auto>> second = ref.split(20);
+        assertNeq(first, second);
+
+        ML::CrossValidator cv(opts);
+        list<hash<auto>> held_split;
+        hash<auto> r = runHeld("cv-split-rng", sub () { held_split = cv.split(20); }, auto sub () {
+            return cv.split(20);
+        });
+        checkHeld(r);
+        # the held split took its numbers first, and the second split only after it
+        assertEq(first, held_split);
+        assertEq(second, r.result);
+        checkContended(r);
+    }
+
+    #! checks that the reader ran while a thread was held at the point
+    private checkHeld(hash<auto> r) {
+        if (r.error) {
+            throw r.error.err, r.error.desc, r.error.arg;
+        }
+        assertTrue(r.held, "a thread was held at the point");
+    }
+
+    #! checks that the reader waited for the lock of the held thread
+    private checkContended(hash<auto> r) {
+        assertTrue(r.contended, "the reader waited for the lock that the held thread holds");
+    }
+
+    #! runs the reader while another thread runs the work and is held at the point
+    /** The reader must only call methods that take the lock with MLStateLock (the state getters, ml_serialize(),
+        CrossValidator::split()): one that takes it otherwise would wait for the held thread, which nothing releases.
+
+        @return a hash with \c result: the result of the reader, \c error: its exception if any, \c held: a thread
+        was held at the point, and \c contended: the reader waited for the lock of the held thread
+    */
+    private hash<auto> runHeld(string point, code work, code reader) {
+        call_function("Qore::ML::ml_dbg_state_hold_arm", point);
+        Counter work_done(1);
+        *hash<ExceptionInfo> work_error;
+        background sub () {
+            on_exit {
+                # releases the hold also if the work failed before the point, so that the test does not wait for it
+                call_function("Qore::ML::ml_dbg_state_hold_release");
+                work_done.dec();
+            }
+            try {
+                work();
+            } catch (hash<ExceptionInfo> ex) {
+                work_error = ex;
+            }
+        }();
+        bool held = call_function("Qore::ML::ml_dbg_state_hold_wait");
+
+        Queue q();
+        Counter reader_done(1);
+        background sub () {
+            on_exit {
+                reader_done.dec();
+            }
+            try {
+                q.push({"result": reader()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"error": ex});
+            }
+        }();
+        # the reader has its result: with the lock, only after the held thread was released by its wait for the lock;
+        # without the lock, while the other thread is still held
+        hash<auto> rv = q.get();
+        hash<auto> info = call_function("Qore::ML::ml_dbg_state_hold_release");
+        work_done.waitForZero();
+        reader_done.waitForZero();
+        if (work_error) {
+            throw work_error.err, work_error.desc, work_error.arg;
+        }
+        return rv + info + {"held": held && info.held};
+    }
+}

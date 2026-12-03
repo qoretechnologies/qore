@@ -76,8 +76,12 @@ Measured AST results are in section 9.
 ### 2.2 JIT (lib/QoreIRToLLVM.cpp, lib/JITRuntime.cpp)
 
 - `QoreIRToLLVM::emitDebugStepHook()` (~13021) emits a gated cold block. The gate is an atomic load of
-  `source_dpgm_addr`, with branch weights 1:2000. The cold block calls `qore_rt_dbg_step` or
-  `qore_rt_dbg_synthetic_block_step` (JITRuntime.cpp ~1422/1434), then `emitExceptionCheck()`, then `br cont`.
+  `source_dpgm_addr`, with branch weights 1:2000. The cold block calls `qore_rt_dbg_step_event` or
+  `qore_rt_dbg_synthetic_block_step_event` (JITRuntime.cpp), which store the event's location and the frame's
+  statement, call `qore_rt_dbg_step` or `qore_rt_dbg_synthetic_block_step` and return whether an exception is
+  pending; the block branches on the result (`emitExceptionBranch()`), restores the code's location and ends with
+  `br cont` (qore#8186).  Where the check is deferred or skipped right after an invoke, the block calls the step
+  function itself and makes the stores and `emitExceptionCheck()` inline, as before.
 - Both runtime functions returned void, dropping the rc.
 - On the 6200 branch the return is handled; break and continue are still dropped.
 
@@ -654,6 +658,16 @@ Why:
   debugger attached to a Program into which such code is registered gets one warning for the Program
   (`qore_aot_note_code_without_debugging()`; module code runs in the module's own Program, so the modules of a
   debugger itself give none).
+- code compiled with debugging (`AOTDebuggerChecks::All`) keeps every call of a function or method that a debugger
+  can step into at every optimization level (qore#7697): a call that the guard of qore#7676 could report is gone once
+  native code folds it into its consumer, replaces it with a projection of the value that it returns or inlines the
+  summary of an object method, and a debugger attached while the caller runs then misses its events.  The fusion and
+  projection passes of `compileNamespaceFunctions()` (`keep_calls_for_debugger`: fresh list size and hash key folds,
+  aggregate and object scalar projections, boxed return parameter fold, collection, int-to-string measure and string
+  producer/consumer fusions) and the getter, set-get, compound-get and method summary imports of the lowering
+  (`QoreIRToLLVM.cpp`) are not made for it, so only code compiled with `-g` pays for them; code compiled without `-g`
+  is unchanged.  `aot-debugger-events.qtest` compares the events of `fused-call-debugger.qr` at every level with the
+  AST interpreter's.
 
 A request at a step event of code without paths:
 | Code | Return | Break or continue |
@@ -699,3 +713,18 @@ attach take the requests, and that the code runs without being compiled again af
 `DebugFlowPathCode.qtest` checks that code lowered from the parse tree has no path blocks; `AOTDebugIRFlow.qtest`
 checks the paths of the debug IR of AOT code.  User documentation: `doxygen/lang/229_debugging.dox.tmpl`
 (`debugger_running_code`).
+
+## Dismissing an exception at a statement
+
+A debugger can dismiss the exception event of the statement that failed or of a statement enclosing it.
+The source IR and the serialized debug IR pair each resumable statement entry with its end, after the
+statement's temporary cleanup. A source throw or rethrow has a debugger-only fallthrough so a dismissal
+at the end of a block still reaches the block cleanup and the loop increment. The AOT compiler lowers a
+debug variant separately when its native function terminates at that throw. A return whose expression
+raises ends the frame with `NOTHING` when the debugger dismisses its event.
+
+On entry the interpreter records the temporary, scope, catch and iterator boundaries. After dismissal it
+restores the implicit arguments and element of the enclosing statement, releases the abandoned iterators
+and temporaries, and continues at the paired end. An enclosing event occurs after its inner scopes have
+unwound. Resuming there preserves the frame's current locals, including any changes the debugger made.
+The debug IR uses the shared v55 format for the paired identifiers and the throw fallthrough.

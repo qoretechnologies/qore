@@ -3,7 +3,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -43,6 +43,17 @@ int VRMutex::enter(ExceptionSink *xsink) {
     int rc = VRMutex::grabImpl(mtid, nvl, xsink);
     if (!rc)
         mark_and_push(mtid, nvl);
+    return rc;
+}
+
+int VRMutex::tryEnter() {
+    int mtid = q_gettid();
+    VLock *nvl = getVLock();
+    AutoLocker al(&asl_lock);
+    int rc = VRMutex::tryGrabImpl(mtid, nvl);
+    if (!rc) {
+        mark_and_push(mtid, nvl);
+    }
     return rc;
 }
 

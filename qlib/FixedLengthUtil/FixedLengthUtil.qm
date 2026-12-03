@@ -142,6 +142,11 @@ module FixedLengthUtil {
 
 
     @section fixedlengthutil_v1_7 Version 1.7
+    - the constructors of @ref FixedLengthUtil::FixedLengthFileIterator "FixedLengthFileIterator" and
+      @ref FixedLengthUtil::FixedLengthFileWriter "FixedLengthFileWriter" are in the
+      @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from the file system cannot create
+      them
+      (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - the read and write data providers created with a file path refuse a creator restricted from the file system
       (\c PERMISSION-DENIED)
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)

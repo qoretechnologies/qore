@@ -145,25 +145,13 @@
 #define QORE_CONST_HAVE_STRUCT_FLOCK 0
 #endif
 
-#ifdef HAVE_OPENSSL_SHA
-#define QORE_CONST_HAVE_SHA 1
-#else
 #define QORE_CONST_HAVE_SHA 0
-#endif
 
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
 #define QORE_CONST_HAVE_SHA256 1
-#else
-#define QORE_CONST_HAVE_SHA256 0
-#endif
 
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
 #define QORE_CONST_HAVE_SHA512 1
-#else
-#define QORE_CONST_HAVE_SHA512 0
-#endif
 
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
 #define QORE_CONST_HAVE_MDC2 1
 #else
 #define QORE_CONST_HAVE_MDC2 0
@@ -181,11 +169,7 @@
 #define QORE_CONST_HAVE_RC5 0
 #endif
 
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-#define QORE_CONST_HAVE_DSS 1
-#else
 #define QORE_CONST_HAVE_DSS 0
-#endif
 
 #ifdef HAVE_SYMLINK
 #define QORE_CONST_HAVE_SYMLINK 1
@@ -306,17 +290,23 @@ const HAVE_STATVFS = bool(QORE_CONST_Q_HAVE_STATVFS);
 const HAVE_SETSID = bool(QORE_CONST_HAVE_SETSID);
 
 //! Indicates if Brotli compression support is available (brotli(), unbrotli_to_string(), unbrotli_to_binary())
-/** @since %Qore 3.0
+/** Always @ref True "True": building %Qore requires Brotli.
+
+    @since %Qore 3.0
  */
 const HAVE_BROTLI = bool(QORE_CONST_HAVE_BROTLI);
 
 //! Indicates if Zstandard compression support is available (zstd(), unzstd_to_string(), unzstd_to_binary())
-/** @since %Qore 3.0
+/** Always @ref True "True": building %Qore requires Zstd.
+
+    @since %Qore 3.0
  */
 const HAVE_ZSTD = bool(QORE_CONST_HAVE_ZSTD);
 
 //! Indicates if LZ4 compression support is available (lz4(), unlz4_to_string(), unlz4_to_binary())
-/** @since %Qore 3.0
+/** Always @ref True "True": building %Qore requires LZ4.
+
+    @since %Qore 3.0
  */
 const HAVE_LZ4 = bool(QORE_CONST_HAVE_LZ4);
 
@@ -370,10 +360,14 @@ const HAVE_SHA384 = bool(QORE_CONST_HAVE_SHA512);
 //! Indicates if the openssl library used to build the qore library supported the SHA512 algorithm and therefore if the SHA512() and SHA512_bin() functions are available
 const HAVE_SHA512 = bool(QORE_CONST_HAVE_SHA512);
 
-//! Indicates if the openssl library used to build the qore library supported the MDC2 algorithm and therefore if the MDC2() and MDC2_bin() functions are available
+//! Indicates if the openssl library used to build the qore library supported the MDC2 algorithm and therefore if the MDC2(), MDC2_bin() and MDC2_hmac() functions are available
+/** MDC2 is provided by OpenSSL's \c legacy provider; if it cannot be loaded at runtime, MDC2() and MDC2_bin()
+    throw a \c MDC2-DIGEST-ERROR exception and MDC2_hmac() a \c DIGEST-ERROR exception, as the functions of the other
+    legacy digests (ex: MD4()) do
+*/
 const HAVE_MDC2 = bool(QORE_CONST_HAVE_MDC2);
 
-//! Indicates if the openssl library used to build the qore library supported the MD2 algorithm and therefore if the MD2() and MD2_bin() functions are available
+//! Indicates if the openssl library used to build the qore library supported the MD2 algorithm and therefore if the MD2(), MD2_bin() and MD2_hmac() functions are available
 const HAVE_MD2 = bool(QORE_CONST_HAVE_MD2);
 
 //! Indicates if the openssl library used to build the qore library supported the RC5 encryption algorithm and therefore if the rc5_encrypt_cbc(), rc5_decrypt_cbc() and rc5_decrypt_cbc_to_string() functions are available
@@ -419,6 +413,15 @@ const HAVE_HTTP2 = bool(true);
 */
 const HAVE_HTTP3 = bool(true);
 
+//! Indicates if the @ref password_hashing "password hashing functions" are available (password_hash(), password_verify(), scrypt(), argon2id(), ...)
+/** The functions are built into the %Qore library and are always present; which algorithms can be used depends on
+    the OpenSSL configuration of the process and is returned by
+    @ref Qore::get_password_hash_algorithms() "get_password_hash_algorithms()".
+
+    @since %Qore 3.0
+*/
+const HAVE_PASSWORD_HASH = bool(true);
+
 //! Indicates if memory allocation tracking is available (start_alloc_tracking(), stop_alloc_tracking())
 /** This feature is only available when the %Qore library has been built with
     \c -DENABLE_ALLOC_TRACKING=ON. It interposes malloc/free to track allocation sites with
@@ -432,6 +435,11 @@ const HAVE_ALLOC_TRACKING = bool(QORE_CONST_HAVE_ALLOC_TRACKING);
 /** @since %Qore 3.0
 */
 const HAVE_SANDBOX_CALL_GOVERNED = bool(true);
+
+//! Indicates that @ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()" is available
+/** @since %Qore 3.0
+*/
+const HAVE_SANDBOX_CALL_GOVERNED_COMPOSED = bool(true);
 
 //! Indicates that the HttpServer module isolates the listeners that serve their own handlers (qore#7690)
 /** When this option is available:

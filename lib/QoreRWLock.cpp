@@ -99,6 +99,12 @@ int qore_var_rwlock_ops::trywrlockImpl(QoreVarRWLock* b) {
     return b->priv->trywrlock();
 }
 
+#ifdef DEBUG
+bool qore_var_rwlock_ops::writeLockedByCurrentThreadImpl(const QoreVarRWLock* b) {
+    return b->priv->write_tid.load(std::memory_order_relaxed) == q_gettid();
+}
+#endif
+
 //! unlocks the lock (assumes the lock is locked)
 void QoreVarRWLock::unlock() {
     priv->unlock();

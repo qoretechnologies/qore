@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - AOT code generation and a qcc executable compiled and linked from the driver
 # test-exec-mode: children - its checks run in a qcc executable
 
 %modern

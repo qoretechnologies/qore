@@ -135,7 +135,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         string type = isSwagger() ? "Swagger/OpenAPI 2.0" : "OpenAPI 3.0";
         return sprintf("%s data provider for URL `%s`, URI path `%s`, and HTTP method `%s`.\n\n"
             "## Summary\n\n%s\n\n## Description\n\n%s",
-            type, rest.getUrl(), uri_path, method.upr(), summary, desc);
+            type, rest.getSafeUrl(), uri_path, method.upr(), summary, desc);
     }
 
     #! Returns data provider info

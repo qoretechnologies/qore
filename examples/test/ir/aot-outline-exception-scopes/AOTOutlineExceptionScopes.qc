@@ -18,7 +18,10 @@
     - a closure created in a helper that captured locals of the region and of the coordinator could not find the
       coordinator's (qore#6654);
     - a private:internal method called from a helper was resolved to a base class's static method of the same name,
-      and a local that a helper removed was taken for assigned by the coordinator (qore#6653).
+      and a local that a helper removed was taken for assigned by the coordinator (qore#6653);
+    - an exception in the body of a functional operator that reads its implicit arguments released the operator's
+      partial result before the current element: the body's handler, whose temp scope no mark opens, was taken for
+      one in a temp scope of the coordinator (qore#6379).
 
     The test compiles each script at -O0 and -O3 with several region sizes and checks that the executables print what
     the AST prints.
@@ -29,6 +32,12 @@ class AOTOutlineExceptionScopesBase inherits QUnit::Test {
         const Targets = (4, 8, 16, 32);
         #! the qcc optimization levels
         const OptLevels = ("-O0", "-O3");
+        #! the scripts also compiled with C++ unwinding (QORE_AOT_EH=1) at each optimization level, with the region
+        #! size of their value: the helpers are check-based, so that an exception that leaves a helper runs the
+        #! coordinator's catch blocks and releases its locals (qore#8077)
+        const EhScripts = {
+            "catch-local-order.q": 4,
+        };
 
         #! the number of parts that the scripts are compiled in
         const Parts = 3;
@@ -87,23 +96,31 @@ class AOTOutlineExceptionScopesBase inherits QUnit::Test {
             assertEq(0, r.rc, sprintf("%s: AST exit status (output: %y)", name, r.out));
             string expected = r.stdout;
             assertTrue(expected.size() > 0, sprintf("%s: the AST prints something", name));
+            # the compiles: the optimization level, the region size and the environment
+            list<hash<auto>> configs = ();
             foreach string opt in (OptLevels) {
                 foreach int target in (targets) {
-                    string what = sprintf("%s %s target %d", name, opt, target);
-                    string exe = join_paths(dir.path, sprintf("%s%s-%d", name, opt, target));
-                    int rc;
-                    string out = backquote(sprintf("%s QORE_AOT_OUTLINE_FN_MIN_INSTS=1 QORE_AOT_OUTLINE_FN_MIN_BLOCKS=1 "
-                        "QORE_AOT_OUTLINE_FN_TARGET_INSTS=%d %s %s -o %s %s 2>&1", lib_env, target, qcc_bin, opt, exe,
-                        src), \rc);
-                    assertEq(0, rc, sprintf("%s: qcc exit status (output: %s)", what, out.substr(-2000)));
-                    if (rc) {
-                        continue;
-                    }
-                    # -b must be the first argument of a compiled program
-                    out = backquote(sprintf("%s %s -b", lib_env, exe), \rc);
-                    assertEq(0, rc, sprintf("%s: exit status (output: %y)", what, out));
-                    assertEq(expected, out, what);
+                    configs += {"opt": opt, "target": target, "env": "", "what": ""};
                 }
+                if (*int eh_target = EhScripts{name}) {
+                    configs += {"opt": opt, "target": eh_target, "env": "QORE_AOT_EH=1 ", "what": " C++ unwinding"};
+                }
+            }
+            foreach hash<auto> c in (configs) {
+                string what = sprintf("%s %s target %d%s", name, c.opt, c.target, c.what);
+                string exe = join_paths(dir.path, sprintf("%s%s-%d%s", name, c.opt, c.target, c.env ? "-eh" : ""));
+                int rc;
+                string out = backquote(sprintf("%s %sQORE_AOT_OUTLINE_FN_MIN_INSTS=1 QORE_AOT_OUTLINE_FN_MIN_BLOCKS=1 "
+                    "QORE_AOT_OUTLINE_FN_TARGET_INSTS=%d %s %s -o %s %s 2>&1", lib_env, c.env, c.target, qcc_bin, c.opt,
+                    exe, src), \rc);
+                assertEq(0, rc, sprintf("%s: qcc exit status (output: %s)", what, out.substr(-2000)));
+                if (rc) {
+                    continue;
+                }
+                # -b must be the first argument of a compiled program
+                out = backquote(sprintf("%s %s -b", lib_env, exe), \rc);
+                assertEq(0, rc, sprintf("%s: exit status (output: %y)", what, out));
+                assertEq(expected, out, what);
             }
         }
     }

@@ -1,0 +1,340 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires CsvUtil
+%requires FixedLengthUtil
+%requires Logger
+%requires QoreCrypto
+%requires UnstructuredRestClient
+%requires VscDebugAdapter
+
+%exec-class FileApisRestrictedIteratorsTest
+
+#! Tests that the library classes that open a file at a path that their caller gives refuse a caller restricted from
+#! the file system (qore#6980, part 3: CsvUtil, FixedLengthUtil, Logger, QoreCrypto, UnstructuredRestClient,
+#! VscDebugAdapter)
+/** The constructors of the classes are in the FILESYSTEM functional domain: code restricted from the file system
+    cannot create the objects, at parse time or at run time, and no file is opened or created; an object that the host
+    created and lent to restricted code works as before, but cannot be used to move its file elsewhere.  A client that
+    partitions a file and a debug logger read and write a file only for a caller that may use it.
+*/
+class FileApisRestrictedIteratorsTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Source = "%modern
+%requires CsvUtil
+%requires FixedLengthUtil
+%requires Logger
+%requires QoreCrypto
+%requires UnstructuredRestClient
+%requires VscDebugAdapter
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub new_obj(string cls, softlist<auto> args) {
+    return run(sub () { object o = create_object_args(cls, args); });
+}
+# writes a line with a writer that the host lent
+string sub csv_write(CsvUtil::CsvFileWriter w) {
+    return run(sub () { w.writeLine((\"a\", \"b\")); });
+}
+# reads the first line with an iterator that the host lent
+string sub csv_read(CsvUtil::CsvFileIterator i) {
+    try {
+        return i.next() ? (foldl $1 + \",\" + $2, (map $1, i.getValue().iterator())) : \"empty\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# logs a message through a logger with an appender that the host lent
+string sub log(Logger::LoggerAppenderFile a, string msg) {
+    return run(sub () {
+        Logger::Logger l(\"lent\", \"INFO\");
+        l.addAppender(a);
+        l.info(msg);
+        l.removeAppender(a);
+    });
+}
+# partitions a file with a client that the host lent
+string sub partition(UnstructuredRestClient::UnstructuredRestClientIo c, string path) {
+    return run(sub () { c.partitionFile(path, \"text/plain\"); });
+}
+# partitions a file with a client of its own
+string sub own_partition(string path) {
+    return run(sub () {
+        UnstructuredRestClient::UnstructuredRestClientIo c({\"url\": \"http://127.0.0.1:1\"});
+        c.partitionFile(path, \"text/plain\");
+    });
+}
+# posts an archive event with a target of its own to an appender that the host lent
+string sub archive_to(Logger::LoggerAppenderFileArchive a, string target) {
+    return run(sub () { a.processEventImpl(Logger::LoggerAppenderFileArchive::EVENT_ARCHIVE, target); });
+}
+string sub archive(Logger::LoggerAppenderFileArchive a) {
+    return run(sub () { a.archive(); });
+}
+# creates a debug logger
+string sub vsc_logger(*string path) {
+    return run(sub () { VscDebugAdapter::VscDebugLogger l(path, False); });
+}
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-6980-iterators-");
+    }
+
+    constructor() : QUnit::Test("FileApisRestrictedIterators", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("objects created by restricted code, " + m, sub () { createTest(m); });
+            addTestCase("objects of the host, " + m, sub () { lentTest(m); });
+            addTestCase("references are refused when parsed, " + m, sub () { parseTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! writes a file with the given content
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+    }
+
+    #! the objects that open or create the given file: [class, arguments]
+    private static list<list<auto>> getObjects(string file) {
+        Logger::LoggerLayoutPattern layout();
+        hash<auto> spec = {"a": {"length": 1, "type": "string"}};
+        return (
+            ("CsvUtil::CsvFileIterator", (file,)),
+            ("CsvUtil::CsvFileIterator", (file, {"rec": {"a": {"type": "string"}}}, {})),
+            ("CsvUtil::CsvFileWriter", (file,)),
+            ("CsvUtil::CsvFileWriter", (file, {"rec": {"a": "string"}}, {})),
+            ("FixedLengthUtil::FixedLengthFileIterator", (file, {"rec": spec})),
+            ("FixedLengthUtil::FixedLengthFileWriter", (file, {"rec": spec})),
+            ("Logger::LoggerAppenderFile", ("name", layout, file)),
+            ("Logger::LoggerAppenderFile", (layout, file)),
+            ("Logger::LoggerAppenderFileRotate", ("name", layout, file)),
+            ("Logger::LoggerAppenderFileRing", ("name", layout, file)),
+            ("Logger::LoggerAppenderFileArchive", ("name", layout, file)),
+            ("QoreCrypto::FileKeyProvider", (file,)),
+            ("QoreCrypto::FileKeyProvider", ({"k1": file}, "k1")),
+        );
+    }
+
+    #! Code restricted from the file system cannot create the objects; the file is neither read nor created
+    private createTest(string mode) {
+        string dir = tmp.path + "/create-" + mode;
+        mkdir(dir);
+        # an existing file to read and a path that must not be created
+        string existing = dir + "/existing";
+        FileApisRestrictedIteratorsTest::writeFile(existing, "a\n");
+        string created = dir + "/created";
+        string missing = dir + "/missing";
+        foreach string kind in (("nofs", "unrestricted")) {
+            Program p = getProgram(kind, mode);
+            foreach list<auto> obj in (getObjects(created)) {
+                string desc = sprintf("%s new %s(%d args) %s", kind, obj[0], obj[1].size(), mode);
+                # the readers are given the existing file, the writers the new one
+                bool reader = obj[0] =~ /Iterator|KeyProvider/;
+                softlist<auto> args = obj[1];
+                if (reader) {
+                    args = map $1 == created ? existing : ($1.typeCode() == NT_HASH && $1.k1 == created
+                        ? {"k1": existing} : $1), args;
+                }
+                string rv = p.callFunction("new_obj", obj[0], args);
+                if (kind == "nofs") {
+                    assertEq("INVALID-FUNCTION-ACCESS", rv, desc);
+                    assertFalse(path_exists(created), desc + ": nothing created");
+                    # refused before the file is opened
+                    if (reader) {
+                        softlist<auto> margs = map $1 == existing ? missing : ($1.typeCode() == NT_HASH
+                            && $1.k1 == existing ? {"k1": missing} : $1), args;
+                        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("new_obj", obj[0], margs),
+                            desc + ": missing file");
+                    }
+                } else {
+                    # an unrestricted caller is not refused (a 2-byte key is too short for a key provider)
+                    assertEq(obj[0] =~ /KeyProvider/ ? "QORE-CRYPTO-KEY-ERROR" : "ok", rv, desc);
+                    # the writers create their file; an appender creates its file when it is opened
+                    if (obj[0] =~ /Writer/) {
+                        assertTrue(path_exists(created), desc + ": created");
+                    }
+                    if (path_exists(created)) {
+                        unlink(created);
+                    }
+                }
+            }
+        }
+        assertEq(("existing",), (map basename($1), glob(dir + "/*")), "only the existing file " + mode);
+    }
+
+    #! Objects that the host created work for the restricted code that they are lent to
+    private lentTest(string mode) {
+        string dir = tmp.path + "/lent-" + mode;
+        mkdir(dir);
+        Program nofs = getProgram("nofs", mode);
+        {
+            string path = dir + "/out.csv";
+            CsvUtil::CsvFileWriter w(path, {"write_headers": False});
+            assertEq("ok", nofs.callFunction("csv_write", w), "lent CSV writer " + mode);
+            delete w;
+            assertEq("a,b\n", ReadOnlyFile::readTextFile(path), "lent CSV writer: written " + mode);
+            CsvUtil::CsvFileIterator i(path);
+            assertEq("a,b", nofs.callFunction("csv_read", i), "lent CSV iterator " + mode);
+        }
+        {
+            string path = dir + "/log";
+            Logger::LoggerAppenderFile a("lent", new Logger::LoggerLayoutPattern("%m%n"), path);
+            a.open();
+            assertEq("ok", nofs.callFunction("log", a, "lent message"), "lent appender " + mode);
+            a.close();
+            assertEq("lent message\n", ReadOnlyFile::readTextFile(path), "lent appender: logged " + mode);
+        }
+        {
+            # the client is not connected: the path is checked before the file is read
+            UnstructuredRestClient::UnstructuredRestClientIo c({"url": "http://127.0.0.1:1"});
+            string path = dir + "/doc.txt";
+            FileApisRestrictedIteratorsTest::writeFile(path, "text");
+            assertEq("PERMISSION-DENIED", nofs.callFunction("partition", c, path), "lent client partitionFile "
+                + mode);
+            # a client of its own
+            assertEq("PERMISSION-DENIED", nofs.callFunction("own_partition", path), "own client partitionFile "
+                + mode);
+            # an unrestricted caller reads the file
+            assertEq("FILE-OPEN2-ERROR", getProgram("unrestricted", mode).callFunction("partition", c,
+                dir + "/missing"), "unrestricted partitionFile of a missing file " + mode);
+        }
+        # an archive appender that the host lent moves its file only to the name that its pattern gives
+        {
+            string path = dir + "/arch.log";
+            Logger::LoggerAppenderFileArchive a("arch", new Logger::LoggerLayoutPattern("%m%n"), path,
+                "%parchive/%f");
+            a.open();
+            string target = dir + "/elsewhere/moved.log";
+            assertEq("LOGGER-ERROR", nofs.callFunction("archive_to", a, target), "lent archive appender: "
+                "a target of the borrower " + mode);
+            assertFalse(path_exists(dir + "/elsewhere"), "lent archive appender: nothing created " + mode);
+            assertTrue(path_exists(path), "lent archive appender: the file is kept " + mode);
+            # also for unrestricted code: the event takes only a name that archive() computed
+            assertEq("LOGGER-ERROR", getProgram("unrestricted", mode).callFunction("archive_to", a, target),
+                "unrestricted archive event " + mode);
+            # archive() moves it to the name of the pattern
+            assertEq("ok", nofs.callFunction("archive", a), "lent archive() " + mode);
+            assertTrue(path_exists(dir + "/archive/arch.log"), "lent archive(): archived " + mode);
+            a.close();
+        }
+        # an archive that fails raises its own error, and the next archive of the same name works
+        {
+            string path = dir + "/fail.log";
+            Logger::LoggerAppenderFileArchive a("fail", new Logger::LoggerLayoutPattern("%m%n"), path,
+                "%pblocker/%f");
+            a.open();
+            # the directory of the target is a file
+            FileApisRestrictedIteratorsTest::writeFile(dir + "/blocker", "x");
+            string err;
+            try {
+                a.archive();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            # the error of the directory that cannot be created, not that of the archive name
+            assertEq("DIR-CREATE-FAILURE", err, "failed archive: its own error " + mode);
+            unlink(dir + "/blocker");
+            assertEq(dir + "/blocker/fail.log", a.archive(), "archive after a failed archive " + mode);
+            assertTrue(path_exists(dir + "/blocker/fail.log"), "archive after a failed archive: archived " + mode);
+            a.close();
+        }
+        # an archive event that a queue processes later
+        {
+            string path = dir + "/queued.log";
+            Logger::LoggerAppenderFileArchive a("queued", new Logger::LoggerLayoutPattern("%m%n"), path,
+                "%pqueued/%f");
+            Logger::LoggerAppenderQueue q();
+            a.setQueue(q);
+            a.open();
+            q.process(0);
+            assertEq("ok", nofs.callFunction("archive", a), "lent queued archive() " + mode);
+            assertFalse(path_exists(dir + "/queued/queued.log"), "lent queued archive(): not yet archived " + mode);
+            q.process(0);
+            assertTrue(path_exists(dir + "/queued/queued.log"), "lent queued archive(): archived " + mode);
+            a.close();
+            q.process(0);
+        }
+        # a debug logger opens a file only for a caller that may use it
+        {
+            string path = dir + "/vsc.log";
+            assertEq("PERMISSION-DENIED", nofs.callFunction("vsc_logger", path), "nofs debug logger " + mode);
+            assertFalse(path_exists(path), "nofs debug logger: nothing created " + mode);
+            assertEq("ok", nofs.callFunction("vsc_logger"), "nofs debug logger without a file " + mode);
+            assertEq("ok", getProgram("unrestricted", mode).callFunction("vsc_logger", path),
+                "unrestricted debug logger " + mode);
+            assertTrue(path_exists(path), "unrestricted debug logger: created " + mode);
+        }
+    }
+
+    #! Code restricted from the file system cannot reference the constructors or change the file of an appender:
+    #! refused when its code is parsed
+    private parseTest(string mode) {
+        foreach string f in ((
+                "new CsvUtil::CsvFileIterator(\"a\")",
+                "new CsvUtil::CsvFileWriter(\"a\")",
+                "new FixedLengthUtil::FixedLengthFileIterator(\"a\", {})",
+                "new FixedLengthUtil::FixedLengthFileWriter(\"a\", {})",
+                "new Logger::LoggerAppenderFile(new Logger::LoggerLayoutPattern(), \"a\")",
+                "new Logger::LoggerAppenderFileRotate(NOTHING, new Logger::LoggerLayoutPattern(), \"a\")",
+                "new Logger::LoggerAppenderFileRing(NOTHING, new Logger::LoggerLayoutPattern(), \"a\")",
+                "new Logger::LoggerAppenderFileArchive(NOTHING, new Logger::LoggerLayoutPattern(), \"a\")",
+                "new QoreCrypto::FileKeyProvider(\"a\")",
+                "new QoreCrypto::FileKeyProvider({\"k\": \"a\"}, \"k\")",
+            )) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.setExecMode(Modes{mode});
+            assertThrows("PARSE-EXCEPTION", "functional domain: FILESYSTEM", \p.parse(),
+                ("%requires CsvUtil\n%requires FixedLengthUtil\n%requires Logger\n%requires QoreCrypto\n"
+                    "sub f() { auto x = " + f + "; }", "nofs-parse"), f + " " + mode);
+        }
+        # a subclass cannot change the file of an appender that the host lent
+        {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.setExecMode(Modes{mode});
+            assertThrows("PARSE-EXCEPTION", "functional domain: FILESYSTEM", \p.parse(),
+                ("%requires Logger\nclass A inherits Logger::LoggerAppenderFile {\n"
+                    "    static f(Logger::LoggerAppenderFile a) { a.setFileName(\"a\"); }\n}", "nofs-parse"),
+                "setFileName " + mode);
+        }
+        # a subclass cannot call the constructor of an abstract file appender
+        {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.setExecMode(Modes{mode});
+            assertThrows("PARSE-EXCEPTION", "functional domain: FILESYSTEM", \p.parse(),
+                ("%requires Logger\nclass A inherits Logger::AbstractLoggerAppenderFileRotate {\n"
+                    "    constructor() : AbstractLoggerAppenderFileRotate(NOTHING,\n"
+                    "        new Logger::LoggerLayoutPattern()) {}\n"
+                    "    int getCount() { return 1; }\n}", "nofs-parse"), "abstract appender constructor " + mode);
+        }
+    }
+
+    #! returns a Program of the given kind
+    private Program getProgram(string kind, string mode) {
+        Program p(PO_NEW_STYLE | (kind == "nofs" ? PO_NO_FILESYSTEM : 0));
+        p.setExecMode(Modes{mode});
+        p.parse(Source, kind);
+        return p;
+    }
+}

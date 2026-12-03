@@ -16,7 +16,7 @@
           "message": "要使用的 JSON-RPC 協定版本（「1.0」、「1.1」或「2.0」）"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.display_name": {
-          "source": "JSON-RPC Version",
+          "source": "JSON-RPC version",
           "message": "JSON-RPC 版本"
         },
         "connection.SnNvblJwY0NsaWVudElv.scheme.SnNvblJwY0lvQ29ubmVjdGlvbg.option.dmVyc2lvbg.short_desc": {

@@ -320,14 +320,14 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The API version to use",
                     "type": "string",
                     "default_value": OpenAiRestClientBase::DefaultApiVersion,
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "OpenAI chat model name",
                     "desc": "The OpenAI chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"
@@ -338,7 +338,7 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
                     "default_value": OpenAiRestClientBase::DefaultChatModel,
                 },
                 "use_schema": <ConnectionOptionInfo>{
-                    "display_name": "Use OpenAPI Schema",
+                    "display_name": "Use OpenAPI schema",
                     "short_desc": "Use the OpenAPI schema for API validation",
                     "desc": "Use the OpenAPI schema for API validation; OpenAI can change the schema at any time, so "
                         "the schema may be out of date and may cause valid API calls to fail",
@@ -346,7 +346,7 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
                     "default_value": False,
                 },
                 "embedding-model": <ConnectionOptionInfo>{
-                    "display_name": "Embedding Model",
+                    "display_name": "Embedding model",
                     "short_desc": "OpenAI embedding model name",
                     "desc": "The OpenAI embedding model used by embedding clients when this "
                         "connection is selected for embeddings",

@@ -131,6 +131,13 @@ double QoreStringNode::getAsFloatImpl() const {
 QoreString* QoreStringNode::getAsString(bool& del, int foff, ExceptionSink* xsink) const {
     del = true;
     TempString str;
+    // the YAML formats also escape control characters (qore#301)
+    if (q_yaml_format(foff)) {
+        if (q_concat_yaml_quoted(**str, *this, '"', xsink)) {
+            return nullptr;
+        }
+        return str.release();
+    }
     str->concat('"');
     str->concatEscape(this, '\"', '\\', xsink);
     if (xsink && *xsink) {
@@ -145,10 +152,14 @@ int QoreStringNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink)
     // a string longer than the remaining output budget is truncated when format bounds are active in this thread
     QoreFormatBoundsContext* fb = thread_get_format_bounds();
     if (fb) {
-        int rc = fb->renderString(str, this, xsink);
+        int rc = fb->renderString(str, this, foff, xsink);
         if (rc) {
             return rc < 0 ? -1 : 0;
         }
+    }
+    // the YAML formats also escape control characters (qore#301)
+    if (q_yaml_format(foff)) {
+        return q_concat_yaml_quoted(str, *this, '"', xsink);
     }
     str.concat('"');
     str.concatEscape(this, '\"', '\\', xsink);

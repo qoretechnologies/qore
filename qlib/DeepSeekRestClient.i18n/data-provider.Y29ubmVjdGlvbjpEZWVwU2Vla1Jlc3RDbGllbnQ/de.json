@@ -24,7 +24,7 @@
           "message": "Modell-ID für Chats über diese Verbindung. Verwenden Sie die Aktion `List Models` im App, um verfügbare Modelle anzuzeigen. Benutzerdefinierte Modell-IDs werden akzeptiert."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.display_name": {
-          "source": "Chat Model",
+          "source": "Chat model",
           "message": "Chatmodell"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.Y2hhdC1tb2RlbA.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Wählen Sie die stabile API oder die Beta-API für Präfix-Vervollständigung und strikte Tools aus."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API-Version"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.YXBp.short_desc": {
@@ -56,7 +56,7 @@
           "message": "Der DeepSeek-API-Schlüssel für die Bearer-Authentifizierung.\n\nHolen Sie sich Ihren API-Schlüssel auf der [DeepSeek-Plattform](https://platform.deepseek.com/api_keys)."
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.RGVlcFNlZWtSZXN0Q2xpZW50.scheme.RGVlcFNlZWtSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

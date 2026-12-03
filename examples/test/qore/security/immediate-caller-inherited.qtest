@@ -1,0 +1,228 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%exec-class ImmediateCallerInheritedTest
+
+#! The immediate caller asked by code that runs for restricted code (SandboxManager::getImmediateCaller(), qore#8256)
+/** Code of a thread that restricted or sandboxed code started, or of a task that such code submitted, runs for that
+    code: its immediate caller is restricted, also when it is the code of the host's own closure that the restricted
+    code had the thread run (through library code that asks), as the code that started the thread or submitted the
+    task is below the start of the thread or of the task, where the walk of the immediate caller stops; so is the code
+    of a thread or task that a service of the host starts for a sandboxed tenant, which the tenant's sandbox governs
+    (the thread inherits it), but not for a tenant restricted only by its options, as the host's code, which no
+    sandbox governs, started it.  The host's own code, also on a thread that it starts itself, and the code of an
+    unrestricted tenant are not restricted; a
+    closure of the host that restricted code calls on its own thread is the immediate caller of the library code that
+    it calls, as host code, and ends the run of trusted code.  A sandbox that trusts its code with uncontrolled APIs
+    makes the tenant's threads and tasks restricted as its direct calls are.  Library code whose immediate caller is
+    library code is the same on the tenant's threads, tasks and asynchronous I/O callbacks as in its calls: a grant of
+    HttpClientCreatorProof that library code makes is taken by the library code that it calls in its window there too.
+    The run of trusted code below library code on a tenant's thread, task or asynchronous I/O callback takes in only
+    library code: the host's code there is restricted.  A completion callback of a poll operation that a tenant
+    submitted runs for the tenant as its threads do; a sandboxed tenant (also one whose sandbox trusts its code
+    with uncontrolled APIs) cannot set a signal handler.  The checks are in
+    immediate-caller/immediate-caller-inherited-worker.q, which asks from the host Program's code, directly and
+    through library code (immediate-caller/lib, a trusted module directory), and is run in each execution mode, on the
+    IR tier and as a program compiled with qcc, and in immediate-caller/immediate-caller-callbacks-worker.q (the
+    callbacks), which runs with signal handling.
+*/
+class ImmediateCallerInheritedTest inherits QUnit::Test {
+    public {
+        #! the output of the worker
+        const Expected = (
+            "host-module=host restricted=False trusted_frame=yes",
+            "host-direct=unknown",
+            "host-thread-module=host restricted=False trusted_frame=yes",
+            "host-window=True",
+            "sandboxed-call-module=host restricted=False trusted_frame=yes",
+            "sandboxed-call-direct=other restricted=True trusted_frame=no",
+            "sandboxed-thread-module=host restricted=True trusted_frame=no",
+            "sandboxed-thread-direct=other restricted=True trusted_frame=no",
+            "sandboxed-task-module=host restricted=True trusted_frame=no",
+            "sandboxed-task-direct=other restricted=True trusted_frame=no",
+            "sandboxed-svc-thread-module=host restricted=True trusted_frame=no",
+            "sandboxed-svc-thread-direct=unknown",
+            "sandboxed-svc-task-module=host restricted=True trusted_frame=no",
+            "sandboxed-svc-task-direct=unknown",
+            "sandboxed-call-library=other restricted=False trusted_frame=yes",
+            "sandboxed-thread-library=other restricted=False trusted_frame=yes",
+            "sandboxed-task-library=other restricted=False trusted_frame=yes",
+            "sandboxed-call-window=True",
+            "sandboxed-thread-window=True",
+            "sandboxed-task-window=True",
+            "sandboxed-timer-window=True",
+            "sandboxed-timer-module=host restricted=True trusted_frame=no",
+            "sandboxed-call-library-run=1",
+            "sandboxed-thread-library-run=0",
+            "sandboxed-task-library-run=0",
+            "sandboxed-timer-library-run=0",
+            "trusting-call-module=host restricted=False trusted_frame=yes",
+            "trusting-call-direct=other restricted=True trusted_frame=no",
+            "trusting-thread-module=host restricted=True trusted_frame=no",
+            "trusting-thread-direct=other restricted=True trusted_frame=no",
+            "trusting-task-module=host restricted=True trusted_frame=no",
+            "trusting-task-direct=other restricted=True trusted_frame=no",
+            "trusting-svc-thread-module=host restricted=True trusted_frame=no",
+            "trusting-svc-thread-direct=unknown",
+            "trusting-svc-task-module=host restricted=True trusted_frame=no",
+            "trusting-svc-task-direct=unknown",
+            "trusting-call-library=other restricted=False trusted_frame=yes",
+            "trusting-thread-library=other restricted=False trusted_frame=yes",
+            "trusting-task-library=other restricted=False trusted_frame=yes",
+            "trusting-call-window=True",
+            "trusting-thread-window=True",
+            "trusting-task-window=True",
+            "trusting-timer-window=True",
+            "trusting-timer-module=host restricted=True trusted_frame=no",
+            "trusting-call-library-run=1",
+            "trusting-thread-library-run=0",
+            "trusting-task-library-run=0",
+            "trusting-timer-library-run=0",
+            "restricted-call-module=host restricted=False trusted_frame=yes",
+            "restricted-call-direct=other restricted=True trusted_frame=no",
+            "restricted-thread-module=host restricted=True trusted_frame=no",
+            "restricted-thread-direct=other restricted=True trusted_frame=no",
+            "restricted-task-module=host restricted=True trusted_frame=no",
+            "restricted-task-direct=other restricted=True trusted_frame=no",
+            "restricted-svc-thread-module=host restricted=False trusted_frame=yes",
+            "restricted-svc-thread-direct=unknown",
+            "restricted-svc-task-module=host restricted=False trusted_frame=yes",
+            "restricted-svc-task-direct=unknown",
+            "restricted-call-library=other restricted=False trusted_frame=yes",
+            "restricted-thread-library=other restricted=False trusted_frame=yes",
+            "restricted-task-library=other restricted=False trusted_frame=yes",
+            "restricted-call-window=True",
+            "restricted-thread-window=True",
+            "restricted-task-window=True",
+            "restricted-call-library-run=1",
+            "restricted-thread-library-run=0",
+            "restricted-task-library-run=0",
+            "unrestricted-call-module=host restricted=False trusted_frame=yes",
+            "unrestricted-call-direct=other restricted=False trusted_frame=yes",
+            "unrestricted-thread-module=host restricted=False trusted_frame=yes",
+            "unrestricted-thread-direct=other restricted=False trusted_frame=yes",
+            "unrestricted-task-module=host restricted=False trusted_frame=yes",
+            "unrestricted-task-direct=other restricted=False trusted_frame=yes",
+            "unrestricted-svc-thread-module=host restricted=False trusted_frame=yes",
+            "unrestricted-svc-thread-direct=unknown",
+            "unrestricted-svc-task-module=host restricted=False trusted_frame=yes",
+            "unrestricted-svc-task-direct=unknown",
+            "unrestricted-call-library=other restricted=False trusted_frame=yes",
+            "unrestricted-thread-library=other restricted=False trusted_frame=yes",
+            "unrestricted-task-library=other restricted=False trusted_frame=yes",
+            "unrestricted-call-window=True",
+            "unrestricted-thread-window=True",
+            "unrestricted-task-window=True",
+            "unrestricted-timer-window=True",
+            "unrestricted-timer-module=host restricted=False trusted_frame=yes",
+            "unrestricted-call-library-run=3",
+            "unrestricted-thread-library-run=2",
+            "unrestricted-task-library-run=2",
+            "unrestricted-timer-library-run=2",
+        );
+
+        #! the output of the callbacks worker (the signal cases need signal handling)
+        const CallbackExpected = (
+            "sandboxed-poll-module=host restricted=True run=none",
+            "sandboxed-poll-direct=other restricted=True run=none",
+            "sandboxed-poll-library=other restricted=False run=0",
+            "sandboxed-signal-module=refused: SANDBOX-REGISTRATION-ERROR",
+            "sandboxed-signal-direct=refused: SANDBOX-REGISTRATION-ERROR",
+            "sandboxed-signal-library=refused: SANDBOX-REGISTRATION-ERROR",
+            "trusting-poll-module=host restricted=True run=none",
+            "trusting-poll-direct=other restricted=True run=none",
+            "trusting-poll-library=other restricted=False run=0",
+            "trusting-signal-module=refused: SANDBOX-REGISTRATION-ERROR",
+            "trusting-signal-direct=refused: SANDBOX-REGISTRATION-ERROR",
+            "trusting-signal-library=refused: SANDBOX-REGISTRATION-ERROR",
+            "unrestricted-poll-module=host restricted=False run=1",
+            "unrestricted-poll-direct=other restricted=False run=0",
+            "unrestricted-poll-library=other restricted=False run=2",
+            "unrestricted-signal-module=host restricted=False run=1",
+            "unrestricted-signal-direct=other restricted=False run=0",
+            "unrestricted-signal-library=other restricted=False run=2",
+        );
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string dir = get_script_dir() + DirSep + "immediate-caller";
+    }
+
+    constructor() : QUnit::Test("ImmediateCallerInheritedTest", "1.0", \ARGV) {
+        addTestCase("each execution mode", \testModes());
+        addTestCase("qcc executables", \testCompiled());
+        addTestCase("callbacks that restricted code registers", \testCallbacks());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected output of the worker
+    private static string expected() {
+        return (map $1 + "\n", Expected).join("");
+    }
+
+    #! the environment of a run, with \a lib as a trusted module directory
+    private string makePrefix(string lib) {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " QORE_MODULE_DIR=" + quote(lib) + ":$QORE_MODULE_DIR ";
+    }
+
+    testModes() {
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "immediate-caller-inherited-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # the tenant Programs run in the same execution mode
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + worker + " ir"), ExecModeHarness::IRTierName);
+    }
+
+    #! the callbacks worker in each execution mode: it runs with signal handling if this test does (not under -b, as
+    #! with valgrind), and checks the signal cases only then
+    testCallbacks() {
+        string expected = (map $1 + "\n", CallbackExpected, Option::HAVE_SIGNAL_HANDLING || $1 !~ /-signal-/).join("");
+        # the worker has signal handling exactly when this test has it
+        string opts = (Option::HAVE_SIGNAL_HANDLING ? "" : " -b") + " --enable-debug";
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "immediate-caller-callbacks-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(prefix + quote(qore_bin) + opts + " --exec-mode=" + mode
+                + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(prefix + quote(qore_bin) + opts + " --exec-mode=tiered "
+            + worker + " ir"), ExecModeHarness::IRTierName);
+    }
+
+    #! the worker compiled with qcc
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string prefix = makePrefix(dir + DirSep + "lib");
+        TmpDir tmp("qore-immediate-caller-inherited-exe-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "immediate-caller-inherited" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " "
+                + quote(dir + DirSep + "immediate-caller-inherited-worker.q"));
+            assertTrue(is_file(exe), "qcc " + opt + " produced the executable");
+            assertEq(expected(), ExecModeHarness::run_any(prefix + quote(exe) + " -b"), "qcc " + opt);
+        }
+    }
+}

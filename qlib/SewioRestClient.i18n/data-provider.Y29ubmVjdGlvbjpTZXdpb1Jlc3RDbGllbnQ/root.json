@@ -16,8 +16,8 @@
           "message": "A connection to the Sewio REST API"
         },
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
-          "message": "API Key"
+          "source": "API key",
+          "message": "API key"
         },
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
           "source": "The Sewio RTLS Studio API key",
@@ -28,8 +28,8 @@
           "message": "The Sewio RTLS Studio API key"
         },
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
-          "message": "Data Serialization"
+          "source": "Data serialization",
+          "message": "Data serialization"
         },
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.option.ZGF0YQ.short_desc": {
           "source": "Data serialization can only be 'json'",
@@ -44,8 +44,8 @@
           "message": "use JSON serialization"
         },
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.option.c2VuZF9lbmNvZGluZw.display_name": {
-          "source": "Send Compression",
-          "message": "Send Compression"
+          "source": "Send compression",
+          "message": "Send compression"
         },
         "connection.U2V3aW9SZXN0Q2xpZW50.scheme.U2V3aW9SZXN0Q29ubmVjdGlvbg.option.c2VuZF9lbmNvZGluZw.short_desc": {
           "source": "The compression algorithm to use when sending messages",

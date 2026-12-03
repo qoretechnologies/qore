@@ -180,6 +180,7 @@ public class DebugProgramControlTest inherits QUnit::Test {
         addTestCase("error handling", \errorHandlingTests());
         addTestCase("unavailable local variables", \unavailableLocalTests());
         addTestCase("connection management", \connectionTests());
+        addTestCase("warnings of the runtime", \warningTests());
         addTestCase("shutdown", \shutdownTests());
         addTestCase("a thread stops with a client: it waits until it is resumed", \stopWithClientTest());
         addTestCase("a thread stops as the last client disconnects: it continues", \stopAsClientDisconnectsTest());
@@ -446,6 +447,35 @@ public class DebugProgramControlTest inherits QUnit::Test {
             *hash<auto> ret= dpc.processCommand(CX, {"cmd": "program//breakpoint/999999/enable"});
             assertEq(DebugResponseType::Error,ret.type);
         }
+    }
+
+    #! a warning of the runtime about a debugged program is sent to the clients as a warning event (qore#7789)
+    warningTests() {
+        TestDebugProgramControl dpc();
+        ProgramControl pc = ProgramControl::getProgram();
+        hash<auto> cx = {"id": 11};
+        dpc.registerConnection(cx);
+        on_exit dpc.unregisterConnection(cx);
+        dpc.clearMessages();
+        dpc.onWarning(pc, "AOT-CODE-WITHOUT-DEBUGGING", "the description", {"label": "bin"});
+        assertEq(1, dpc.broadcastMessages.size());
+        hash<auto> m = dpc.broadcastMessages[0];
+        assertEq(DebugResponseType::Event, m.type);
+        assertEq(DebugEventCmd::Warning, m.cmd);
+        assertEq("warning", m.cmd);
+        assertEq(pc.getProgramId(), m.pgmid);
+        assertEq("AOT-CODE-WITHOUT-DEBUGGING", m.err);
+        assertEq("the description", m.desc);
+        assertEq({"label": "bin"}, m.info);
+        assertEq(Type::Date, m.stamp.type());
+        # a client gets the events of the debugger of the Programs that it has attached
+        assertEq((), dpc.sentMessages);
+
+        # without a client, nothing is sent: the warning is written to stderr, as by DebugProgram::onWarning()
+        TestDebugProgramControl alone();
+        alone.onWarning(pc, "AOT-CODE-WITHOUT-DEBUGGING", "the description", {"label": "bin"});
+        assertEq((), alone.broadcastMessages);
+        assertEq((), alone.sentMessages);
     }
 
     connectionTests() {

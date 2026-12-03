@@ -27,6 +27,8 @@
 #include "cppapiuser-module.h"
 #include "QC_ProgramContextProbe.h"
 
+#include <qore/QoreSandboxManager.h>
+
 #include <functional>
 #include <new>
 
@@ -76,6 +78,39 @@ ProgramContextProbe::constructor() {
 int ProgramContextProbe::getParseOptions() [flags=CONSTANT] {
     QoreProgram* pgm = getProgram();
     return pgm ? pgm->getParseOptions64() : 0;
+}
+
+//! copies the object
+/** A copy records the restrictions of the code that copies it, with those of the source's creator (issue #7039)
+*/
+ProgramContextProbe::copy() {
+    self->setPrivate(CID_PROGRAMCONTEXTPROBE, new AbstractPrivateData);
+}
+
+//! returns true if the code that calls the method is restricted from the functional domain \a domain
+/** A builtin method that checks its caller when it runs, as module code that reads host information does: for an
+    object that restricted code created, it applies that code's restrictions also when other code (trusted code
+    under a host grant, for example) calls it (issue #7039)
+
+    @param domain a functional domain code (ex: @ref Qore::DOM_EXTERNAL_INFO)
+
+    @return the value of <tt>qore_caller_restricts_domain(domain)</tt>
+*/
+bool ProgramContextProbe::callerRestrictsDomain(int domain) [flags=CONSTANT] {
+    return qore_caller_restricts_domain(domain);
+}
+
+//! parses code in a Program, as module code that parses code for its caller does
+/** The parse counts the restrictions that the object records for the Programs that its builtin methods create and
+    the code that they parse: those of the code that created or copied it (issue #7039)
+
+    @param program the Program to parse the code in
+    @param code the code to parse
+    @param label the label of the code
+*/
+nothing ProgramContextProbe::parseInto(Program[QoreProgram] program, string code, string label) {
+    QoreProgram* pgm = *program;
+    pgm->parse(code, label, xsink);
 }
 
 //! returns the parse options seen by a static method's C++ body

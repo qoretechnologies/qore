@@ -4,8 +4,9 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # the check at the start of every iteration of a loop statement sees every kind of request, and makes no lookup of the
 # thread's sandbox manager while no interrupt is requested of any manager: a cancellation and a sandbox interrupt that
-# another thread requests, the wall time limit of a sandbox call that the watchdog thread expires, and a memory limit
-# that the loop exceeds itself
+# another thread requests, the wall time limit of a sandbox call that the watchdog thread expires, a memory limit that
+# the loop exceeds itself, and the request of a cancellation scope; active cancellation scopes without a request make
+# the checks walk no scopes
 
 #! the kinds of loop statements
 const Kinds = ("while", "do-while", "for", "foreach");
@@ -160,6 +161,20 @@ string sub run_counted(code loop, bool lookups) {
     return sprintf("ok %d %s%s", rv, lookups ? "lookup" : "no-lookup", ok ? "" : sprintf(" (%d lookups)", count));
 }
 
+#! runs a loop in active cancellation scopes (one with a deadline) that are not requested, and returns its result and
+#! whether its checks walked the thread's scopes: none may
+string sub run_scoped(code loop) {
+    int start = Counted ? call_function("dbg_get_cancel_scope_walk_count") : 0;
+    int rv;
+    {
+        CancellationScope deadline(1h);
+        CancellationScope plain();
+        rv = loop();
+    }
+    int count = Counted ? call_function("dbg_get_cancel_scope_walk_count") - start : 0;
+    return sprintf("ok %d %s", rv, count ? sprintf("%d walks", count) : "no-walk");
+}
+
 SandboxManager sm();
 Program p = sandboxed(sm);
 
@@ -175,6 +190,23 @@ foreach string kind in (Kinds) {
     # a cancellation requested by another thread
     printf("cancel-%s -> %s\n", kind, run_stopped(sub (Counter started) { spin(kind, 0, started); },
         sub (int tid) { cancel_thread(tid, "t"); }));
+
+    # the request of a cancellation scope, made by another thread; the scope is released when the closure exits: its
+    # request is withdrawn only by its release, and the object lives on while the requesting thread still holds it, so
+    # without the release, the catch block of run_stopped() would be cancelled again by the scope at its first
+    # cancellation point, depending on when that thread drops its reference
+    {
+        Queue scopes();
+        printf("scope-cancel-%s -> %s\n", kind, run_stopped(sub (Counter started) {
+                CancellationScope s();
+                on_exit s.release();
+                scopes.push(s);
+                spin(kind, 0, started);
+            }, sub (int tid) { scopes.get().cancel("s"); }));
+    }
+
+    # active scopes without a request: no walk of the scopes
+    printf("scoped-%s -> %s\n", kind, run_scoped(int sub () { return spin(kind, Iterations); }));
 
     # an interrupt of the sandbox requested by another thread
     printf("interrupt-%s -> %s\n", kind, run_stopped(

@@ -1,0 +1,191 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class BuiltinCallInDestructorTest
+
+#! A user class that holds its destructor until released; inherited before a builtin class, so that its destructor
+#! runs after the builtin class's, which has freed its private data by then
+class Holder {
+    public {
+        #! counts down when the destructor starts
+        Counter in_destructor(1);
+        #! the destructor waits for this to count down
+        Counter release(1);
+        #! the error of a builtin method call from the destructor's own thread, if any
+        string own_thread_err = "not called";
+    }
+
+    destructor() {
+        # the call is made through the object by name: this class has no builtin base class of its own
+        try {
+            call_object_method(self, "isOpen");
+            own_thread_err = "no exception";
+        } catch (hash<ExceptionInfo> ex) {
+            own_thread_err = ex.err;
+        }
+        in_destructor.dec();
+        release.waitForZero();
+    }
+}
+
+class DeletedSocket inherits Holder, Socket {
+}
+
+class DeletedFile inherits Holder, File {
+}
+
+#! a builtin method call or Socket::poll() on an object whose destructor is running raises OBJECT-ALREADY-DELETED, not
+#! OBJECT-INCOMPATIBLE (qore#8035)
+/** The object's builtin base classes free their private data as their destructors run, before the destructors of the
+    classes inherited ahead of them: while such a destructor runs, the object has no private data for the builtin
+    classes but is not marked deleted yet.  A call for that private data reports the object as being deleted, as it
+    does for a method call after deletion. Once deletion ends, the required socket member of SocketPollInfo
+    rejects the object when the poll argument is constructed.
+*/
+class BuiltinCallInDestructorTest inherits QUnit::Test {
+    public {
+        #! bounds a wait for an event that must happen; it only keeps a regression from hanging the test
+        const HangGuard = 60s;
+    }
+
+    constructor() : Test("BuiltinCallInDestructorTest", "1.0") {
+        addTestCase("live object", \liveTest());
+        addTestCase("builtin method while the destructor runs", \methodTest());
+        addTestCase("Socket::poll() while the destructor runs", \pollTest());
+        addTestCase("call from the destructor's own thread", \ownThreadTest());
+        addTestCase("another builtin base class", \fileTest());
+        addTestCase("after deletion", \deletedTest());
+        set_return_value(main());
+    }
+
+    #! waits for a counter, failing the test instead of hanging
+    private waitFor(Counter c, string what) {
+        assertEq(0, c.waitForZero(HangGuard), what);
+    }
+
+    #! counts a counter down if it has not been counted down; only the test's thread does
+    private static releaseOnce(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+
+    #! returns the error of a call, or "no exception"
+    private static string errOf(code c) {
+        try {
+            c();
+            return "no exception";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! deletes the object in a thread of its own, which holds in the destructor until released
+    /** @return the counter that counts down when the deletion has ended
+    */
+    private Counter startDeletion(Holder obj) {
+        Counter deleted(1);
+        # the thread has its own reference, which it releases with the deletion
+        background sub (Holder o, Counter d) {
+            on_exit d.dec();
+            delete o;
+        }(obj, deleted);
+        return deleted;
+    }
+
+    liveTest() {
+        # no exception, and no change to what a live object does
+        DeletedSocket s();
+        # the destructors of these objects do not wait
+        s.release.dec();
+        assertFalse(s.isOpen());
+        # a socket that is not open is an error of the socket, not of the object
+        assertEq("SOCKET-NOT-OPEN", errOf(sub () {
+            Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": s},), 0);
+        }));
+        DeletedFile f();
+        f.release.dec();
+        assertFalse(f.isOpen());
+    }
+
+    methodTest() {
+        DeletedSocket s();
+        Counter in_dtor = s.in_destructor;
+        Counter release = s.release;
+        on_exit BuiltinCallInDestructorTest::releaseOnce(release);
+        Counter deleted = startDeletion(s);
+        waitFor(in_dtor, "the destructor started");
+
+        assertEq("OBJECT-ALREADY-DELETED", errOf(sub () { s.isOpen(); }), "a method without arguments");
+        assertEq("OBJECT-ALREADY-DELETED", errOf(sub () { s.getPort(); }), "another method");
+        assertEq("OBJECT-ALREADY-DELETED", errOf(sub () { s.close(); }), "a method that changes the object");
+
+        releaseOnce(release);
+        waitFor(deleted, "the deletion ended");
+    }
+
+    pollTest() {
+        DeletedSocket s();
+        Counter in_dtor = s.in_destructor;
+        Counter release = s.release;
+        on_exit BuiltinCallInDestructorTest::releaseOnce(release);
+        Counter deleted = startDeletion(s);
+        waitFor(in_dtor, "the destructor started");
+
+        assertEq("OBJECT-ALREADY-DELETED", errOf(sub () {
+            Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": s},), 0);
+        }), "poll of the object");
+
+        releaseOnce(release);
+        waitFor(deleted, "the deletion ended");
+    }
+
+    ownThreadTest() {
+        DeletedSocket s();
+        Counter in_dtor = s.in_destructor;
+        Counter release = s.release;
+        on_exit BuiltinCallInDestructorTest::releaseOnce(release);
+        Holder h = s;
+        Counter deleted = startDeletion(s);
+        waitFor(in_dtor, "the destructor started");
+        # the destructor of Holder ran its own call before it counted down: after the builtin base class's destructor
+        assertEq("OBJECT-ALREADY-DELETED", h.own_thread_err, "the destructor's own call");
+
+        releaseOnce(release);
+        waitFor(deleted, "the deletion ended");
+    }
+
+    fileTest() {
+        DeletedFile f();
+        Counter in_dtor = f.in_destructor;
+        Counter release = f.release;
+        on_exit BuiltinCallInDestructorTest::releaseOnce(release);
+        Counter deleted = startDeletion(f);
+        waitFor(in_dtor, "the destructor started");
+
+        assertEq("OBJECT-ALREADY-DELETED", errOf(sub () { f.isOpen(); }), "a method of another builtin class");
+
+        releaseOnce(release);
+        waitFor(deleted, "the deletion ended");
+    }
+
+    deletedTest() {
+        DeletedSocket s();
+        Counter in_dtor = s.in_destructor;
+        Counter release = s.release;
+        release.dec();
+        Counter deleted = startDeletion(s);
+        waitFor(deleted, "the deletion ended");
+        assertEq("OBJECT-ALREADY-DELETED", errOf(sub () { s.isOpen(); }), "after the deletion");
+        assertThrows("RUNTIME-TYPE-ERROR", "socket.*AbstractPollableIoObject.*no value.*deleted object.*DeletedSocket",
+            sub () {
+                Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": s},), 0);
+            }, NOTHING, "constructing the poll argument after deletion");
+    }
+}

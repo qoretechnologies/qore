@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of restricted code in program-creator-restrictions-directive.qtest (PcrDirectiveChild.q), with a name that
+# no library module has, which a parse directive of the restricted code loads from a module directory that the
+# restricted code adds to its own module path
+
+%modern
+
+module PcrDirectiveOwn {
+    version = "1.0";
+    desc = "a module of restricted code with a name of its own";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrDirectiveOwn {
+public string sub who() {
+    return "tenant";
+}
+}

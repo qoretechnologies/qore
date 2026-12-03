@@ -16,7 +16,7 @@
           "message": "La version de l’API LinkedIn au format `YYYYMM`, envoyée dans l’en-tête `LinkedIn-Version` avec chaque requête versionnée. LinkedIn ne prend jamais la version la plus récente par défaut : une version manquante ou obsolète est une erreur, et chaque version est prise en charge pendant une durée limitée, donc cette version doit être mise à jour périodiquement.\n\nNotez que les API Marketing de LinkedIn et ses API Pages Data Portability (DMA) ont des séries de versions **distinctes** ; une valeur d’une série n’est pas valide dans l’autre."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Version de l’API LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {
@@ -40,7 +40,7 @@
           "message": "La version de l’API LinkedIn au format `YYYYMM`, envoyée dans l’en-tête `LinkedIn-Version` avec chaque requête versionnée. LinkedIn ne prend jamais la version la plus récente par défaut : une version manquante ou obsolète est une erreur, et chaque version est prise en charge pendant une durée limitée, donc cette version doit être mise à jour périodiquement.\n\nNotez que les API Marketing de LinkedIn et ses API Pages Data Portability (DMA) ont des séries de versions **distinctes** ; une valeur d’une série n’est pas valide dans l’autre."
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "Version de l’API LinkedIn"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {

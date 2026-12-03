@@ -1,0 +1,103 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class LentProgramThreadsTest
+
+#! The code of a host Program lent to restricted code answers as the borrower would in the threads that it starts and in
+#! every check of the external-information domain (qore#7693)
+/** Code restricted from external information that calls into a host Program lent to it gets the borrower's answers
+    from the host's code (qore#7678); the threads that this code starts during the call (the background operator, a
+    thread started by such a thread, a ThreadPool task) and the other checks of the domain (the generic check of the
+    caller's domain, SandboxManager::isCallerRestricted(); a user function that declares the domain; the module
+    information of get_module_hash() and get_module_list()) answered for the host.  They now answer as the borrower
+    would.  Work that the host gives during the call to a thread that it started before answers for the host, as do
+    the host's own calls.  The worker (\c lent-program-threads/lent-program-threads.q) prints each answer; every mode,
+    the IR tier and qcc executables must print \c lent-program-threads.expected.
+*/
+class LentProgramThreadsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/lent-program-threads";
+        string worker = dir + "/lent-program-threads.q";
+    }
+
+    constructor() : QUnit::Test("LentProgramThreadsTest", "1.0", \ARGV) {
+        addTestCase("every execution mode prints the output of the AST", \testModes());
+        addTestCase("the IR tier prints the output of the AST", \testIrTier());
+        addTestCase("qcc executables print the output of the AST", \testCompiled());
+        set_return_value(main());
+    }
+
+    #! returns the command prefix and the scratch directory argument of a run of the worker
+    private string args(TmpDir tmp) {
+        return " " + quote(tmp.path);
+    }
+
+    private string env() {
+        return "QORE_MODULE_DIR=" + quote(get_script_dir() + "/../../../../qlib") + ":${QORE_MODULE_DIR} ";
+    }
+
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string expected() {
+        return ReadOnlyFile::readTextFile(dir + "/lent-program-threads.expected");
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            TmpDir tmp("lentpgmthr");
+            assertEq(expected(), ExecModeHarness::run(sprintf("%s%s -b --enable-debug --exec-mode=%s %s%s %s", env(),
+                quote(qore_bin), mode, quote(worker), args(tmp), mode)), mode);
+        }
+    }
+
+    testIrTier() {
+        TmpDir tmp("lentpgmthr");
+        assertEq(expected(), ExecModeHarness::run_ir_tier(sprintf("%s%s -b --enable-debug --exec-mode=tiered %s%s ir",
+            env(), quote(qore_bin), quote(worker), args(tmp))));
+    }
+
+    testCompiled() {
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        if (!is_file(qcc_bin)) {
+            *string found = backquote("command -v qcc 2>/dev/null");
+            trim found;
+            if (!found) {
+                testSkip("qcc is not available");
+            }
+            qcc_bin = found;
+        }
+        TmpDir tmp("lentpgmthr");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/worker-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s%s -O%s -o %s %s 2>&1", env(), quote(qcc_bin), opt, quote(exe),
+                quote(worker)),
+                \rc);
+            assertEq(0, rc, sprintf("-O%s: qcc compiles the worker: %s", opt, out));
+            if (rc || !is_file(exe)) {
+                continue;
+            }
+            # -b must be the first argument of a compiled program
+            TmpDir scratch("lentpgmthr");
+            # its output apart from the warnings of the module loader, which are about the environment (qore#7805)
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b%s jit", env(),
+                quote(exe), args(scratch)));
+            assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
+            assertEq(expected(), r.out, sprintf("-O%s", opt));
+        }
+    }
+}

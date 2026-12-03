@@ -1,0 +1,591 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "callsiteprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires callsiteprobe
+%requires QUnit
+
+%exec-class CallSiteProgramTest
+
+#! The Program of the code at the call site of the innermost builtin call (qore#7028)
+/** Host code calls code of a sandboxed Program, which calls a method or a static method of an object of a builtin
+    class that the host owns (as a language bridge module creates them): the builtin's call enters the host's Program,
+    so the current Program and the call's Program context name the host, and only the call-site API names the code
+    that made the call
+*/
+class CallSiteProgramTest inherits QUnit::Test {
+    public {
+        const TenantCode = "%modern
+%requires callsiteprobe
+hash<auto> sub direct(object o) { return o.report(); }
+hash<auto> sub direct_fn() { return CallSiteProbe::report(); }
+hash<auto> sub via_call_function() { return call_function(\"CallSiteProbe::report\"); }
+hash<auto> sub via_pgm(Program p) { return p.callFunction(\"CallSiteProbe::report\"); }
+hash<auto> sub via_pgm_nested(Program p) { return p.callFunction(\"call_function\", \"CallSiteProbe::report\"); }
+hash<auto> sub via_pgm_user(Program p) { return p.callFunction(\"rep\"); }
+hash<auto> sub via_pgm_method(Program p, object o) { return p.callFunction(\"rep_o\", o); }
+code sub fn_ref() { return \\CallSiteProbe::report(); }
+our code given;
+nothing sub set_given(code c) { given = c; }
+hash<auto> sub call_given() { return given(); }
+hash<auto> sub construct() { return (new CallSiteProbe::CtorProbe()).seen(); }
+code sub construct_closure() { return hash<auto> sub () { return (new CallSiteProbe::CtorProbe()).seen(); }; }
+hash<auto> sub direct_static(object o) { return o.sreport(); }
+code sub get_closure() { return hash<auto> sub (object o) { return o.report(); }; }
+code sub get_closure_static() { return hash<auto> sub (object o) { return o.sreport(); }; }
+code sub get_callref() { return \\direct(); }
+public class TenantClass {
+    hash<auto> m(object o) { return o.report(); }
+    code mk() { return hash<auto> sub (object o) { return o.report(); }; }
+}
+object sub get_object() { return new TenantClass(); }
+nothing sub export_class_to(Program p) { p.importClass(\"TenantClass\"); }
+hash<auto> sub getref_direct(Program p) { code r = p.getCallReference(\"CallSiteProbe::report\"); return r(); }
+hash<auto> sub getref_static(Program p) {
+    code r = p.getCallReference(\"CallSiteProbe::CtorProbe::sreport\");
+    return r();
+}
+hash<auto> sub getref_cf(Program p) {
+    code r = p.getCallReference(\"call_function\");
+    return r(\"CallSiteProbe::report\");
+}
+hash<auto> sub getref_map(Program p) {
+    code r = p.getCallReference(\"CallSiteProbe::report\");
+    return (map r(), (1,))[0];
+}
+hash<auto> sub getref_in_cf(Program p) { return call_function(p.getCallReference(\"CallSiteProbe::report\")); }
+hash<auto> sub getref_bg(Program p) {
+    code r = p.getCallReference(\"CallSiteProbe::report\");
+    Queue q();
+    background q.push(r());
+    return q.get();
+}
+hash<auto> sub pgm_get_call_reference(Program p) {
+    code r = p.callFunction(\"get_call_reference\", \"CallSiteProbe::report\");
+    return r();
+}
+hash<auto> sub expr_ref(Program p) {
+    code r = p.getExpression('\\CallSiteProbe::report()', \"expr\").eval();
+    return r();
+}
+code sub getref(Program p, string name) { return p.getCallReference(name); }
+hash<auto> sub expr_closure(Program p) {
+    code c = p.getExpression('auto sub () { return CallSiteProbe::report(); }', \"expr\").eval();
+    return c();
+}
+hash<auto> sub expr_background(Program p) {
+    code c = p.getExpression('auto sub () { Queue q(); background q.push(CallSiteProbe::report()); return q.get(); }',
+        \"expr\").eval();
+    return c();
+}
+code sub mk_arg_closure() { return auto sub (auto a) { return a; }; }
+code sub mk_bmr(object o) { return \\o.report(); }
+# a method reference does not keep its object: the object lives in a global variable
+our object bmr_obj;
+code sub mk_bmr_own() { bmr_obj = CallSiteProbe::make(); return \\bmr_obj.report(); }
+code sub mk_bsr() { return \\CallSiteProbe::CtorProbe::sreport(); }
+code sub mk_bfr() { return \\CallSiteProbe::report(); }
+list<auto> sub call_cb(code cb, code c) { return cb(c); }
+list<auto> sub via_pgm_own_closure_arg(Program p) { return p.callFunction(\"own_closure_arg\"); }
+hash<auto> sub via_pgm_own_ref_arg(Program p) { return p.callFunction(\"own_ref_arg\"); }
+list<auto> sub via_pgm_own_closure_default(Program p) { return p.callFunction(\"own_closure_default\"); }
+auto sub via_pgm_own_closure_throwing_arg(Program p) { return p.callFunction(\"own_closure_throwing_arg\"); }
+# references to code of the host that the tenant inherits (its public class and function)
+code sub mk_hsm() { return \\HostInherited::sm(); }
+code sub mk_hfn() { return \\host_inherited_fn(); }
+our object hobj;
+code sub mk_hm() { hobj = new HostInherited(); return \\hobj.m(); }
+hash<auto> sub call_hsm() { return HostInherited::sm(); }
+# a closure that the inherited host code makes on an object of a tenant subclass, and a tenant subclass that adds
+# variants to inherited host methods
+class TenantSub inherits HostInherited {}
+our object gtc;
+code sub mk_sub_closure() { gtc = new TenantSub(); return gtc.mkcl(); }
+class TenantVariants inherits HostVariants {
+    static hash<auto> s(int x) { return CallSiteProbe::report(); }
+    hash<auto> m(int x) { return CallSiteProbe::report(); }
+}
+code sub mk_vs() { return \\TenantVariants::s(); }
+our object gtv;
+code sub mk_vm() { gtv = new TenantVariants(); return \\gtv.m(); }
+code sub mk_report_closure() { return hash<auto> sub () { return CallSiteProbe::report(); }; }
+list<auto> sub nest(code c) { list<auto> l = c(); push l, CallSiteProbe::report(); return l; }
+code sub mk_arg_ref() { return \\ident(); }
+auto sub ident(auto a) { return a; }
+code sub get_expr_arg_closure(Program p) {
+    return p.getExpression('auto sub (auto a) { return (a, CallSiteProbe::report()); }', \"expr\").eval();
+}
+code sub get_expr_closure(Program p) {
+    return p.getExpression('auto sub () { return CallSiteProbe::report(); }', \"expr\").eval();
+}
+hash<auto> sub self_ref() { code r = \\CallSiteProbe::report(); return r(); }
+hash<auto> sub self_ref_static() { code r = \\CallSiteProbe::CtorProbe::sreport(); return r(); }
+hash<auto> sub self_ref_cf() { return call_function(\\CallSiteProbe::report()); }
+hash<auto> sub self_ref_map() { code r = \\CallSiteProbe::report(); return (map r(), (1,))[0]; }
+hash<auto> sub via_pgm_own_ref(Program p) { return p.callFunction(\"own_ref\"); }
+hash<auto> sub bg_fn() {
+    Queue q();
+    background q.push(CallSiteProbe::report());
+    return q.get();
+}
+hash<auto> sub bg_method(object o) {
+    Queue q();
+    background q.push(o.report());
+    return q.get();
+}
+hash<auto> sub bg_cf() {
+    Queue q();
+    background q.push(call_function(\"CallSiteProbe::report\"));
+    return q.get();
+}
+hash<auto> sub bg_pgm(Program p) {
+    Queue q();
+    background q.push(p.callFunction(\"CallSiteProbe::report\"));
+    return q.get();
+}
+";
+
+        #! the code of a Program that the host trusts, which tenant code gets as a Program object
+        const TrustedCode = "%requires callsiteprobe
+hash<auto> sub rep() { return CallSiteProbe::report(); }
+hash<auto> sub rep_o(object o) { return o.report(); }
+hash<auto> sub own_ref() { code r = \\CallSiteProbe::report(); return r(); }
+hash<auto> sub own_ref_cf() { return call_function(\\CallSiteProbe::report()); }
+code sub mk_ref() { return \\CallSiteProbe::report(); }
+code sub mk_closure() { return auto sub () { return CallSiteProbe::report(); }; }
+list<auto> sub own_closure_arg() {
+    code c = auto sub (auto a) { return (a, CallSiteProbe::report()); };
+    return c(CallSiteProbe::report());
+}
+auto sub own_ident(auto a) { return a; }
+hash<auto> sub own_ref_arg() {
+    code r = \\own_ident();
+    return r(CallSiteProbe::report());
+}
+list<auto> sub own_closure_default() {
+    code c = auto sub (hash<auto> a = CallSiteProbe::report()) { return (a, CallSiteProbe::report()); };
+    return c();
+}
+auto sub own_closure_throwing_arg() {
+    code c = auto sub (auto a) { return a; };
+    try {
+        return c(throw_x());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+auto sub throw_x() { throw \"ARG-ERROR\"; }
+code sub mk_closure_background() {
+    return auto sub () { Queue q(); background q.push(CallSiteProbe::report()); return q.get(); };
+}
+";
+    }
+
+    private {
+        Program tenant;
+        #! a tenant whose sandbox restricts its code (refuses uncontrolled APIs)
+        Program restricted;
+        object probe;
+        int host_id;
+        int tenant_id;
+    }
+
+    constructor() : Test("builtin call-site Program", "1.0", \ARGV) {
+        addTestCase("the host's own call", \hostTest());
+        addTestCase("tenant code that the host calls", \tenantTest());
+        addTestCase("a tenant closure that host code calls", \closureTest());
+        addTestCase("a tenant class that a host Program imported", \importedClassTest());
+        addTestCase("builtins that tenant code calls by name", \byNameTest());
+        addTestCase("a builtin called through another Program", \programCallTest());
+        addTestCase("call references to builtins", \builtinCallRefTest());
+        addTestCase("a builtin constructor", \constructorTest());
+        addTestCase("call references that another Program's object gives tenant code", \programCallRefTest());
+        addTestCase("call references of a Program's own code", \ownCallRefTest());
+        addTestCase("builtins that a background expression calls", \backgroundTest());
+        addTestCase("the arguments of a call of a tenant's reference or closure", \argumentsTest());
+        addTestCase("a call of a tenant's reference to a builtin method or static method", \builtinMethodRefTest());
+        addTestCase("a call whose record cannot be allocated", \lostRecordTest());
+        addTestCase("a tenant's reference to inherited code of the host", \inheritedCodeRefTest());
+        addTestCase("no Qore thread", \unregisteredTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tenant = new Program(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        tenant.parse(TenantCode, "tenant");
+        restricted = new Program(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager rsm();
+        rsm.setUncontrolledApiPolicy(False);
+        restricted.setSandboxManager(rsm);
+        restricted.parse(TenantCode, "restricted-tenant");
+        probe = CallSiteProbe::make();
+        host_id = CallSiteProbe::report().current;
+        tenant_id = tenant.getProgramId();
+        assertNeq(host_id, tenant_id);
+    }
+
+    hostTest() {
+        checkCallSite("host", host_id, probe.report());
+        checkCallSite("host static", host_id, probe.sreport());
+    }
+
+    tenantTest() {
+        checkCallSite("function", tenant_id, tenant.callFunction("direct", probe));
+        checkCallSite("function static", tenant_id, tenant.callFunction("direct_static", probe));
+        code cr = tenant.callFunction("get_callref");
+        checkCallSite("call reference", tenant_id, cr(probe));
+        object o = tenant.callFunction("get_object");
+        checkCallSite("method", tenant_id, o.m(probe));
+        checkCallSite("call_object_method()", tenant_id, call_object_method(o, "m", probe));
+    }
+
+    closureTest() {
+        code c = tenant.callFunction("get_closure");
+        checkCallSite("closure", tenant_id, c(probe));
+        code cs = tenant.callFunction("get_closure_static");
+        checkCallSite("closure static", tenant_id, cs(probe));
+        object o = tenant.callFunction("get_object");
+        code mc = o.mk();
+        checkCallSite("method closure", tenant_id, mc(probe));
+        checkCallSite("host method -> closure", tenant_id, (new HostCaller()).callIt(c, probe));
+        checkCallSite("call_function()", tenant_id, call_function(c, probe));
+        checkCallSite("map", tenant_id, (map c($1), (probe,))[0]);
+        Queue q();
+        background q.push(c(probe));
+        checkCallSite("background", tenant_id, q.get());
+    }
+
+    #! code that the tenant compiled, whose class another Program imported, is the tenant's code (qore#7202)
+    /** The case of code that runs in another Program than the one that compiled it, which the API resolves to the
+        Program that compiled it, cannot be made by Qore code: a closure and a method run in the Program that compiled
+        them wherever they are called (an imported class's methods and closures included), and the code of a Program
+        that has been deleted cannot be called; the frame of the builtin call names the Program that compiled the code
+        in every case here
+    */
+    importedClassTest() {
+        Program host_pgm(PO_MODERN);
+        tenant.callFunction("export_class_to", host_pgm);
+        host_pgm.parse("object sub make_imported() { return new TenantClass(); }", "host-program");
+        object o = host_pgm.callFunction("make_imported");
+        checkCallSite("imported class method", tenant_id, o.m(probe));
+        code c = o.mk();
+        checkCallSite("imported class closure", tenant_id, c(probe));
+    }
+
+    byNameTest() {
+        checkCallSite("builtin function", tenant_id, tenant.callFunction("direct_fn"), False);
+        # call_function() makes its call in the tenant's Program
+        checkCallSite("call_function() with a name", tenant_id, tenant.callFunction("via_call_function"), False);
+    }
+
+    #! Program::callFunction() of a builtin makes the call in the target Program, for code of another Program
+    programCallTest() {
+        Program p = getTrusted();
+        # the tenant's code made the call, which the frame of the builtin does not name: unknown
+        checkCallSite("tenant: Program::callFunction() of a builtin", -1, tenant.callFunction("via_pgm", p), False);
+        checkCallSite("tenant: Program::callFunction() of call_function()", -1,
+            tenant.callFunction("via_pgm_nested", p), False);
+        # the host's call of the tenant's builtin: unknown as well
+        checkCallSite("host: Program::callFunction() of a builtin", -1, tenant.callFunction("CallSiteProbe::report"),
+            False);
+        # the code of the Program that the call enters is that Program's
+        checkCallSite("tenant: Program::callFunction() of a function", p.getProgramId(),
+            tenant.callFunction("via_pgm_user", p), False);
+        checkCallSite("tenant: Program::callFunction() of a method call", p.getProgramId(),
+            tenant.callFunction("via_pgm_method", p, probe));
+    }
+
+    #! a call reference to a builtin is the code of the Program that created it
+    builtinCallRefTest() {
+        code r = tenant.callFunction("fn_ref");
+        checkCallSite("tenant's reference called by the host", tenant_id, r(), False);
+        tenant.callFunction("set_given", \CallSiteProbe::report());
+        checkCallSite("host's reference called by the tenant", host_id, tenant.callFunction("call_given"), False);
+    }
+
+    #! the constructor of a builtin class of the module's namespace
+    constructorTest() {
+        checkCallSite("host", host_id, (new CallSiteProbe::CtorProbe()).seen(), False);
+        checkCallSite("tenant", tenant_id, tenant.callFunction("construct"), False);
+        code c = tenant.callFunction("construct_closure");
+        checkCallSite("tenant closure called by the host", tenant_id, c(), False);
+    }
+
+    #! a call reference that another Program's object made for tenant code is not that Program's code (qore#7028)
+    /** The reference records the other Program, and the sandbox of the tenant code that made it: the builtin that it
+        calls is not reported to have been called by the other Program's code, which that sandbox does not govern
+    */
+    programCallRefTest() {
+        Program p = getTrusted();
+        foreach Program t in ((tenant, restricted)) {
+            string tl = (t == tenant) ? "governed tenant: " : "restricting tenant: ";
+            int tid = t.getProgramId();
+            checkCallSite(tl + "direct call", -1, t.callFunction("getref_direct", p), False);
+            # a reference to a builtin static method makes its call in the Program of the code that calls it
+            checkCallSite(tl + "static method", tid, t.callFunction("getref_static", p), False);
+            checkCallSite(tl + "call_function() reference", -1, t.callFunction("getref_cf", p), False);
+            checkCallSite(tl + "map", -1, t.callFunction("getref_map", p), False);
+            checkCallSite(tl + "call_function() of the reference", -1, t.callFunction("getref_in_cf", p), False);
+            checkCallSite(tl + "Program::callFunction() of get_call_reference()", -1,
+                t.callFunction("pgm_get_call_reference", p), False);
+            checkCallSite(tl + "Program::getExpression()", -1, t.callFunction("expr_ref", p), False);
+            # a closure that the tenant's expression makes in the other Program, and a background expression in it
+            checkCallSite(tl + "Program::getExpression() closure", -1, t.callFunction("expr_closure", p), False);
+            checkCallSite(tl + "Program::getExpression() background", -1, t.callFunction("expr_background", p),
+                False);
+            code ec = t.callFunction("get_expr_closure", p);
+            checkCallSite(tl + "the host calls the expression closure", -1, ec(), False);
+            # the reference keeps the tenant's sandbox when the host calls it
+            code r = t.callFunction("getref", p, "CallSiteProbe::report");
+            checkCallSite(tl + "the host calls the reference", -1, r(), False);
+            # the tenant's own references are its code
+            checkCallSite(tl + "own reference", tid, t.callFunction("self_ref"), False);
+            checkCallSite(tl + "own static method reference", tid, t.callFunction("self_ref_static"), False);
+            checkCallSite(tl + "call_function() of its own reference", tid, t.callFunction("self_ref_cf"), False);
+            checkCallSite(tl + "map of its own reference", tid, t.callFunction("self_ref_map"), False);
+            checkCallSite(tl + "direct call of the builtin", tid, t.callFunction("direct_fn"), False);
+            checkCallSite(tl + "call_function() with a name", tid, t.callFunction("via_call_function"), False);
+        }
+        checkCallSite("governed tenant: background", -1, tenant.callFunction("getref_bg", p), False);
+    }
+
+    #! a call reference that a Program's own code makes and calls is that Program's code
+    ownCallRefTest() {
+        Program p = getTrusted();
+        int pid = p.getProgramId();
+        checkCallSite("own reference", pid, p.callFunction("own_ref"), False);
+        checkCallSite("call_function() of its own reference", pid, p.callFunction("own_ref_cf"), False);
+        code r = p.callFunction("mk_ref");
+        checkCallSite("its reference called by the host", pid, r(), False);
+        # the host's reference from Program::getCallReference(): the host's own call
+        code gr = p.getCallReference("CallSiteProbe::report");
+        checkCallSite("Program::getCallReference() by the host", pid, gr(), False);
+        # closures of the Program's own code, and a background expression in one
+        code c = p.callFunction("mk_closure");
+        checkCallSite("its closure called by the host", pid, c(), False);
+        code cb = p.callFunction("mk_closure_background");
+        checkCallSite("a background expression of its closure", pid, cb(), False);
+        code ec = p.getExpression("auto sub () { return CallSiteProbe::report(); }", "host-expr").eval();
+        checkCallSite("a closure of the host's expression", pid, ec(), False);
+        # the call that a sandboxed caller makes through it is governed by the caller's sandbox, which the reference
+        # that the Program's code makes then records
+        checkCallSite("own reference that a tenant's call makes", -1, tenant.callFunction("via_pgm_own_ref", p),
+            False);
+    }
+
+    #! a builtin that a background expression calls is called by the code that holds the expression
+    backgroundTest() {
+        checkCallSite("tenant: builtin function", tenant_id, tenant.callFunction("bg_fn"), False);
+        checkCallSite("tenant: builtin method", tenant_id, tenant.callFunction("bg_method", probe));
+        checkCallSite("tenant: call_function() with a name", tenant_id, tenant.callFunction("bg_cf"), False);
+        # a builtin that another builtin calls in another Program still fails closed
+        checkCallSite("tenant: Program::callFunction()", -1, tenant.callFunction("bg_pgm", getTrusted()), False);
+        Queue q();
+        background q.push(CallSiteProbe::report());
+        checkCallSite("host: builtin function", host_id, q.get(), False);
+        background q.push(probe.report());
+        checkCallSite("host: builtin method", host_id, q.get());
+    }
+
+    #! a builtin in an argument expression of the host's call of a tenant's reference or closure is the host's call
+    /** The arguments are the calling code's, whether they are evaluated before the call or inside it, as execution
+        modes do differently; the calls that the reference or closure makes are judged as before
+    */
+    argumentsTest() {
+        Program p = getTrusted();
+        foreach Program t in ((tenant, restricted)) {
+            string tl = (t == tenant) ? "governed tenant: " : "restricting tenant: ";
+            code ac = t.callFunction("mk_arg_closure");
+            code ar = t.callFunction("mk_arg_ref");
+            hash<auto> pre = CallSiteProbe::report();
+            checkCallSite(tl + "pre-evaluated argument", host_id, ac(pre), False);
+            checkCallSite(tl + "closure argument", host_id, ac(CallSiteProbe::report()), False);
+            checkCallSite(tl + "function reference argument", host_id, ar(CallSiteProbe::report()), False);
+            checkCallSite(tl + "named closure argument", host_id, ac(a: CallSiteProbe::report()), False);
+            checkCallSite(tl + "call_function() argument", host_id, call_function(ac, CallSiteProbe::report()),
+                False);
+            code hc = hash<auto> sub () { return ac(CallSiteProbe::report()); };
+            checkCallSite(tl + "closure argument in a host closure", host_id, hc(), False);
+            code hr = hash<auto> sub () { return ar(CallSiteProbe::report()); };
+            checkCallSite(tl + "reference argument in a host closure", host_id, hr(), False);
+            # the tenant's closure made in another Program: its argument is the host's, its own call fails closed
+            code ec = t.callFunction("get_expr_arg_closure", p);
+            list<auto> l = ec(CallSiteProbe::report());
+            checkCallSite(tl + "expression closure argument", host_id, l[0], False);
+            checkCallSite(tl + "expression closure's own call", -1, l[1], False);
+            code hec = list<auto> sub () { return ec(CallSiteProbe::report()); };
+            l = hec();
+            checkCallSite(tl + "expression closure argument in a host closure", host_id, l[0], False);
+            checkCallSite(tl + "expression closure's own call in a host closure", -1, l[1], False);
+            # host code that the tenant calls (a host callback): its direct call and the argument of its call of a
+            # tenant closure are the host's
+            code hcb = list<auto> sub (code c) { return (CallSiteProbe::report(), c(CallSiteProbe::report())); };
+            l = t.callFunction("call_cb", hcb, ac);
+            checkCallSite(tl + "host callback's own call", host_id, l[0], False);
+            checkCallSite(tl + "host callback's argument", host_id, l[1], False);
+            # a closure or a reference to user code that the Program's own code makes during the tenant's call,
+            # called by that code with a builtin argument: the argument is the Program's own call in every execution
+            # mode, as the arguments of such a call are evaluated by the calling code before the call (qore#8002); the
+            # closure's own call fails closed
+            l = t.callFunction("via_pgm_own_closure_arg", p);
+            checkCallSite(tl + "Program's argument of its own closure", p.getProgramId(), l[0], False);
+            checkCallSite(tl + "Program's own closure made in the tenant's call", -1, l[1], False);
+            checkCallSite(tl + "Program's argument of its own function reference", p.getProgramId(),
+                t.callFunction("via_pgm_own_ref_arg", p), False);
+            # a default argument value is evaluated by the called code: it fails closed as the closure's own call
+            l = t.callFunction("via_pgm_own_closure_default", p);
+            checkCallSite(tl + "default argument of the Program's own closure", -1, l[0], False);
+            checkCallSite(tl + "Program's own closure with a default argument", -1, l[1], False);
+            # an exception in an argument expression leaves the call as before
+            assertEq("ARG-ERROR", t.callFunction("via_pgm_own_closure_throwing_arg", p),
+                tl + "exception in an argument of the Program's own closure");
+        }
+    }
+
+    #! a reference to a builtin method or static method runs in the frame of the builtin, which records the calling
+    #! code's Program: the host's call of a tenant's such reference is not the host's call
+    builtinMethodRefTest() {
+        Program p = getTrusted();
+        foreach Program t in ((tenant, restricted)) {
+            string tl = (t == tenant) ? "governed tenant: " : "restricting tenant: ";
+            code r = t.callFunction("mk_bmr_own");
+            checkCallSite(tl + "method reference, the tenant's object", -1, r(), False);
+            r = t.callFunction("mk_bmr", probe);
+            checkCallSite(tl + "method reference, the host's object", -1, r());
+            code hr = hash<auto> sub () { return r(); };
+            checkCallSite(tl + "method reference in a host closure", -1, hr());
+            r = t.callFunction("mk_bsr");
+            checkCallSite(tl + "static method reference", -1, r(), False);
+            hr = hash<auto> sub () { return r(); };
+            checkCallSite(tl + "static method reference in a host closure", -1, hr(), False);
+            r = t.callFunction("getref", p, "CallSiteProbe::CtorProbe::sreport");
+            checkCallSite(tl + "another Program's static method reference", -1, r(), False);
+            # control: a builtin function reference runs in the Program that the reference records
+            r = t.callFunction("mk_bfr");
+            checkCallSite(tl + "function reference", t.getProgramId(), r(), False);
+        }
+    }
+
+    #! a tenant's reference to code of the host that the tenant inherits runs in the host's Program, which the
+    #! tenant's sandbox does not govern: the host's call of it is not the host's call (qore#8010)
+    inheritedCodeRefTest() {
+        foreach Program t in ((tenant, restricted)) {
+            string tl = (t == tenant) ? "governed tenant: " : "restricting tenant: ";
+            code r = t.callFunction("mk_hsm");
+            checkCallSite(tl + "static method reference", -1, r(), False);
+            code hr = hash<auto> sub () { return r(); };
+            checkCallSite(tl + "static method reference in a host closure", -1, hr(), False);
+            checkCallSite(tl + "static method reference through call_function()", -1, call_function(r), False);
+            Queue q();
+            background q.push(r());
+            checkCallSite(tl + "static method reference in a background expression", -1, q.get(), False);
+            r = t.callFunction("mk_hfn");
+            checkCallSite(tl + "function reference", -1, r(), False);
+            r = t.callFunction("mk_hm");
+            checkCallSite(tl + "method reference", -1, r(), False);
+            # the inherited code that the tenant calls directly is the host's code (as without a reference)
+            checkCallSite(tl + "direct call of the inherited code", host_id, t.callFunction("call_hsm"), False);
+            # a closure that an inherited host method makes on an object of a tenant subclass runs in the host's
+            # Program (the closure's class context), not in the object's (qore#8025)
+            r = t.callFunction("mk_sub_closure");
+            checkCallSite(tl + "closure of inherited code on a tenant subclass object", -1, r(), False);
+            # a call of a tenant subclass's method that runs the inherited host variant (qore#8025)
+            r = t.callFunction("mk_vs");
+            checkCallSite(tl + "static method reference, inherited host variant", -1, r(), False);
+            checkCallSite(tl + "static method reference, tenant variant", t.getProgramId(), r(1), False);
+            r = t.callFunction("mk_vm");
+            checkCallSite(tl + "method reference, inherited host variant", -1, r(), False);
+            checkCallSite(tl + "method reference, tenant variant", t.getProgramId(), r(1), False);
+        }
+    }
+
+    #! a call of a reference or closure with provenance that cannot be recorded fails closed while it runs
+    lostRecordTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_fail_next_call_site_records())");
+        }
+        Program p = getTrusted();
+        code tc = tenant.callFunction("mk_report_closure");
+        checkCallSite("tenant closure", tenant_id, tc(), False);
+        # every record of the call fails (an execution mode can apply the provenance of a call more than once)
+        call_function("dbg_fail_next_call_site_records", 100);
+        hash<auto> h = tc();
+        call_function("dbg_fail_next_call_site_records", 0);
+        checkCallSite("tenant closure whose record is lost", -1, h, False);
+        checkCallSite("host after the lost call", host_id, CallSiteProbe::report(), False);
+        checkCallSite("tenant closure after the lost call", tenant_id, tc(), False);
+        # a lost call inside a recorded call: only while the inner call runs
+        code inner = list<auto> sub () {
+            call_function("dbg_fail_next_call_site_records", 100);
+            hash<auto> ih = tc();
+            call_function("dbg_fail_next_call_site_records", 0);
+            return (ih,);
+        };
+        list<auto> l = tenant.callFunction("nest", inner);
+        checkCallSite("inner lost call", -1, l[0], False);
+        checkCallSite("outer call after the inner lost call", tenant_id, l[1], False);
+        # nothing that is refused becomes allowed: a reference from another Program still fails closed, with its
+        # record lost and after it
+        code r = tenant.callFunction("getref", p, "CallSiteProbe::report");
+        call_function("dbg_fail_next_call_site_records", 100);
+        h = r();
+        call_function("dbg_fail_next_call_site_records", 0);
+        checkCallSite("another Program's reference whose record is lost", -1, h, False);
+        checkCallSite("another Program's reference after", -1, r(), False);
+    }
+
+    #! returns a new Program that the host trusts (no sandbox)
+    private Program getTrusted() {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(TrustedCode, "trusted-program");
+        return p;
+    }
+
+    unregisteredTest() {
+        # fails closed: no Program
+        assertEq(-1, CallSiteProbe::unregisteredThread());
+    }
+
+    #! checks the call site; with \a entered_host, also that the call entered the host's Program (the class's)
+    private checkCallSite(string label, int expected, hash<auto> h, bool entered_host = True) {
+        if (entered_host) {
+            assertEq(host_id, h.current, label + ": current");
+            assertEq(host_id, h.call_context, label + ": call context");
+        }
+        assertEq(expected, h.call_site, label + ": call site");
+    }
+}
+
+#! host code that the tenants inherit (qore#8010)
+public class HostInherited {
+    static hash<auto> sm() { return CallSiteProbe::report(); }
+    hash<auto> m() { return CallSiteProbe::report(); }
+    code mkcl() { return hash<auto> sub () { return CallSiteProbe::report(); }; }
+}
+
+#! host code with methods that a tenant subclass adds variants to (qore#8025)
+public class HostVariants {
+    static hash<auto> s() { return CallSiteProbe::report(); }
+    hash<auto> m() { return CallSiteProbe::report(); }
+}
+
+public hash<auto> sub host_inherited_fn() {
+    return CallSiteProbe::report();
+}
+
+class HostCaller {
+    hash<auto> callIt(code c, object o) {
+        return c(o);
+    }
+}

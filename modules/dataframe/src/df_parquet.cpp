@@ -15,10 +15,8 @@
 #include <arrow/api.h>
 #include <arrow/io/api.h>
 #include <arrow/ipc/api.h>
-#include <arrow/util/base64.h>
 #include <arrow/util/decimal.h>
 #include <arrow/util/float16.h>
-#include <arrow/util/key_value_metadata.h>
 #include <parquet/arrow/reader.h>
 #include <parquet/arrow/writer.h>
 #include <parquet/parquet_version.h>
@@ -34,6 +32,23 @@
 #include <sstream>
 
 namespace QoreDataFrameNS {
+
+//! returns the Arrow memory pool that the module allocates every Arrow and Parquet buffer from
+/** This is Arrow's default memory pool, whose allocator libarrow chooses when it first uses the pool: the one that
+    the Arrow build prefers (jemalloc, then mimalloc, then the system allocator, of those it was built with), or the
+    one named by the \c ARROW_DEFAULT_MEMORY_POOL environment variable (\c "jemalloc", \c "mimalloc" or
+    \c "system").
+
+    It must be the default pool, as Arrow allocates from it in places where it is given no pool or ignores the pool
+    it is given (arrow::ipc::SerializeSchema(), which the Parquet writer uses to store the Arrow schema, builds its
+    message with IpcWriteOptions::Defaults(), for example); a module that gave Arrow another pool would allocate
+    from two, which valgrind reports as an \c Invalid \c free() when one of them is mimalloc (issues #6171 and
+    #6210).  Every option and builder that takes a pool is given this one, so that the module does not depend on
+    Arrow's defaults.
+*/
+static arrow::MemoryPool* qoreArrowMemoryPool() {
+    return arrow::default_memory_pool();
+}
 
 static bool checkParquetCancel(int64_t i, const char* action, ExceptionSink* xsink) {
     return i && !(i % 100) && qore_check_cancel(xsink, action);
@@ -3047,7 +3062,7 @@ QoreDataFrame* QoreDataFrame::readParquet(const std::string& path,
     if (qore_check_cancel(xsink, "reading Parquet file")) {
         return nullptr;
     }
-    arrow::MemoryPool* pool = arrow::system_memory_pool();
+    arrow::MemoryPool* pool = qoreArrowMemoryPool();
     QoreParquetReadOptions read_options;
     if (!qoreParquetReadOptions(options, read_options, xsink)) {
         return nullptr;
@@ -3070,8 +3085,7 @@ QoreDataFrame* QoreDataFrame::readParquet(const std::string& path,
     auto infile = maybe_infile.ValueOrDie();
 
     // Open Parquet reader via FileReaderBuilder; the Parquet file reader (pages, decompression, page indexes) gets
-    // the same memory pool as the Arrow reader: default_reader_properties() would give it Arrow's default pool
-    // instead (mimalloc or jemalloc in most Arrow builds), see issue #6171
+    // the same memory pool as the Arrow reader (issues #6171 and #6210)
     std::unique_ptr<parquet::arrow::FileReader> reader;
     auto st_builder = parquet::arrow::FileReaderBuilder();
     st_builder.memory_pool(pool);
@@ -3250,10 +3264,10 @@ QoreDataFrame* QoreDataFrame::fromArrowIpc(const BinaryNode* data,
     if (*xsink) {
         return nullptr;
     }
-    // the IPC readers allocate (for decompression, for example) from the same pool as the rest of the module, not
-    // from Arrow's default pool (issue #6171)
+    // the IPC readers allocate (for decompression, for example) from the same pool as the rest of the module (issues
+    // #6171 and #6210)
     auto read_options = arrow::ipc::IpcReadOptions::Defaults();
-    read_options.memory_pool = arrow::system_memory_pool();
+    read_options.memory_pool = qoreArrowMemoryPool();
     auto stream_source = std::make_shared<arrow::io::BufferReader>(buffer);
     auto maybe_stream_reader = arrow::ipc::RecordBatchStreamReader::Open(stream_source, read_options);
 
@@ -3325,7 +3339,7 @@ BinaryNode* QoreDataFrame::toArrowIpc(ExceptionSink* xsink) const {
     if (qore_check_cancel(xsink, "writing Arrow IPC data")) {
         return nullptr;
     }
-    arrow::MemoryPool* pool = arrow::system_memory_pool();
+    arrow::MemoryPool* pool = qoreArrowMemoryPool();
 
     std::shared_ptr<arrow::Table> table;
     {
@@ -3383,39 +3397,12 @@ BinaryNode* QoreDataFrame::toArrowIpc(ExceptionSink* xsink) const {
     return out.release();
 }
 
-//! returns the key-value metadata that ArrowWriterProperties::store_schema() makes Parquet write for the schema
-/** the same metadata as parquet::arrow::FileWriter writes with store_schema(): the metadata of the schema followed by
-    "ARROW:schema", the base64 encoding of the schema serialized as an Arrow IPC schema message; that serializes the
-    schema with arrow::ipc::SerializeSchema(), which builds the flatbuffer message with IpcWriteOptions::Defaults()
-    and therefore in Arrow's default memory pool whatever pool it is given (Arrow 23.0.1, and Arrow's main branch in
-    November 2026), so the message is built here as SerializeSchema() builds it, but in the pool given; the metadata
-    is byte for byte the same (issue #6171)
-*/
-static arrow::Result<std::shared_ptr<const arrow::KeyValueMetadata>> qoreParquetArrowSchemaMetadata(
-        const arrow::Schema& schema, arrow::MemoryPool* pool) {
-    ARROW_ASSIGN_OR_RAISE(auto stream, arrow::io::BufferOutputStream::Create(1024, pool));
-    auto options = arrow::ipc::IpcWriteOptions::Defaults();
-    options.memory_pool = pool;
-    arrow::ipc::DictionaryFieldMapper mapper(schema);
-    arrow::ipc::IpcPayload payload;
-    ARROW_RETURN_NOT_OK(arrow::ipc::GetSchemaPayload(schema, options, mapper, &payload));
-    int32_t metadata_length = 0;
-    ARROW_RETURN_NOT_OK(arrow::ipc::WriteIpcPayload(payload, options, stream.get(), &metadata_length));
-    ARROW_ASSIGN_OR_RAISE(auto serialized, stream->Finish());
-
-    std::shared_ptr<arrow::KeyValueMetadata> result = schema.metadata()
-        ? schema.metadata()->Copy()
-        : arrow::key_value_metadata({}, {});
-    result->Append("ARROW:schema", arrow::util::base64_encode(serialized->ToString()));
-    return std::shared_ptr<const arrow::KeyValueMetadata>(std::move(result));
-}
-
 void QoreDataFrame::writeParquet(const std::string& path, const QoreHashNode* options,
         ExceptionSink* xsink) const {
     if (qore_check_cancel(xsink, "writing Parquet file")) {
         return;
     }
-    arrow::MemoryPool* pool = arrow::system_memory_pool();
+    arrow::MemoryPool* pool = qoreArrowMemoryPool();
     QoreParquetWriteOptions write_options;
     if (!qoreParquetWriteOptions(options, write_options, xsink)) {
         return;
@@ -3446,8 +3433,7 @@ void QoreDataFrame::writeParquet(const std::string& path, const QoreHashNode* op
     auto outfile = maybe_outfile.ValueOrDie();
 
     parquet::WriterProperties::Builder properties_builder;
-    // the column writers allocate from the pool of the writer properties, which is Arrow's default pool unless set
-    // (issue #6171)
+    // the column writers allocate from the pool of the writer properties (issues #6171 and #6210)
     properties_builder.memory_pool(pool);
     if (write_options.has_compression) {
         properties_builder.compression(write_options.compression);
@@ -3478,29 +3464,77 @@ void QoreDataFrame::writeParquet(const std::string& path, const QoreHashNode* op
     if (write_options.has_use_threads) {
         arrow_properties_builder.set_use_threads(write_options.use_threads);
     }
-    // store_schema() is not set: the writer would serialize the schema in Arrow's default pool; the same metadata is
-    // added below instead (issue #6171)
+    if (write_options.store_schema) {
+        // the writer serializes the schema in Arrow's default pool, which is the module's pool
+        arrow_properties_builder.store_schema();
+    }
 
     int64_t row_group_size = write_options.has_row_group_size
         ? write_options.row_group_size
         : (table->num_rows() > 0 ? table->num_rows() : 1024);
 
-    // Write table, as parquet::arrow::WriteTable() does
-    auto status = [&]() -> arrow::Status {
-        ARROW_ASSIGN_OR_RAISE(auto writer, parquet::arrow::FileWriter::Open(*table->schema(), pool, outfile,
-            properties_builder.build(), arrow_properties_builder.build()));
-        if (write_options.store_schema) {
-            ARROW_ASSIGN_OR_RAISE(auto metadata, qoreParquetArrowSchemaMetadata(*table->schema(), pool));
-            ARROW_RETURN_NOT_OK(writer->AddKeyValueMetadata(metadata));
-        }
-        ARROW_RETURN_NOT_OK(writer->WriteTable(*table, row_group_size));
-        return writer->Close();
-    }();
+    // Write table
+    auto status = parquet::arrow::WriteTable(*table, pool, outfile, row_group_size,
+        properties_builder.build(), arrow_properties_builder.build());
     if (!status.ok()) {
         xsink->raiseException("DATAFRAME-IO-ERROR",
             "error writing Parquet file '%s': %s", path.c_str(),
             status.ToString().c_str());
     }
+}
+
+QoreHashNode* QoreDataFrame::getArrowMemoryPoolInfo(const QoreStringNode* backend, ExceptionSink* xsink) {
+    arrow::MemoryPool* pool = nullptr;
+    if (!backend) {
+        pool = qoreArrowMemoryPool();
+    } else {
+        std::string name = dataFrameStdString(backend);
+        std::vector<std::string> supported = arrow::SupportedMemoryBackendNames();
+        arrow::Status status;
+        if (std::find(supported.begin(), supported.end(), name) == supported.end()) {
+            std::string names;
+            for (const std::string& supported_name : supported) {
+                if (!names.empty()) {
+                    names += ", ";
+                }
+                names += supported_name;
+            }
+            xsink->raiseException("DATAFRAME-ERROR", "Arrow memory pool backend '%s' is not supported by this Arrow "
+                "build; supported backends: %s", name.c_str(), names.c_str());
+            return nullptr;
+        }
+        if (name == "system") {
+            pool = arrow::system_memory_pool();
+        } else if (name == "jemalloc") {
+            status = arrow::jemalloc_memory_pool(&pool);
+        } else if (name == "mimalloc") {
+            status = arrow::mimalloc_memory_pool(&pool);
+        } else {
+            status = arrow::Status::NotImplemented("the dataframe module cannot get the pool of this backend");
+        }
+        if (!status.ok()) {
+            xsink->raiseException("DATAFRAME-ERROR", "cannot get the Arrow memory pool of backend '%s': %s",
+                name.c_str(), status.ToString().c_str());
+            return nullptr;
+        }
+    }
+    assert(pool);
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclArrowMemoryPoolInfo, xsink), xsink);
+    h->setKeyValue("backend", new QoreStringNode(pool->backend_name()), xsink);
+    h->setKeyValue("bytes_allocated", pool->bytes_allocated(), xsink);
+    h->setKeyValue("max_memory", pool->max_memory(), xsink);
+    h->setKeyValue("total_bytes_allocated", pool->total_bytes_allocated(), xsink);
+    h->setKeyValue("num_allocations", pool->num_allocations(), xsink);
+    return *xsink ? nullptr : h.release();
+}
+
+QoreListNode* QoreDataFrame::getArrowMemoryBackends() {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), nullptr);
+    for (const std::string& name : arrow::SupportedMemoryBackendNames()) {
+        rv->push(new QoreStringNode(name), nullptr);
+    }
+    return rv.release();
 }
 
 } // namespace QoreDataFrameNS

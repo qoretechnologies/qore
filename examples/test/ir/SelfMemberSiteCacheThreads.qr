@@ -1,0 +1,58 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a fixture of SelfMemberSiteCache.qtest (qore#7856): one member read site filled
+# concurrently by 8 threads with objects of 9 classes, more than a site cache holds, so that the fills race,
+# replace entries in turn and the readers reject entries that are being written; every read is checked
+%modern
+
+class B {
+    private:internal {
+        string tag = "B";
+    }
+    private {
+        string cls;
+    }
+    constructor() {
+        cls = self.className();
+    }
+    # the site: the cache sees objects of 9 classes from 8 threads, more than its 4 entries
+    string read() {
+        return cls + "/" + tag;
+    }
+}
+class C1 inherits B { private:internal { string tag = "C1"; } string mine() { return tag; } }
+class C2 inherits B { private:internal { string tag = "C2"; } string mine() { return tag; } }
+class C3 inherits B { private:internal { string tag = "C3"; } string mine() { return tag; } }
+class C4 inherits B { private:internal { string tag = "C4"; } string mine() { return tag; } }
+class C5 inherits B {}
+class C6 inherits B {}
+class C7 inherits C1 {}
+class C8 inherits C2 {}
+
+list<B> objs = (new B(), new C1(), new C2(), new C3(), new C4(), new C5(), new C6(), new C7(), new C8());
+Counter done(8);
+Mutex m();
+hash<string, int> bad;
+int n = 0;
+for (int t = 0; t < 8; ++t) {
+    background sub () {
+        on_exit done.dec();
+        for (int i = 0; i < 4000; ++i) {
+            B o = objs[(i * (t + 1) + t) % objs.size()];
+            string v = o.read();
+            if (v != o.className() + "/B") {
+                m.lock();
+                on_exit m.unlock();
+                bad{v}++;
+            }
+        }
+        m.lock();
+        on_exit m.unlock();
+        ++n;
+    }();
+}
+done.waitForZero();
+printf("threads %d bad %y\n", n, bad);

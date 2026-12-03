@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in child processes with explicit execution modes or as qcc executables
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../QoreBuildTree.qm
+
+%exec-class ProgramCreatorRestrictionsDirectiveTest
+
+#! Tests that the module search in a directory that restricted code added to its own module path is that code's choice,
+#! also when trusted code loads a module for it (qore#7908)
+/** Trusted code parses the source of code restricted only by its parse options into a Program, whose code adds a
+    module directory to its own module path; a module is requested by its name, by a \c %%requires or \c %%try-module
+    directive of that source, by trusted code that loads it into the Program, or by a library module that the
+    restricted code requires.  A directory that the restricted code added is never a directory of library code,
+    wherever it points (another spelling of a directory, a subdirectory of a directory of library code): a module
+    found there cannot have the name of a library module, which would replace it for every later user (the load is
+    refused, \c %%try-module takes its fallback code), and one with a name of its own is the restricted code's own,
+    used by no other Program, another tenant's included.  A library module loaded for the restricted code does not
+    search its directories, as source, as a separated module and compiled with qcc.  The search fails closed when the
+    restrictions of the calling code cannot be resolved.  A directory that trusted code added to its own module path
+    and that a restricted Program that it creates inherits stays the trusted code's choice.  The checks run in child
+    processes (program-creator-restrictions/PcrDirectiveChild.q), with that directory in the module path, in each
+    execution mode and compiled with qcc.
+*/
+class ProgramCreatorRestrictionsDirectiveTest inherits QUnit::Test {
+    public {
+        #! the refusal of a module named after a library module, which keeps its name for the host
+        const Refused = "restricted: LOAD-MODULE-ERROR\nhost: library\n";
+
+        #! a native host that registers the compiled tenant script into a restricted Program, and then the compiled
+        #! host check script into a Program without restrictions
+        const ScriptHost = "#include <qore/Qore.h>
+#include <qore/QoreAOT.h>
+#include <stdio.h>
+
+extern \"C\" void qore_tenant_tenant_script_register(QoreProgram*);
+extern \"C\" void qore_hostcheck_hostcheck_script_register(QoreProgram*);
+
+// registers the script into the Program and runs its function fn; prints an error with the label if that fails
+static void run(QoreProgram* pgm, void (*reg)(QoreProgram*), const char* fn, const char* label) {
+    qore_aot_script_begin_batch(pgm);
+    reg(pgm);
+    if (qore_aot_script_end_batch(pgm)) {
+        printf(\"%s: failed\\n\", label);
+    } else if (qore_run_callable(pgm, fn, nullptr)) {
+        printf(\"%s: main failed\\n\", label);
+    }
+    fflush(stdout);
+}
+
+int main(int, char**) {
+    qore_init(QL_GPL, \"UTF-8\", true);
+    QoreProgram* r = qore_create_program(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+    run(r, qore_tenant_tenant_script_register, \"tenant_main\", \"restricted\");
+    QoreProgram* h = qore_create_program(PO_NEW_STYLE);
+    run(h, qore_hostcheck_hostcheck_script_register, \"host_main\", \"host\");
+    qore_destroy_program(h);
+    qore_destroy_program(r);
+    qore_cleanup();
+    return 0;
+}
+";
+
+        #! the loads of the child and their expected output
+        const Loads = (
+            # a parse directive of the restricted code, or trusted code that loads a module by its name for it,
+            # cannot give a module in a directory of the restricted code the name of a library module
+            {"how": "requires", "name": "PcrShadow", "expected": Refused},
+            {"how": "try-module", "name": "PcrShadow", "expected": "restricted: not loaded\nhost: library\n"},
+            {"how": "load-module", "name": "PcrShadow", "expected": Refused},
+            # wherever the directory points: another spelling of it, a subdirectory of a directory of library code
+            {"how": "spelling", "name": "PcrShadow", "expected": Refused},
+            {"how": "subdir", "name": "PcrShadow", "expected": Refused},
+            # an appended directory is searched after the directories of library code
+            {"how": "append", "name": "PcrShadow", "expected": "restricted: library\nhost: library\n"},
+            # nor can a module of the restricted code with a name of its own give such a module that name
+            {"how": "requires", "name": "PcrDirectiveDep", "host": "PcrShadow", "expected": Refused},
+            # a library module that the restricted code requires gets the library module that it requires
+            {"how": "requires", "name": "PcrTransLib", "host": "PcrShadow",
+                "expected": "restricted: A->library\nhost: library\n"},
+            {"how": "requires", "name": "PcrTransSep", "host": "PcrShadow",
+                "expected": "restricted: A->library\nhost: library\n"},
+            # a module with a name of its own is the restricted code's own: no other Program gets it, neither the
+            # next restricted Program that requires it, nor another tenant's with a module of the same name
+            {"how": "requires", "name": "PcrDirectiveOwn", "expected": "restricted: tenant\nhost: LOAD-MODULE-ERROR\n"},
+            {"how": "append", "name": "PcrDirectiveOwn", "expected": "restricted: tenant\nhost: LOAD-MODULE-ERROR\n"},
+            {"how": "shared", "name": "PcrDirectiveOwn",
+                "expected": "restricted: tenant\nsecond: LOAD-MODULE-ERROR\nhost: LOAD-MODULE-ERROR\n"},
+            {"how": "cross-tenant", "name": "PcrDirectiveOwn",
+                "expected": "restricted: tenant\nsecond: LOAD-MODULE-ERROR\nhost: LOAD-MODULE-ERROR\n"},
+            # a module that a parse directive of the restricted code requests by its path (a source module or a
+            # separated module's directory) is the restricted code's own as well
+            {"how": "requires-path", "name": "PcrShadow", "path": "program-creator-restrictions-tenant/PcrShadow.qm",
+                "expected": Refused},
+            {"how": "try-path", "name": "PcrShadow", "path": "program-creator-restrictions-tenant/PcrShadow.qm",
+                "expected": "restricted: not loaded\nhost: library\n"},
+            {"how": "requires-path", "name": "PcrShadow", "path": "program-creator-restrictions-tenant-sep/PcrShadow",
+                "expected": Refused},
+            {"how": "try-path", "name": "PcrShadow", "path": "program-creator-restrictions-tenant-sep/PcrShadow",
+                "expected": "restricted: not loaded\nhost: library\n"},
+            {"how": "requires-path", "name": "PcrDirectiveOwn",
+                "path": "program-creator-restrictions-tenant/PcrDirectiveOwn.qm",
+                "expected": "restricted: tenant\nhost: LOAD-MODULE-ERROR\n"},
+            {"how": "try-path", "name": "PcrDirectiveOwn",
+                "path": "program-creator-restrictions-tenant/PcrDirectiveOwn.qm",
+                "expected": "restricted: tenant\nhost: LOAD-MODULE-ERROR\n"},
+            {"how": "requires-path", "name": "PcrDirectiveOwn",
+                "path": "program-creator-restrictions-tenant-sep/PcrDirectiveOwn",
+                "expected": "restricted: tenant\nhost: LOAD-MODULE-ERROR\n"},
+            {"how": "try-path", "name": "PcrDirectiveOwn",
+                "path": "program-creator-restrictions-tenant-sep/PcrDirectiveOwn",
+                "expected": "restricted: tenant\nhost: LOAD-MODULE-ERROR\n"},
+            # a directory that trusted code added and that the restricted Program inherited stays its choice, also for
+            # the library modules loaded for the restricted code
+            {"how": "host-inherit", "name": "PcrShadow", "expected": "restricted: host\nhost: host\n"},
+            {"how": "host-inherit", "name": "PcrHostDepLib",
+                "expected": "restricted: D->app-plugin\nhost: D->app-plugin\n"},
+            # the search fails closed when the restrictions of the calling code cannot be resolved (debug builds)
+            {"how": "fail", "name": "PcrShadow", "extra": "1", "expected": Refused},
+            {"how": "fail", "name": "PcrShadow", "extra": "1000", "expected": Refused},
+        );
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string dir = get_script_dir() + "program-creator-restrictions";
+    }
+
+    constructor() : QUnit::Test("ProgramCreatorRestrictionsDirectiveTest", "1.0", \ARGV) {
+        addTestCase("the module search in a directory of restricted code, in each execution mode", \testModes());
+        addTestCase("the module search in a directory of restricted code, compiled with qcc", \testCompiled());
+        addTestCase("a compiled library module loaded for restricted code", \testAotLibrary());
+        addTestCase("a compiled script that a native host registers into a restricted Program", \testAotScript());
+        set_return_value(main());
+    }
+
+    #! a native host registers a script compiled with qcc that prepends a module directory of its own and requires a
+    #! module named after a library module into a restricted Program: the compiled directive is the restricted code's,
+    #! so the module search there cannot take the library module's name, which the host keeps
+    testAotScript() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-pcr-directive-script-");
+        # absolute paths: the script records the directory as it is given
+        string p = realpath(tmp.path) + DirSep;
+        string tenant_dir = realpath(get_script_dir() + "program-creator-restrictions-tenant");
+        string lib = realpath(libdir);
+        writeFile(p + "tenant.qr", sprintf("%%modern\n%%prepend-module-path %y\n%%requires PcrShadow\n"
+            "sub tenant_main() {\n    printf(\"restricted: %%s\\n\", PcrShadow::who());\n}\n", tenant_dir));
+        writeFile(p + "hostcheck.qr", "%modern\n%requires PcrShadow\n"
+            "sub host_main() {\n    printf(\"host: %s\\n\", PcrShadow::who());\n}\n");
+        writeFile(p + "host.cpp", ScriptHost);
+        foreach string s in (("tenant", "hostcheck")) {
+            string out = ExecModeHarness::run_any(sprintf("%s%s -c -o %s %s", prefix(), quote(qcc_bin),
+                quote(p + s + ".qo"), quote(p + s + ".qr")));
+            assertTrue(is_file(p + s + ".qo"), s + ".qo was compiled: " + out);
+        }
+        string source_root = realpath(get_script_dir() + "../../../..");
+        string cxx = ENV.CXX ?? "g++";
+        string exe = p + "script-host";
+        string link_out = backquote(sprintf("%s -std=c++17 -I%s -I%s %s %s %s -L%s -Wl,-rpath,%s -lqore -o %s %s 2>&1",
+            cxx, quote(source_root + "/include"), quote(lib + "/include"), quote(p + "host.cpp"),
+            quote(p + "tenant.qo"), quote(p + "hostcheck.qo"), quote(lib), quote(lib), quote(exe),
+            QoreBuildTree::sanitizer_flags(lib).join(" ")));
+        assertTrue(is_file(exe), "the native host was linked: " + link_out);
+        # the registration into the restricted Program fails, as its compiled directive cannot load the module (the
+        # error of the registration is written to stderr)
+        assertEq("restricted: failed\nhost: library\n", backquote(prefix() + quote(exe) + " 2>/dev/null"));
+    }
+
+    #! writes a file
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+    }
+
+    testModes() {
+        string child = dir + DirSep + "PcrDirectiveChild.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach hash<auto> l in (Loads) {
+                check(l, ExecModeHarness::run(prefix() + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode
+                    + " " + quote(child) + " " + args(l), ExecModeHarness::NativeCheck::None), mode);
+            }
+        }
+    }
+
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-pcr-directive-");
+        string exe = tmp.path + DirSep + "pcr-directive-child";
+        ExecModeHarness::run_any(prefix() + quote(qcc_bin) + " -o " + quote(exe) + " "
+            + quote(dir + DirSep + "PcrDirectiveChild.q"));
+        assertTrue(is_file(exe), "qcc produced the executable");
+        foreach hash<auto> l in (Loads) {
+            check(l, ExecModeHarness::run_any(prefix() + quote(exe) + " -b " + args(l)), "qcc");
+        }
+    }
+
+    #! a library module compiled with qcc -m that the restricted code requires gets the library module that it requires
+    testAotLibrary() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-pcr-directive-aot-");
+        string lib = tmp.path + DirSep + "lib";
+        mkdir(lib);
+        string src = get_script_dir() + "program-creator-restrictions-aot-src" + DirSep + "PcrTransAot.qm";
+        ExecModeHarness::run_any(prefix() + quote(qcc_bin) + " -m -o " + quote(lib + DirSep + "PcrTransAot.qmod") + " "
+            + quote(src));
+        assertTrue(is_file(lib + DirSep + "PcrTransAot.qmod"), "PcrTransAot.qmod was compiled");
+        # the modules of the restricted code compiled with qcc -m, which a parse directive of it requests by their path
+        string own = tmp.path + DirSep + "own";
+        mkdir(own);
+        foreach string m in (("PcrShadow", "PcrDirectiveOwn")) {
+            ExecModeHarness::run_any(prefix() + quote(qcc_bin) + " -m -o " + quote(own + DirSep + m + ".qmod") + " "
+                + quote(get_script_dir() + "program-creator-restrictions-tenant" + DirSep + m + ".qm"));
+            assertTrue(is_file(own + DirSep + m + ".qmod"), m + ".qmod was compiled");
+        }
+        list<hash<auto>> loads = (
+            {"how": "requires", "name": "PcrTransAot", "host": "PcrShadow",
+                "expected": "restricted: A->library\nhost: library\n"},
+            {"how": "requires-path", "name": "PcrShadow", "path": own + DirSep + "PcrShadow.qmod",
+                "expected": Refused},
+            {"how": "try-path", "name": "PcrShadow", "path": own + DirSep + "PcrShadow.qmod",
+                "expected": "restricted: not loaded\nhost: library\n"},
+            {"how": "requires-path", "name": "PcrDirectiveOwn", "path": own + DirSep + "PcrDirectiveOwn.qmod",
+                "expected": "restricted: tenant\nhost: LOAD-MODULE-ERROR\n"},
+            {"how": "try-path", "name": "PcrDirectiveOwn", "path": own + DirSep + "PcrDirectiveOwn.qmod",
+                "expected": "restricted: tenant\nhost: LOAD-MODULE-ERROR\n"},
+        );
+        string child = dir + DirSep + "PcrDirectiveChild.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach hash<auto> l in (loads) {
+                check(l, ExecModeHarness::run(prefix(lib) + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                    + mode + " " + quote(child) + " " + args(l), ExecModeHarness::NativeCheck::None), "aot " + mode);
+            }
+        }
+        string exe = tmp.path + DirSep + "pcr-directive-child";
+        ExecModeHarness::run_any(prefix() + quote(qcc_bin) + " -o " + quote(exe) + " " + quote(child));
+        assertTrue(is_file(exe), "qcc produced the executable");
+        foreach hash<auto> l in (loads) {
+            check(l, ExecModeHarness::run_any(prefix(lib) + quote(exe) + " -b " + args(l)), "aot qcc");
+        }
+    }
+
+    #! checks the output of a run of the child for a load; a build without debugging skips the check that needs it
+    private check(hash<auto> l, string out, string label) {
+        label = sprintf("%s %s %s%s%s", label, l.how, l.name, l.extra ? " " + l.extra : "",
+            l.path ? " " + basename(l.path) : "");
+        if (l.how == "fail" && out == "skip\n") {
+            printf("%s: skipped: needs a debug build of the library\n", label);
+            return;
+        }
+        assertEq(l.expected, out, label);
+    }
+
+    #! the arguments of the child for a load: \c path is relative to the directory of this test, \c extra is given as
+    #! it is
+    private string args(hash<auto> l) {
+        string rv = sprintf("%s %s %s %s", quote(dir), l.how, l.name, l.host ?? l.name);
+        if (l.path) {
+            rv += " " + quote(l.path.find(DirSep) == 0 ? l.path : get_script_dir() + l.path);
+        } else if (l.extra) {
+            rv += " " + l.extra;
+        }
+        return rv;
+    }
+
+    #! the environment of a child: the fixture directory, the qlib directory and \a lib are directories of library code
+    private string prefix(*string lib) {
+        list<string> dirs = (dir, get_script_dir() + "../../../../qlib");
+        if (lib) {
+            dirs += lib;
+        }
+        if (ENV.QORE_MODULE_DIR) {
+            dirs += ENV.QORE_MODULE_DIR;
+        }
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s ", quote(libdir),
+            quote(libdir), quote(libdir), quote(dirs.join(PathSep)));
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

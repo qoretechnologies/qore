@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires WebSocketClient
+%requires WebSocketHandler
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketConfiguredMessageSizeTest
+
+const Limit = 2048;
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {}
+    gotMessage(string msg) {
+        send(msg);
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    constructor(int limit) : WebSocketHandler(NOTHING, {"max_message_size": limit,
+            "extensions": ("permessage-deflate",)}) {}
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+class WebSocketConfiguredMessageSizeTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+    }
+
+    constructor() : QUnit::Test("WebSocketConfiguredMessageSize", "1.0", \ARGV) {
+        foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase("HTTP/" + ver + " handler limit", \boundary(), (ver, True, False));
+            addTestCase("HTTP/" + ver + " client limit", \boundary(), (ver, False, False));
+            addTestCase("HTTP/" + ver + " client decompression limit", \boundary(), (ver, False, True));
+            addTestCase("HTTP/" + ver + " control frames under a small data limit", \controlFrame(), ver);
+        }
+        addTestCase("invalid client size", \invalidSize());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer();
+        server.setDefaultHandler("default", new EchoHandler(0));
+        server.setHandler("limited", "/limited", NOTHING, new EchoHandler(Limit));
+        server.setHandler("tiny", "/tiny", NOTHING, new EchoHandler(1));
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "localhost", "service": 0, "http_version": "auto",
+            "cert": new SSLCertificate(TestCertificates::CertPem), "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    boundary(string ver, bool server_limit, bool compressed) {
+        hash<auto> opts = {
+            "url": sprintf("wss://localhost:%d/%s", port, server_limit ? "limited" : ""),
+            "http_version": ver, "ssl_verify_cert": False,
+        };
+        if (!server_limit) {
+            opts.max_message_size = Limit;
+        }
+        if (compressed) {
+            opts.extensions = (new PerMessageDeflateExtension(),);
+        }
+        Queue events();
+        WebSocketClient client(sub (*data msg) { events.push(msg); }, opts);
+        on_exit delete client;
+        client.connect();
+        assertEq(ver == "3.0", client.isHttp3());
+        assertEq(ver == "2.0", client.isHttp2());
+        assertEq(compressed, client.hasPerMessageDeflate());
+
+        string msg = strmul("a", Limit);
+        client.send(msg);
+        assertEq(msg, events.get(15s), "a message at the limit is echoed");
+        client.send(msg + "b");
+        assertNothing(events.get(15s), "one byte over the limit closes the connection");
+        assertEq(WSCC_MessageTooBig, client.getCloseCode());
+    }
+
+    controlFrame(string ver) {
+        Queue pongs();
+        WebSocketClient client(sub (*data msg) {}, {
+            "url": sprintf("wss://localhost:%d/tiny", port),
+            "http_version": ver, "ssl_verify_cert": False, "max_message_size": 1,
+            "pong_callback": sub (*data msg) { pongs.push(msg.size()); },
+        });
+        on_exit delete client;
+        client.connect();
+        client.ping("ping");
+        assertEq(4, pongs.get(15s), "a PING and PONG carry their payload independently of the data limit");
+    }
+
+    invalidSize() {
+        foreach auto size in ((-1, "invalid")) {
+            assertThrows("WEBSOCKET-ERROR", sub () {
+                WebSocketClient client(sub (*data msg) {}, {"url": "ws://localhost/", "max_message_size": size});
+            });
+        }
+    }
+}

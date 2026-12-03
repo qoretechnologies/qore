@@ -1,0 +1,37 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# module code that makes method calls through the public C++ API (with the "restrictedbuiltinprobe" test module), for
+# ../capi-method-owner-domain.qtest (qore#8086); each function returns the result or the error
+
+%modern
+
+module CApiDomainCaller {
+    version = "1.0";
+    desc = "a module for capi-method-owner-domain.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+%requires restrictedbuiltinprobe
+
+public namespace CApiDomainCaller {
+    #! calls a static method of a class of a Program with QoreExternalMethodFunction::evalStaticMethod()
+    public auto sub staticCall(Program p, string cls, string m, bool fixed) {
+        try {
+            return RestrictedBuiltinProbe::apiStaticCall(p, cls, m, fixed);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls a method of an object of a class of a Program with QoreExternalMethodFunction::evalNormalMethod()
+    public auto sub normalCall(Program p, object o, string m, bool fixed) {
+        try {
+            return RestrictedBuiltinProbe::apiNormalCall(p, o, m, fixed);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

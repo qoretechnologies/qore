@@ -306,16 +306,18 @@ class RunnerTree:
             sections[name] = part.split("*************************************", 1)[0]
         return sections
 
-    def break_fifo(self):
+    def break_fifo(self, target=None):
         """Makes the event FIFO of the runner fail: another runner removes it between this runner's mkfifo and its
-        open, as runners that shared their FIFO did; the open then makes a regular file.  The other FIFOs of the runner
-        (those of a parallel run and of its trap) are made as usual."""
+        open, as runners that shared their FIFO did; an open would then make a regular file.  With a target, the FIFO
+        is replaced with a symbolic link to it, which an open would create.  The other FIFOs of the runner (those of a
+        parallel run and of its trap) are made as usual."""
         real = shutil.which("mkfifo")
+        replace = f"ln -s '{target}' \"$@\"" if target else ":"
         self.write_script("mkfifo", f"""\
             #!/bin/sh
             '{real}' "$@" || exit
             case "$*" in
-                */events) rm -f "$@" ;;
+                */events) rm -f "$@"; {replace} ;;
             esac
             """)
 
@@ -381,14 +383,16 @@ class SharedOutputTest(unittest.TestCase):
             b_release = tree.root / "b-release"
             os.mkfifo(b_running)
             os.mkfifo(b_release)
+            # each reader reads the line written, not up to the end of the FIFO, which a read that waits when the
+            # writer closes can miss on macOS (#8000)
             tree.add_test("waits.qtest", f"""\
                 with open({str(b_running)!r}, "w") as f:
                     f.write("running\\n")
-                open({str(b_release)!r}).read()
+                open({str(b_release)!r}).readline()
                 print("test b ended", flush=True)
                 """, "b")
             tree.add_test("ends.qtest", f"""\
-                open({str(b_running)!r}).read()
+                open({str(b_running)!r}).readline()
                 print("test a ended", flush=True)
                 """, "a")
             # both runners write to this shell's output, a pipe
@@ -438,7 +442,9 @@ class InterruptedRunnerTest(unittest.TestCase):
                     os.close(fd)
                 ready_fd, alive_fd = write_ends
                 # the test tells the harness that it runs (the runner has made its files and started its watchdog by
-                # then) and blocks on a FIFO that only the harness's cleanup writes
+                # then) and blocks on a FIFO that only the harness's cleanup writes: it reads one byte of it, which the
+                # cleanup writes for each test, not up to its end, which a read that waits when the writer closes can
+                # miss on macOS (#8000)
                 hold = tree.root / "hold"
                 os.mkfifo(hold)
                 for number in range(1, jobs + 1):
@@ -447,7 +453,7 @@ class InterruptedRunnerTest(unittest.TestCase):
                         import os
                         {(chr(10) + " " * 24).join(line.format(ready=ready_fd, alive=alive_fd) for line in test_source)}
                         os.write({ready_fd}, b"running\\n")
-                        open({str(hold)!r}).read()
+                        os.read(os.open({str(hold)!r}, os.O_RDONLY), 1)
                         """)
                 env = tree.env()
                 if jobs > 1:
@@ -513,12 +519,17 @@ class InterruptedRunnerTest(unittest.TestCase):
                 # does not end
                 if runner is not None:
                     end_session(runner)
-                # a test that is left (after a failure) is released from its FIFO, if it waits there
+                # a test that is left (after a failure) is released from its FIFO, if it waits there: a byte for each
                 try:
-                    os.close(os.open(tree.root / "hold", os.O_WRONLY | os.O_NONBLOCK))
+                    hold_fd = os.open(tree.root / "hold", os.O_WRONLY | os.O_NONBLOCK)
                 except OSError as e:
                     if e.errno not in (errno.ENXIO, errno.ENOENT):
                         raise
+                else:
+                    try:
+                        os.write(hold_fd, b"x" * jobs)
+                    finally:
+                        os.close(hold_fd)
                 for fd in write_ends + [ready_r, alive_r, trap_report if second_signal else None]:
                     if fd is not None:
                         os.close(fd)
@@ -866,7 +877,7 @@ class OrphanedWatchdogTest(unittest.TestCase):
         import os
         alive = open(os.path.join(os.environ["TREE"], "test-alive"), "w")
         os.write(50, ("running %d\\n" % os.getpid()).encode())
-        open(os.path.join(os.environ["TREE"], "hold")).read()
+        open(os.path.join(os.environ["TREE"], "hold")).readline()
         """
 
     def run_orphan(self, mode, test=TEST, wait=120):
@@ -962,7 +973,7 @@ class FailedFifoTest(unittest.TestCase):
     def test_a_fifo_that_is_gone_when_opened_is_a_watchdog_error_and_not_a_timeout(self):
         # The open made a regular file, whose read ended at once, and the watchdog took that for the time limit: it
         # reported the test as having exceeded its 600 s limit and sent it SIGUSR1 at once.  Now the runner sees that
-        # the file it opened is not a FIFO, reports it, and runs the test with the timeout command instead.
+        # the FIFO is gone before it opens it, reports it, and runs the test with the timeout command instead.
         with tempfile.TemporaryDirectory(prefix="qore-runner-watchdog-") as directory:
             tree = RunnerTree(directory)
             tree.break_fifo()
@@ -976,8 +987,8 @@ class FailedFifoTest(unittest.TestCase):
             result = tree.run()
             self.assertIn("test ran to its end", result.output)
             self.assertIn("WATCHDOG ERROR: the watchdog's event FIFO", result.output)
-            self.assertIn("was removed before it was opened, and the open made a file that is not a FIFO: the test is"
-                          " run with a plain time limit", result.output)
+            self.assertIn("was removed after it was made, before it was opened: the test is run with a plain time"
+                          " limit", result.output)
             self.assertNotIn("TIMEOUT", result.output)
             self.assertNotIn("exceeded", result.output)
             # the test passed, but the run fails as a harness error
@@ -1038,6 +1049,29 @@ class FailedFifoTest(unittest.TestCase):
             self.assertIn("TESTING RESULT: Failure.", result.output)
             self.assertEqual(2, result.returncode, result.output)
 
+    def test_the_open_of_the_fifo_never_makes_a_file(self):
+        # A read-write redirection creates the file it opens when it is missing: an open of the FIFO's name after the
+        # FIFO had gone made a regular file there.  Here the FIFO is replaced with a symbolic link to a file that does
+        # not exist, which such an open would create; the runner sees that the name is no longer a FIFO and does not
+        # open it (qore#7931).
+        with tempfile.TemporaryDirectory(prefix="qore-runner-watchdog-") as directory:
+            tree = RunnerTree(directory)
+            target = tree.root / "made-by-the-open"
+            tree.break_fifo(target)
+            tree.add_test("passes.qtest", """\
+                # test-timeout: 60
+                print("test ran to its end", flush=True)
+                """)
+            result = tree.run()
+            self.assertFalse(target.exists(), "the open of the event FIFO made a file: " + result.output)
+            self.assertIn("test ran to its end", result.output)
+            self.assertIn("was removed after it was made, before it was opened: the test is run with a plain time"
+                          " limit", result.output)
+            self.assertIn("Harness errors: the watchdog of 1 tests failed", result.output)
+            self.assertEqual(1, result.returncode, result.output)
+            # the symbolic link went with the runner's directory of events
+            self.assertEqual([], list(tree.tmp.glob("qore-test-events.*")), result.output)
+
 
 def runner_function(name):
     """Returns the source of a function of the runner tested"""
@@ -1074,6 +1108,9 @@ def watchdog_functions():
     source = RUN_TESTS.read_text()
     functions = []
     names = ["read_test_event", "run_with_watchdog"]
+    # the check of the FIFO's descriptor (#7931), where the runner has it
+    if re.search(r"^event_fd_is_fifo\(\) \{", source, re.M):
+        names[:0] = ["event_fd_is_fifo"]
     # the watchdog prints the native call stacks of the test's other processes (#6888), with the functions that the
     # runner has of these
     names[:0] = [name for name in ("capture_descendant_stacks", "test_stack_processes", "process_command_line",
@@ -1165,6 +1202,158 @@ class WatchdogReadTest(unittest.TestCase):
         # does not run to its end
         self.assertRegex(result.output, r"run_with_watchdog: 124 WATCHDOG_TEST_EXIT=13[47] WATCHDOG_TIMED_OUT=1 "
                                         r"WATCHDOG_ERROR=1")
+
+
+@unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
+class EventFdCheckTest(unittest.TestCase):
+    """The runner checks that descriptor 4 is the event FIFO by the descriptor itself, not by the name /dev/fd/4
+
+    On macOS, stat() of /dev/fd/<n> can describe descriptor <n> of another process that looks up the same name at the
+    same time: with the tests of two parallel runs starting beside each other, the check of /dev/fd/4 said that the
+    FIFO the runner had just opened was not a FIFO, and the run failed with a WATCHDOG ERROR for a test that passed
+    (qore#7931).  These cases run the watchdog's functions from run_tests.sh in bash, whose "[" is replaced with a
+    function that answers for /dev/fd/4 as that stat() did: for another process's descriptor 4, a regular file (dash,
+    the sh of Debian and Ubuntu, does not take "[" as the name of a function).
+
+    The function is defined before bash enters POSIX mode, as the run_tests.sh functions run in it: bash before 5.3
+    (5.2 of Ubuntu 24.04, 3.2 of macOS) refuses a function named "[" in POSIX mode ("`[': not a valid identifier"),
+    and calls one defined before.  As bash then starts outside POSIX mode, where "bash -c" sources the file that
+    BASH_ENV names, it runs without BASH_ENV.
+    """
+
+    # the stand-in for "[", given the regular file that it describes for /dev/fd/4; then POSIX mode
+    STAND_IN = """\
+        [() {{
+            if command [ "$#" -eq 3 ] && command [ "$2" = /dev/fd/4 ]; then
+                command [ "$1" '{other}' ]
+                return
+            fi
+            command [ "$@"
+        }}
+        set -o posix
+        """
+
+    def bash(self):
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("no bash, whose \"[\" can be replaced")
+        return bash
+
+    @staticmethod
+    def bash_env():
+        """the environment of the bash runs: without BASH_ENV, whose file bash -c would source before the script"""
+        env = dict(os.environ)
+        env.pop("BASH_ENV", None)
+        return env
+
+    def run_watchdog(self, command, limit=30):
+        bash = self.bash()
+        with tempfile.TemporaryDirectory(prefix="qore-runner-watchdog-") as directory:
+            other = Path(directory) / "descriptor-4-of-another-process"
+            other.write_text("")
+            stand_in = textwrap.dedent(self.STAND_IN.format(other=other))
+            # the stand-in answers as it should: a descriptor 4 that is a FIFO is shown as a regular file
+            check = run_in_session([bash, "-c", stand_in + 'mkfifo check; exec 4<>check; '
+                                    '[ -e /dev/fd/4 ] && ! [ -p /dev/fd/4 ] && [ -p check ] && shopt -qo posix && '
+                                    'echo stand-in'],
+                                   60, cwd=directory, env=self.bash_env(), capture_output=True, text=True)
+            self.assertEqual("stand-in\n", check.stdout, check.stderr)
+            timeout = "timeout" if shutil.which("timeout") else "gtimeout"
+            script = stand_in + textwrap.dedent(f"""\
+                TIMEOUT_CMD={timeout}
+                TIMEOUT_SIGNAL_OPTS=""
+                TEST_STACK_DUMP_WAIT=30
+                TEST_TIMEOUT_SIGNAL=ABRT
+                TEST_SIGNALS_ENABLED=1
+                TEST_EVENT_FIFO="$PWD/events"
+                RUNNER_SHELL_PID=$$
+                TEST_EVENT_DIR="$PWD"
+                TEST_PROCESS_MARK=event-fd-check-test.$$
+                watchdog_message() {{
+                    echo "$@"
+                }}
+                """) + watchdog_functions() + textwrap.dedent(f"""\
+                run_with_watchdog {limit} {command}
+                echo "run_with_watchdog: $? WATCHDOG_TEST_EXIT=$WATCHDOG_TEST_EXIT" \\
+                    "WATCHDOG_TIMED_OUT=$WATCHDOG_TIMED_OUT WATCHDOG_ERROR=$WATCHDOG_ERROR"
+                """)
+            result = run_in_session([bash, "-c", script], 120, cwd=directory, env=self.bash_env(),
+                                    capture_output=True, text=True)
+            result.output = result.stdout + result.stderr
+            return result
+
+    def test_bash_env_of_the_caller_is_not_sourced(self):
+        # a BASH_ENV file of the caller would run before the stand-in and the watchdog functions; this one says so
+        with tempfile.TemporaryDirectory(prefix="qore-runner-bash-env-") as directory:
+            bash_env = Path(directory) / "bash-env"
+            bash_env.write_text('echo "BASH_ENV was sourced"\n')
+            saved = os.environ.get("BASH_ENV")
+            os.environ["BASH_ENV"] = str(bash_env)
+            try:
+                result = self.run_watchdog("sh -c 'echo test ran to its end'")
+            finally:
+                if saved is None:
+                    del os.environ["BASH_ENV"]
+                else:
+                    os.environ["BASH_ENV"] = saved
+        self.assertNotIn("BASH_ENV was sourced", result.output)
+        self.assertIn("run_with_watchdog: 0 WATCHDOG_TEST_EXIT=0 WATCHDOG_TIMED_OUT=0 WATCHDOG_ERROR=0", result.output)
+
+    def test_a_fifo_that_stat_of_dev_fd_does_not_show_is_still_the_fifo(self):
+        result = self.run_watchdog("sh -c 'echo test ran to its end'")
+        self.assertIn("test ran to its end", result.output)
+        self.assertNotIn("WATCHDOG ERROR", result.output)
+        self.assertIn("run_with_watchdog: 0 WATCHDOG_TEST_EXIT=0 WATCHDOG_TIMED_OUT=0 WATCHDOG_ERROR=0", result.output)
+
+    def test_the_watchdog_still_reads_the_test_s_events(self):
+        # the line that the check writes and reads back is not an event, and the test's own events still reach the
+        # watchdog: it sends SIGUSR1 to a test that reported its handler, and ends it once it has printed its stacks
+        result = self.run_watchdog(f"'{sys.executable}' -c '{EVENT_REPORTING_TEST}'", limit=2)
+        self.assertNotIn("WATCHDOG ERROR", result.output)
+        self.assertIn("test hangs", result.output)
+        self.assertIn("SIGUSR1 sent for the call stacks of its threads", result.output)
+        self.assertIn("call stacks printed", result.output)
+        self.assertRegex(result.output, r"run_with_watchdog: 124 WATCHDOG_TEST_EXIT=\d+ WATCHDOG_TIMED_OUT=1 "
+                                        r"WATCHDOG_ERROR=0")
+
+    def test_the_check_tells_a_fifo_from_other_files_without_waiting(self):
+        # event_fd_is_fifo() itself, in sh: a FIFO passes, also with a line that a process left by an earlier test
+        # wrote before the check; a regular file (empty, or holding lines after the one it writes), /dev/null and a
+        # closed descriptor fail, at once (each case has a time limit of its own)
+        check = "TEST_PROCESS_MARK=unit.1\n" + runner_function("event_fd_is_fifo")
+        cases = (
+            ("fifo", "mkfifo f; exec 4<>f", 0),
+            ("fifo with an earlier event", "mkfifo f; exec 4<>f; echo 'handler 1' >&4", 0),
+            ("regular file", "exec 4<>regular", 1),
+            ("regular file with lines", "printf 'handler 1\\nhandler 2\\nfifo-check\\nhandler 3\\n' > lines; "
+                                        "exec 4<>lines", 1),
+            ("/dev/null", "exec 4<>/dev/null", 1),
+            ("closed descriptor", "exec 4>&-", 1),
+        )
+        for name, setup, expected in cases:
+            with self.subTest(descriptor=name), \
+                    tempfile.TemporaryDirectory(prefix="qore-runner-watchdog-") as directory:
+                result = run_in_session(["sh", "-c", check + setup + '\nevent_fd_is_fifo; echo "rc=$?"'], 30,
+                                        cwd=directory, capture_output=True, text=True)
+                self.assertEqual(f"rc={expected}", result.stdout.strip(), result.stderr)
+
+
+# A test that reports its SIGUSR1 handler through the event FIFO and hangs; the handler prints its call stacks and
+# reports "dumped"
+EVENT_REPORTING_TEST = """\
+import os, signal, time
+def report(event):
+    fd = os.open(os.environ["QORE_TEST_EVENT_FIFO"], os.O_WRONLY | os.O_NONBLOCK)
+    os.write(fd, (event + "\\n").encode())
+    os.close(fd)
+def stacks(sig, frame):
+    print("call stacks printed", flush=True)
+    report("dumped")
+signal.signal(signal.SIGUSR1, stacks)
+report("handler %d" % os.getpid())
+print("test hangs", flush=True)
+time.sleep(600)
+"""
 
 
 # A test that hangs until it is ended; it reports through the event FIFO and handles SIGUSR1 as its parameters say:

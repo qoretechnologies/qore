@@ -1,0 +1,91 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+%requires QoreOnnxExport
+
+%exec-class MlRefitStateCoreTest
+
+#! An ONNX binding keeps its bound inputs and outputs when a replacement of them fails (qore#7854)
+/** OnnxIoBinding::bindInputs() and OnnxIoBinding::bindOutputsDevice() replace the whole set of bound inputs or
+    outputs; when a value or the device is refused, the binding is as before the call.
+*/
+class MlRefitStateCoreTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml refit state: ONNX bindings", "1.0", \ARGV) {
+        addTestCase("OnnxIoBinding keeps its inputs when a replacement of them fails", \bindInputsTest());
+        addTestCase("OnnxIoBinding keeps its outputs when a replacement of them fails", \bindOutputsTest());
+        set_return_value(main());
+    }
+
+    bindInputsTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        ML::OnnxModel model(identityModel(), <ML::OnnxSessionConfig>{"providers": ()});
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInputs({"a_in": ((1.0,),), "b_in": ((2.0,),)});
+        binding.bindOutputs();
+        hash<auto> before = binding.run();
+        list<string> names = binding.getBoundInputNames();
+
+        # the second input does not have the shape of the model
+        assertThrows("ML-ONNX-INFERENCE-ERROR", \binding.bindInputs(), {"a_in": ((5.0,),), "b_in": ((1.0, 2.0),)});
+        assertEq(names, binding.getBoundInputNames());
+        assertEq(before, binding.run());
+
+        # a missing input
+        assertThrows("ML-ONNX-BINDING-ERROR", \binding.bindInputs(), {"a_in": ((5.0,),)});
+        assertEq(names, binding.getBoundInputNames());
+        assertEq(before, binding.run());
+
+        # a valid replacement is taken
+        binding.bindInputs({"a_in": ((5.0,),), "b_in": ((6.0,),)});
+        assertEq(names, binding.getBoundInputNames());
+        assertNeq(before, binding.run());
+    }
+
+    bindOutputsTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        ML::OnnxModel model(identityModel(), <ML::OnnxSessionConfig>{"providers": ()});
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInputs({"a_in": ((1.0,),), "b_in": ((2.0,),)});
+        binding.bindOutputs();
+        hash<auto> before = binding.run();
+        list<string> names = binding.getBoundOutputNames();
+        assertEq(2, names.size());
+
+        assertThrows("ML-ONNX-DEVICE-BINDING-ERROR", \binding.bindOutputsDevice(), {"kind": "no-such-device"});
+        assertEq(names, binding.getBoundOutputNames());
+        assertEq(before, binding.run());
+    }
+
+    private bool skipOnnx() {
+        if (!ML::ml_get_capabilities().has_onnx) {
+            testSkip("ONNX Runtime not available");
+            return True;
+        }
+        return False;
+    }
+
+    #! a model with two Identity nodes: a_in to a_out and b_in to b_out, float tensors of shape (N, 1)
+    private binary identityModel() {
+        hash<auto> model_hash = QoreOnnxExport::OnnxGraphBuilder::buildModel("qore_refit_state",
+            (QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("a_in",), ("a_out",)),
+             QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("b_in",), ("b_out",))),
+            (QoreOnnxExport::OnnxGraphBuilder::makeInput("a_in", 1),
+             QoreOnnxExport::OnnxGraphBuilder::makeInput("b_in", 1)),
+            (QoreOnnxExport::OnnxGraphBuilder::makeOutput("a_out", 1),
+             QoreOnnxExport::OnnxGraphBuilder::makeOutput("b_out", 1)), (),
+            ({"domain": "", "version": 13},), "qore-ml-test");
+        model_hash.ir_version = 8;
+        return QoreOnnxExport::OnnxGraphBuilder::serialize(model_hash);
+    }
+}

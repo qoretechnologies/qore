@@ -7,7 +7,7 @@
 %modern
 %no-child-restrictions
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires FsUtil
 %requires ../../../ExecModeHarness.qm
@@ -23,9 +23,12 @@
     The programs set a time zone (a region, a UTC offset and the UTC offset 0) and print dates made at run time; their
     output must be the one in their \c .expected files in every execution mode, on the IR tier and in programs compiled
     with qcc -O0 and -O3.  A module that sets its time zone (TzMod.qm) is used from source and compiled with qcc by a
-    program that sets none (usemod.q) and by Programs with PO_NO_LOCALE_CONTROL, which ignore the directive (nlc.q).
-    Modules that declare the locale control domain set their zones after their headers (TzDomAfter.qm), where the
-    declaration has removed the restriction, and before them (TzDomBefore.qm), where it applies (domains.q).
+    program that sets none (usemod.q) and by a Program with PO_NO_LOCALE_CONTROL, which ignores the directive in its own
+    code but not in the module, a library module with its own options (nlc.q, qore#6874).
+    Modules that declare the locale control domain set their zones after their headers (TzDomAfter.qm) and before them
+    (TzDomBeforeNlc.qm), which applies for a library module loaded by a Program with PO_NO_LOCALE_CONTROL, as it does
+    not inherit the restriction (qore#6874), and before them with the restriction added by a module parse option mask
+    (TzDomBefore.qm), where it does not apply (domains.q).
     Modules that restrict locale control themselves (%no-locale-control) set their zones after their headers
     (ownnlc.q, issue #6352): the header's locale control domain removes a restriction before the header in a load as
     library code (TzOwnBefore.qm), also from a module compiled with qcc, whose compilation is not such a load; not in
@@ -67,6 +70,11 @@ class SetTimeZoneCompiledTest inherits QUnit::Test {
             addTestCase(program_name + ": qcc -O0", sub () { checkQcc(program_name, 0); });
             addTestCase(program_name + ": qcc -O3", sub () { checkQcc(program_name, 3); });
         }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("module literal loaded in another zone: " + mode,
+                sub () { checkAmbientLiteral(execution_mode); });
+        }
         addTestCase("module from source", \testModuleSource());
         addTestCase("module compiled with qcc", \testModuleCompiled());
 
@@ -79,6 +87,16 @@ class SetTimeZoneCompiledTest inherits QUnit::Test {
 
     private static string expected(string name) {
         return ReadOnlyFile::readTextFile(get_script_dir() + "/" + name + ".expected");
+    }
+
+    #! the expected output of a program that uses the modules compiled with qcc: <name>.qcc.expected if it exists
+    /** A compiled module that restricts a domain itself in a conditional on a parse option keeps the restriction
+        (TzOwnCond in ownnlc.q): what the conditional gives where the module is loaded is not recorded, so the compiled
+        module fails closed, where its source, as library code with its own options (qore#6874), sets its zone
+    */
+    private static string expectedCompiled(string name) {
+        string path = get_script_dir() + "/" + name + ".qcc.expected";
+        return is_file(path) ? ReadOnlyFile::readTextFile(path) : expected(name);
     }
 
     #! the environment of the children, with the module directory for the programs that use TzMod
@@ -144,10 +162,29 @@ class SetTimeZoneCompiledTest inherits QUnit::Test {
         map unlink(dir + "/" + $1 + ".qm"), Modules;
         foreach string name in (ModulePrograms) {
             foreach string mode in (ExecModeHarness::ExecModes) {
-                assertEq(expected(name), ExecModeHarness::run(command(name, mode, dir)), name + " " + mode);
+                assertEq(expectedCompiled(name), ExecModeHarness::run(command(name, mode, dir)), name + " " + mode);
             }
         }
         checkQcc("usemod", 0, dir);
+    }
+
+    private checkAmbientLiteral(string mode) {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        foreach string mod in ("TzAmbient", "TzLiteralOrder") {
+            int rc;
+            string output = backquote(sprintf("TZ=Europe/Prague %s --module --strip-source -o %s %s 2>&1",
+                shellQuote(qccBin()), shellQuote(dir + "/" + mod + ".qmod"),
+                shellQuote(get_script_dir() + "/" + mod + ".qm")), \rc);
+            assertEq(0, rc, output);
+        }
+        foreach string zone in ("America/New_York", "UTC") {
+            string cmd = sprintf("TZ=%s %s --enable-debug --exec-mode=%s %s", zone,
+                shellQuote(qore_bin), mode, shellQuote(fixture("ambient-probe")));
+            string reference = ExecModeHarness::run("QORE_MODULE_DIR=" + shellQuote(get_script_dir()) + " " + cmd);
+            assertEq(reference, ExecModeHarness::run("QORE_MODULE_DIR=" + shellQuote(dir) + " " + cmd),
+                mode + " loading in " + zone);
+        }
     }
 
     private static string shellQuote(string value) {

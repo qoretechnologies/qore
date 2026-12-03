@@ -40,6 +40,26 @@
 // forward references
 class qore_rsection_priv;
 
+//! Returns true if the TID belonged to a thread that does not exist in this child process created with fork()
+/** TID 0 is never reported: it is the signal thread's, which a child started again gets as well, and that of every
+    thread whose thread data has been destroyed.  A lock that such a thread held in the parent stays held in the copy of its object, and is never released; the TID
+    is never given to another thread of the process, so a holder recorded with it is always that thread.  Called only
+    where a lock is found held (a conflict or a wait), never on the path of an uncontended lock.  See
+    design/fork-handlers.md, "What the child repairs".
+*/
+DLLLOCAL bool qore_tid_vanished_intern(int tid) noexcept;
+
+//! true once the child handler of fork() has recorded a TID of a thread that does not exist in this process
+/** Written only by the child handler, while no other thread runs, so that qore_tid_vanished() costs one load of it in a
+    process that has none
+*/
+DLLLOCAL extern bool qore_tids_vanished;
+
+//! see qore_tid_vanished_intern()
+inline bool qore_tid_vanished(int tid) noexcept {
+    return qore_tids_vanished && qore_tid_vanished_intern(tid);
+}
+
 class RNotifier {
 public:
     bool setp = false;
@@ -53,6 +73,11 @@ public:
         Written under the lock's own mutex.
     */
     uint64_t owner_scan = 0;
+    //! true when the owner (owner_tid) is a thread that does not exist in this child of fork()
+    /** No notification is registered then: the lock is never released, so the scan fails instead of waiting or
+        retrying (RSetHelper::failed()).  Written under the lock's own mutex.
+    */
+    bool owner_vanished = false;
     QoreThreadLock m;
     QoreCondition c;
 
@@ -133,17 +158,28 @@ public:
     */
     DLLLOCAL int tryRSectionLockSharedNotifyWaitRead(RNotifier* rn, bool& shared, uint64_t scan = 0);
 
-    DLLLOCAL void upgradeReadToRSection(int tid = q_gettid()) {
+    //! Takes the rsection with the read lock held, waiting for its holder to release it
+    /** @return true if the rsection was taken; false, without waiting, if it is held by a thread that does not exist
+        in this child of fork(), which never releases it: the caller keeps its read lock only, and decides nothing
+        about the object (see design/fork-handlers.md, "What the child repairs")
+    */
+    [[nodiscard]] DLLLOCAL bool upgradeReadToRSection(int tid = q_gettid()) {
         AutoLocker al(l);
         assert(write_tid == -1);
 
         while (rs_tid != -1 || rs_shared.load(std::memory_order_relaxed)) {
+            // checked only when the rsection is held: an uncontended acquisition does not get here
+            int holder = rs_tid.load(std::memory_order_relaxed);
+            if (holder != -1 && qore_tid_vanished(holder)) {
+                return false;
+            }
             ++rsection_waiting;
             rsection_cond.wait(l);
             --rsection_waiting;
         }
 
         rs_tid  = tid;
+        return true;
     }
 
     DLLLOCAL void rSectionUnlock() {
@@ -212,6 +248,19 @@ public:
         return rs_tid;
     }
 
+    //! Returns true if the rsection or the write lock is held by a thread that does not exist in this child of fork()
+    /** Takes no lock: a holder recorded with such a TID is never replaced, as nothing releases it, and any other
+        holder is not vanished.
+    */
+    DLLLOCAL bool heldByVanishedThread() const {
+        int holder = rs_tid.load(std::memory_order_relaxed);
+        if (holder != -1 && qore_tid_vanished(holder)) {
+            return true;
+        }
+        holder = write_tid.load(std::memory_order_relaxed);
+        return holder != -1 && qore_tid_vanished(holder);
+    }
+
 protected:
     // tid of thread holding the rsection lock
     // atomic because it is read without lock in hasRSectionLock() and checkRSectionExclusive()
@@ -268,6 +317,7 @@ protected:
         list.push_back(rn);
         rn->owner_tid = write_tid != -1 ? write_tid : rs_tid;
         rn->owner_scan = 0;
+        rn->owner_vanished = false;
         rn->set();
         //printd(5, "qrp::sNI t: %p r: %p\n", this, rn);
     }
@@ -278,18 +328,33 @@ protected:
         it collided with, and scans of one graph from different roots that keep doing that never complete.  See
         design/dgc.md, "A scan waits for the scan it collided with to complete".
 
+        A holder that does not exist in this child of fork() is recorded instead (setVanishedConflictIntern()): it
+        never releases the lock nor completes its scan.
+
         @param rn the notification of the scan that could not take the rsection
         @param scan that scan's number, or 0 if its thread cannot wait for a scan to complete, as it has no scan
         slot; it then waits for the release
     */
     DLLLOCAL void setConflictIntern(RNotifier* rn, uint64_t scan) {
+        int owner = write_tid != -1 ? write_tid.load(std::memory_order_relaxed) : rs_tid.load(std::memory_order_relaxed);
+        if (owner != -1 && qore_tid_vanished(owner)) {
+            setVanishedConflictIntern(rn, owner);
+            return;
+        }
         if (scan && write_tid == -1 && rs_tid != -1 && rs_scan) {
             rn->owner_tid = rs_tid;
             rn->owner_scan = rs_scan;
+            rn->owner_vanished = false;
             return;
         }
         setNotificationIntern(rn);
     }
+
+    //! Records a conflict with a holder that does not exist in this child of fork(); called with l held
+    /** No notification is registered, as the lock is never released; the scan fails (RSetHelper::failed()).  Out of
+        line, as it is only reached in a child of fork().
+    */
+    DLLLOCAL void setVanishedConflictIntern(RNotifier* rn, int owner);
 
 private:
     qore_rsection_priv(const qore_rsection_priv&) = delete;
@@ -345,20 +410,41 @@ public:
         return priv->write_tid == tid;
     }
 
-    DLLLOCAL void upgradeReadToRSection(int tid = q_gettid()) {
+    //! see qore_rsection_priv::upgradeReadToRSection()
+    [[nodiscard]] DLLLOCAL bool upgradeReadToRSection(int tid = q_gettid()) {
         assert(priv->write_tid >= -1);
-        static_cast<qore_rsection_priv*>(priv)->upgradeReadToRSection(tid);
+        return static_cast<qore_rsection_priv*>(priv)->upgradeReadToRSection(tid);
     }
 
     DLLLOCAL int rSectionTid() const {
         assert(priv->write_tid >= -1);
         return static_cast<qore_rsection_priv*>(priv)->rSectionTid();
     }
+
+    //! Returns true if the write lock is held by a thread that does not exist in this child of fork()
+    /** Takes no lock, as qore_rsection_priv::heldByVanishedThread(); qore_tid_vanished() is only called when the
+        write lock is held, when a read lock would wait anyway.
+    */
+    DLLLOCAL bool writeLockedByVanishedThread() const {
+        int holder = priv->write_tid.load(std::memory_order_relaxed);
+        return holder != -1 && qore_tid_vanished(holder);
+    }
+
+    //! see qore_rsection_priv::heldByVanishedThread()
+    DLLLOCAL bool heldByVanishedThread() const {
+        return static_cast<const qore_rsection_priv*>(priv)->heldByVanishedThread();
+    }
 };
 
+//! Takes an object's read lock and then its rsection, for a dereference that decides the object's fate
+/** The read lock is not taken when a thread that does not exist in this child of fork() holds the write lock, which it
+    never releases; acquireRSection() then fails, and the caller decides nothing (see design/fork-handlers.md, "What
+    the child repairs").
+*/
 class QoreSafeRSectionReadLocker : private QoreSafeVarRWReadLocker {
 public:
-    DLLLOCAL QoreSafeRSectionReadLocker(RSectionLock& n_l) : QoreSafeVarRWReadLocker(n_l), has_rsection(false) {
+    DLLLOCAL QoreSafeRSectionReadLocker(RSectionLock& n_l)
+            : QoreSafeVarRWReadLocker(n_l, !n_l.writeLockedByVanishedThread()), has_rsection(false) {
     }
 
     DLLLOCAL ~QoreSafeRSectionReadLocker() {
@@ -368,9 +454,20 @@ public:
         }
     }
 
-    DLLLOCAL void acquireRSection(int tid = q_gettid()) {
-        static_cast<RSectionLock*>(l)->upgradeReadToRSection(tid);
+    //! Takes the rsection; returns false if a thread that does not exist in this child of fork() holds it
+    /** or holds the write lock; the read lock, if taken, is still held then, and released as usual; see
+        qore_rsection_priv::upgradeReadToRSection()
+    */
+    [[nodiscard]] DLLLOCAL bool acquireRSection(int tid = q_gettid()) {
+        // the read lock was not taken, as a thread that does not exist in this process holds the write lock
+        if (!locked) {
+            return false;
+        }
+        if (!static_cast<RSectionLock*>(l)->upgradeReadToRSection(tid)) {
+            return false;
+        }
         has_rsection = true;
+        return true;
     }
 
     //! unlocks the object and updates the locked flag, assumes that the lock is held
@@ -389,16 +486,33 @@ private:
     bool has_rsection;
 };
 
+//! Holds an object's rsection while it exists, unless a thread that does not exist in this child of fork() holds it
+/** or holds the write lock (see hasRSection()); see QoreSafeRSectionReadLocker
+*/
 class QoreRSectionLocker : private QoreSafeVarRWReadLocker {
 public:
-    DLLLOCAL QoreRSectionLocker(RSectionLock& n_l) : QoreSafeVarRWReadLocker(n_l) {
-        static_cast<RSectionLock*>(l)->upgradeReadToRSection();
+    DLLLOCAL QoreRSectionLocker(RSectionLock& n_l)
+            : QoreSafeVarRWReadLocker(n_l, !n_l.writeLockedByVanishedThread()),
+            has_rsection(locked && static_cast<RSectionLock*>(l)->upgradeReadToRSection()) {
     }
 
     DLLLOCAL ~QoreRSectionLocker() {
-        static_cast<RSectionLock*>(l)->rSectionUnlock();
-        locked = false;
+        // without the rsection, only the read lock is held, if any, which the base class releases
+        if (has_rsection) {
+            static_cast<RSectionLock*>(l)->rSectionUnlock();
+            locked = false;
+        }
     }
+
+    //! Returns false if the rsection or the write lock is held by a thread that does not exist in this child of fork()
+    /** Only the read lock is held then, if the write lock is free; see qore_rsection_priv::upgradeReadToRSection()
+    */
+    DLLLOCAL bool hasRSection() const {
+        return has_rsection;
+    }
+
+private:
+    bool has_rsection;
 };
 
 #endif

@@ -1,0 +1,240 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ml
+%requires QoreOnnxTools
+%requires QoreModelRegistry
+%requires ProviderIndex
+%requires QLS
+%requires json
+
+%exec-class ProcessApisRestrictedTest
+
+#! Tests that the library code that runs a program refuses a caller restricted from running external processes
+#! (qore#6943, part 1: QoreOnnxTools, QoreModelRegistry, ProviderIndex, QLS)
+/** Library code runs with its own %Program's options, so the programs that it runs for its caller (the Python program
+    of the ONNX quantizer, the index worker processes, the Qore program that checks a script for the language server)
+    are run also for code restricted from running external processes (PO_NO_EXTERNAL_PROCESS) unless it checks its
+    caller: such code is refused (or, for the language server, the check is skipped), and the program is not run.
+    The models that the quantizer inspects for the model registry are confined to the registry's scratch directory.
+*/
+class ProcessApisRestrictedTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Source = "%modern
+%requires QoreOnnxTools
+%requires QoreModelRegistry
+%requires ProviderIndex
+%requires QLS
+%requires json
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub deps(string python) {
+    return run(sub () { QoreOnnxTools::OnnxQuantizer::checkPythonDependencies(
+        <QoreOnnxTools::OnnxQuantizationOptions>{\"python\": python}); });
+}
+string sub quantize(string model, string out, string python) {
+    return run(sub () { QoreOnnxTools::OnnxQuantizer::quantize(model, out,
+        <QoreOnnxTools::OnnxQuantizationOptions>{\"python\": python}); });
+}
+# a quantization with a registry that the host lent
+string sub lent_registry_quantize(ModelRegistry r, string name) {
+    try {
+        r.registerQuantizedOnnxArtifact(name, NOTHING, \"q.onnx\");
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+string sub plan(string model, string out) {
+    return run(sub () { QoreOnnxTools::OnnxQuantizer::plan(model, out); });
+}
+# the error and its description
+string sub registry_quantize(AbstractModelRegistryBackend backend, string name) {
+    try {
+        ModelRegistry r({\"backend\": backend});
+        r.registerQuantizedOnnxArtifact(name, NOTHING, \"q.onnx\");
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+
+        #! the code that uses file-system APIs, for the Programs not restricted from the file system
+        const FsSource = "
+string sub make_index(string dir, string command) {
+    return run(sub () { ProviderIndex::ProviderIndex::createDataProviderIndex(<DataProviderIndexInfo>{}, dir,
+        <ProviderIndexCreateOptions>{\"workers\": 1, \"worker_command\": (command,)}); });
+}
+# opens a script in a language server whose Qore executable is the given program
+string sub qls(string exe, string path) {
+    return run(sub () {
+        QLS::QLSServer server();
+        int id;
+        code send = sub (string method, *hash<auto> params, bool notification) {
+            hash<auto> msg = {\"jsonrpc\": \"2.0\", \"method\": method, \"params\": params};
+            if (!notification) {
+                msg.id = ++id;
+            }
+            server.handleRequest(make_json(msg));
+        };
+        send(\"initialize\", {\"processId\": getpid(), \"capabilities\": {},
+            \"initializationOptions\": {\"qoreExecutable\": exe}}, False);
+        send(\"initialized\", NOTHING, True);
+        send(\"textDocument/didOpen\", {\"textDocument\": {\"uri\": QLS::Document::getFileUri(path),
+            \"languageId\": \"qore\", \"version\": 1, \"text\": \"#!/usr/bin/env qore\\nint x = 1;\\n\"}}, True);
+    });
+}
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-6943-process-");
+    }
+
+    constructor() : QUnit::Test("ProcessApisRestricted", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("ONNX quantizer, " + m, sub () { quantizerTest(m); });
+            addTestCase("model registry, " + m, sub () { registryTest(m); });
+            addTestCase("provider index workers, " + m, sub () { indexTest(m); });
+            addTestCase("language server, " + m, sub () { qlsTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! returns the path of the test model
+    private static string getModelPath() {
+        # an absolute path, for the inspection root
+        return realpath(get_script_dir() + "/../../../../modules/ml/test/data/test_linear.onnx");
+    }
+
+    #! writes a program that creates the marker file when it is run and prints an empty JSON list
+    private string makeProgram(string name) {
+        string path = tmp.path + "/" + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0755);
+        f.write(sprintf("#!/bin/sh\ntouch %s.ran\necho '[]'\n", path));
+        f.close();
+        chmod(path, 0755);
+        return path;
+    }
+
+    #! The quantizer runs Python only for a caller that may run external processes
+    private quantizerTest(string mode) {
+        string prog = makeProgram("python-" + mode);
+        string model = ProcessApisRestrictedTest::getModelPath();
+        string out = tmp.path + "/q-" + mode + ".onnx";
+        Program noproc = getProgram("noproc", mode);
+        assertEq("PERMISSION-DENIED", noproc.callFunction("deps", prog), "noproc dependency check " + mode);
+        assertEq("PERMISSION-DENIED", noproc.callFunction("quantize", model, out, prog), "noproc quantize " + mode);
+        assertFalse(path_exists(prog + ".ran"), "noproc: the program was not run " + mode);
+        # a plan runs no program
+        assertEq("ok", noproc.callFunction("plan", model, out), "noproc plan " + mode);
+        # an unrestricted caller runs it
+        Program unr = getProgram("unrestricted", mode);
+        assertEq("ok", unr.callFunction("deps", prog), "unrestricted dependency check " + mode);
+        assertTrue(path_exists(prog + ".ran"), "unrestricted: the program was run " + mode);
+
+        # the models that a quantization inspects are confined to the inspection root
+        hash<auto> h = QoreOnnxTools::OnnxQuantizer::plan(model, out,
+            <QoreOnnxTools::OnnxQuantizationOptions>{"inspection_root": dirname(model)});
+        assertTrue(exists h.source_model.producer_name, "a model in the inspection root is inspected " + mode);
+        string rv;
+        try {
+            h = QoreOnnxTools::OnnxQuantizer::plan(model, out,
+                <QoreOnnxTools::OnnxQuantizationOptions>{"inspection_root": tmp.path});
+            rv = exists h.source_model.producer_name ? "inspected" : "not inspected";
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+        assertEq("FILESYSTEM-ACCESS-DENIED", rv, "a model outside of the inspection root is not inspected " + mode);
+    }
+
+    #! A model registry runs the quantizer's Python program only for a caller that may run external processes
+    private registryTest(string mode) {
+        string dir = tmp.path + "/registry-" + mode;
+        string package_dir = dir + "/package";
+        mkdir(package_dir, 0755, True);
+        File f();
+        f.open2(package_dir + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ReadOnlyFile::readBinaryFile(ProcessApisRestrictedTest::getModelPath()));
+        f.close();
+        FilesystemBackend backend(dir + "/registry");
+        ModelRegistry host({"backend": backend});
+        host.registerPackage(package_dir, {"name": "m", "execution_config": <ML::OnnxSessionConfig>{
+            "providers": (),
+        }});
+        # also for a caller restricted from the file system, whose ONNX operations run through the registry's
+        # capability
+        foreach string kind in (("noproc", "noproc-nofs")) {
+            assertRegex("^PERMISSION-DENIED: .*EXTERNAL_PROCESS", getProgram(kind, mode).callFunction(
+                "registry_quantize", backend, "m"), kind + " registry quantization " + mode);
+        }
+        # a registry that the host created and lent: the code that it is lent to is judged
+        assertRegex("^PERMISSION-DENIED: .*EXTERNAL_PROCESS", getProgram("noproc", mode).callFunction(
+            "lent_registry_quantize", host, "m"), "lent registry quantization for noproc " + mode);
+        # a caller restricted from the file system only is not refused the quantization through the registry's
+        # capability (it succeeds where the Python packages of ONNX Runtime are installed, and fails without them)
+        string rv = getProgram("nofs", mode).callFunction("registry_quantize", backend, "m");
+        assertTrue(rv == "ok" || rv =~ /^QORE-ONNX-TOOLS-ERROR: /, "nofs registry quantization is not refused: "
+            + rv + " " + mode);
+    }
+
+    #! The index workers are started only for a caller that may run external processes
+    private indexTest(string mode) {
+        string prog = makeProgram("worker-" + mode);
+        string dir = tmp.path + "/index-" + mode;
+        mkdir(dir);
+        assertEq("PERMISSION-DENIED", getProgram("noproc", mode).callFunction("make_index", dir, prog),
+            "noproc index workers " + mode);
+        assertFalse(path_exists(prog + ".ran"), "noproc: no worker was started " + mode);
+    }
+
+    #! The language server checks a script with the Qore program only for a caller that may run external processes
+    private qlsTest(string mode) {
+        string prog = makeProgram("qore-" + mode);
+        string script = tmp.path + "/script-" + mode + ".q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("#!/usr/bin/env qore\nint x = 1;\n");
+        f.close();
+        assertEq("ok", getProgram("noproc", mode).callFunction("qls", prog, script), "noproc language server " + mode);
+        assertFalse(path_exists(prog + ".ran"), "noproc: the Qore program was not run " + mode);
+        assertEq("ok", getProgram("unrestricted", mode).callFunction("qls", prog, script),
+            "unrestricted language server " + mode);
+        assertTrue(path_exists(prog + ".ran"), "unrestricted: the Qore program was run " + mode);
+    }
+
+    #! returns a Program of the given kind
+    private Program getProgram(string kind, string mode) {
+        int opts = PO_NEW_STYLE;
+        if (kind =~ /noproc/) {
+            opts |= PO_NO_EXTERNAL_PROCESS;
+        }
+        if (kind =~ /nofs/) {
+            opts |= PO_NO_FILESYSTEM;
+        }
+        Program p(opts);
+        p.setExecMode(Modes{mode});
+        p.parse(Source + (kind =~ /nofs/ ? "" : FsSource), kind);
+        return p;
+    }
+}

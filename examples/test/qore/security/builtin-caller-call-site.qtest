@@ -1,0 +1,217 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BuiltinCallerCallSiteTest
+
+#! Tests that the builtins that judge the code that calls them judge the code that made the call (qore#7907)
+/** A builtin that another builtin calls in another Program (through Program::callFunction(), or call_function() through
+    it) records that Program in its frame, which is not the code that made the call.  The serialization of a Program for
+    trusted code only (Program::serialize(), Program::serializeToData(), Program::deserialize()) judges every Program
+    that takes part in the call, so the code that made the call counts; the per-Program cache of an object for the code
+    of its class (SandboxManager::getProgramCacheValue(), setProgramCacheValue(), releaseProgramCacheValues()) needs the
+    Program of the code that made the call by the rule of the call-site API (qore#7028), and fails closed when it is not
+    established so
+*/
+class BuiltinCallerCallSiteTest inherits QUnit::Test {
+    private {
+        #! a Program of the host, which it lends to the tenant
+        Program host_pgm;
+        #! another trusted Program
+        Program other_pgm;
+        #! an object of a class of the host's Program
+        object owner;
+    }
+
+    #! the code of the host's Program
+    const HostSource = "%modern
+class Holder inherits Serializable {
+    private {
+        string secret = \"s7907\";
+    }
+    # the code of the class uses the per-Program cache of its object
+    nothing setOwn(string key, auto value) {
+        SandboxManager::setProgramCacheValue(self, key, value);
+    }
+    auto getOwn(string key) {
+        return SandboxManager::getProgramCacheValue(self, key);
+    }
+    # through builtins of its own Program
+    nothing setOwnByName(string key, auto value) {
+        call_static_method(\"SandboxManager\", \"setProgramCacheValue\", self, key, value);
+    }
+    # through Program::callFunction() of a Program
+    nothing setOwnThrough(Program p, string key, auto value) {
+        p.callFunction(\"call_static_method\", \"SandboxManager\", \"setProgramCacheValue\", self, key, value);
+    }
+}
+Holder sub make() {
+    return new Holder();
+}
+";
+
+    #! the code of the tenant's Program: it calls the builtins of the host's Program, directly and through
+    #! Program::callFunction()
+    const TenantSource = "%modern
+string sub result(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub ser_direct(Program p, string meth, auto arg) {
+    switch (meth) {
+        case \"serialize\": return result(sub () { p.serialize(arg); });
+        case \"serializeToData\": return result(sub () { p.serializeToData(arg); });
+        case \"deserialize\": return result(sub () { p.deserialize(arg); });
+    }
+    throw \"UNKNOWN\", meth;
+}
+string sub ser_indirect(Program p, string meth, auto arg) {
+    return result(sub () { p.callFunction(\"call_object_method\", p, meth, arg); });
+}
+string sub ser_indirect_by_name(Program p, string meth, auto arg) {
+    return result(sub () { p.callFunction(\"call_function\", \"call_object_method\", p, meth, arg); });
+}
+string sub cache_direct(string op, object o) {
+    switch (op) {
+        case \"get\": return result(sub () { SandboxManager::getProgramCacheValue(o, \"k\"); });
+        case \"set\": return result(sub () { SandboxManager::setProgramCacheValue(o, \"k\", 1); });
+        case \"release\": return result(sub () { SandboxManager::releaseProgramCacheValues(o); });
+    }
+    throw \"UNKNOWN\", op;
+}
+string sub cache_indirect(Program p, string op, object o) {
+    switch (op) {
+        case \"get\": return result(sub () { p.callFunction(\"call_static_method\", \"SandboxManager\",
+            \"getProgramCacheValue\", o, \"k\"); });
+        case \"set\": return result(sub () { p.callFunction(\"call_static_method\", \"SandboxManager\",
+            \"setProgramCacheValue\", o, \"k\", 1); });
+        case \"release\": return result(sub () { p.callFunction(\"call_static_method\", \"SandboxManager\",
+            \"releaseProgramCacheValues\", o); });
+    }
+    throw \"UNKNOWN\", op;
+}
+";
+
+    #! the methods of Program that serialize for trusted code only
+    const SerMethods = ("serialize", "serializeToData", "deserialize");
+
+    #! the operations of the per-Program cache
+    const CacheOps = ("get", "set", "release");
+
+    constructor() : Test("BuiltinCallerCallSite", "1.0") {
+        addTestCase("serialization for trusted code", \serializeTest());
+        addTestCase("serialization for trusted code in a background expression", \serializeBackgroundTest());
+        addTestCase("the per-Program cache of an object", \cacheTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        host_pgm = new Program(PO_NEW_STYLE);
+        host_pgm.parse(HostSource, "host");
+        other_pgm = new Program(PO_NEW_STYLE);
+        owner = host_pgm.callFunction("make");
+    }
+
+    #! returns a tenant Program: sandboxed, or restricted by its parse options
+    private static Program tenant(bool sandboxed) {
+        Program p(PO_NEW_STYLE | (sandboxed ? 0 : PO_NO_FILESYSTEM));
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns the argument of a serialization method
+    private auto serArg(string meth) {
+        return meth == "deserialize" ? host_pgm.serialize(owner) : owner;
+    }
+
+    serializeTest() {
+        # trusted code serializes directly
+        assertEq(Type::Binary, host_pgm.serialize(owner).type(), "trusted code");
+        assertEq("Holder", host_pgm.deserialize(host_pgm.serialize(owner)).className(), "trusted code: deserialize");
+        # and through builtins of its own Program
+        assertEq(Type::Binary, call_object_method(host_pgm, "serialize", owner).type(),
+            "trusted code through call_object_method()");
+        # and through Program::callFunction(): every Program of the call is trusted
+        assertEq(Type::Binary, host_pgm.callFunction("call_object_method", host_pgm, "serialize", owner).type(),
+            "trusted code through Program::callFunction()");
+        assertEq(Type::Binary, other_pgm.callFunction("call_object_method", host_pgm, "serialize", owner).type(),
+            "trusted code through Program::callFunction() of another Program");
+
+        foreach string meth in (SerMethods) {
+            auto arg = serArg(meth);
+            # the methods are for code that no restricting sandbox governs
+            Program t = tenant(True);
+            string kind = "sandboxed: " + meth;
+            assertEq("SANDBOX-ACCESS-ERROR", t.callFunction("ser_direct", host_pgm, meth, arg), kind + ": direct");
+            # the builtin is called by call_object_method() in the host's Program: its frame records that Program,
+            # which is not the code that made the call
+            assertEq("SANDBOX-ACCESS-ERROR", t.callFunction("ser_indirect", host_pgm, meth, arg),
+                kind + ": through Program::callFunction()");
+            assertEq("SANDBOX-ACCESS-ERROR", t.callFunction("ser_indirect_by_name", host_pgm, meth, arg),
+                kind + ": through Program::callFunction() and call_function()");
+
+            # code restricted only by its parse options may call them, in every form
+            t = tenant(False);
+            kind = "restricted by parse options: " + meth;
+            assertEq("ok", t.callFunction("ser_direct", host_pgm, meth, arg), kind + ": direct");
+            assertEq("ok", t.callFunction("ser_indirect", host_pgm, meth, arg),
+                kind + ": through Program::callFunction()");
+            assertEq("ok", t.callFunction("ser_indirect_by_name", host_pgm, meth, arg),
+                kind + ": through Program::callFunction() and call_function()");
+        }
+    }
+
+    serializeBackgroundTest() {
+        # the expression of a background operator calls the builtin: the code of the Program that it runs in
+        Queue q();
+        background q.push(host_pgm.serialize(owner));
+        auto v = q.get(30s);
+        assertEq(Type::Binary, v.type());
+    }
+
+    cacheTest() {
+        # the code of the object's class uses its cache
+        owner.setOwn("own", 1);
+        assertEq(1, owner.getOwn("own"), "the code of the class");
+        # through builtins of its own Program
+        owner.setOwnByName("own", 2);
+        assertEq(2, owner.getOwn("own"), "the code of the class through call_static_method()");
+        # through Program::callFunction() of its own Program: every frame records the class's Program
+        owner.setOwnThrough(host_pgm, "own", 3);
+        assertEq(3, owner.getOwn("own"), "the code of the class through Program::callFunction() of its Program");
+        # through Program::callFunction() of another Program: the code that made the call is not established, which
+        # fails closed
+        assertThrows("PROGRAM-CACHE-ERROR", \owner.setOwnThrough(), (other_pgm, "own", 4));
+        assertEq(3, owner.getOwn("own"), "unchanged after the refused call");
+        # trusted code that is not the code of the class
+        assertThrows("PROGRAM-CACHE-ERROR", \SandboxManager::setProgramCacheValue(), (owner, "own", 5));
+        assertThrows("PROGRAM-CACHE-ERROR", \host_pgm.callFunction(), ("call_static_method", "SandboxManager",
+            "setProgramCacheValue", owner, "own", 5));
+
+        foreach bool sandboxed in ((True, False)) {
+            Program t = tenant(sandboxed);
+            foreach string op in (CacheOps) {
+                string kind = (sandboxed ? "sandboxed: " : "restricted: ") + op;
+                assertEq("PROGRAM-CACHE-ERROR", t.callFunction("cache_direct", op, owner), kind + ": direct");
+                # the builtin is called by call_static_method() in the host's Program, which is the Program of the
+                # object's class: its frame records that Program, which is not the code that made the call
+                assertEq("PROGRAM-CACHE-ERROR", t.callFunction("cache_indirect", host_pgm, op, owner),
+                    kind + ": through Program::callFunction()");
+            }
+        }
+        assertEq(3, owner.getOwn("own"), "unchanged after the refused calls");
+    }
+}

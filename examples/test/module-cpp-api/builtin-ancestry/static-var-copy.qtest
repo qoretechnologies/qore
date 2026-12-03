@@ -1,0 +1,336 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a static variable assigned by one thread while another thread imports its class (lvalue locks)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "ancestryprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires ancestryprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class StaticVarCopyTest
+
+#! Tests that the import copy of a class reads the values of its static variables under their locks (qore#7843)
+/** Before qore#7843 was fixed, the copy of a static variable read the value of the source variable and referenced it
+    without its lock: an assignment of the variable by another thread at that time could release the value that the
+    copy then referenced (a use after free), or leave the copy with the only reference to it.
+
+    Before qore#7876 was fixed, the first-run initialization of a static variable stored its value without the lock,
+    and marked the variable initialized before its initializer ran: a copy made while it ran was initialized without
+    a value, and stayed NOTHING.
+*/
+class StaticVarCopyTest inherits QUnit::Test {
+    #! the maximum number of fault points of the fault-injection test: the copy has fewer
+    const MaxCopySteps = 1000;
+
+    #! the number of assignments and imports of the concurrent test
+    const ConcurrentAssignments = 2000;
+    const ConcurrentImports = 200;
+    #! the number of rounds of the concurrent first-read test
+    const InitRounds = 100;
+
+    constructor() : QUnit::Test("static variable import copy", "1.0", \ARGV) {
+        addTestCase("the value is copied with the lock of the source variable held", \lockedCopyTest());
+        addTestCase("a failed copy while the source variable is assigned", \faultCopyTest());
+        addTestCase("imports while another thread assigns the source variable", \concurrentTest());
+        addTestCase("an import while the deferred initializer of the variable runs", \initImportTest());
+        addTestCase("an initializer that assigns its own variable", \initSelfAssignTest());
+        addTestCase("imports while other threads make the first reads of the source variable",
+            \initConcurrentTest());
+        set_return_value(main());
+    }
+
+    #! returns the source Program: SV::v holds the only reference to an object whose destruction is counted
+    Program makeSource() {
+        Program src(PO_NEW_STYLE);
+        # the destructions are counted down by a Counter that each object references: the objects left are destroyed
+        # with the Program, when its variables can no longer be assigned
+        src.parse("const Start = 1000000;
+class Tracked {
+    public {
+        static Counter all_destructions = new Counter(Start);
+        string name;
+        Counter destructions = Tracked::all_destructions;
+    }
+    constructor(string name) {
+        self.name = name;
+    }
+    destructor() {
+        destructions.dec();
+    }
+}
+class SV {
+    public {
+        static *Tracked v;
+    }
+}
+sub set_v(string name) {
+    SV::v = new Tracked(name);
+}
+*string sub get_name() {
+    return SV::v.name;
+}
+Tracked sub make(string name) {
+    return new Tracked(name);
+}
+int sub destroyed() {
+    return Start - Tracked::all_destructions.getCount();
+}", "static-var-copy-source");
+        src.callFunction("set_v", "orig");
+        return src;
+    }
+
+    lockedCopyTest() {
+        Program src = makeSource();
+        Program target(PO_NEW_STYLE);
+        *hash<auto> h = AncestryProbe::staticVarCopy(target, src, "SV", "v", src.callFunction("make", "new"), 0);
+        if (!h) {
+            testSkip("the libqore copy hook is only available in debug builds");
+        }
+        assertFalse(h.fault);
+        # the variable was copied once, and could not be assigned while its value was copied
+        assertEq(1, h.hook_calls);
+        assertEq(0, h.replaced);
+        # the source keeps its value, which was not destroyed
+        assertEq("orig", src.callFunction("get_name"));
+        # the object made for the assignment was destroyed when the probe released it
+        assertEq(1, src.callFunction("destroyed"));
+        # the copy has the value of the source
+        target.parse("*string sub copy_name() { return SV::v.name; }", "static-var-copy-target");
+        assertEq("orig", target.callFunction("copy_name"));
+        # the source can be assigned afterwards, and the copy keeps the object that it references
+        src.callFunction("set_v", "after");
+        assertEq("after", src.callFunction("get_name"));
+        assertEq("orig", target.callFunction("copy_name"));
+        assertEq(1, src.callFunction("destroyed"));
+    }
+
+    faultCopyTest() {
+        Program src = makeSource();
+        Program target(PO_NEW_STYLE);
+        int destroyed = 0;
+        int step;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            *hash<auto> h = AncestryProbe::staticVarCopy(target, src, "SV", "v", src.callFunction("make", "new"),
+                step);
+            if (!h) {
+                testSkip("the libqore copy hook is only available in debug builds");
+            }
+            string label = sprintf("step %d", step);
+            # the object made for the assignment is destroyed when the probe releases it
+            ++destroyed;
+            assertEq(0, h.replaced, label + " replaced");
+            # every step faults: the last fault point is after the copy is published (qore#7840)
+            assertTrue(h.fault, label + " fault");
+            assertEq(step, h.points, label);
+            # the last fault point is after the copy is published (qore#7840): the copy is complete then, with the
+            # value of the variable copied once, and references its source class; the sweep ends there
+            if (h.published) {
+                assertEq(1, h.hook_calls, label + " published copy");
+                assertEq(h.refs_before + 1, h.refs_after, label + " published refs");
+                assertEq("orig", src.callFunction("get_name"), label + " published value");
+                break;
+            }
+            assertEq(h.refs_before, h.refs_after, label + " refs");
+            assertTrue(h.copies_restored, label + " new_copy");
+            # the release of the failed copy leaves the object of the source variable to the source
+            assertEq("orig", src.callFunction("get_name"), label + " value");
+            assertEq(destroyed, src.callFunction("destroyed"), label + " destroyed");
+        }
+        assertLt(MaxCopySteps, step);
+        # the class has fault points before and after the copy of its static variable
+        assertGt(2, step);
+        target.parse("*string sub copy_name() { return SV::v.name; }", "static-var-copy-fault-target");
+        assertEq("orig", target.callFunction("copy_name"));
+        assertEq(destroyed, src.callFunction("destroyed"));
+        # the static variable of the published copy references the object on its own: the source can be assigned
+        src.callFunction("set_v", "after");
+        assertEq("after", src.callFunction("get_name"));
+        assertEq("orig", target.callFunction("copy_name"), "the published copy keeps its value");
+        assertEq(destroyed, src.callFunction("destroyed"), "the copied object is not destroyed");
+    }
+
+    concurrentTest() {
+        Program src = makeSource();
+        Program target(PO_NEW_STYLE);
+        # the classes are imported as Program::importClass() does; the fault injection is not armed
+        if (!AncestryProbe::copyFault(target, src, "SV", NOTHING, False, 0)) {
+            testSkip("the libqore copy hook is only available in debug builds");
+        }
+        Counter done(1);
+        *hash<ExceptionInfo> writer_ex;
+        background sub () {
+            on_exit done.dec();
+            try {
+                for (int i = 0; i < ConcurrentAssignments; ++i) {
+                    src.callFunction("set_v", sprintf("t%d", i));
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                writer_ex = ex;
+            }
+        }();
+        list<string> names;
+        {
+            on_exit done.waitForZero();
+            for (int i = 0; i < ConcurrentImports; ++i) {
+                string name = sprintf("SV%d", i);
+                hash<auto> h = AncestryProbe::copyFault(target, src, "SV", name, False, 0);
+                assertFalse(h.fault);
+                names += name;
+            }
+        }
+        assertNothing(writer_ex);
+        string code = "list<*string> sub copy_names() {\n    return (";
+        code += foldl $1 + ", " + $2, (map $1 + "::v.name", names);
+        code += ",);\n}";
+        target.parse(code, "static-var-copy-concurrent-target");
+        list<*string> copied = target.callFunction("copy_names");
+        assertEq(ConcurrentImports, copied.size());
+        # each copy has a value that the source variable had: the initial one or an assigned one
+        foreach *string n in (copied) {
+            assertTrue(n == "orig" || n =~ /^t[0-9]+$/, sprintf("copy %d: %y", $#, n));
+        }
+        assertEq(sprintf("t%d", ConcurrentAssignments - 1), src.callFunction("get_name"));
+    }
+
+    #! returns a source Program whose SV::v is initialized by its first read: its initializer is deferred at parse
+    #! commit (it raises AOT-PENDING-CLASS, as a pending AOT symbol does) and returns a value afterwards
+    Program makeDeferredSource() {
+        Program src(PO_NEW_STYLE);
+        src.parse("class SV {
+    public {
+        static int calls = 0;
+        static string v = SV::f();
+    }
+    static string f() {
+        if (!SV::calls++) {
+            throw \"AOT-PENDING-CLASS\", \"pending at parse commit\";
+        }
+        return sprintf(\"init-%d\", SV::calls);
+    }
+}
+string sub read_v() {
+    return SV::v;
+}
+int sub calls() {
+    return SV::calls;
+}", "static-var-init-source");
+        # the initializer ran once at parse commit and was deferred
+        assertEq(1, src.callFunction("calls"));
+        return src;
+    }
+
+    initImportTest() {
+        Program src = makeDeferredSource();
+        Program target(PO_NEW_STYLE);
+        *hash<auto> h = AncestryProbe::staticVarInit(target, src, "SV", "v", "read_v");
+        if (!h) {
+            testSkip("the libqore initialization hook is only available in debug builds");
+        }
+        # the first read ran the initializer, which was evaluated once and stored once, with the lock held
+        assertEq("init-2", h.result);
+        assertEq(1, h.phase0);
+        assertEq(1, h.phase1);
+        assertEq(1, h.phase1_locked);
+        # the class was imported after the initializer was evaluated, before its value was stored
+        assertFalse(h.import.fault);
+        # the source keeps its value and does not run the initializer again
+        assertEq("init-2", src.callFunction("read_v"));
+        assertEq(2, src.callFunction("calls"));
+        # the copy was made while the variable was not initialized, so it initializes itself on its first read
+        # instead of being initialized without a value; its initializer is the copied method, which counts with the
+        # counter of the source class, so its value is the next one
+        target.parse("string sub copy_v() { return SV::v; }", "static-var-init-target");
+        assertEq("init-3", target.callFunction("copy_v"));
+        # and it is initialized once
+        assertEq("init-3", target.callFunction("copy_v"));
+        assertEq(3, src.callFunction("calls"));
+        # the source keeps its value
+        assertEq("init-2", src.callFunction("read_v"));
+    }
+
+    initSelfAssignTest() {
+        # the initializers assign their own variables through a method, which the parse does not refuse, at parse
+        # commit and, deferred, at the first read; the value of the initializer replaces the assignment
+        Program src(PO_NEW_STYLE);
+        src.parse("class SA {
+    public {
+        static int calls = 0;
+        static string s = SA::setS();
+        static int i = SA::setI();
+        static string d = SA::setD();
+    }
+    static string setS() {
+        SA::s = \"assigned\";
+        return \"init-\" + SA::s;
+    }
+    static int setI() {
+        SA::i = 1;
+        return SA::i + 1;
+    }
+    static string setD() {
+        SA::d = \"assigned\";
+        if (!SA::calls++) {
+            throw \"AOT-PENDING-CLASS\", \"pending at parse commit\";
+        }
+        return \"init-\" + SA::d;
+    }
+}
+list<auto> sub read() {
+    return (SA::s, SA::i, SA::d, SA::calls);
+}", "static-var-self-assign");
+        # the deferred initializer of d ran at parse commit and again at the first read
+        assertEq(("init-assigned", 2, "init-assigned", 2), src.callFunction("read"));
+        # an import of the class copies the initialized variables
+        Program target(PO_NEW_STYLE);
+        *hash<auto> h = AncestryProbe::copyFault(target, src, "SA", NOTHING, False, 0);
+        if (h) {
+            assertFalse(h.fault);
+            target.parse("list<auto> sub read() { return (SA::s, SA::i, SA::d); }", "static-var-self-assign-target");
+            assertEq(("init-assigned", 2, "init-assigned"), target.callFunction("read"));
+        }
+    }
+
+    initConcurrentTest() {
+        # each round: a new source whose first reads run in two threads while the class is imported into a new
+        # target
+        {
+            Program pre_target(PO_NEW_STYLE);
+            if (!AncestryProbe::copyFault(pre_target, makeDeferredSource(), "SV", NOTHING, False, 0)) {
+                testSkip("the libqore fault injection is only available in debug builds");
+            }
+        }
+        for (int round = 0; round < InitRounds; ++round) {
+            Program src = makeDeferredSource();
+            Program target(PO_NEW_STYLE);
+            Counter done(2);
+            list<auto!> reads = (NOTHING, NOTHING);
+            for (int t = 0; t < 2; ++t) {
+                background sub (int t) {
+                    on_exit done.dec();
+                    try {
+                        reads[t] = src.callFunction("read_v");
+                    } catch (hash<ExceptionInfo> ex) {
+                        reads[t] = ex;
+                    }
+                }(t);
+            }
+            {
+                on_exit done.waitForZero();
+                hash<auto> h = AncestryProbe::copyFault(target, src, "SV", NOTHING, False, 0);
+                assertFalse(h.fault);
+            }
+            # both reads have the initial value: the one stored first, whichever thread evaluated it
+            string v = src.callFunction("read_v");
+            assertRegex("^init-[0-9]+$", v, sprintf("round %d", round));
+            assertEq((v, v), reads, sprintf("round %d reads", round));
+            # the copy has the initial value of the source, or initializes itself
+            target.parse("string sub copy_v() { return SV::v; }", "static-var-init-concurrent-target");
+            assertRegex("^init-[0-9]+$", target.callFunction("copy_v"), sprintf("round %d copy", round));
+        }
+    }
+}

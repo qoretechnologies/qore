@@ -1,0 +1,234 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires EdifactUtil
+
+%exec-class EdifactCacheAndFilesTest
+
+#! a cache whose contents raise an error that is not one of the errors of a cache that cannot be used
+class FailingCache inherits EdifactDirectoryCache {
+    constructor(string root) : EdifactDirectoryCache(root) {
+    }
+
+    private auto decodeCacheValue(auto val) {
+        throw "TEST-ERROR", "the test error";
+    }
+}
+
+#! Tests the directory files found by the EDIFACT directory loader and the schema cache (issue #6708)
+public class EdifactCacheAndFilesTest inherits QUnit::Test {
+    public {
+        const Eded = "1.   Data element directory\n"
+            "\n"
+            "     1001  Document name code                                  [C]\n"
+            "\n"
+            "     Desc: Code specifying the document name\n"
+            "\n"
+            "     Repr: an..3\n";
+    }
+
+    constructor() : Test("EdifactCacheAndFilesTest", "1.0") {
+        addTestCase("raw files found by prefix in paths mode", \rawPathsTest());
+        addTestCase("raw files found by prefix in contents mode", \rawContentsTest());
+        addTestCase("release without a cache", \noCacheTest());
+        addTestCase("unreadable cache", \unreadableCacheTest());
+        addTestCase("invalid cache", \invalidCacheTest());
+        addTestCase("one-element lists in the cache", \oneElementListTest());
+        set_return_value(main());
+    }
+
+    #! writes a file
+    private writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(contents);
+    }
+
+    #! makes a directory with EDED.99Z and EDSD.99Z files, an EDMD directory and no EDCD or EDCL file
+    private string makeDir(TmpDir tmp) {
+        string dir = tmp.path + DirSep + "dir" + DirSep;
+        mkdir(dir + "EDMD", 0700, True);
+        writeFile(dir + "EDED.99Z", Eded);
+        writeFile(dir + "EDSD.99Z", "EDSD contents\n");
+        return dir;
+    }
+
+    private rawPathsTest() {
+        TmpDir tmp();
+        string dir = makeDir(tmp);
+        EdifactDirectoryLoader loader();
+        EdifactSchema schema = loader.loadFromFlatDir(dir, "D99Z", {
+            "raw_storage": "paths",
+            "files": ("EDMD", "EDSD", "EDED", "EDCD", "EDCL", "EDSD.99Z"),
+            "parse": False,
+        });
+        # a file found by its prefix is stored with its own name; a file that does not exist is not stored
+        assertEq({
+            "EDMD": dir + "EDMD",
+            "EDSD": dir + "EDSD.99Z",
+            "EDED": dir + "EDED.99Z",
+            "EDSD.99Z": dir + "EDSD.99Z",
+        }, schema.raw.files);
+    }
+
+    private rawContentsTest() {
+        TmpDir tmp();
+        string dir = makeDir(tmp);
+        EdifactDirectoryLoader loader();
+        EdifactSchema schema = loader.loadFromFlatDir(dir, "D99Z", {
+            "raw_storage": "contents",
+            "files": ("EDMD", "EDSD", "EDED", "EDCD", "EDCL", "EDSD.99Z"),
+            "parse": False,
+        });
+        # the EDMD directory is not a file that can be read
+        assertEq({
+            "EDSD": "EDSD contents\n",
+            "EDED": Eded,
+            "EDSD.99Z": "EDSD contents\n",
+        }, schema.raw.files);
+
+        # and the default file list, parsed
+        schema = loader.loadFromFlatDir(dir, "D99Z", {"raw_storage": "contents"});
+        assertEq(("EDED", "EDSD"), sort(keys schema.raw.files));
+        assertEq("Document name code", schema.element_defs."1001".name);
+    }
+
+    private noCacheTest() {
+        TmpDir tmp();
+        EdifactDirectoryCache cache(tmp.path);
+        foreach string cache_error in ("error", "warn", "ignore") {
+            list<string> warnings = ();
+            assertNothing(cache.loadSchema("D77X", {"cache_error": cache_error, "cache_warnings": \warnings}),
+                cache_error);
+            assertEq((), warnings, cache_error);
+        }
+        assertNothing(cache.loadSchema("D77X"));
+        # and the registry reports a cache miss
+        assertThrows("EDIFACT-CACHE-MISS", \EdifactSchemaRegistry::loadRelease(), ("D77X", {
+            "cache_dir": tmp.path,
+            "cache_only": True,
+            "reload": True,
+        }));
+    }
+
+    #! asserts that the cache file of the release is handled as an error of the cache with each cache_error value
+    private assertCacheError(EdifactDirectoryCache cache, string release, string err) {
+        assertThrows("EDIFACT-CACHE-ERROR", "cache load failed for release \"" + release + "\": \"" + err,
+            \cache.loadSchema(), (release, {"cache_error": "error"}));
+        list<string> warnings = ();
+        assertNothing(cache.loadSchema(release, {"cache_error": "warn", "cache_warnings": \warnings}));
+        assertEq(1, warnings.size());
+        assertRegex("cache load failed for release \"" + release + "\": \"" + err, warnings[0]);
+        warnings = ();
+        assertNothing(cache.loadSchema(release, {"cache_error": "ignore", "cache_warnings": \warnings}));
+        assertEq((), warnings);
+    }
+
+    private unreadableCacheTest() {
+        TmpDir tmp();
+        EdifactDirectoryCache cache(tmp.path);
+        # a directory where the cache file should be
+        mkdir(cache.getSchemaPath("D77Y"), 0700, True);
+        assertCacheError(cache, "D77Y", "FILE-READ-ERROR");
+    }
+
+    private invalidCacheTest() {
+        TmpDir tmp();
+        EdifactDirectoryCache cache(tmp.path);
+        mkdir(cache.getReleaseRoot("D77Z"), 0700, True);
+        # an unterminated string
+        writeFile(cache.getSchemaPath("D77Z"), "{\"release\"=\"D77Z}");
+        assertCacheError(cache, "D77Z", "PARSE-ERROR");
+
+        # a value of the wrong type
+        writeFile(cache.getSchemaPath("D77Z"), "{\"release\"=\"D77Z\",\"composite_defs\"={\"C002\"="
+            "{\"components\"={\"id\"=\"1001\"}}}}");
+        assertCacheError(cache, "D77Z", "RUNTIME-OVERLOAD-ERROR");
+
+        # another error is raised as it is, with its own code, with each cache_error value
+        FailingCache failing(tmp.path);
+        foreach string cache_error in ("error", "warn", "ignore") {
+            list<string> warnings = ();
+            assertThrows("TEST-ERROR", "the test error", \failing.loadSchema(), ("D77Z", {
+                "cache_error": cache_error,
+                "cache_warnings": \warnings,
+            }), cache_error);
+            assertEq((), warnings, cache_error);
+            try {
+                failing.loadSchema("D77Z", {"cache_error": cache_error});
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(Type::String, ex.err.type(), cache_error);
+                assertEq("TEST-ERROR", ex.err, cache_error);
+                assertEq("the test error", ex.desc, cache_error);
+            }
+        }
+    }
+
+    private oneElementListTest() {
+        TmpDir tmp();
+        EdifactDirectoryCache cache(tmp.path);
+        EdifactSchema schema("D99Y");
+        schema.meta.source = "cached";
+        schema.composite_defs.C002 = <EdifactCompositeDef>{
+            "id": "C002",
+            "name": "DOCUMENT/MESSAGE NAME",
+            "components": (
+                <EdifactComponentDef>{"id": "1001", "status": "C", "min": 0, "max": 1, "desc": "one"},
+            ),
+        };
+        schema.segment_defs.BGM = <EdifactSegmentDef>{
+            "tag": "BGM",
+            "name": "BEGINNING OF MESSAGE",
+            "segment_elements": (
+                <EdifactSegmentElementDef>{"id": "C002", "status": "C", "min": 0, "max": 1, "composite": True},
+            ),
+        };
+        schema.message_defs.ORDRSP = <EdifactMessageDef>{
+            "type": "ORDRSP",
+            "name": "Purchase order response",
+            "version": "D",
+            "release": "99Y",
+            "structure": (
+                <EdifactMessageNode>{"kind": "group", "id": "SG1", "status": "C", "min": 0, "max": 9,
+                    "children": (
+                        <EdifactMessageNode>{"kind": "segment", "id": "BGM", "status": "M", "min": 1, "max": 1,
+                            "children": ()},
+                    )},
+            ),
+            "segment_index": ({"tag": "BGM"},),
+            "notes": ("one note",),
+        };
+        cache.writeSchema(schema);
+        string contents = ReadOnlyFile::readTextFile(cache.getSchemaPath("D99Y"));
+        assertEq(Type::List, Util::parse_to_qore_value(contents).composite_defs.C002.components.type());
+
+        *EdifactSchema loaded = cache.loadSchema("D99Y", {"cache_error": "error"});
+        hash<auto> expected = new EdifactSchema(schema.toHash()).toHash();
+        assertEq(expected, loaded.toHash());
+        assertEq(1, loaded.composite_defs.C002.components.size());
+        assertEq("one", loaded.composite_defs.C002.components[0].desc);
+        assertEq(1, loaded.segment_defs.BGM.segment_elements.size());
+        assertEq(("one note",), loaded.message_defs.ORDRSP.notes);
+
+        # the registry loads the schema from the cache and does not parse the (empty) directory again
+        string dir = tmp.path + DirSep + "empty";
+        mkdir(dir);
+        list<string> warnings = ();
+        EdifactSchema reg = EdifactSchemaRegistry::loadRelease("D99Y", {
+            "cache_dir": tmp.path,
+            "dir": dir,
+            "reload": True,
+            "cache_warnings": \warnings,
+        });
+        assertEq((), warnings);
+        assertEq("cached", reg.meta.source);
+        assertEq(expected, reg.toHash());
+    }
+}

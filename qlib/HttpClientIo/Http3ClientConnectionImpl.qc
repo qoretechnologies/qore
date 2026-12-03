@@ -294,9 +294,10 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @param msg_queue Queue to receive typed frame hashes
         @param initial_body optional body bytes already consumed before
         installing the frame state
+        @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
     */
-    installFrameState(int stream_id, Queue msg_queue, *data initial_body) {
-        poll_op.installFrameState(stream_id, msg_queue, initial_body);
+    installFrameState(int stream_id, Queue msg_queue, *data initial_body, int max_message_size = 0) {
+        poll_op.installFrameState(stream_id, msg_queue, initial_body, max_message_size);
     }
 
     #! Installs an SSE parser on an existing streaming request

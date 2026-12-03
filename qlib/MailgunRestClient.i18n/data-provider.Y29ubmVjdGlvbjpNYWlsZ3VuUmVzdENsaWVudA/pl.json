@@ -40,7 +40,7 @@
           "message": "Domena nadawcza Mailgun do użycia w operacjach e-mailowych.\n\nZazwyczaj jest to poddomena, np. mg.example.com, którą zweryfikowałeś w swoim koncie Mailgun."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "Sending Domain",
+          "source": "Sending domain",
           "message": "Domena nadawcza"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Wybierz region interfejsu API Mailgun na podstawie lokalizacji konta:\n\n- **US**: Dla kont z lokalizacją w USA (domyślne)\n- **EU**: Dla kont z lokalizacją w UE z zachowaniem lokalizacji danych"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.display_name": {
-          "source": "API Region",
+          "source": "API region",
           "message": "Region interfejsu API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Klucz interfejsu API Mailgun do uwierzytelniania.\n\n**Aby uzyskać klucz interfejsu API:**\n1. Zaloguj się do konta Mailgun pod adresem https://app.mailgun.com\n2. Przejdź do Ustawienia > Bezpieczeństwo interfejsu API\n3. Utwórz nowy klucz interfejsu API lub skopiuj istniejący klucz prywatny\n\n**Uwaga:** Zachowaj klucz interfejsu API w tajemnicy i nigdy nie udostępniaj go publicznie."
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

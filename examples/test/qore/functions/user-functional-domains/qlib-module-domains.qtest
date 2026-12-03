@@ -97,7 +97,8 @@ class QlibModuleDomainsTest inherits QUnit::Test {
             \testRawDatasource());
         addTestCase("the APIs that declare a domain work in an unrestricted Program", \testUnrestricted());
         addTestCase("a QUnit test runs in a restricted Program and never exits the process", \testQUnit());
-        addTestCase("a module that does not declare its domains stays refused", \testUndeclared());
+        addTestCase("a library module that does not declare its domains has its own options", \testUndeclared());
+        addTestCase("QoreMLUtils works in a restricted Program", \testMlUtilsRestricted());
 
         set_return_value(main());
     }
@@ -165,9 +166,20 @@ printf(\"end\\n\");
             assertEq("loaded\nend\n", run(InterfaceRestrictions, "DiscordDataProvider",
                 "DiscordDataProvider::DiscordDataProviderBase::threadWait(1ms);", sandbox));
         }
-        # A source loaded outside the library path inherits its loader's restrictions.
-        string source = tmp.path + "/DiscordWebSocketClient.qm";
-        copy_file(qlib_dir + "/DiscordWebSocketClient.qm", source);
+        # A source loaded outside the library path inherits its loader's restrictions: a copy with a name of its own,
+        # as a module that a parse directive of restricted code requests by its path cannot have the name of a
+        # library module (qore#7908)
+        string library_copy = tmp.path + "/DiscordWebSocketClient.qm";
+        copy_file(qlib_dir + "/DiscordWebSocketClient.qm", library_copy);
+        assertEq("loaded\nend\n", run(0, library_copy));
+        assertRegex("^LOAD-MODULE-ERROR: ", run(PO_NO_THREAD_CONTROL, library_copy));
+        string source = tmp.path + "/QmdDiscordWebSocketClientCopy.qm";
+        {
+            File f();
+            f.open2(source, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(replace(ReadOnlyFile::readTextFile(library_copy), "DiscordWebSocketClient",
+                "QmdDiscordWebSocketClientCopy"));
+        }
         assertEq("loaded\nend\n", run(0, source));
         string denied = run(PO_NO_THREAD_CONTROL, source);
         assertRegex("^PARSE-EXCEPTION: .*background.*PO_NO_THREAD_CONTROL", denied);
@@ -242,12 +254,47 @@ printf(\"end\\n\");
     }
 
     testUndeclared() {
-        # the language server, the debugger modules and the REPL use process and thread control and are not meant for
-        # restricted Programs; QoreMLUtils reseeds the process-wide random number generator
-        foreach string mod in ("QLS", "DebugUtil", "QoreRepl", "QoreMLUtils", "HttpServer", "UrlDownloader") {
+        # the language server, the debugger modules and the REPL use process and thread control without declaring it
+        # (QlibAllModulesLoad checks that they stay undeclared); as library code they are parsed with their own
+        # options, so a restricted Program is not refused them by restrictions that it would otherwise give them when
+        # it loads them first, the same as when another Program loaded them first (qore#6874)
+        foreach string mod in ("QLS", "DebugUtil", "QoreRepl", "HttpServer", "UrlDownloader") {
             string out = run(InterfaceRestrictions, mod);
-            assertRegex("PO_NO_PROCESS_CONTROL|PO_NO_THREAD_CONTROL|AOT-MODULE-RESTRICTED", out, mod);
-            assertEq(-1, out.find("loaded\n"), mod);
+            assertNRegex("PO_NO_PROCESS_CONTROL|PO_NO_THREAD_CONTROL|AOT-MODULE-RESTRICTED", out, mod);
+        }
+    }
+
+    #! QoreMLUtils seeds generators of its own (MLRandom) instead of the random number generator of the process, which
+    #! restricted code cannot reseed (qore#7872), and calls only the ml APIs that declare no restricted domain: it
+    #! loads in a restricted Program, with and without a SandboxManager, and gives the results of an unrestricted one
+    testMlUtilsRestricted() {
+        string code = "%requires ml
+list<list<float>> X = (); list<float> y = ();
+for (int i = 0; i < 30; ++i) {
+    float x1 = (i % 10) * 1.0;
+    float x2 = ((i * 3) % 10) * 1.0;
+    push X, (x1, x2);
+    push y, 2.0 * x1 + 3.0 * x2 + 1.0;
+}
+ML::LinearRegression lr();
+lr.fitMatrix(X, y);
+code<list<float>(list<list<float>>)> predictor = list<float> sub (list<list<float>> data) {
+    list<float> predictions = map $1.prediction, lr.predictMatrix(data);
+    return predictions;
+};
+QoreMLUtils::PermutationImportance pi({\"n_repeats\": 2, \"seed\": 42});
+hash<auto> p = pi.compute(predictor, X, y, \\QoreMLUtils::MLScoringUtils::r2Scorer());
+list<float> labels = map ($# % 2).toFloat(), xrange(20);
+list<hash<auto>> folds = QoreMLUtils::GridSearch::stratifiedSplit(labels, 2, True, 7);
+printf(\"%y\\n\", (p.importances, folds));";
+        string expected = run(0, "QoreMLUtils", code);
+        if (expected =~ /^LOAD-MODULE-ERROR: .*\bml\b/) {
+            testSkip("the ml binary module is not available: " + trim(expected));
+        }
+        assertTrue(expected =~ /^loaded\n\[.+\]\nend\n$/, "the unrestricted Program runs the code: " + expected);
+        foreach bool sandbox in ((False, True)) {
+            assertEq(expected, run(InterfaceRestrictions, "QoreMLUtils", code, sandbox),
+                sprintf("restricted, sandbox: %y", sandbox));
         }
     }
 }

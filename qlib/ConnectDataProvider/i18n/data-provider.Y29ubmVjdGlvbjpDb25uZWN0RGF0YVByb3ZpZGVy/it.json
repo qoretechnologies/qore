@@ -52,7 +52,7 @@
           "message": "Accetta tutti i certificati TLS del server senza convalida (solo per test; predefinito: True)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
-          "source": "Accept All Certs",
+          "source": "Accept all certs",
           "message": "Accetta tutti i certificati"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Abilita la scoperta automatica dei servizi tramite riflessione Connect (predefinito: True)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.dXNlX2Rpc2NvdmVyeQ.display_name": {
-          "source": "Use Discovery",
+          "source": "Use discovery",
           "message": "Usa la scoperta"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.dXNlX2Rpc2NvdmVyeQ.short_desc": {

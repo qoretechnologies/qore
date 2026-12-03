@@ -31,7 +31,7 @@ set_target_properties(cppapitest PROPERTIES
 
 # --- the consumer -------------------------------------------------------------------------------
 
-qore_wrap_qpp_value(CPPAPIUSER_QPP_SOURCES ql_cppapiuser.qpp QC_ProgramContextProbe.qpp
+qore_wrap_qpp_value(CPPAPIUSER_QPP_SOURCES ql_cppapiuser.qpp ql_cppapiuser_callctx.qpp QC_ProgramContextProbe.qpp
     QC_SerializationIndexProbe.qpp QC_ExceptionResultProbe.qpp QC_PollableProbe.qpp QC_MemberWriteProbe.qpp
     QC_MemberAccessorProbe.qpp QC_SharedObjectProbe.qpp)
 add_custom_target(CPPAPIUSER_QPP_GENERATED_FILES DEPENDS qpp ${CPPAPIUSER_QPP_SOURCES})
@@ -189,6 +189,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(tlpdprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module whose initialization creates an object construction expression (issue #7928) -------------------------
+# (module-init-parse-sink/parsesinkprobe-module.cpp)
+
+add_library(parsesinkprobe MODULE module-init-parse-sink/parsesinkprobe-module.cpp)
+add_dependencies(parsesinkprobe libqore)
+target_include_directories(parsesinkprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(parsesinkprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(parsesinkprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/parsesinkprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(parsesinkprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module with a DBI driver that reports the setters of its options (qore#5741) --------------------------------
 # (datasource-option-setter/dsoptprobe-module.cpp)
 
@@ -253,6 +275,28 @@ set_target_properties(restrictedbuiltinprobe PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/restrictedbuiltinprobe")
 if (CMAKE_HOST_APPLE)
     target_link_options(restrictedbuiltinprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
+# --- the module that reports the Program of the code at a builtin call site (qore#7028) ------------------------------
+# (call-site-program/callsiteprobe-module.cpp)
+
+add_library(callsiteprobe MODULE call-site-program/callsiteprobe-module.cpp)
+add_dependencies(callsiteprobe libqore)
+target_include_directories(callsiteprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(callsiteprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(callsiteprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/callsiteprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(callsiteprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
 foreach(_forkexit_module forkexita forkexitb)
@@ -445,7 +489,7 @@ target_compile_definitions(aotv1ok PRIVATE AOTV1_FAIL=0)
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe uncontrolledenforce
         uncontrolledaddmethod dsoptprobe dbitargetprobe
-        restrictedbuiltinprobe
+        restrictedbuiltinprobe callsiteprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
         ancestryprobe moddepbase moddepuser)
     qore_remove_stale_module_api_files(${_cppapi_test_module})

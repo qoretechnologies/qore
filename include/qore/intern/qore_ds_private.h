@@ -106,7 +106,8 @@ typedef std::vector<std::pair<std::string, const QoreTypeInfo*>> qore_dbi_typed_
     The same record is kept for the code that chose the connection of a datasource (qore#6142): its creators and the
     setter of each connection value (the user name, password, database name, host name and port); a driver reads them
     with Datasource::getConnectChoosers() and Datasource::addOptionChooser().  For that, it also records whether the
-    code could use uncontrolled APIs (allowsUncontrolledApis()).
+    code could use uncontrolled APIs (allowsUncontrolledApis()), and the functional domains that the code that it acted
+    for was restricted from (getCallerDomainRestrictions(), qore#7910).
 
     The object is immutable after construction, so it is shared by the copies of a datasource and by the connections
     of a pool, also across threads.
@@ -121,12 +122,20 @@ public:
         policy manager
     */
     DLLLOCAL qore_ds_option_setter();
-
     DLLLOCAL ~qore_ds_option_setter();
 
     //! returns the restrictions of the code that set the option
     DLLLOCAL const QoreModuleCommandRestrictions& getRestrictions() const {
         return restrictions;
+    }
+
+    //! returns the functional domains that the code that the setter acted for was restricted from (qore#7910)
+    /** qore_get_caller_restricted_domains() when the record was made: unlike getRestrictions(), which gives library
+        module code no parse options, the restrictions of the code that library code acts for, so that a datasource
+        that a library module creates from a value that a restricted caller gives is judged by the caller's domains
+    */
+    DLLLOCAL const QoreParseOptions& getCallerDomainRestrictions() const {
+        return caller_domains;
     }
 
     //! returns a new reference to the filesystem policy manager of the code that set the option, or nullptr
@@ -152,7 +161,8 @@ public:
     DLLLOCAL bool isEquivalent(const qore_ds_option_setter& o) const {
         return this == &o || (policy == o.policy && allows_uncontrolled == o.allows_uncontrolled
             && restrictions.isSandboxed() == o.restrictions.isSandboxed()
-            && restrictions.getParseOptions() == o.restrictions.getParseOptions());
+            && restrictions.getParseOptions() == o.restrictions.getParseOptions()
+            && caller_domains == o.caller_domains);
     }
 
     //! returns a record of the code running on the current thread
@@ -166,6 +176,8 @@ public:
 private:
     //! the restrictions of the code that set the option
     const QoreModuleCommandRestrictions restrictions;
+    //! the functional domains that the code that the setter acted for was restricted from (qore#7910)
+    const QoreParseOptions caller_domains;
     //! qore_sandbox_allows_uncontrolled_apis() with the \c Policy purpose of the code when the record was made
     /** Declared before \c policy: \c policy is a raw reference that only the destructor releases, which does not run
         if a later member initializer throws, so no initializer that can fail follows it
@@ -173,6 +185,27 @@ private:
     const bool allows_uncontrolled;
     //! the policy manager (referenced) of the code that set the option, or nullptr if no sandbox policy governed it
     QoreSandboxManager* const policy;
+};
+
+//! The functional domains that the records made on this thread have while it is set (qore#7910)
+/** Set by DatasourceCreatorSnapshot::newDatasource() while it creates a datasource from its configuration: every record
+    of the code that chose the connection that the creation makes (the creator, the setters of the connection values
+    and of the options) has the domains of the snapshot, which are those of the code that created the snapshot, instead
+    of those of the running code; its restrictions, sandbox and policy manager are the running code's
+*/
+DLLLOCAL extern thread_local const QoreParseOptions* qore_ds_caller_domains_override;
+
+//! Sets qore_ds_caller_domains_override for its lifetime, restoring the previous value when destroyed
+class QoreDatasourceCallerDomainsHelper {
+public:
+    DLLLOCAL explicit QoreDatasourceCallerDomainsHelper(const QoreParseOptions& domains);
+    DLLLOCAL ~QoreDatasourceCallerDomainsHelper();
+
+    QoreDatasourceCallerDomainsHelper(const QoreDatasourceCallerDomainsHelper&) = delete;
+    QoreDatasourceCallerDomainsHelper& operator=(const QoreDatasourceCallerDomainsHelper&) = delete;
+
+private:
+    const QoreParseOptions* old;
 };
 
 //! a record of the code that chose a part of the connection of a datasource; see qore_ds_option_setter
@@ -586,7 +619,16 @@ struct qore_ds_private : public QoreDbiForkObject {
 
     // interface for the parent class
     DatasourceStatementHelper* dsh;
-    std::map<std::string, const TypedHashDecl*> typed_result_hashdecl_cache;
+    //! the type of typed_result_hashdecl_cache
+    typedef std::map<std::string, const TypedHashDecl*> typed_result_hashdecl_cache_t;
+    //! the typed result hashdecls minted for the connection's result shapes, by shape signature; protected by m
+    /** Created with the first hashdecl and destroyed when the cache is cleared (see getTypedResultHashDecl() and
+        clearTypedResultHashDeclCache()).  A child process created with fork() gives up the inherited map without any
+        operation on it, also for a closed datasource: a thread of the parent can have been changing it when the
+        process was copied (between the insertion of a node and the assignment of its hashdecl, or while releasing the
+        hashdecls with the connection closed already); see QoreDbiForkContainer
+    */
+    QoreDbiForkContainer<typed_result_hashdecl_cache_t> typed_result_hashdecl_cache;
 
     //! returns the autocommit flag; see autocommit
     DLLLOCAL bool getAutoCommit() const {
@@ -653,9 +695,10 @@ struct qore_ds_private : public QoreDbiForkObject {
         forkUnregister();
         assert(!pending_opt_setter);
         assert(!private_data);
-        assert(stmt_set.empty());
+        // an inherited container is not read (see QoreDbiForkContainer)
+        assert(stmt_set.emptyOrInherited());
         // the driver data of destroyed statements is closed with the connection
-        assert(orphan_stmts.empty());
+        assert(orphan_stmts.emptyOrInherited());
         clearTypedResultHashDeclCache();
         ExceptionSink xsink;
         clearCheckedTargets();
@@ -672,8 +715,15 @@ struct qore_ds_private : public QoreDbiForkObject {
     }
 
     //! initializes the lock again in a child process created with fork(); see QoreDbiForkObject
+    /** The containers that a thread of the parent can have been changing (the typed result hashdecl cache and the
+        statement containers) are marked as inherited without being touched, also for a closed datasource; see
+        QoreDbiForkContainer
+    */
     DLLLOCAL void forkChild() noexcept override {
         m.reinitAfterFork();
+        typed_result_hashdecl_cache.markInherited();
+        stmt_set.markInherited();
+        orphan_stmts.markInherited();
     }
 
     //! returns true if the connection is open and was opened by an ancestor of this process
@@ -1239,15 +1289,19 @@ struct qore_ds_private : public QoreDbiForkObject {
 
     DLLLOCAL void addStatement(QoreSQLStatement* stmt) {
         QoreDsLock al(m);
-        assert(stmt_set.find(stmt) == stmt_set.end());
-        stmt_set.insert(stmt);
+        stmt_set_t& set = stmt_set.get();
+        assert(set.find(stmt) == set.end());
+        set.insert(stmt);
     }
 
     DLLLOCAL void removeStatement(QoreSQLStatement* stmt) {
         QoreDsLock al(m);
-        stmt_set_t::iterator i = stmt_set.find(stmt);
-        if (i != stmt_set.end())
-            stmt_set.erase(i);
+        if (stmt_set_t* set = stmt_set.peek()) {
+            stmt_set_t::iterator i = set->find(stmt);
+            if (i != set->end()) {
+                set->erase(i);
+            }
+        }
     }
 
     //! takes the driver data of a statement that is destroyed in a thread that does not hold this connection
@@ -1257,6 +1311,18 @@ struct qore_ds_private : public QoreDbiForkObject {
         connection is closed, so that the driver is only ever called for the connection by that thread.
     */
     DLLLOCAL void adoptStatementData(QoreSQLStatement* stmt);
+
+#ifdef DEBUG
+    //! for tests: the set of active statements; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<stmt_set_t>& dbgStatementSet() {
+        return stmt_set;
+    }
+
+    //! for tests: the placeholders of the driver data of destroyed statements; see QoreDbiForkContainer
+    DLLLOCAL QoreDbiForkContainer<std::vector<SQLStatement*>>& dbgOrphanStatements() {
+        return orphan_stmts;
+    }
+#endif
 
     //! closes the driver data of destroyed statements that the connection holds; called by the thread holding it
     DLLLOCAL void closeOrphans(ExceptionSink* xsink) {
@@ -1304,12 +1370,15 @@ struct qore_ds_private : public QoreDbiForkObject {
     // @param clear if true then clears the statements' datasource ptrs and the stmt_set, if false, does not
     DLLLOCAL void transactionDone(bool clear, bool close, ExceptionSink* xsink) {
         QoreDsLock al(m);
-        for (stmt_set_t::iterator i = stmt_set.begin(), e = stmt_set.end(); i != e; ++i) {
-            //printd(5, "qore_ds_private::transactionDone() this: %p stmt: %p clear: %d close: %d\n", this, *i, clear, close);
-            (*i)->transactionDone(clear, close, xsink);
+        if (stmt_set_t* set = stmt_set.peek()) {
+            for (stmt_set_t::iterator i = set->begin(), e = set->end(); i != e; ++i) {
+                //printd(5, "qore_ds_private::transactionDone() this: %p stmt: %p clear: %d close: %d\n", this, *i, clear, close);
+                (*i)->transactionDone(clear, close, xsink);
+            }
+            if (clear) {
+                set->clear();
+            }
         }
-        if (clear)
-            stmt_set.clear();
         orphansDone(close, xsink);
     }
 
@@ -1495,11 +1564,16 @@ struct qore_ds_private : public QoreDbiForkObject {
             const qore_ds_pool_record& rec);
 
 private:
-    // set of active SQLStatements on this datasource
-    stmt_set_t stmt_set;
-    // placeholders holding the driver data of statements destroyed in another thread than the one holding this
-    // connection; protected by m, and closed by the thread holding the connection when its transaction ends
-    std::vector<SQLStatement*> orphan_stmts;
+    //! the active SQLStatements of this datasource; protected by m
+    /** A child process created with fork() gives up the inherited set without any operation on it; see
+        QoreDbiForkContainer
+    */
+    QoreDbiForkContainer<stmt_set_t> stmt_set;
+    //! placeholders with the driver data of statements destroyed in another thread than the one holding the connection
+    /** Protected by m, and closed by the thread holding the connection when its transaction ends; a child process
+        created with fork() gives up the inherited list without any operation on it (see QoreDbiForkContainer)
+    */
+    QoreDbiForkContainer<std::vector<SQLStatement*>> orphan_stmts;
 
     //! closes the placeholders (or frees their handles if \a close is false); called with m held
     DLLLOCAL void orphansDone(bool close, ExceptionSink* xsink);

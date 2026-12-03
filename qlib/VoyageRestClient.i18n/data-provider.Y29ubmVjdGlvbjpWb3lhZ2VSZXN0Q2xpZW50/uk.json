@@ -16,7 +16,7 @@
           "message": "Версія API, яку слід використовувати"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Ключ API Voyage AI, що використовується для автентифікації; надсилається як заголовок `Authorization: Bearer`.\n\nОтримайте свій ключ API на [панелі керування Voyage AI](https://dash.voyageai.com/)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Модель вбудовування Voyage AI, що використовується клієнтами вбудовування, коли це з’єднання вибрано для вбудовування; надсилається як параметр `model` до кінцевої точки `/embeddings`.\n\nПриклади значень: `voyage-4-large` (найвища якість), `voyage-4` (баланс), `voyage-4-lite` (найшвидше; за замовчуванням), `voyage-code-3` (вихідний код)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Модель векторного представлення"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Максимальна кількість запитів на вбудовування на хвилину, яку клієнти вбудовування в одному процесі надсилають для цього ключа API та моделі; запити, що перевищують ліміт, чекають, а не завершуються з помилкою HTTP 429.\n\nЯкщо не встановлено, використовується 95% опублікованого ліміту рівня 1 Voyage (2 000 запитів на хвилину). Встановіть його для вищого рівня ліміту або щоб кожен процес отримав свою частку, коли кілька процесів використовують один і той самий ключ API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.display_name": {
-          "source": "Embedding Requests Per Minute",
+          "source": "Embedding requests per minute",
           "message": "Запити на вбудовування на хвилину"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Модель перерейтингу Voyage AI, яку використовують клієнти перерейтингу, коли це з’єднання вибрано для перерейтингу; надсилається як параметр `model` до кінцевої точки `/rerank`.\n\nМоделі перерейтингу утворюють окрему групу порівняно з моделями вкладень і не можуть використовуватися взаємозамінно.\n\nПриклади значень: `rerank-2.5` (найвища якість), `rerank-2.5-lite` (найшвидші; за замовчуванням), `rerank-2` (попередній покоління)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Модель переранжування"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Максимальна кількість запитів на перерейтинг на хвилину, яку клієнти перерейтингу в одному процесі надсилають для цього ключа API та моделі перерейтингу; запити, що перевищують ліміт, чекають, а не завершуються з помилкою HTTP 429.\n\nЯкщо не встановлено, використовується 95% опублікованого ліміту рівня 1 Voyage (2 000 запитів на хвилину). Моделі перерейтингу обмежуються окремо від моделей вкладень"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.display_name": {
-          "source": "Reranking Requests Per Minute",
+          "source": "Reranking requests per minute",
           "message": "Запитів на перерейтинг на хвилину"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Максимальна кількість токенів на перерейтинг на хвилину, яку клієнти перерейтингу в одному процесі надсилають для цього ключа API та моделі перерейтингу.\n\nЯкщо не встановлено, використовується 95% опублікованого ліміту рівня 1 для моделі (4 млн токенів на хвилину для моделей `-lite`, 2 млн — для інших)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.display_name": {
-          "source": "Reranking Tokens Per Minute",
+          "source": "Reranking tokens per minute",
           "message": "Токенів на перерейтинг на хвилину"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Максимальна кількість токенів вбудовування на хвилину, яку клієнти вбудовування в одному процесі надсилають для цього з’єднання з ключем API та моделлю; запити, що перевищують ліміт, чекають, а не завершуються з помилкою HTTP 429.\n\nЯкщо не встановлено, використовується 95% опублікованого ліміту рівня 1 для моделі (наприклад, 16 млн токенів на хвилину для `voyage-4-lite`, 8 млн для `voyage-4` та 3 млн для `voyage-4-large`). Встановіть його для вищого рівня ліміту, або щоб кожен процес отримав свою частку, коли кілька процесів використовують один і той самий ключ API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.display_name": {
-          "source": "Embedding Tokens Per Minute",
+          "source": "Embedding tokens per minute",
           "message": "Токени вбудовування на хвилину"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.short_desc": {

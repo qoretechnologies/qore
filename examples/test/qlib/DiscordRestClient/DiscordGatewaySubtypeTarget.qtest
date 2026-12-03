@@ -1,0 +1,445 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires ConnectionProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires AsyncSocketIo
+%requires DiscordRestClient
+%requires DiscordWebSocketClient
+%requires DiscordDataProvider
+
+%requires json
+
+%exec-class DiscordGatewaySubtypeTargetTest
+
+#! The "discordws" data provider of a Discord connection connects to the connection's gateway with the connection's
+#! token: the caller's "token", "wsclient" and "wsclient_options" options cannot replace them (qore#7887); no
+#! connection is made to Discord: the gateway is a local stub, and a provider whose gateway is Discord's is created only
+
+#! A Discord connection with the gateway given (in the tests, a local stub or Discord's gateway without discovery)
+class TestDiscordConnection inherits DiscordRestConnection {
+    private {
+        string gateway;
+    }
+
+    constructor(string gateway, hash<auto> opts) : DiscordRestConnection("discord", "discord",
+            DiscordRestClientBase::DefaultUrl, {"monitor": False}, opts) {
+        self.gateway = gateway;
+    }
+
+    private *string getGatewayUrl() {
+        return gateway;
+    }
+}
+
+#! A gateway connection of the stub: sends HELLO, and queues the IDENTIFY payloads that it receives
+class GatewayConnection inherits WebSocketConnection {
+    private {
+        Queue identify;
+    }
+
+    constructor(WebSocketHandler handler, Queue identify) : WebSocketConnection(handler) {
+        self.identify = identify;
+    }
+
+    registered() {
+        # DOP_HELLO, with a heartbeat interval far over the test's run time
+        send(make_json({"op": 10, "d": {"heartbeat_interval": 3600000}}));
+    }
+
+    gotMessage(string msg) {
+        auto h = parse_json(msg);
+        # DOP_IDENTIFY
+        if (h.op == 2) {
+            identify.push(h.d);
+        }
+    }
+}
+
+#! Keeps the messages that a logger logs
+class CaptureAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! the messages logged
+        list<string> messages();
+
+        #! guards the messages
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            AutoLock al(lck);
+            messages += params.toString();
+        }
+    }
+
+    #! returns the messages logged so far
+    list<string> get() {
+        AutoLock al(lck);
+        return messages;
+    }
+}
+
+#! The stub gateway's handler
+class GatewayHandler inherits WebSocketHandler {
+    public {
+        #! the IDENTIFY payloads received
+        Queue identify();
+    }
+
+    constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new GatewayConnection(self, identify);
+    }
+}
+
+class DiscordGatewaySubtypeTargetTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the Programs that the connection is given to
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the code of the Programs that the connection is given to
+        const Code = "%modern
+string sub get_url(object conn, *hash<auto> opts) {
+    object dp = conn.getDataProvider(\"discordws\", opts);
+    on_exit delete dp;
+    return dp.getConnectionInfo().url;
+}
+
+string sub try_ws(object conn, *hash<auto> opts) {
+    try {
+        object dp = conn.getDataProvider(\"discordws\", opts);
+        delete dp;
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+
+        #! the token of the connections; must never appear in an error message
+        const Token = "conn-bot-token";
+
+        #! another token; must never appear in an error message either
+        const OtherToken = "other-bot-token";
+
+        #! a hang guard only, never a timing assertion
+        const HangGuard = 30s;
+    }
+
+    private {
+        #! the stub gateway
+        HttpServer server;
+
+        #! the stub gateway's handler
+        GatewayHandler handler;
+
+        #! the URL of the stub gateway
+        string gateway;
+    }
+
+    constructor() : QUnit::Test("DiscordGatewaySubtypeTarget", "1.0") {
+        Logger logger("test", LoggerLevel::getLevel(ENV.QORE_LOGLEVEL ?? "FATAL"));
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        on_exit {
+            server.stop();
+            # stop the global async I/O controller's ThreadPool to allow a clean exit
+            AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+            ctrl.stopClear();
+        }
+        handler = new GatewayHandler({"logger": logger});
+        server.setHandler("gateway", "", NOTHING, handler);
+        server.setDefaultHandler("gateway", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        gateway = sprintf("ws://127.0.0.1:%d/gateway", port);
+
+        addTestCase("without options the provider uses the connection's gateway and token", \defaultTargetTest());
+        addTestCase("a token that is the connection's is accepted", \sameTokenTest());
+        addTestCase("a token that is not the connection's is refused", \otherTokenTest());
+        addTestCase("a websocket client is refused", \wsclientTest());
+        addTestCase("a gateway URL that names the connection's gateway is accepted", \sameUrlTest());
+        addTestCase("a gateway URL that names another gateway is refused", \otherUrlTest());
+        addTestCase("websocket client options that can change the target are refused", \wsclientOptionsTest());
+        addTestCase("the subtype's option info is unchanged", \optionInfoTest());
+        addTestCase("a logger of the provider's caller does not get the token", \loggerTest());
+        foreach string mode in (keys Modes) {
+            addTestCase("connection given to another Program, " + mode, \otherProgramTest(), mode);
+            addTestCase("connection lent to restricted code, " + mode, \lentRestrictedTest(), mode);
+        }
+        set_return_value(main());
+    }
+
+    #! returns a connection to the stub gateway
+    private TestDiscordConnection getConnection(*hash<auto> opts) {
+        return new TestDiscordConnection(gateway, opts ?? {"token": Token});
+    }
+
+    #! returns the gateway data provider of the given connection
+    private static DiscordGatewayDataProvider getProvider(DiscordRestConnection conn, *hash<auto> opts) {
+        return cast<DiscordGatewayDataProvider>(conn.getDataProvider("discordws", opts));
+    }
+
+    #! checks that the provider connects to the stub gateway and identifies with the connection's token
+    private checkGateway(DiscordRestConnection conn, *hash<auto> opts, string label, int intents = -1) {
+        DiscordGatewayDataProvider dp = getProvider(conn, opts);
+        on_exit delete dp;
+        assertEq(gateway, dp.getConnectionInfo().url.substr(0, gateway.size()), label);
+        dp.observersReady();
+        hash<auto> d = handler.identify.get(HangGuard);
+        assertEq(Token, d.token, label);
+        assertEq(intents >= 0 ? intents : DiscordDataProvider::DiscordGatewayDataProvider::ConstructorOptions
+            .intents.default_value, d.intents, label);
+    }
+
+    #! returns the error of creating the provider with the given options, or "OK"
+    private static string tryProvider(DiscordRestConnection conn, *hash<auto> opts) {
+        try {
+            AbstractDataProvider dp = conn.getDataProvider("discordws", opts);
+            delete dp;
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! checks that the given options are refused for the given option
+    private checkRefused(DiscordRestConnection conn, hash<auto> opts, string option, string label) {
+        string err = tryProvider(conn, opts);
+        assertRegex("^DATA-PROVIDER-ERROR: ", err, label);
+        assertRegex("connects to the connection's gateway with the connection's token", err, label);
+        assertNeq(-1, err.find(sprintf("the %y option names another target or token", option)), label);
+        # no token is given in the message
+        foreach string secret in (Token, OtherToken) {
+            assertEq(-1, err.find(secret), label + ": " + secret);
+        }
+    }
+
+    defaultTargetTest() {
+        DiscordRestConnection conn = getConnection();
+        foreach *hash<auto> opts in ((NOTHING, {"token": NOTHING}, {"token": ""}, {"wsclient": NOTHING},
+                {"wsclient_options": NOTHING}, {"wsclient_options": {}})) {
+            checkGateway(conn, opts, sprintf("opts %y", opts));
+        }
+        # the caller's intents
+        checkGateway(conn, {"intents": DI_GUILDS}, "intents", DI_GUILDS);
+    }
+
+    sameTokenTest() {
+        DiscordRestConnection conn = getConnection();
+        checkGateway(conn, {"token": Token}, "same token");
+        checkGateway(conn, {"token": Token, "wsclient_options": {"url": gateway}}, "same token and URL");
+    }
+
+    otherTokenTest() {
+        DiscordRestConnection conn = getConnection();
+        checkRefused(conn, {"token": OtherToken}, "token", "other token");
+        checkRefused(conn, {"token": Token.upr()}, "token", "token case");
+        # a connection without a token does not take the caller's
+        hash<auto> oauth2 = {
+            "oauth2_auth_url": "https://discord.com/oauth2/authorize",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+        };
+        conn = getConnection(oauth2);
+        checkRefused(conn, {"token": OtherToken}, "token", "connection without a token");
+        # a connection whose gateway is discovered from Discord: refused before any connection is made
+        conn = new DiscordRestConnection("discord", "discord", DiscordRestClientBase::DefaultUrl, {"monitor": False},
+            {"token": Token});
+        checkRefused(conn, {"token": OtherToken}, "token", "default gateway");
+        foreach auto v in ((1, True, (Token,), {"token": Token})) {
+            checkRefused(conn, {"token": v}, "token", sprintf("token: %y", v));
+        }
+    }
+
+    wsclientTest() {
+        # a client of the caller's, which it could have created with any target and token
+        DiscordWebSocketClient ws({"url": gateway, "token": Token});
+        on_exit delete ws;
+        foreach DiscordRestConnection conn in (getConnection(), new DiscordRestConnection("discord", "discord",
+                DiscordRestClientBase::DefaultUrl, {"monitor": False}, {"token": Token})) {
+            foreach auto v in ((ws, "client", 1, {})) {
+                checkRefused(conn, {"wsclient": v}, "wsclient", sprintf("%s: wsclient %y", conn.className(),
+                    v.typeCode() == NT_OBJECT ? v.className() : v));
+            }
+        }
+    }
+
+    sameUrlTest() {
+        DiscordRestConnection conn = getConnection();
+        # the URL of the client without a caller's URL
+        string base;
+        {
+            DiscordGatewayDataProvider dp = getProvider(conn);
+            on_exit delete dp;
+            base = dp.getConnectionInfo().url;
+        }
+        # scheme and host names without regard to case, the default port, "/", and a query
+        string other_case = regex_subst(gateway, "^ws://", "WS://");
+        foreach string url in (gateway, gateway + "/", gateway + "?v=9&encoding=etf", other_case) {
+            {
+                # the caller's URL, also its query, is not used
+                DiscordGatewayDataProvider dp = getProvider(conn, {"wsclient_options": {"url": url}});
+                on_exit delete dp;
+                assertEq(base, dp.getConnectionInfo().url, url);
+            }
+            checkGateway(conn, {"wsclient_options": {"url": url}}, url);
+        }
+        # the options that set the client's timeouts and retries
+        checkGateway(conn, {"wsclient_options": {"connect_timeout": 20000, "timeout": 20000,
+            "max_request_retries": 1}}, "timeouts");
+
+        # Discord's gateway, here without discovery and without connecting
+        conn = new TestDiscordConnection(DiscordRestConnection::GatewayUrl, {"token": Token});
+        foreach string url in ("wss://gateway.discord.gg", "wss://gateway.discord.gg/", "WSS://Gateway.Discord.GG:443",
+                "wss://gateway.discord.gg/?v=10&encoding=json") {
+            DiscordGatewayDataProvider dp = getProvider(conn, {"wsclient_options": {"url": url}});
+            on_exit delete dp;
+            # the provider uses the connection's gateway URL, not the caller's
+            assertEq(DiscordRestConnection::GatewayUrl, dp.getConnectionInfo().url.substr(0,
+                DiscordRestConnection::GatewayUrl.size()), url);
+        }
+    }
+
+    otherUrlTest() {
+        int port = (gateway =~ x/:([0-9]+)\//)[0].toInt();
+        list<string> urls = (
+            # other hosts, ports, schemes and paths
+            sprintf("ws://127.0.0.2:%d/gateway", port),
+            sprintf("ws://[::1]:%d/gateway", port),
+            sprintf("ws://127.0.0.1:%d/gateway", port + 1),
+            sprintf("ws://127.0.0.1/gateway"),
+            sprintf("wss://127.0.0.1:%d/gateway", port),
+            sprintf("http://127.0.0.1:%d/gateway", port),
+            sprintf("ws://127.0.0.1:%d/other", port),
+            sprintf("ws://127.0.0.1:%d/", port),
+            sprintf("ws://127.0.0.1:%d/gateway/x", port),
+            # a login in the URL
+            sprintf("ws://user:pass@127.0.0.1:%d/gateway", port),
+            sprintf("ws://user@127.0.0.1:%d/gateway", port),
+            # no scheme or host
+            sprintf("127.0.0.1:%d/gateway", port),
+            "/gateway",
+        );
+        DiscordRestConnection conn = getConnection();
+        foreach string url in (urls) {
+            checkRefused(conn, {"wsclient_options": {"url": url}}, "wsclient_options.url", url);
+        }
+        foreach auto v in ((1, True, (gateway,))) {
+            checkRefused(conn, {"wsclient_options": {"url": v}}, "wsclient_options.url", sprintf("url %y", v));
+        }
+
+        # a connection whose gateway is Discord's: refused before any connection is made
+        conn = new DiscordRestConnection("discord", "discord", DiscordRestClientBase::DefaultUrl, {"monitor": False},
+            {"token": Token});
+        foreach string url in (gateway, "wss://gateway.discord.gg.example.invalid", "ws://gateway.discord.gg",
+                "wss://gateway.discord.gg:8443", "wss://discord.com/gateway", "wss://user@gateway.discord.gg") {
+            checkRefused(conn, {"wsclient_options": {"url": url}}, "wsclient_options.url", "default: " + url);
+        }
+    }
+
+    wsclientOptionsTest() {
+        DiscordRestConnection conn = getConnection();
+        foreach auto v in ((1, "url", (gateway,))) {
+            checkRefused(conn, {"wsclient_options": v}, "wsclient_options", sprintf("wsclient_options %y", v));
+        }
+        hash<auto> opts = {
+            "proxy": "http://127.0.0.1:1",
+            "token": OtherToken,
+            "intents": 1,
+            "headers": {"Authorization": "Bot " + OtherToken},
+            "ssl_verify_cert": False,
+            "raw_callback": int sub (hash<auto> msg) { return 0; },
+            "logger": new Logger("test"),
+            "reconnect": False,
+            "cookie": "a=b",
+        };
+        foreach hash<auto> i in (opts.pairIterator()) {
+            checkRefused(conn, {"wsclient_options": {i.key: i.value, "timeout": 20000}}, "wsclient_options." + i.key,
+                i.key);
+        }
+    }
+
+    optionInfoTest() {
+        DiscordRestConnection conn = getConnection();
+        hash<auto> info = conn.getDataProviderSubtypes().discordws;
+        assertEq(keys DiscordGatewayDataProvider::ConstructorOptions, keys info);
+        assertEq(("connect_timeout", "timeout", "max_request_retries"), DiscordRestConnection::GatewayClientOptions);
+        assertEq("wss://gateway.discord.gg", DiscordRestConnection::GatewayUrl);
+    }
+
+    #! the caller can give the provider a logger, which must not get the connection's token (qore#7887)
+    loggerTest() {
+        DiscordRestConnection conn = getConnection();
+        DiscordGatewayDataProvider dp = getProvider(conn);
+        CaptureAppender appender();
+        Logger logger("capture", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        dp.setLogger(logger);
+        dp.observersReady();
+        assertEq(Token, handler.identify.get(HangGuard).token);
+        # also the entries of the disconnect
+        delete dp;
+        list<string> messages = appender.get();
+        # the IDENTIFY message is logged with the token masked
+        assertTrue((select messages, $1 =~ /<masked>/).size() > 0);
+        foreach string msg in (messages) {
+            assertEq(-1, msg.find(Token), msg);
+        }
+    }
+
+    #! a Program that is not restricted from the network that is given the connection gets the same provider
+    otherProgramTest(string mode) {
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "discord-ws-" + mode);
+        DiscordRestConnection conn = getConnection();
+        assertRegex("^DATA-PROVIDER-ERROR: ", p.callFunction("try_ws", conn, {"token": OtherToken}));
+        assertRegex("^DATA-PROVIDER-ERROR: ", p.callFunction("try_ws", conn,
+            {"wsclient_options": {"url": "ws://127.0.0.2:1/gateway"}}));
+        assertEq(gateway, p.callFunction("get_url", conn).substr(0, gateway.size()));
+        assertEq(gateway, p.callFunction("get_url", conn, {"wsclient_options": {"url": gateway + "/"}})
+            .substr(0, gateway.size()));
+    }
+
+    #! code restricted from the network that is lent the connection gets the same provider: the connection is
+    #! HTTP-based, so the restriction refuses only its file options, and the provider's target options are checked
+    #! as for any caller
+    lentRestrictedTest(string mode) {
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "discord-ws-restricted-" + mode);
+        DiscordRestConnection conn = getConnection();
+        foreach hash<auto> opts in ({"token": OtherToken}, {"wsclient": "x"},
+                {"wsclient_options": {"url": "ws://127.0.0.2:1/"}}, {"wsclient_options": {"proxy": "http://x:1"}}) {
+            assertRegex("^DATA-PROVIDER-ERROR: .*names another target or token", p.callFunction("try_ws", conn, opts),
+                sprintf("%y", keys opts));
+        }
+        foreach hash<auto> opts in ({"token": Token}, {"wsclient_options": {"url": gateway}}) {
+            assertEq("OK", p.callFunction("try_ws", conn, opts), sprintf("%y", keys opts));
+        }
+        # a file option is refused by the restriction (unchanged)
+        assertRegex("^PERMISSION-DENIED: ", p.callFunction("try_ws", conn, {"ssl_cert_path": "/nonexistent/cert.pem"}));
+        # without options, the provider uses the connection's gateway
+        assertEq(gateway, p.callFunction("get_url", conn).substr(0, gateway.size()));
+    }
+}

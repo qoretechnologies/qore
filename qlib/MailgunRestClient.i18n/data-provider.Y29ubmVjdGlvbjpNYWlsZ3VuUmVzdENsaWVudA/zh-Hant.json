@@ -40,7 +40,7 @@
           "message": "用於郵件操作的 Mailgun 發送域名。\n\n通常為您在 Mailgun 帳戶中驗證的子域名，例如 mg.example.com。"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "Sending Domain",
+          "source": "Sending domain",
           "message": "發送域名"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -76,7 +76,7 @@
           "message": "根據您的帳戶主機位置選擇 Mailgun API 區域：\n\n- **US**：適用於美國主機帳戶（預設）\n- **EU**：適用於歐洲主機帳戶且需符合歐洲資料保留要求"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.display_name": {
-          "source": "API Region",
+          "source": "API region",
           "message": "API 區域"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "用於驗證的 Mailgun API 金鑰。\n\n**取得您的 API 金鑰：**\n1. 登入您的 Mailgun 帳戶至 https://app.mailgun.com\n2. 前往設定 > API 安全性\n3. 建立新的 API 金鑰或複製您現有的私密金鑰\n\n**注意：** 請妥善保管您的 API 金鑰，切勿公開分享。"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.TWFpbGd1blJlc3RDbGllbnQ.scheme.TWFpbGd1blJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

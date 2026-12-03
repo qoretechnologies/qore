@@ -1,0 +1,39 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Regression tests for the connection lifecycle of WebSocketClient: part 1, the HTTP/1.1 cases (see
+# WebSocketClientStaleShutdown.qc)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires ConnectionProvider
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires DiscordWebSocketClient
+%requires DiscordDataProvider
+%requires json
+%requires ../../TestCertificates.qm
+%requires ../../HappyEyeballsRace.qm
+
+%include WebSocketClientStaleShutdown.qc
+
+%exec-class WebSocketClientStaleShutdownPart1
+
+#! runs part 1 of 11 of the cases of WebSocketClientStaleShutdownBase: the HTTP/1.1 cases
+class WebSocketClientStaleShutdownPart1 inherits WebSocketClientStaleShutdownBase {
+    constructor() : WebSocketClientStaleShutdownBase("WebSocketClientStaleShutdownPart1", 1) {
+    }
+}

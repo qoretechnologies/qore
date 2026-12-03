@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - binary module command handlers, qcc executables that replay recorded module commands
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

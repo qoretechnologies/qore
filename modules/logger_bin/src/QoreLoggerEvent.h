@@ -36,6 +36,14 @@
 
 class QoreLoggerEvent : public AbstractPrivateData {
 public:
+    //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
+    /** The lock is only tried: if it is held (also by the current thread, which can run Qore code with it held), the
+        values cannot be read safely now and nullptr is returned, so that the object is refused (fails closed)
+
+        @return a new list of the values (referenced), or nullptr if they cannot be read now
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck();
+
     DLLLOCAL QoreLoggerEvent(QoreObject* logger, const QoreStringNode* categoryName, const QoreObject* level,
             const QoreLoggerLevel* l,
             const QoreStringNode* message, const QoreListNode* msg_args, size_t offset,
@@ -232,5 +240,8 @@ protected:
     //! Render the log message
     DLLLOCAL void renderMessageLocked(ExceptionSink* xsink) const;
 };
+
+//! the private data visitor of the class (qore#7848)
+DLLLOCAL QoreListNode* qore_logger_event_check_values(AbstractPrivateData* pd);
 
 #endif

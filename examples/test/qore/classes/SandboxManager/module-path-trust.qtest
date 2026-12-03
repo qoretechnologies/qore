@@ -822,8 +822,9 @@ switch (case_name) {
             hash<auto> d = dirs();
             write(d.trusted + "/DefProbe.qm", DefProbe);
             string out = run(d, "defines", how);
-            # the loader's own define does not shape the library module; the host's does
-            assertEq("defines: loader:False host:True po:False", line("defines:", out), how + ": " + out);
+            # neither the loader's own define nor the host's shapes the library module: a module's Program has its own
+            # defines only (qore#5810)
+            assertEq("defines: loader:False host:False po:False", line("defines:", out), how + ": " + out);
         }
     }
 

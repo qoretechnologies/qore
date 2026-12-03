@@ -1,0 +1,710 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - the HTTP server's listener, the async I/O controller's timers and the accept operations of a listener
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+
+%exec-class HttpAcceptErrorRetryTest
+
+#! A completed accept operation that gives a socket
+class FakeAcceptOp inherits AbstractPollOperation {
+    private {
+        Socket accepted;
+    }
+
+    constructor(Socket accepted) {
+        self.accepted = accepted;
+    }
+
+    string getGoal() {
+        return "accepted";
+    }
+
+    string getState() {
+        return "accepted";
+    }
+
+    bool goalReached() {
+        return True;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+    }
+
+    auto getOutput() {
+        return {"sock": accepted, "http_version": "1.1"};
+    }
+}
+
+#! An async I/O controller that records the accept operations that it is asked to submit, and submits none
+class RecordingAcceptController inherits HttpAsyncSocketIoController {
+    public {
+        #! the arguments of each submission of an accept operation
+        Queue submitted();
+
+        #! when set, a submission fails
+        bool fail_submit = False;
+
+        #! the listener information that each accepted connection is handed off with
+        Queue handoffs();
+
+        #! when set, an accepted connection is handled by the controller itself (otherwise it is recorded)
+        bool real_complete = False;
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    #! the number of timers that delay the accept operations of a listener
+    int getTimerCount(string owner) {
+        AutoReadLock al(m);
+        return (accept_timers{owner} ?? {}).size();
+    }
+
+    #! the number of accept errors in a row that are recorded for a listener
+    int getBackoffErrors(string owner) {
+        AutoReadLock al(m);
+        return accept_backoff.getErrors(owner);
+    }
+
+    private handleAcceptComplete(hash<auto> linfo, hash<auto> output) {
+        if (real_complete) {
+            # the listener information is a hash of the module's private hashdecl, which the base method requires
+            auto info = linfo;
+            HttpAsyncSocketIoController::handleAcceptComplete(info, output);
+            return;
+        }
+        handoffs.push(linfo);
+    }
+
+    #! arms a timer of an accept operation of a listener, as an accept error that is handled late would (qore#8029); the
+    #! timer pushes to the queue when it fires
+    armAcceptTimerForTest(string owner, Queue q) {
+        AutoWriteLock al(m);
+        int id = controller.addTimerDelay(700ms, sub () {
+            q.push(True);
+        }, owner);
+        accept_timers{owner}{id.toString()} = True;
+    }
+
+    #! the number of connections that the controller holds
+    int getConnectionCount() {
+        AutoReadLock al(m);
+        return connections.size();
+    }
+
+    #! the number of accept operations that are counted for a listener
+    int getAcceptCount(string owner) {
+        AutoReadLock al(m);
+        return accept_counts{owner} ?? 0;
+    }
+
+    #! the submission of the controller itself, which this class replaces by a record
+    realSubmit(hash<auto> args, int registration) {
+        HttpAsyncSocketIoController::submitAcceptOp(args.listener, args.target, args.ssl, args.cert, args.key,
+            args.http_version, args.owner, registration);
+    }
+
+    #! makes the controller treat its server as draining
+    setServerDraining() {
+        AutoWriteLock al(m);
+        server_draining = True;
+    }
+
+    private submitAcceptOp(Socket listener, HttpAsyncTarget target, bool ssl,
+            *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
+            string http_version, string owner, int registration = 0) {
+        if (fail_submit) {
+            throw "SUBMIT-FAILED", "the submission fails";
+        }
+        submitted.push({
+            "registration": registration,
+            "listener": listener,
+            "target": target,
+            "ssl": ssl,
+            "cert": cert,
+            "key": key,
+            "http_version": http_version,
+            "owner": owner,
+        });
+    }
+}
+
+#! A logger that fails to log the message of a series of accept errors
+class ThrowingLogger inherits Logger {
+    constructor() : Logger("throwing", LoggerLevel::LevelDebug) {
+    }
+
+    #! fails for the message of a series of accept errors; the rest of the server logs as usual
+    log(int level, string message, ...) {
+        if (argv[0] =~ /Accept errors in a row|FAILED to submit accept op/) {
+            throw "LOGGER-FAILED", "the logger is broken";
+        }
+    }
+}
+
+#! An HTTP server with a RecordingAcceptController
+class RecordingAcceptServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new RecordingAcceptController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger, {});
+        asyncIo.start();
+    }
+
+    RecordingAcceptController getRecorder() {
+        return cast<RecordingAcceptController>(asyncIo);
+    }
+}
+
+#! An accept operation that ends with an error that recurs at once is submitted again after a delay that doubles (qore#8029)
+class HttpAcceptErrorRetryTest inherits QUnit::Test {
+    public {
+        #! bounds a wait for an event that must happen; it only keeps a regression from hanging the test
+        const HangGuard = 60s;
+        #! how long an absence is waited for
+        const AbsenceWait = 800ms;
+    }
+
+    constructor() : Test("HttpAcceptErrorRetryTest", "1.0") {
+        addTestCase("the first error is retried at once, the next ones after a growing delay", \delayTest());
+        addTestCase("no accept operation is submitted after the listener stopped accepting", \stopTest());
+        addTestCase("an error of a listener that was removed submits nothing", \removedTest());
+        addTestCase("the delay timers are tracked and end with the stop of the listener", \timerTrackingTest());
+        addTestCase("an error of a listener that was removed leaves no state", \removedStateTest());
+        addTestCase("a delayed accept operation of an earlier registration is not submitted", \reRegisteredTest());
+        addTestCase("a failing logger does not keep the accept operation from being submitted", \loggerTest());
+        addTestCase("a result of an earlier registration of the listener is not the current listener's",
+            \staleResultTest());
+        addTestCase("a submission for an earlier registration or a removed listener is refused",
+            \staleSubmitTest());
+        addTestCase("a draining server records no series of errors", \drainingTest());
+        addTestCase("a result of an earlier registration does not decrement the count of the current one",
+            \staleCountTest());
+        addTestCase("a result that names no registration retries for the current one", \legacyRegistrationTest());
+        addTestCase("a connection accepted for an earlier registration is closed, one of the current registration "
+            "is handed off with its configuration", \staleHandoffTest());
+        addTestCase("a connection is refused when published under a registration that is no longer the listener's",
+            \publishTest());
+        addTestCase("a connection accepted while the listener has no entry is closed", \absentTest());
+        addTestCase("a connection whose listener was removed after the match is refused when it is published",
+            \matchedThenRemovedTest());
+        addTestCase("a result that names no registration still matches a present listener", \legacyPresentTest());
+        addTestCase("a repeated stop cancels an accept timer that was armed after the first stop",
+            \repeatedStopTest());
+        addTestCase("the destructor of a stopped controller cancels an accept timer that was armed after the stop",
+            \destructorTest());
+        addTestCase("a failing logger does not keep a failed submission from being reported safely",
+            \submitFailureLoggerTest());
+        set_return_value(main());
+    }
+
+    #! returns the exception of an accept that failed for lack of descriptors
+    private static hash<ExceptionInfo> acceptError() {
+        try {
+            throw "SOCKET-ACCEPT-ERROR", "accept failed: Too many open files (errno 24)";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! feeds the controller the end of an accept operation with an error
+    private static feedError(RecordingAcceptController ctrl, hash<auto> args) {
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"ex": HttpAcceptErrorRetryTest::acceptError()},
+            args.listener, args.target, args.ssl, args.cert, args.key, args.http_version, args.owner,
+            args.registration);
+    }
+
+    #! returns True if nothing arrives in the queue within the time
+    private static bool nothingArrives(Queue q, timeout t) {
+        try {
+            q.get(t);
+            return False;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        return True;
+    }
+
+    #! starts the server with a listener; returns its controller and the arguments of an accept operation of it
+    private hash<auto> start(RecordingAcceptServer srv) {
+        RecordingAcceptController ctrl = srv.getRecorder();
+        # a first listener, which is not the one under test: HttpServer::stopListener() cannot stop the listener with
+        # ID 0 by name (qore#8055), and the last listener of a server cannot be stopped
+        srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        while (ctrl.submitted.size()) {
+            ctrl.submitted.get();
+        }
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        # the operations that were submitted when the listener was added
+        hash<auto> args = ctrl.submitted.get(HangGuard);
+        while (ctrl.submitted.size()) {
+            ctrl.submitted.get();
+        }
+        return {"ctrl": ctrl, "args": args, "name": li.name};
+    }
+
+    delayTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        # the first error of a series: the accept operation is submitted again before the call returns
+        feedError(ctrl, s.args);
+        assertEq(1, ctrl.submitted.size(), "the first error is retried at once");
+        ctrl.submitted.get();
+
+        # the second: after the first delay
+        date start = now_us();
+        feedError(ctrl, s.args);
+        assertEq(0, ctrl.submitted.size(), "the second error is not retried at once");
+        hash<auto> r = ctrl.submitted.get(HangGuard);
+        assertEq(s.args.owner, r.owner, "the same listener");
+        # the timer waits for at least the delay; the bound is the delay less the granularity of the timer
+        assertTrue((now_us() - start) >= 90ms, "the second error is retried after the first delay");
+
+        # the third: after twice that
+        start = now_us();
+        feedError(ctrl, s.args);
+        assertEq(0, ctrl.submitted.size(), "the third error is not retried at once");
+        ctrl.submitted.get(HangGuard);
+        assertTrue((now_us() - start) >= 190ms, "the third error is retried after twice the delay");
+
+        # the fourth: after four times
+        start = now_us();
+        feedError(ctrl, s.args);
+        ctrl.submitted.get(HangGuard);
+        assertTrue((now_us() - start) >= 390ms, "the fourth error is retried after four times the delay");
+    }
+
+    stopTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        # two errors in a row: the second one's accept operation waits for its delay
+        feedError(ctrl, s.args);
+        ctrl.submitted.get();
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        assertEq(0, ctrl.submitted.size(), "the operations wait for their delays");
+
+        # the listener stops accepting while they wait: none is submitted
+        srv.stopListener(s.name);
+        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "nothing is submitted after the stop");
+    }
+
+    removedTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        srv.stopListener(s.name);
+        # the end of an accept operation that was in flight when the listener stopped: its error submits nothing, at
+        # once or later
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "an error of a stopped listener submits nothing");
+    }
+
+    timerTrackingTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        feedError(ctrl, s.args);
+        ctrl.submitted.get();
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        assertEq(2, ctrl.getTimerCount(s.args.owner), "the two delayed operations have a timer each");
+        assertEq(3, ctrl.getBackoffErrors(s.args.owner), "three errors in a row");
+
+        # a timer that has fired is forgotten
+        ctrl.submitted.get(HangGuard);
+        ctrl.submitted.get(HangGuard);
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "the timers that fired are forgotten");
+
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        assertEq(2, ctrl.getTimerCount(s.args.owner));
+        srv.stopListener(s.name);
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "the stop of the listener cancels and forgets its timers");
+        assertEq(0, ctrl.getBackoffErrors(s.args.owner), "and ends its series of errors");
+        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "nothing is submitted after the stop");
+    }
+
+    removedStateTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        srv.stopListener(s.name);
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        assertEq(0, ctrl.getBackoffErrors(s.args.owner), "no series of errors is recorded for a stopped listener");
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "and no timer");
+    }
+
+    reRegisteredTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        # five errors in a row: three delayed operations (200, 400 and 800 ms after the first retry)
+        foreach int i in (xrange(5)) {
+            feedError(ctrl, s.args);
+        }
+        while (ctrl.submitted.size()) {
+            ctrl.submitted.get();
+        }
+        assertTrue(ctrl.getTimerCount(s.args.owner) > 0, "operations wait for their delays");
+
+        # the listener is removed and added again under the same hash
+        ctrl.removeListener(s.args.listener);
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "the removal cancels and forgets the timers");
+        ctrl.addListener(s.args.listener, s.args.target, s.args.ssl, s.args.cert, s.args.key, s.args.http_version);
+        int n = HttpAsyncSocketIoController::DefaultAcceptOps;
+        foreach int i in (xrange(n)) {
+            ctrl.submitted.get(HangGuard);
+        }
+        # none of the delayed operations of the earlier registration is submitted
+        assertTrue(nothingArrives(ctrl.submitted, 1500ms), "the earlier registration's operations are not submitted");
+        ctrl.removeListener(s.args.listener);
+    }
+
+    staleResultTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+        assertTrue(old.registration > 0, "the operation is submitted for a registration");
+
+        # the listener is removed and added again under the same hash
+        ctrl.removeListener(old.listener);
+        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+        while (ctrl.submitted.size()) {
+            hash<auto> a = ctrl.submitted.get();
+            assertTrue(a.registration > old.registration, "the new registration is later");
+        }
+
+        # the end of an operation of the earlier registration: nothing is recorded or scheduled for the listener
+        feedError(ctrl, old);
+        feedError(ctrl, old);
+        feedError(ctrl, old);
+        assertEq(0, ctrl.getBackoffErrors(old.owner), "no series of errors for the new registration");
+        assertEq(0, ctrl.getTimerCount(old.owner), "no timer for the new registration");
+        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "the earlier registration replenishes nothing");
+        ctrl.removeListener(old.listener);
+    }
+
+    staleSubmitTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+
+        ctrl.removeListener(old.listener);
+        assertEq(0, ctrl.getAcceptCount(old.owner));
+        ctrl.realSubmit(old, old.registration);
+        assertEq(0, ctrl.getAcceptCount(old.owner), "nothing is submitted for a removed listener");
+
+        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+        ctrl.realSubmit(old, old.registration);
+        assertEq(0, ctrl.getAcceptCount(old.owner), "nothing is submitted for the registration of before");
+        hash<auto> cur;
+        while (ctrl.submitted.size()) {
+            cur = ctrl.submitted.get();
+        }
+        ctrl.realSubmit(old, cur.registration);
+        assertEq(1, ctrl.getAcceptCount(old.owner), "the current registration is served");
+        ctrl.removeListener(old.listener);
+    }
+
+    staleCountTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+
+        ctrl.removeListener(old.listener);
+        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+        hash<auto> cur;
+        while (ctrl.submitted.size()) {
+            cur = ctrl.submitted.get();
+        }
+        ctrl.realSubmit(old, cur.registration);
+        assertEq(1, ctrl.getAcceptCount(old.owner), "an operation of the current registration is counted");
+
+        # the end of an operation of the earlier registration is not the current one's
+        feedError(ctrl, old);
+        assertEq(1, ctrl.getAcceptCount(old.owner), "the count of the current registration is not decremented");
+
+        # the end of the current one's is
+        hash<auto> now = old;
+        now.registration = cur.registration;
+        feedError(ctrl, now);
+        assertEq(0, ctrl.getAcceptCount(old.owner), "its own result is");
+        ctrl.removeListener(old.listener);
+    }
+
+    legacyRegistrationTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> legacy = s.args;
+        legacy.registration = 0;
+
+        # the first error is retried at once, the second after a delay: both for the registration that is current
+        feedError(ctrl, legacy);
+        hash<auto> r = ctrl.submitted.get(HangGuard);
+        assertEq(s.args.registration, r.registration, "the retry at once is for the current registration");
+        feedError(ctrl, legacy);
+        r = ctrl.submitted.get(HangGuard);
+        assertEq(s.args.registration, r.registration, "the delayed retry is for the current registration");
+    }
+
+    #! returns a connected socket pair on the loopback interface: the accepted socket and its client
+    private hash<auto> socketPair() {
+        Socket l();
+        l.bind("127.0.0.1:0");
+        l.listen();
+        on_exit l.close();
+        Socket client();
+        client.connect("127.0.0.1:" + l.getSocketInfo().port);
+        Socket server = l.accept(HangGuard);
+        return {"server": server, "client": client};
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbgSetAcceptHook())");
+        }
+    }
+
+    staleHandoffTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+
+        # the current registration has a configuration of its own: a request body limit that neither the earlier
+        # registration nor the parameters of an operation have
+        int BodyLimit = 123456;
+        ctrl.removeListener(old.listener);
+        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version, SSL_VERIFY_NONE,
+            True, False, BodyLimit);
+        hash<auto> cur;
+        while (ctrl.submitted.size()) {
+            cur = ctrl.submitted.get();
+        }
+
+        # a connection that the operation of the earlier registration accepted is closed, not handed off
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
+        assertFalse(pair.server.isOpen(), "the connection of the earlier registration is closed");
+        assertEq(0, ctrl.handoffs.size(), "and not handed off");
+        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "the earlier registration replenishes nothing");
+
+        # a connection that the current registration's operation accepted is handed off with that registration's
+        # whole configuration
+        hash<auto> pair2 = socketPair();
+        on_exit pair2.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair2.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, cur.registration);
+        hash<auto> h = ctrl.handoffs.get(HangGuard);
+        assertEq(cur.registration, h.registration, "handed off with the current listener's configuration");
+        assertEq(BodyLimit, h.max_request_body_size, "the stored configuration of the matched registration is used");
+        ctrl.removeListener(old.listener);
+    }
+
+    publishTest() {
+        checkDebug();
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+        ctrl.real_complete = True;
+        on_exit ctrl.real_complete = False;
+
+        # the listener is removed and added again after the result matched its registration and before the
+        # connection is published (the test hook runs in that window): the connection is refused when it is published
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c === ctrl) {
+                    ctrl.removeListener(old.listener);
+                    ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook");
+
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
+        assertFalse(pair.server.isOpen(), "the connection is closed");
+        assertEq(0, ctrl.getConnectionCount(), "it is not published under a registration that is no longer the "
+            "listener's");
+        ctrl.removeListener(old.listener);
+    }
+
+    absentTest() {
+        # a result whose listener has no entry is closed, whether the result names the registration of the listener
+        # that was removed or none (the legacy call), and nothing is published; the hook of the accept completion
+        # (debug builds only) is not reached: the result is closed before the connection is completed
+        foreach int reg in (0, 1) {
+            RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+            on_exit srv.stop();
+            hash<auto> s = start(srv);
+            RecordingAcceptController ctrl = s.ctrl;
+            hash<auto> old = s.args;
+            ctrl.real_complete = True;
+            on_exit ctrl.real_complete = False;
+
+            ctrl.removeListener(old.listener);
+            hash<auto> pair = socketPair();
+            on_exit pair.client.close();
+            ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+                old.target, old.ssl, old.cert, old.key, old.http_version, old.owner,
+                reg ? old.registration : 0);
+            assertFalse(pair.server.isOpen(), sprintf("the connection is closed (registration %d)", reg));
+            assertEq(0, ctrl.getConnectionCount(), sprintf("no connection entry after the removal of the listener "
+                "(registration %d)", reg));
+        }
+    }
+
+    matchedThenRemovedTest() {
+        checkDebug();
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+        ctrl.real_complete = True;
+        on_exit ctrl.real_complete = False;
+
+        # the listener matches the result and is removed (and not added again) before the connection is published
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c === ctrl) {
+                    ctrl.removeListener(old.listener);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook");
+
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
+        assertFalse(pair.server.isOpen(), "the connection is closed");
+        assertEq(0, ctrl.getConnectionCount(), "it is not published after the removal of its listener");
+    }
+
+    legacyPresentTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+        ctrl.real_complete = True;
+        on_exit ctrl.real_complete = False;
+
+        # a result that names no registration matches the registration that is present: the connection is published
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, 0);
+        assertEq(1, ctrl.getConnectionCount(), "published for the registration that is present");
+    }
+
+    repeatedStopTest() {
+        RecordingAcceptController c(AsyncSocketIo::getGlobalAsyncIoController(), NOTHING, {});
+        c.start();
+        c.stop();
+        Queue q();
+        c.armAcceptTimerForTest("repeated-stop", q);
+        assertEq(1, c.getTimerCount("repeated-stop"), "the timer is armed after the first stop");
+        c.stop();
+        assertEq(0, c.getTimerCount("repeated-stop"), "the repeated stop took it");
+        assertTrue(nothingArrives(q, 1500ms), "and cancelled it");
+    }
+
+    destructorTest() {
+        Queue q();
+        {
+            RecordingAcceptController c(AsyncSocketIo::getGlobalAsyncIoController(), NOTHING, {});
+            c.start();
+            c.stop();
+            c.armAcceptTimerForTest("destructor", q);
+            assertEq(1, c.getTimerCount("destructor"));
+        }
+        assertTrue(nothingArrives(q, 1500ms), "the destructor of the stopped controller cancelled the timer");
+    }
+
+    drainingTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        ctrl.setServerDraining();
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        feedError(ctrl, s.args);
+        assertEq(0, ctrl.getBackoffErrors(s.args.owner), "a draining server records no series of errors");
+        assertEq(0, ctrl.getTimerCount(s.args.owner), "and schedules no timer");
+        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "and submits nothing");
+    }
+
+    submitFailureLoggerTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{"logger": new ThrowingLogger()});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        ctrl.fail_submit = True;
+        # the submission fails and so does the logging of the failure: the result is still handled to its end
+        feedError(ctrl, s.args);
+        assertEq(1, ctrl.getBackoffErrors(s.args.owner), "the result was handled");
+    }
+
+    loggerTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{"logger": new ThrowingLogger()});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+
+        feedError(ctrl, s.args);
+        ctrl.submitted.get(HangGuard);
+        # the second error logs a warning, which fails: the accept operation is still submitted again, after its delay
+        feedError(ctrl, s.args);
+        ctrl.submitted.get(HangGuard);
+        assertEq(2, ctrl.getBackoffErrors(s.args.owner), "the series is recorded");
+    }
+}

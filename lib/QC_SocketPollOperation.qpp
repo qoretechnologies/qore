@@ -132,9 +132,15 @@ SocketPollOperation::copy() {
     reached), otherwise this method must return a new socket poll hash to continue the polling operation with another
     operation, after which this method will be called again if a matching event is received for the socket.  If a
     socket poll hash is returned, then the internal state is also updated.
+
+    @throw SOCKET-POLL-OPERATION-ERROR Another thread is already running a step of this native socket or accept operation.
+    @throw SOCKET-POLL-OPERATION-ENDED The native socket or accept operation ended with an error or was asked to abort.
 */
 *hash<SocketPollInfo> SocketPollOperation::continuePoll() {
-    return op->continuePoll(xsink);
+    // the step boundary of every caller: an operation that ended with an error is not continued again, as its socket
+    // can belong to another operation; one that ends with an error or reaches its goal releases its claim on the
+    // socket at once, so that the code that still references it can start a new operation on the socket (qore#8298)
+    return qore_socket_poll_op_continue(op, xsink);
 }
 
 //! Initiates QUIC connection migration to a new network path (client-side active migration)
@@ -154,8 +160,14 @@ SocketPollOperation::copy() {
     This method is only valid on QUIC client poll operations created by
     @ref Socket::startPollQuicConnect().
 
+    The migration is made only when the server holds a spare connection ID of the client to answer on the new path
+    (RFC 9000 section 5.1.1): the client knows it once it has received a packet on the path of its last migration,
+    and when the server has retired a connection ID of the client, it is replaced.  A migration made before then
+    raises an exception, and can be tried again later.
+
     @throw QUIC-MIGRATION-ERROR if the operation is not a QUIC client poll operation,
-    the session is not initialized, the socket is not open, or migration fails
+    the session is not initialized, the socket is not open, the server or the client holds no spare connection ID
+    of the other for a new path, or migration fails
 
     @since %Qore 3.0
 */

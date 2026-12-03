@@ -24,7 +24,7 @@
           "message": "Das Geheimnis, das beim Erstellen oder Rotieren des Dienstkontos ausgestellt wird."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "Client-Geheimnis"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -48,7 +48,7 @@
           "message": "Der Pinecone-API-Schlüssel, gesendet als der `Api-Key`-Header (NICHT `Authorization: Bearer`).\n\nErstellen Sie einen im [Pinecone-Konsole](https://app.pinecone.io/) unter **API-Schlüssel**. Ein Schlüssel gehört zu einem Projekt und hat eigene Berechtigungen, sodass ein Schlüssel, der lesen kann, möglicherweise nicht zum Erstellen oder Löschen eines Index verwendet werden kann."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

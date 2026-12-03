@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 %modern
@@ -6,6 +7,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %exec-class ClassLocalReleaseTest
 
 class ClassLocalReleaseTest inherits QUnit::Test {
@@ -24,27 +26,40 @@ class ClassLocalReleaseTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
+    #! runs a command in its default environment with the given prefix and checks that it succeeds; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
     private string run(list<string> args, string prefix = "") {
-        int status;
-        string output = backquote(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
-            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
-            + (map quote($1), args).join(" ") + " 2>&1", \status);
-        assertEq(0, status, output);
-        return output;
+        return runCommand(args, prefix).out;
+    }
+
+    #! runs a program like run() and checks that it writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
     }
 
     private check() {
         string source = get_script_dir() + "/AOTClassLocalRelease.qr";
         string expected = "concurrent-class-local-release: ok\n";
         foreach string mode in (("ast", "ir", "jit")) {
-            assertEq(expected, run((qore, "--exec-mode=" + mode, source)), mode);
+            assertEq(expected, runProgram((qore, "--exec-mode=" + mode, source)), mode);
         }
         TmpDir dir("qore-aot-class-local-release-");
         foreach string level in (("-O0", "-O3")) {
             string executable = dir.path + "/fixture";
             run((qcc, level, "--strip-source", "-o", executable, source));
-            assertEq(expected, run((executable,)), level);
-            assertEq(expected, run((executable,), "QORE_DISABLE_AOT_STRONG_CLASS_LOCAL_CLEAR=1 "),
+            assertEq(expected, runProgram((executable,)), level);
+            assertEq(expected, runProgram((executable,), "QORE_DISABLE_AOT_STRONG_CLASS_LOCAL_CLEAR=1 "),
                 "generic cleanup " + level);
         }
     }

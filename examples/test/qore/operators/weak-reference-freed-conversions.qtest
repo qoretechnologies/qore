@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - JIT and AOT code generation of the conversions of containers freed under weak references
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -20,11 +19,12 @@
 /** A cast of a list or hash freed under a weak reference to another type, and its conversion to a variable or a
     parameter of another type, gave a container that could not be changed (\c LIST-ERROR, \c HASH-ERROR) in some
     cases and a new one in others, and the IR interpreter and the JIT converted a \c hash<string, int> to a
-    \c hash<string, softint> variable without making it a new hash, where the AST interpreter did.  A conversion to
-    another type is a new container, which can be changed, as the other values computed from a freed container are;
-    a value that stays the same container (a cast to the identical type or to its or-nothing type, or \c auto,
-    \c hash<auto>, \c list<auto> and \c *list<int> for a \c list<int>) keeps the freed state, as a read of the weak
-    reference does.  The program covers the casts, the new expressions and the conversions to variables, parameters,
+    \c hash<string, softint> variable without making it a new hash, where the AST interpreter did.  A cast to another
+    type is a new container, which can be changed, as the other values computed from a freed container are; a cast to
+    the identical type or to its or-nothing type, and \c auto, keep the freed state, as a read of the weak reference
+    does.  A type that checks the freed container at run time (a variable, a parameter, a member, a list element or a
+    return value) takes it as no value: \c *list<int> gives no value, \c softlist<softint> an empty list, and the
+    other types refuse it (qore#7760).  The program covers the casts, the new expressions and the conversions to variables, parameters,
     members, list elements and return values of lists, hashes, plain containers and hashdecl hashes, freed and live.
     Every mode must print the output of the AST.
 

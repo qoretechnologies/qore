@@ -24,7 +24,7 @@
           "message": "Katana MRP API 金鑰。每次請求時以 `Authorization: Bearer <apikey>` HTTP 標頭傳送。\n\n**取得您的 API 金鑰：**\n1. 登入您的 Katana 帳戶\n2. 開啟 **設定** > **API**\n3. 點選 **+ 新增新金鑰** 並複製產生的值\n\n**注意：** Katana API 存取權限需 **專業方案**（或更高方案）。此金鑰可完全存取您的 Katana 資料 — **請妥善保管**，切勿公開分享"
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

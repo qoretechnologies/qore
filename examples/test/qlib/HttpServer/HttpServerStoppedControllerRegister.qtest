@@ -1,0 +1,279 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8088: the stop of the async I/O controller cleared its stopping flag when it returned, so the result of an
+    HTTP/1.1 request that stopped the controller in its handler, which is handled after the stop, registered its
+    keep-alive connection in the stopped controller and submitted its I/O operation, which no later stop cancelled
+    (a stopped controller's stop returned at once): the connection stayed open after the stop and the deletion of the
+    controller.  Now such a request is answered and its connection closed after the response, and a stop of the
+    stopped controller, or its deletion, cancels the operations that are left (the lingering close of the
+    connection) and closes their connections.
+
+    The tests synchronize on the handler and on the listener's dispatch Counter, never on time; timeouts only bound a
+    failing run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+
+%exec-class HttpServerStoppedControllerRegisterTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! Stops the server's async I/O controller in the request on /stop; answers every request
+class StopHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the controller to stop
+        *HttpAsyncSocketIoController ctl;
+        #! receives "stopped", or the error of the stop, when the request on /stop has stopped the controller
+        Queue stopped();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "stop") {
+            try {
+                ctl.stop();
+                stopped.push("stopped");
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Forwards to the server's async target and gives the test the listener of each request
+class ListenerTarget inherits HttpAsyncTarget {
+    public {
+        HttpAsyncTarget d;
+        #! receives the listener of each request when it is prepared
+        Queue listener();
+    }
+
+    constructor(HttpAsyncTarget d) {
+        self.d = d;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return d.onHttpRequest(info);
+    }
+
+    *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+        return d.tryInlineRequest(info);
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        listener.push(info.listener);
+        return d.prepareHttpRequest(info);
+    }
+
+    cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        d.cancelPreparedHttpRequest(info);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        d.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+
+    auto saveDispatchContext() {
+        return d.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto save_data) {
+        d.restoreDispatchContext(save_data);
+    }
+}
+
+#! A server whose async target is a ListenerTarget
+class TestServer inherits HttpServer {
+    public {
+        ListenerTarget lt;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        lt = new ListenerTarget(asyncTarget);
+        asyncTarget = lt;
+    }
+}
+
+class HttpServerStoppedControllerRegisterTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HTTP server: a stopped async I/O controller keeps no connection", "1.0", \ARGV) {
+        addTestCase("h1: the result of a request that stopped the controller closes its connection, and a later stop "
+            "cancels what is left", \laterStopTest());
+        addTestCase("h1: the deletion of a controller that a request stopped cancels what is left", \deleteTest());
+        addTestCase("h1: a stopped controller keeps connections again when it is started again", \restartTest());
+        set_return_value(main());
+    }
+
+    #! Returns the error that ends the reads of the connection, after any data that it receives
+    private static string readToEnd(Socket s) {
+        while (True) {
+            try {
+                s.recvBinary(65536, HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }
+    }
+
+    #! Stops the server, whose controller may be gone
+    private static stopServer(HttpServer srv) {
+        try {
+            srv.stop();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! Starts a server whose handler stops its controller in the request on /stop; returns the server and the port
+    private hash<auto> startServer(StopHandler h) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for the connection count of the controller");
+        }
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": new Logger("stopped-controller", LoggerLevel::getLevelError()),
+        });
+        srv.setHandler("stop", "", NOTHING, h);
+        srv.setDefaultHandler("stop", h);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        h.ctl = srv.getHttpAsyncIo();
+        return {"srv": srv, "port": li.port};
+    }
+
+    #! Sends a keep-alive request on /stop, whose handler stops the controller; returns the request's listener
+    /** The request is answered after the stop, and its connection is closed after the response: the stopped
+        controller keeps no connection for another request
+    */
+    private HttpServer::HttpListenerInterface stopInRequest(TestServer srv, StopHandler h, Socket sock, int port) {
+        sock.connect("127.0.0.1:" + port, HangTimeout);
+        sock.send("GET /stop HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        HttpServer::HttpListenerInterface l = srv.lt.listener.get(HangTimeout);
+        assertEq("stopped", h.stopped.get(HangTimeout), "the request stops the controller");
+        hash<auto> resp = sock.readHTTPHeader(HangTimeout);
+        assertEq(200, resp.status_code, "the request that stopped the controller is answered");
+        assertEq("close", resp.connection, "the response closes the connection");
+        assertEq("ok", sock.recv(resp."content-length".toInt(), HangTimeout), "the response is complete");
+        # the request's count ends after its result was handled
+        assertEq(0, l.dispatch_counter.waitForZero(HangTimeout), "the count of the request ends");
+        return l;
+    }
+
+    laterStopTest() {
+        StopHandler h();
+        hash<auto> s = startServer(h);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        Socket sock();
+        on_exit sock.close();
+        HttpServer::HttpListenerInterface l = stopInRequest(srv, h, sock, s.port);
+        HttpAsyncSocketIoController ctl = srv.getHttpAsyncIo();
+        assertFalse(ctl.running(), "the controller is stopped");
+
+        # the client does not close its side: the lingering close of the connection is pending until a stop of the
+        # stopped controller cancels it, and closes the connection; the completions of the cancelled operations have
+        # run when the stop returns, and nothing is registered after it
+        ctl.stop();
+        assertEq(0, ctl.getListenerConnectionCount(l), "the stopped controller has no connection of the listener");
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        # the server has closed its side (the lingering close shut it down already)
+        assertEq("SOCKET-CLOSED", readToEnd(sock), "the server's side of the connection is closed");
+        delete ctl;
+    }
+
+    deleteTest() {
+        StopHandler h();
+        hash<auto> s = startServer(h);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        Socket sock();
+        on_exit sock.close();
+        stopInRequest(srv, h, sock, s.port);
+        HttpAsyncSocketIoController ctl = srv.getHttpAsyncIo();
+
+        # the deletion of the stopped controller cancels the pending lingering close: no operation can complete into
+        # the deleted controller
+        delete ctl;
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        # the server has closed its side (the lingering close shut it down already)
+        assertEq("SOCKET-CLOSED", readToEnd(sock), "the server's side of the connection is closed");
+    }
+
+    restartTest() {
+        StopHandler h();
+        hash<auto> s = startServer(h);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        Socket sock();
+        on_exit sock.close();
+        stopInRequest(srv, h, sock, s.port);
+        HttpAsyncSocketIoController ctl = srv.getHttpAsyncIo();
+        # a stop of the stopped controller leaves it stopped until it is started again
+        ctl.stop();
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+
+        # a restarted controller keeps connections again: a stop of a stopped controller kept its stopping flag set,
+        # and the start clears it
+        ctl.start();
+        assertTrue(ctl.running(), "the controller is running again");
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        Socket sock2();
+        on_exit sock2.close();
+        sock2.connect("127.0.0.1:" + li.port, HangTimeout);
+        sock2.send("GET /req HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        HttpServer::HttpListenerInterface l2 = srv.lt.listener.get(HangTimeout);
+        hash<auto> resp = sock2.readHTTPHeader(HangTimeout);
+        assertEq(200, resp.status_code, "the restarted controller answers the request");
+        assertNeq("close", resp.connection, "the connection is kept");
+        assertEq("ok", sock2.recv(resp."content-length".toInt(), HangTimeout), "the response is complete");
+        assertEq(0, l2.dispatch_counter.waitForZero(HangTimeout), "the count of the request ends");
+        assertEq(1, ctl.getListenerConnectionCount(l2), "the running controller keeps the connection");
+    }
+}

@@ -53,7 +53,9 @@
     - a condition: an expression that is evaluated with the variables of the thread that hits the breakpoint; the
       thread stops only if it is true
     - a hit condition: the thread stops only if the number of hits of the breakpoint with its condition true meets
-      it: \c N (the Nth hit), \c ==N, \c >N, \c >=N, \c <N, \c <=N or \c %N (every Nth hit)
+      it: \c N or \c ==N (the Nth hit), \c >N, \c >=N, \c <N or \c <=N (the first N-1 or N hits, as for a
+      logpoint that logs only its first hits), or \c %N (every Nth hit); a hit condition is the same in all clients
+      (\c qdbg, the VS Code adapter and \c qdbg-mcp), which refuse an invalid one when it is set
     - a log message: the breakpoint is a logpoint, which writes its message with the values of the expressions in
       braces, as in <tt>i={i} total={total}</tt>, and does not stop the thread
 
@@ -79,19 +81,15 @@
     tree runs on the AST interpreter while a debugger is attached, its top-level code too.
 
     @anchor debugger_aot_exception_events
-    AOT-compiled code (a function, a closure or the top-level code of a program) runs its debug IR while a debugger is
-    attached, which records the nesting of its statements, so that it gets the same events.  The events and dismissals
-    differ in the following code:
-    - in AOT-compiled code, a debugger that dismisses an exception ends the function or the top-level code, which
-      returns no value, instead of continuing after the statement; this is temporary (see
-      <a href="https://github.com/qoretechnologies/qore/issues/5825">issue 5825</a>)
-    - code that was already running when the debugger attached keeps running as it did until it returns: on the IR
-      interpreter, it gets the events of its statements from its next statement on, but not of the statements that
-      contain them and that started before the debugger attached, an exception in the condition of a loop gets an
-      event for the last statement of its body too, and after a debugger dismisses an exception, the
-      function can end there, with no value, instead of continuing after the statement; as native code, it gets the
-      step events of its statements and stops at their breakpoints; a return, a break or a continue that the debugger
-      requests in such code is not always taken (see @ref debugger_running_code)
+    AOT-compiled functions, closures and top-level code run their debug IR when entered under a debugger.
+    Dismissing an exception continues after the statement that received the event. For example, dismissing an
+    exception in an \c if condition skips both branches. Dismissing an exception in a \c return expression
+    returns @ref nothing "NOTHING". Loop increments and the cleanup of blocks still run as execution leaves them.
+
+    A frame already running when the debugger attaches keeps its execution mode until it returns. On the IR
+    interpreter, statements entered after attachment can receive exception events and resume after dismissal.
+    Enclosing statements entered before attachment have no recorded entry. A frame already running native code
+    receives step events and stops at breakpoints as described in @ref debugger_running_code.
 
     An exception that matches a @ref common_pitfalls "common pitfall" of %Qore, such as a variable that was declared
     but not assigned or a call reference to a deleted object, is shown with a hint and corrective actions: by \c qdbg
@@ -136,7 +134,7 @@
     debugger attached keeps running on the tier it was running on until it returns, and with the
     @ref execution_modes "IR, JIT and tiered execution modes" it does not take every request:
     |!Code running when the debugger attached|!Return request|!Break or continue request
-    |native code (JIT and tiered execution)|ignored|ignored
+    |native code (JIT and tiered execution, and AOT-compiled code compiled with <tt>qcc -g</tt>)|ignored|ignored
     |the IR interpreter (IR execution, and the IR tier of tiered execution)|the frame returns without a value, and the handlers of the blocks that it leaves run as when an exception leaves the function; in a handler that runs in a frame of its own, only the handler ends|ignored
 
     A request that is ignored lets the statement run as without the request; the step events of the code and its
@@ -174,6 +172,20 @@
 
     At the stop at the start of a program, before its first statement, the thread has not entered the code of the
     program: expressions are evaluated with its code and global variables, and there are no local variables.
+
+    @subsection debugging_warnings Warnings
+
+    The runtime gives a debugger the warnings that concern the programs that it debugs with
+    @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()", whose default implementation writes them to
+    standard error.  The only warning so far is \c AOT-CODE-WITHOUT-DEBUGGING: code compiled with \c qcc without
+    \c -g is loaded in the program, so that the debugger can miss the entry and exit of some calls and cannot step
+    some functions (see @ref aot_debugging).  It is given once for the program: when the program is added to a
+    debugger, in the thread that adds it, or, for code that is loaded while the debugger is attached, at the next
+    debugger event of the program, in the thread of that event; a warning that is not given yet when the program is
+    removed from the debugger, or is deleted, is not given then, and the next debugger that it is added to gets it.
+
+    @ref DebugProgramControl::DebugProgramControl "DebugProgramControl" sends it to its clients as a \c warning
+    event; \c qdbg shows it, and \c qdbg-vsc-adapter shows it in the debug console of Visual Studio Code.
 
     @section debugging_vscode Debugging in Visual Studio Code
 
@@ -419,7 +431,9 @@ qdbg-remote localhost:8001 < commands.txt
       printed once when a debugger attaches (see @ref aot_debugging).  The user modules of the %Qore build are
       compiled without it unless configured with <tt>-DQORE_QMOD_DEBUGGING=ON</tt>.
     - Use <tt>qcc -O0 -g</tt> to step into pure Qore functions. At <tt>-O3</tt>, qcc can replace a call with its
-      computed result. A call folded away entirely has no runtime frame or statement events, even with <tt>-g</tt>.
+      computed result. A call folded away entirely has no runtime frame or statement events, even with <tt>-g</tt>;
+      code compiled with <tt>-g</tt> does not fold, fuse or project the calls of functions and methods that
+      a debugger can step into at any optimization level, only the calls whose result is known at compile time.
     - In AOT-compiled code, whose calls have no columns, stepping into a call matches the functions that the
       statement calls with the name of the call and the number of its calls before it; when an operand of a
       conditional operator, such as <tt>?:</tt>, <tt>&&</tt> or <tt>||</tt>, is not evaluated, a later call with the
@@ -428,12 +442,13 @@ qdbg-remote localhost:8001 < commands.txt
       stops when it runs again.
     - The columns of the debugger count bytes; the clients convert them to characters with the text of the line, and
       count a character as a byte for a source whose text is not available.
-    - A function of AOT-compiled code that is already running when a debugger attaches does not stop at breakpoints
-      or steps, as it continues in its native code; the closures that it creates are debugged when it was compiled
-      with <tt>qcc -g</tt> (<a href="https://github.com/qoretechnologies/qore/issues/7752">issue 7752</a>), and
-      functions that are called after the debugger attached are debugged
-      (<a href="https://github.com/qoretechnologies/qore/issues/5567">issue 5567</a>), also when such native code calls
-      them, except for the calls that code compiled at <tt>-O3</tt> made part of the expression that uses their
+    - AOT-compiled code that is already running when a debugger attaches, a function or the top-level code, continues
+      in its native code: compiled with <tt>qcc -g</tt>, it steps and stops at breakpoints, but takes no return, break
+      or continue request (see @ref debugger_running_code) and does not show its local variables
+      (<a href="https://github.com/qoretechnologies/qore/issues/5567">issue 5567</a>); compiled without it, it neither
+      steps nor stops.  The closures that it creates are debugged when it was compiled with <tt>qcc -g</tt>
+      (<a href="https://github.com/qoretechnologies/qore/issues/7752">issue 7752</a>), and functions that are called
+      after the debugger attached are debugged, also when such native code calls them, except for the calls that code compiled at <tt>-O3</tt> made part of the expression that uses their
       result (as in <tt>f(x).size()</tt> or <tt>g()[1]</tt>), replaced by the value that they return, or replaced by
       the body of an object's method: they give the debugger no function events in such a running function
       (<a href="https://github.com/qoretechnologies/qore/issues/7697">issue 7697</a>).

@@ -20,7 +20,7 @@
           "message": "Ein GitHub-Personal Access Token, gesendet als Bearer-Token.\n\n**Zum Erhalten:** **Einstellungen > Entwicklereinstellungen > Persönliche Zugriffstoken**. Ein feingranularer Token ist auf ausgewählte Repositories und Berechtigungen beschränkt und ist die engere Wahl; ein klassischer Token verwendet Berechtigungen wie `repo`.\n\nLassen Sie dies leer, um stattdessen den OAuth2-Fluss zu verwenden."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Zugriffstoken"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

@@ -234,7 +234,30 @@ class TenantTarget inherits HttpAsyncTarget {
 }
 our HttpAsyncSocketIoController ctrl;
 our TenantTarget target;
+our Socket lsock;
 string sub feed(Socket victim) {
+    try {
+        ctrl = new HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController());
+        ctrl.start();
+        target = new TenantTarget();
+        # a listener that is registered with the controller: the result matches its entry, so that the connection is
+        # completed, which is where the server marks and aliases the accepted socket (qore#7338)
+        lsock = new Socket();
+        lsock.bind(\"127.0.0.1:0\");
+        lsock.listen();
+        try {
+            ctrl.addListener(lsock, target);
+        } catch (hash<ExceptionInfo> ex) {
+            return \"addListener \" + ex.err + \" \" + ex.desc;
+        }
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{\"spop\": new FakeAcceptOp(victim)}, lsock, target,
+            False, NOTHING, NOTHING, \"1.1\", lsock.uniqueHash());
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub feed_unregistered(Socket victim) {
     try {
         ctrl = new HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController());
         target = new TenantTarget();
@@ -684,12 +707,39 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
         {
             Socket alias = s.getServerAlias();
         }
-        p.callFunction("feed", s);
+        # the controller completes the connection of the registered listener, and the guard of the connection socket of a
+        # server refuses the sandboxed code that uses it (qore#7338): the call raises, it is not served
+        assertEq("SOCKET-SERVER-OWNED-ERROR", p.callFunction("feed", s),
+            "the tenant's controller cannot complete a connection with the connection socket of a server");
         conn.client.send("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         string got = p.callFunction("got", 2s);
         assertNeq("sent", got, "the tenant cannot write to the connection: " + got);
         assertFalse(conn.client.isDataAvailable(0), "nothing was sent");
         assertTrue(s.isServerOwned(), "the connection socket is the server's");
+    }
+
+    #! sandboxed code that feeds the connection socket of a server as an accepted connection to a controller for
+    #! which it registered no listener gets the connection closed: the controller refuses a result that matches no
+    #! listener (qore#8029); the case above registers a listener, so that the ownership check is the one that acts
+    acceptGadgetUnregisteredTest() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(TenantAcceptCode, "tenant-accept");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+
+        hash<auto> conn = getConnection();
+        on_exit conn.client.close();
+        Socket s = conn.server;
+        s.setServerOwned();
+        {
+            Socket alias = s.getServerAlias();
+        }
+        p.callFunction("feed_unregistered", s);
+        conn.client.send("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        string got = p.callFunction("got", 1s);
+        assertNeq("sent", got, "the tenant cannot write to the connection: " + got);
+        assertFalse(conn.client.isDataAvailable(0), "nothing was sent");
     }
 
     #! a handler that does I/O on the socket that it gets works in a server that sandboxed code runs: the request,

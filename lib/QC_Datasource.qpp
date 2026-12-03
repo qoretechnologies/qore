@@ -32,6 +32,8 @@
 #include <qore/QoreColumnarResult.h>
 #include "qore/intern/QC_ColumnarResult.h"
 #include "qore/intern/QC_Datasource.h"
+#include "qore/intern/qore_ds_private.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/SqlMutationContext.h"
@@ -341,6 +343,15 @@ const DBI_CAP_LOCAL_ONLY = DBI_CAP_LOCAL_ONLY;
     @since %Qore 3.0
 */
 const DBI_CAP_SENSITIVE_DBNAME = DBI_CAP_SENSITIVE_DBNAME;
+
+//! DBI capability constant: the driver declares the options that choose the connection target
+/** The setters of the options that such a driver declares as choosing the connection target count as code that chose
+    the connection in the open-time sandbox checks of a datasource; for a driver without this capability, the setter
+    of every option counts (see @ref sandbox_datasource_connect_choosers)
+
+    @since %Qore 3.0
+*/
+const DBI_CAP_DESTINATION_OPTIONS = DBI_CAP_DESTINATION_OPTIONS;
 ///@}
 
 /** @defgroup sql_mutation_effects SQL Mutation Declared Effect Constants
@@ -720,11 +731,15 @@ int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, num
       @ref Qore::SQL::DatasourcePool "DatasourcePool" methods return @ref False in the child for a transaction of the
       parent
     - an inherited statement is prepared again with the child's new connection when it is used
+    - the child does not reuse the hashdecls that the parent created for the shapes of the
+      @ref Qore::SQL::Datasource::selectTyped() "typed results" of a connection: the child creates its own for its
+      results; values that the child inherited keep their types
     .
     The memory that the driver uses for an inherited connection and its statements is not freed in the child, since
     the driver could only free it by using the connection; it stays allocated until the child process ends.  This is
-    a fixed amount for each inherited connection and statement: the connections that the child opens itself are freed
-    normally.\n\n
+    a fixed amount for each inherited connection and statement.  The typed result hashdecls that a datasource
+    inherited (also a closed one) are kept allocated as well.  The connections that the child opens itself, and the
+    hashdecls that it creates, are freed normally.\n\n
     The parent's objects are not affected: the parent keeps using its sessions and transactions normally.
 
     @par Thread Resource Handling
@@ -1006,6 +1021,7 @@ Datasource new_ds = ds.copy();
 Datasource::copy() {
     self->setPrivate(CID_DATASOURCE, ds->copy());
 }
+
 
 //! Opens a connection to the datasouce, using the connection parameters already set; an exception is thrown if any errors occur
 /** If the connection is already open, then no action is taken; in a child process created with
@@ -2612,4 +2628,72 @@ bool Datasource::reportMutationStreamProgress(int consumed_bytes) [flags=NAMED_A
 */
 bool Datasource::reportMutationStreamEnd(int consumed_bytes, bool ok = True) [flags=NAMED_ARGS] {
     return !ds->reportMutationStreamEnd(consumed_bytes, ok, xsink);
+}
+
+//! A snapshot of the code that creates datasources for code that only uses them (qore#7910)
+/** A datasource records the code that chose its connection, also the functional domains of the code that library
+    code acts for (see @ref sandbox_datasource_connect_choosers).  Library code that creates datasources for its caller
+    from a configuration that its own creator chose (as a
+    @ref DbDataProvider::DatasourceConnection "DatasourceConnection" does) keeps a snapshot that the creator's code
+    created with the configuration: a datasource that newDatasource() creates has the configuration of the snapshot,
+    and every record of the code that chose its connection has the functional domains of the code that created the
+    snapshot, never those of the code that uses it, as using a datasource is not choosing its connection.  The
+    restrictions, sandbox and policy of the code that creates the datasource are recorded as for any datasource: a
+    sandbox that governs it still governs the connection.
+
+    A snapshot records only the code that creates it, and keeps the configuration that it was created with: code
+    restricted from a functional domain creates only snapshots restricted from it, and a snapshot cannot be serialized.
+
+    @since %Qore 3.0
+*/
+qclass DatasourceCreatorSnapshot [dom=DATABASE; arg=DatasourceCreatorSnapshot* s; ns=Qore::SQL];
+
+//! Creates a snapshot of the calling code with the configuration of the datasources that it creates
+/** @param config the configuration of the datasources, in the form of the
+    @ref Qore::SQL::Datasource::constructor(hash<auto>) "Datasource constructor" that takes a hash
+
+    @par Example:
+    @code{.py}
+DatasourceCreatorSnapshot snapshot({"type": "pgsql", "user": "user", "pass": "pass", "db": "db"});
+    @endcode
+*/
+DatasourceCreatorSnapshot::constructor(hash<auto> config) {
+    self->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
+        new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), qore_get_caller_restricted_domains()));
+}
+
+//! Creates a snapshot of the calling code with the configuration of the datasources that it creates
+/** @param config the configuration of the datasources, as a datasource string, in the form of the
+    @ref Qore::SQL::Datasource::constructor(string) "Datasource constructor" that takes a string
+*/
+DatasourceCreatorSnapshot::constructor(string config) {
+    self->setPrivate(CID_DATASOURCECREATORSNAPSHOT,
+        new DatasourceCreatorSnapshot(QoreValue(config->refSelf()), qore_get_caller_restricted_domains()));
+}
+
+//! Copies the snapshot
+/** The copy has the configuration and the functional domains of the original
+*/
+DatasourceCreatorSnapshot::copy() {
+    s->ref();
+    self->setPrivate(CID_DATASOURCECREATORSNAPSHOT, s);
+}
+
+//! Returns a new datasource with the configuration of the snapshot, whose connection is chosen by the code that created the snapshot
+/** Every record of the code that chose the connection of the new datasource (its creator and the setters of its
+    connection values and options) has the functional domains of the code that created the snapshot; the restrictions,
+    sandbox and policy of the calling code are recorded as for any datasource.  A value or option that the calling
+    code sets on the datasource afterwards is recorded as the calling code's.
+
+    @return a new datasource, which is not connected
+
+    @throw DATASOURCE-PARSE-ERROR, DATASOURCE-UNSUPPORTED-DATABASE and the other errors of the
+    @ref Qore::SQL::Datasource "Datasource" constructor
+*/
+Datasource DatasourceCreatorSnapshot::newDatasource() {
+    ReferenceHolder<QoreListNode> cargs(new QoreListNode(autoTypeInfo), xsink);
+    cargs->push(s->getConfig().refSelf(), xsink);
+    // the records that the creation makes have the domains of the snapshot
+    QoreDatasourceCallerDomainsHelper domains(s->getDomains());
+    return QC_DATASOURCE->execConstructor(*cargs, xsink);
 }

@@ -24,7 +24,7 @@
           "message": "La chiave API di Tally usata per l'autenticazione; inviata come intestazione `Authorization: Bearer`.\n\nOttieni la tua chiave API dalle impostazioni del tuo account [Tally](https://tally.so/settings/api)"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

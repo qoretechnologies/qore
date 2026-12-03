@@ -529,7 +529,10 @@ auto sub added() { return run(auto sub () { object o = make(); return o.added();
         # the first loads of library modules
         assertEq("42", res."first-load"."library-module", mode + ": a declaring library module loaded first by a "
             "PO_NO_FILESYSTEM loader");
-        assertRegex("^\"", res."first-load"."undeclared-module-class", mode + ": refused");
+        # an undeclared library module has its own options (qore#6874): it is not refused to a loader with a
+        # restriction class, as it is not to a PO_NO_UNCONTROLLED_APIS loader (below); a module that is not library
+        # code takes the restrictions of its first loader (see aotModuleTest())
+        assertEq("42", res."first-load"."undeclared-module-class", mode + ": library module with its own options");
         # a library module loaded first by a PO_NO_EXTERNAL_PROCESS loader: its own Program's restriction refuses its
         # code neither at parse time nor at run time (a call resolved at run time), for a caller that does not impose
         # the restriction; for a sandboxed caller, the result is that of the baseline
@@ -573,7 +576,7 @@ auto sub added() { return run(auto sub () { object o = make(); return o.added();
         assertRegex("^\"[A-Z-]+\"$", res."first-load"."library-module-ext-dynamic-sandboxed-refusing",
             mode + ": a refusing sandbox refuses");
         assertEq(res."first-load"."undeclared-module-baseline", res."first-load"."undeclared-module-class",
-            mode + ": an undeclared library module loaded first by a PO_NO_NETWORK loader is refused as by a "
+            mode + ": an undeclared library module loaded first by a PO_NO_NETWORK loader is treated as by a "
             "PO_NO_UNCONTROLLED_APIS loader");
 
         hash<string, string> base = res.uncontrolled;
@@ -649,7 +652,10 @@ public auto sub aot_value() { return (new UncontrolledProbe::Probe()).value(); }
         f.close();
         string loader = dir.path + DirSep + "loader.q";
         f.open2(loader, O_WRONLY | O_CREAT | O_TRUNC);
+        # the module's directory is prepended to the module path of the loader's Program, so the module is not library
+        # code and takes the restrictions of the Program that loads it first (qore#6874)
         f.write("%modern
+%prepend-module-path " + dir.path + "
 Program p(PO_NEW_STYLE | ARGV[0].toInt());
 try {
     p.parse(\"%requires UncontrolledClassesAot\nauto sub t() { return aot_value(); }\", \"loader\");
@@ -659,8 +665,8 @@ try {
 }
 ");
         f.close();
-        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s:%s",
-            libqore_dir, libqore_dir, libqore_dir, dir.path, ENV.QORE_MODULE_DIR ?? "");
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s",
+            libqore_dir, libqore_dir, libqore_dir, ENV.QORE_MODULE_DIR ?? "");
         hash<string, int> opts = {
             "uncontrolled": PO_NO_UNCONTROLLED_APIS,
             "filesystem": PO_NO_FILESYSTEM,
@@ -693,9 +699,11 @@ try {
         }
         assertEq("42", aot.none);
         assertEq("42", aot."process-control");
+        # a PO_NO_UNCONTROLLED_APIS loader cannot load native code from outside the module path at all
+        # (LOAD-MODULE-ERROR); a loader with a restriction class may, and is refused the image, which uses the domain
         assertNeq("42", aot.uncontrolled);
         foreach string opt in (Classes) {
-            assertEq(aot.uncontrolled, aot{opt}, "AOT: " + opt);
+            assertEq("AOT-MODULE-RESTRICTED", aot{opt}, "AOT: " + opt);
         }
     }
 }

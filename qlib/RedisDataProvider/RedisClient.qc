@@ -95,6 +95,26 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         bool connected = False;
     }
 
+    #! Restores the client; code restricted from the network cannot deserialize one (qore#6943)
+    /** A deserialized client is created without its constructor, whose @ref Qore::DOM_NETWORK "NETWORK" domain
+        would refuse such code; it would connect to the server of its data with the module's access
+    */
+    private:internal deserializeMembers(*hash<auto> members) {
+        check_creator_domain_access(DOM_NETWORK, "deserializing a Redis client");
+        # the members with initializers are initialized here, as this method is defined
+        sock = new Qore::Socket();
+        host = "localhost";
+        port = DefaultPort;
+        db = 0;
+        connect_timeout = DefaultConnectTimeout;
+        io_timeout = DefaultTimeout;
+        tls = False;
+        # the socket and the connection state are not data, and the logger of the parent class is not this class's
+        self += members - ("sock", "connected", "logger");
+        # a deserialized client is not connected
+        connected = False;
+    }
+
     #! Creates the Redis client with the given options
     /** @param opts a hash with the following keys:
         - \c host: the Redis server hostname (default: "localhost")
@@ -106,8 +126,14 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         - \c timeout: operation timeout (default: 30s)
         - \c tls: whether to use TLS (default: False)
         - \c ssl_opts: TLS/SSL context options
+        - \c no_connect: if @ref True "True", the client is not connected by the constructor (default: False)
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(*hash<auto> opts) {
+    constructor(*hash<auto> opts) [dom=NETWORK] {
         if (opts.host) {
             host = opts.host;
         }
@@ -143,8 +169,13 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     /** @param url the Redis URL in the format: redis://[username:password@]host[:port][/db]
                    or rediss://... for TLS connections
         @param do_connect if True (the default), connect immediately
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string url, bool do_connect = True) {
+    constructor(string url, bool do_connect = True) [dom=NETWORK] {
         parseUrl(url);
         if (do_connect) {
             connect();

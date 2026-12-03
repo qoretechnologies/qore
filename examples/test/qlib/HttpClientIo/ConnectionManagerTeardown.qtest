@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - each case runs in a child process that sets its own --exec-mode
-# test-platform: macos - HTTP/1.1 client connections and their poll operations released at the end of the process
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved

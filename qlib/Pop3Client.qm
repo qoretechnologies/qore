@@ -98,6 +98,9 @@ if (!h) {
     @section pop3client_relnotes Pop3Client Module Release Notes
 
     @subsection pop3client_v2_1 Pop3Client 2.1
+    - the constructors of the client are in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted
+      from the network cannot create a client, and a UNIX domain socket is refused to code restricted from the file
+      system (\c PERMISSION-DENIED; <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - URL errors give the URL without its password
     - the new \c max_response_size option limits the data of a multi-line response, such as a message, which was kept in
       memory without a limit; a longer line of a response than the maximum line size of the socket raises
@@ -333,8 +336,17 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
         username or password in the URL cannot be sent as it is (see @ref checkCredentials())
         @throw POP3-CONFIG-ERROR conflicting credentials were given, or the \c username, \c password or \c token
         option cannot be sent as it is (see @ref checkCredentials())
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
+
+        @throw PERMISSION-DENIED the target is a UNIX domain socket and the calling code is restricted from the file
+            system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string url, *hash<auto> opts) {
+    constructor(string url, *hash<auto> opts) [dom=NETWORK] {
         # set logger, if any
         logger = remove opts.logger;
 
@@ -371,6 +383,11 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
             }
         } else { # here hurl.path must be set
             connect = hurl.path;
+        }
+        # a UNIX domain socket is a file: not for a creator restricted from the file system (qore#6943)
+        if (connect =~ /^\// && SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
+            throw "PERMISSION-DENIED", sprintf("the UNIX domain socket %y cannot be used: the calling code is "
+                "restricted from the FILESYSTEM functional domain", connect);
         }
 
         *string username = getString(opts, "username");
@@ -2617,14 +2634,14 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
             },
             "options": {
                 "connect_timeout": <ConnectionOptionInfo>{
-                    "display_name": "Connect Timeout",
+                    "display_name": "Connect timeout",
                     "short_desc": "The connect timeout in milliseconds",
                     "type": "timeout",
                     "desc": "The connect timeout in milliseconds",
                     "default_value": Pop3Client::DefaultConnectTimeout.durationMilliseconds(),
                 },
                 "io_timeout": <ConnectionOptionInfo>{
-                    "display_name": "I/O Timeout",
+                    "display_name": "I/O timeout",
                     "short_desc": "The I/O timeout in milliseconds",
                     "type": "timeout",
                     "desc": "The I/O timeout in milliseconds",
@@ -2645,7 +2662,7 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
                     "sensitive": True,
                 },
                 "token": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token",
+                    "display_name": "Authorization token",
                     "short_desc": "Set an authorization token for an SASL XOAUTH2 login",
                     "type": "string",
                     "desc": "Any authorization token to use for the connection; will be used for SASL XOAUTH2 "

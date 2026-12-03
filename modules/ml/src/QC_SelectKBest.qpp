@@ -12,12 +12,19 @@
 #include "QC_SelectKBest.h"
 #include "ml_common.h"
 
+#include <algorithm>
+
 //! Selects the top k features based on a scoring function
 /** Computes a score for each feature with respect to the target variable,
     then keeps only the top-k scoring features. Two scoring functions are
     supported:
     - \c "f_classif": ANOVA F-statistic (for classification targets)
     - \c "mutual_info": discretized mutual information (for any target type)
+
+    Target values that are not numbers form one class.  A feature with a value that is not a number has a score that
+    is not a number with \c "f_classif", and such scores rank below all others; with \c "mutual_info", the values
+    of a feature that are not numbers are counted in a bin of their own, and the bins span the finite values of the
+    feature, with infinite values in the first or the last bin.
 
     @par Example:
     @code{.py}
@@ -38,16 +45,17 @@ qclass SelectKBest [arg=QoreSelectKBest* skb; ns=Qore::ML; vparent=AbstractMLTra
 
 //! Creates a SelectKBest selector
 /** @param options optional hash with:
-    - \c k (int): number of features to select (default 10)
+    - \c k (int): number of features to select (default 10); 1 or more, and a value greater than the number of
+      features (including any value above 2147483647) selects all features
     - \c score_func (string): scoring function — "f_classif" or "mutual_info" (default "f_classif")
 */
 SelectKBest::constructor(*hash<auto> options) {
-    int k = 10;
+    int64 k = 10;
     std::string score_func = "f_classif";
     if (options) {
         QoreValue v = options->getKeyValue("k");
         if (!v.isNullOrNothing()) {
-            k = (int)v.getAsBigInt();
+            k = v.getAsBigInt();
         }
         v = options->getKeyValue("score_func");
         if (!v.isNullOrNothing()) {
@@ -57,10 +65,11 @@ SelectKBest::constructor(*hash<auto> options) {
     }
     if (k < 1) {
         xsink->raiseException("ML-SELECT-K-BEST-ERROR",
-            "k must be >= 1, got %d", k);
+            "k must be >= 1, got " QLLD, k);
         return;
     }
-    self->setPrivate(CID_SELECTKBEST, new QoreSelectKBest(k, score_func));
+    // a k greater than the number of features selects all features
+    self->setPrivate(CID_SELECTKBEST, new QoreSelectKBest((int)std::min<int64>(k, INT32_MAX), score_func));
 }
 
 //! SelectKBest objects cannot be copied

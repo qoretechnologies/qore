@@ -39,9 +39,9 @@ string sub example(string str) {
     <tt>f(auto x)</tt>, a call with an argument of type \c Obj calls <tt>f(Obj x)</tt>.  A variant selected at parse
     time can still not
     match at run time only because of the state of a value, which declared types do not describe: an argument that has
-    no value (a member or variable of the type that was not assigned); then the variant is resolved again at run time,
-    as for a call resolved at run time, with the arguments as given.  A deleted object keeps its class for the
-    selection of a variant (see @ref overloading_deleted_objects).
+    no value (a member or variable of the type that was not assigned), or a deleted object or a list or hash freed
+    under a weak reference, which are no value for a type (see @ref overloading_deleted_objects); then the variant is
+    resolved again at run time, as for a call resolved at run time, with the arguments as given.
 
     A call through a @ref call_reference "call reference" is always resolved at run time: a reference names a function or method, not one of its variants, so the variant of an overloaded function or
     method is selected each time the reference is called, with the arguments of that call.
@@ -62,16 +62,25 @@ string sub example(string str) {
     arguments, and <tt>v(x)</tt> calls <tt>v(*string)</tt>.
 
     @section overloading_deleted_objects Deleted Objects And Overloading
-    A deleted object keeps its class for the selection of a variant: it matches a parameter of its class, or of a
-    parent class of its class, as the object did before it was deleted, at parse time and at run time and in every
-    @ref execution_modes "execution mode", so a call selects the same variant for an object whether it has been
-    deleted or not.  For example, with <tt>f(Obj x)</tt> and <tt>f(auto x)</tt>, <tt>f(o)</tt> calls
-    <tt>f(Obj x)</tt> also when \c o is a deleted object, and with <tt>f(Obj x)</tt> and <tt>f(int x)</tt> it calls
-    <tt>f(Obj x)</tt> instead of raising \c RUNTIME-OVERLOAD-ERROR.  A deleted object is passed to a parameter of a
-    class type as it is: calling one of its methods there raises \c OBJECT-ALREADY-DELETED, and reading one of its
-    members gives no value.  A parameter of type @ref object_type "object" does not accept a deleted object, which
-    raises \c RUNTIME-TYPE-ERROR when the variant is called.  The @ref instanceof "instanceof operator" does not
-    match a deleted object.
+    A deleted object, and a list or hash freed under a @ref weak_assignment_operator "weak reference", are no value for
+    a parameter type (see @ref type_deleted_values): a variant is selected for them as for @ref nothing, at parse time
+    and at run time and in every @ref execution_modes "execution mode", for a function, a method or a closure.  A
+    parameter of a class type, of type @ref object_type "object" or of any other type that does not accept
+    @ref nothing does not match a deleted object: with <tt>f(Obj x)</tt> alone, <tt>f(o)</tt> raises
+    \c RUNTIME-OVERLOAD-ERROR when \c o is a deleted object, and with <tt>f(Obj x)</tt> and <tt>f(*int x)</tt> it calls
+    <tt>f(*int x)</tt> with no value; a parameter of type <tt>*Obj</tt>, <tt>*object</tt> or <tt>*int</tt> takes it
+    as @ref nothing, and one of type @ref softlist_type "softlist<int>" or <tt>*softlist&lt;int&gt;</tt> as an empty
+    list.  The @ref instanceof "instanceof operator" does not match a deleted object either.
+
+    @anchor deleted_object_member_reads
+    A read of a member of a deleted object gives no value when the object is reached from outside it (through a
+    variable, a member, a list element or a hash value that holds it, with the \c . or <tt>{}</tt> operators, also
+    with @ref exists "exists"), as a deleted object is no value; in a method of the deleted object, a read of a member
+    of \c self (by its name, or as <tt>self.</tt><em>member</em>) raises \c OBJECT-ALREADY-DELETED, as a method call or
+    a member write on a deleted object does, and in a @ref closure "closure" of the deleted object a read of a member by
+    its name does, while \c self is no value there (so <tt>self.</tt><em>member</em> gives no value); this holds in
+    every @ref execution_modes "execution mode" and in compiled code, and no member gate or accessor of a deleted
+    object runs.
 
     @section overloading_named_arguments Named Arguments And Overloading
     Named-argument calls are resolved by applying the argument names to each accessible candidate variant's own

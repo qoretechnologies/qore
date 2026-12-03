@@ -1,0 +1,293 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that wait for the mutexes of an ml pipeline's step models
+#
+# ml-pipeline-lock.qtest
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ml
+
+%exec-class MlPipelineLockTest
+
+#! An MLPipeline call uses one fitted state of each of its steps (qore#7896)
+/** A pipeline call is held by the debug-build hold points of the module after its first step, and then a step object
+    of the pipeline is refitted directly on another thread.  The refit must wait for the pipeline call, which holds the
+    locks of all of its steps for the whole call (and the wait releases the hold), so that the call's result comes from
+    one fit of each step.  Pipelines that share step objects in the opposite order must not wait for each other's
+    locks.  No timing is involved: a held thread is released when another thread waits for its lock, or by the test
+    when the other thread has finished without waiting.
+*/
+class MlPipelineLockTest inherits QUnit::Test {
+    public {
+        const X = (
+            (1.0, 2.0),
+            (2.0, 1.0),
+            (3.0, 5.0),
+            (4.0, 3.0),
+            (5.0, 4.0),
+            (6.0, 1.0),
+        );
+
+        const Y = (5.0, 4.0, 13.0, 10.0, 13.0, 8.0);
+
+        #! data for the direct refits, of the same width
+        const OtherX = (
+            (10.0, 200.0),
+            (20.0, 100.0),
+            (35.0, 500.0),
+            (40.0, 300.0),
+            (55.0, 400.0),
+            (60.0, 100.0),
+        );
+
+        const OtherY = (500.0, 100.0, 900.0, 300.0, 700.0, 200.0);
+
+        const Rows = (
+            (1.5, 2.5),
+            (3.5, 0.5),
+        );
+    }
+
+    constructor() : Test("MlPipelineLock", "1.0") {
+        addTestCase("predictMatrix() uses one fit of each step", \predictTest());
+        addTestCase("transformMatrix() uses one fit of each step", \transformTest());
+        addTestCase("a direct refit of a step waits for a pipeline fit", \fitTest());
+        addTestCase("ml_serialize() of a pipeline takes one fit of each step", \serializeTest());
+        addTestCase("pipelines that share steps in the opposite order do not deadlock", \sharedStepsTest());
+        addTestCase("a step object that is in a pipeline twice", \duplicateStepTest());
+        addTestCase("a pipeline of more steps than the locks keep inline", \manyStepsTest());
+        set_return_value(main());
+    }
+
+    #! skips a test case that needs the hold points, which are only in debug builds
+    private bool skipNoHooks() {
+        if (!exists_function("ml_dbg_state_hold_arm")) {
+            testSkip("the hold points of the ml module are only in debug builds");
+            return True;
+        }
+        return False;
+    }
+
+    predictTest() {
+        if (skipNoHooks()) {
+            return;
+        }
+        ML::StandardScaler s1();
+        ML::MinMaxScaler s2();
+        ML::LinearRegression lr();
+        ML::MLPipeline p();
+        p.addStandardScaler("s1", s1);
+        p.addMinMaxScaler("s2", s2);
+        p.addLinearRegression("lr", lr);
+        p.fitMatrixWithTarget(X, Y);
+        list<hash<auto>> expected = p.predictMatrix(Rows);
+        hash<auto> r = runHeld("pipeline-step", auto sub () { return p.predictMatrix(Rows); },
+            sub () { s2.fitMatrix(OtherX); });
+        checkHeld(r);
+        # the prediction of the pipeline's fit: not the first step's output scaled by the refitted second step
+        assertEq(expected, r.result);
+        checkContended(r);
+    }
+
+    transformTest() {
+        if (skipNoHooks()) {
+            return;
+        }
+        ML::StandardScaler s1();
+        ML::MinMaxScaler s2();
+        ML::MLPipeline p();
+        p.addStandardScaler("s1", s1);
+        p.addMinMaxScaler("s2", s2);
+        p.fitMatrix(X);
+        list<list<float>> expected = p.transformMatrix(Rows);
+        hash<auto> r = runHeld("pipeline-step", auto sub () { return p.transformMatrix(Rows); },
+            sub () { s2.fitMatrix(OtherX); });
+        checkHeld(r);
+        assertEq(expected, r.result);
+        checkContended(r);
+    }
+
+    fitTest() {
+        if (skipNoHooks()) {
+            return;
+        }
+        ML::StandardScaler s1();
+        ML::LinearRegression lr();
+        ML::MLPipeline p();
+        p.addStandardScaler("s1", s1);
+        p.addLinearRegression("lr", lr);
+        # the model of the direct refit alone
+        ML::LinearRegression ref();
+        ref.fitMatrix(OtherX, OtherY);
+        hash<auto> r = runHeld("pipeline-step", sub () { p.fitMatrixWithTarget(X, Y); },
+            sub () { lr.fitMatrix(OtherX, OtherY); });
+        checkHeld(r);
+        # the direct refit came after the pipeline's fit, which it waited for
+        assertEq(ref.getModelInfo(), lr.getModelInfo());
+        checkContended(r);
+    }
+
+    serializeTest() {
+        if (skipNoHooks()) {
+            return;
+        }
+        ML::StandardScaler s1();
+        ML::LinearRegression lr();
+        ML::MLPipeline p();
+        p.addStandardScaler("s1", s1);
+        p.addLinearRegression("lr", lr);
+        p.fitMatrixWithTarget(X, Y);
+        list<hash<auto>> expected = p.predictMatrix(Rows);
+        hash<auto> r = runHeld("pipeline-step", auto sub () { return ml_serialize(p); },
+            sub () { lr.fitMatrix(OtherX, OtherY); });
+        checkHeld(r);
+        ML::MLPipeline restored = cast<ML::MLPipeline>(ml_deserialize(r.result));
+        # the serialized pipeline is the pipeline of its fit, not its scaler with the refitted estimator
+        assertEq(expected, restored.predictMatrix(Rows));
+        checkContended(r);
+    }
+
+    sharedStepsTest() {
+        if (skipNoHooks()) {
+            return;
+        }
+        ML::StandardScaler sa();
+        ML::MinMaxScaler sb();
+        # two pipelines of the same two step objects in the opposite order, so that every lock of each is shared
+        ML::MLPipeline p1();
+        p1.addStandardScaler("sa", sa);
+        p1.addMinMaxScaler("sb", sb);
+        ML::MLPipeline p2();
+        p2.addMinMaxScaler("sb", sb);
+        p2.addStandardScaler("sa", sa);
+        p1.fitMatrix(X);
+        p2.fitMatrix(X);
+        list<list<float>> expected1 = p1.transformMatrix(Rows);
+        list<list<float>> expected2 = p2.transformMatrix(Rows);
+        # the first pipeline is held with the first of the shared steps' locks, and the second waits for it; with the
+        # locks taken in the order of each pipeline's steps, the second would take the other lock first, and the two
+        # would wait for each other forever (the test would hang rather than fail)
+        list<list<float>> second;
+        hash<auto> r = runHeld("pipeline-first-step-lock", auto sub () { return p1.transformMatrix(Rows); },
+            sub () { second = p2.transformMatrix(Rows); });
+        checkHeld(r);
+        assertEq(expected1, r.result);
+        assertEq(expected2, second);
+        checkContended(r);
+    }
+
+    #! a step object in a pipeline twice is locked once (it would deadlock otherwise); runs in release builds too
+    duplicateStepTest() {
+        ML::StandardScaler s();
+        ML::LinearRegression lr();
+        ML::MLPipeline p();
+        p.addStandardScaler("s1", s);
+        p.addStandardScaler("s2", s);
+        p.addLinearRegression("lr", lr);
+        p.fitMatrixWithTarget(X, Y);
+        list<hash<auto>> result = p.predictMatrix(Rows);
+        assertEq(2, result.size());
+        assertEq(2, p.transformMatrix(Rows).size());
+        binary blob = ml_serialize(p);
+        assertEq(result, cast<ML::MLPipeline>(ml_deserialize(blob)).predictMatrix(Rows));
+    }
+
+    #! more than 8 steps, which take storage of their own for their locks; runs in release builds too
+    manyStepsTest() {
+        ML::MLPipeline p();
+        ML::StandardScaler shared();
+        for (int i = 0; i < 10; ++i) {
+            p.addStandardScaler("s" + i, i % 3 ? new ML::StandardScaler() : shared);
+        }
+        p.addLinearRegression("lr", new ML::LinearRegression());
+        p.fitMatrixWithTarget(X, Y);
+        list<hash<auto>> result = p.predictMatrix(Rows);
+        assertEq(2, result.size());
+        assertEq(result, cast<ML::MLPipeline>(ml_deserialize(ml_serialize(p))).predictMatrix(Rows));
+    }
+
+    #! checks that neither call failed and that the work was held
+    private checkHeld(hash<auto> r) {
+        if (r.error) {
+            throw r.error.err, r.error.desc, r.error.arg;
+        }
+        assertTrue(r.held, "a thread was held at the point");
+    }
+
+    #! checks that the other call waited for the lock of the held call
+    private checkContended(hash<auto> r) {
+        assertTrue(r.contended, "the other call waited for a lock that the held call holds");
+    }
+
+    #! runs the work, which is held at the point, and then the other call on another thread
+    /** @return a hash with \c result: the result of the work, \c error: an exception of the work or of the other
+        call, \c held: the work was held at the point, and \c contended: the other call waited for a lock of the held
+        work
+    */
+    private hash<auto> runHeld(string point, code work, code other) {
+        call_function("Qore::ML::ml_dbg_state_hold_arm", point);
+        Counter work_done(1);
+        auto work_result;
+        *hash<ExceptionInfo> work_error;
+        background sub () {
+            on_exit {
+                # releases the hold also if the work failed before the point, so that the test does not wait for it
+                call_function("Qore::ML::ml_dbg_state_hold_release");
+                work_done.dec();
+            }
+            try {
+                work_result = work();
+            } catch (hash<ExceptionInfo> ex) {
+                work_error = ex;
+            }
+        }();
+        bool held = call_function("Qore::ML::ml_dbg_state_hold_wait");
+
+        Queue q();
+        Counter other_done(1);
+        background sub () {
+            on_exit {
+                other_done.dec();
+            }
+            try {
+                other();
+                q.push({});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"error": ex});
+            }
+        }();
+        # the other call has finished: with the steps' locks held by the pipeline call, only after the held work was
+        # released by the other call's wait for a lock; without them, while the work is still held
+        hash<auto> rv = q.get();
+        hash<auto> info = call_function("Qore::ML::ml_dbg_state_hold_release");
+        work_done.waitForZero();
+        other_done.waitForZero();
+        if (work_error) {
+            rv.error = work_error;
+        }
+        return rv + info + {"held": held && info.held, "result": work_result};
+    }
+}

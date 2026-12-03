@@ -78,10 +78,10 @@ auto sub connect(int port) {
         # the policy allows the connection
         assertEq("CONNECTED", p.callFunction("connect", port));
         # a policy that cannot be resolved denies it
-        assertEq("NETWORK-ACCESS-DENIED", call_function("dbg_socket_drop_network_policy",
+        assertEq("NETWORK-ACCESS-DENIED", call_function("dbg_sandbox_drop_policy",
             auto sub () { return p.callFunction("connect", port); }));
         # trusted code without a policy is not affected
-        assertEq(True, call_function("dbg_socket_drop_network_policy", bool sub () {
+        assertEq(True, call_function("dbg_sandbox_drop_policy", bool sub () {
             Socket s();
             s.connect("127.0.0.1:" + port);
             s.close();

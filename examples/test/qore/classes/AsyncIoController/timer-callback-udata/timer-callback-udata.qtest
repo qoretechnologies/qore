@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+%requires ../../../../TestInterpreter.qm
+%requires ../../../../ExecModeHarness.qm
+
+%exec-class TimerCallbackUdataTest
+
+#! The timer callback receives the user data of every timer, whatever its type (issue #7952)
+/** An integer, a float or a boolean given as the user data of a timer was not delivered to the timer callback: the
+    TimerEventInfo hash had no udata key.  The worker adds a timer with each kind of data, one at a time, and reports
+    what the callback, which takes the documented hash<TimerEventInfo> type, received; it runs in every execution mode.
+*/
+class TimerCallbackUdataTest inherits QUnit::Test {
+    public {
+        #! the expected output of the worker; see timer-callback-udata-worker.q
+        const Expected = (
+            "int|set|integer|42",
+            "zero|set|integer|0",
+            "negative|set|integer|-5",
+            "float|set|float|1.5",
+            "true|set|bool|True",
+            "false|set|bool|False",
+            "number|set|number|2.5",
+            "string|set|string|\"s\"",
+            "date|set|date|2026-11-28 10:00:00.000000 +00:00",
+            "list|set|list<int>|[1, 2]",
+            "hash|set|hash<string, int>|{a: 1}",
+            "null|set|NULL|<NULL>",
+            "no data|unset|nothing|null",
+            "int, deadline|set|integer|7",
+        );
+    }
+
+    constructor() : Test("TimerCallbackUdataTest", "1.0") {
+        addTestCase("timer user data of every type in every execution mode", \modesTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        string worker = get_script_dir() + "/timer-callback-udata-worker.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("'%s' -b --exec-mode=%s '%s'",
+                TestInterpreter::qore_interpreter(), mode, worker), ExecModeHarness::NativeCheck::Jit);
+            list<string> lines = (map $1, out.split("\n"), $1.val());
+            assertEq(Expected, lines, mode);
+        }
+    }
+}

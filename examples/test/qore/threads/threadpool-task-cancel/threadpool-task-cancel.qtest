@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation of ThreadPool and async I/O callback worker threads and their task teardown
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ThreadPoolTaskCancelTest
+
+#! A cancellation request addresses the task that runs on a ThreadPool or async I/O callback worker when it is made
+#! (issue #7948)
+/** A request made during a task cancels that task and ends with it; a request made while the worker runs no task (here
+    while it releases the thread-local data of its last task) applies to no task: the next task runs uncancelled, also
+    when the request is scoped to the sandboxed Program whose code the next task runs, and the pool stops normally.
+    The same holds for the callbacks that the async I/O dispatcher runs on its worker threads.
+*/
+class ThreadPoolTaskCancelTest inherits QUnit::Test {
+    public {
+        #! the expected results of each case; see threadpool-task-cancel-worker.q
+        const Expected = {
+            "between host": "next:F:none",
+            "between host, sandboxed task": "next:F:none",
+            "between sandboxed": "next:F:none",
+            "between, then stop": "stopped",
+            "during host": "task:T:during,next:F:none",
+            "during sandboxed": "task:T:during,next:F:none",
+            "dispatcher between host": "next:F:none",
+            "dispatcher between sandboxed": "next:F:none",
+            "dispatcher during": "task:T:during,next:F:none",
+        };
+    }
+
+    constructor() : Test("ThreadPoolTaskCancelTest", "1.0") {
+        addTestCase("requests during and between tasks in every execution mode", \modesTest());
+        addTestCase("requests during and between tasks on the IR tier", \irTierTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(getCommand(mode), ExecModeHarness::NativeCheck::Jit));
+        }
+    }
+
+    irTierTest() {
+        checkOutput(ExecModeHarness::IRTierName, ExecModeHarness::run_ir_tier(getCommand("tiered")));
+    }
+
+    private string getCommand(string mode) {
+        return sprintf("'%s' -b --exec-mode=%s '%s' %s", TestInterpreter::qore_interpreter(), mode,
+            get_script_dir() + "/threadpool-task-cancel-worker.q", mode);
+    }
+
+    private checkOutput(string mode, string out) {
+        hash<string, string> results;
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            list<string> l = line.split("|");
+            if (l.size() != 2) {
+                fail(sprintf("%s: unexpected output line %y", mode, line));
+            }
+            results{l[0]} = l[1];
+        }
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            assertEq(i.value, results{i.key}, sprintf("%s: %s", mode, i.key));
+        }
+        assertEq(Expected.size(), results.size(), mode + ": the number of cases");
+    }
+}

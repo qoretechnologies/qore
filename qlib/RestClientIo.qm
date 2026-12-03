@@ -52,7 +52,7 @@ module RestClientIo {
     url = "https://qore.org";
     license = "MIT";
     # the module's own code waits between request retries with usleep()
-    # and defers thread cancellation while it completes a request (defer_thread_cancel())
+    # and defers thread cancellation while it completes or cancels a request (defer_thread_cancel())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
@@ -564,9 +564,24 @@ hash<RestResponseInfo> resp = f.get(30s);
             underlying stream handle to send a protocol-level cancellation (RST_STREAM,
             STOP_SENDING, etc.) and reject the internal Promise.
 
+            The cancellation completes even when the calling thread has already been cancelled or its
+            @ref Qore::Program "Program" interrupted, as when a wait for the response ends with \c THREAD-CANCELLED:
+            it runs with thread cancellation deferred (see @ref Qore::defer_thread_cancel() "defer_thread_cancel()"),
+            so the locks it takes cannot end it before the request is cancelled, and the request is not left running.
+            The pending cancellation is raised at the next cancellation point after this method returns.  Callers,
+            including code of a @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" Program, therefore need no
+            thread control of their own to cancel a request when a wait for it ends.
+
             @return True if the cancellation was initiated, False if already complete
         */
         bool cancel() {
+            # the module's own code, deferred for any caller: a short cleanup that takes locks but performs no
+            # remote I/O, which a pending cancellation must not interrupt
+            return defer_thread_cancel(\cancelIntern());
+        }
+
+        #! Cancels the in-flight HTTP request; called with thread cancellation deferred
+        private bool cancelIntern() {
             if (raw_future.isDone()) {
                 return False;
             }
@@ -741,7 +756,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             /** The creator of the client, or for a client that the connection of the host created for code that was lent
                 it, the host that the creator proof is of; code that a sandbox restricts and that is not this program
                 is refused by the methods that give the options, the OAuth2 options and the tokens of the client
-                (see checkSecretCaller())
+                (see SandboxManager::checkSecretAccess())
             */
             transient *int owner_pgm_id;
         }
@@ -1596,32 +1611,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
         }
 
-        #! Raises an exception if restricted code that is not the owner of the client asks for its secrets (qore#7861)
-        /** The options that a client was created with hold its tokens, passwords, API keys and proxy credentials, and its
-            OAuth2 options its client secret and refresh token: code that a sandbox restricts, and that was lent the
-            client, uses the client with them but does not read them
-
-            @param what what the calling code asks for
-
-            @throw PERMISSION-DENIED the calling code is restricted by a sandbox and is not the owner of the client
-        */
-        private:internal checkSecretCaller(string what) {
-            bool restricted;
-            try {
-                restricted = SandboxManager::isRestricted();
-            } catch (hash<ExceptionInfo> ex) {
-                restricted = True;
-            }
-            if (!restricted) {
-                return;
-            }
-            *int caller = SandboxManager::getCallerProgramId();
-            if (!exists caller || !exists owner_pgm_id || caller != owner_pgm_id) {
-                throw "PERMISSION-DENIED", sprintf("code that a sandbox restricts cannot take the %s of a REST client "
-                    "that it does not own", what);
-            }
-        }
-
         #! Copying is not supported
         private copy() {
             throw "COPY-ERROR", "RestClientIo objects cannot be copied";
@@ -1629,7 +1618,16 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         #! Returns the target URL
         string getUrl() {
+            # a URL with credentials is a secret of the client; the URL without them is not (see getSafeUrl())
+            if (urlHasCredentials()) {
+                SandboxManager::checkSecretAccess(owner_pgm_id, "URL");
+            }
             return url;
+        }
+
+        #! Returns @ref True if the URL of the client has user information (credentials)
+        private:internal bool urlHasCredentials() {
+            return url =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/;
         }
 
         #! Returns the target URL with any password masked for safe display/logging
@@ -1643,7 +1641,20 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         #! Returns the underlying connection manager
+        #! Returns the owner of the client for the classes that override a getter that gives a secret (qore#7863)
+        /** An override of such a getter (getToken(), getDefaultHeaders(), getUrl(), getConnectionManager()) checks the
+            caller itself with SandboxManager::checkSecretAccess() and this owner: a call of the base class's getter
+            from the override would see the override, which is library code, as its caller
+
+            @return the program id of the owner of the client, see SandboxManager::checkSecretAccess()
+        */
+        private:hierarchy *int getSecretOwner() {
+            return owner_pgm_id;
+        }
+
         HttpClientIo::HttpClientConnectionManager getConnectionManager() {
+            # the manager holds the connections, the cookies and the proxy credentials of the client (qore#7863)
+            SandboxManager::checkSecretAccess(owner_pgm_id, "connection manager");
             return mgr;
         }
 
@@ -1700,7 +1711,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 translated to \c protocol)
         */
         hash<auto> getConstructorOptions() {
-            checkSecretCaller("options");
+            SandboxManager::checkSecretAccess(owner_pgm_id, "options");
             # the caller's options may be narrowed (e.g. hash<string, string> for {"url": "..."}); callers add
             # values of other types to the returned hash, such as a token or flags, to create another client
             hash<auto!> rv = saved_opts;
@@ -1967,6 +1978,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         /** @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
             logger of an object that its sandbox did not create (see
             @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
+            @throw PERMISSION-DENIED code that a sandbox restricts tried to change the logger of a client whose
+            connection manager it does not own; the client's logger is not changed
         */
         setLogger(*LoggerInterface logger) {
             # checked before the logger is passed on to the connection manager (issue 6842)
@@ -4678,6 +4691,8 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Returns the hash of default headers
         hash<auto> getDefaultHeaders() {
+            # the headers hold the credentials that the client sends (qore#7863)
+            SandboxManager::checkSecretAccess(owner_pgm_id, "default headers");
             AutoReadLock al(config_lock);
             return headers;
         }
@@ -4722,6 +4737,7 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Returns any token set for the connection
         *string getToken() {
+            SandboxManager::checkSecretAccess(owner_pgm_id, "token");
             AutoReadLock al(config_lock);
             return token_val;
         }
@@ -4817,7 +4833,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** @return a hash of OAuth2 option values
         */
         hash<auto> getOAuth2Options() {
-            checkSecretCaller("OAuth2 options");
+            SandboxManager::checkSecretAccess(owner_pgm_id, "OAuth2 options");
             return getOAuth2OptionsIntern();
         }
 
@@ -4888,7 +4904,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw OAUTH2-ERROR if OAuth2 is not configured or token acquisition fails
         */
         hash<auto> getNewToken() {
-            checkSecretCaller("tokens");
+            SandboxManager::checkSecretAccess(owner_pgm_id, "tokens");
             date ts;
             {
                 AutoReadLock al(config_lock);

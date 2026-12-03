@@ -247,8 +247,9 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
             return False;
         }
 
-        # Get the webhook signing key
-        *string signing_key = getWebhookSigningKey();
+        # Get the webhook signing key; read from the member, as the public getter refuses restricted code, for which
+        # a lent provider verifies the signatures of the webhooks too
+        *string signing_key = webhook_signing_key;
         if (!signing_key) {
             log(LoggerLevel::WARN, "verifyWebhookSignature: no webhook signing key configured, skipping verification");
             # Allow through if no signing key is configured (for backwards compatibility)

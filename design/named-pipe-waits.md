@@ -50,8 +50,9 @@ returns data clears it, as do closing the file and changing its descriptor).  Ev
 records it: `readData()`, the character reads of `readLine()`, the poll read of `ReadOnlyFile::startPollRead()`
 (`FileReadPollState`) and `FileInputStream::readNonBlock()`.  While it is set:
 
-- a read with a wait (`readData()`) and `FileInputStream::readNonBlock()` return the end again unless the pipe has
-  data at once, which `qore_fd_readable_now()` tells without the registry below; `File::isDataAvailable()` reports
+- a read with a wait (`readData()`), a read of the reads of lines, characters and binary integers
+  (`qore_qf_private::read()`, see below) and `FileInputStream::readNonBlock()` return the end again unless the pipe
+  has data at once, which `qore_fd_readable_now()` tells without the registry below; `File::isDataAvailable()` reports
   the end at once;
 - the descriptor is in a process-wide registry (`qore_fifo_end_read_set()`, `QorePollCompat.cpp`; a leaf lock with
   a fork handler, keyed by descriptor and checked against its device and inode), and `qore_select_poll()` reports a
@@ -68,11 +69,33 @@ module's `qore_cancellable_poll()` given a plain descriptor, or `Socket::poll()`
 module, after a read of the descriptor outside a File returned the end; it waits until a new writer connects and
 writes or closes.
 
+## The end missed by a blocking read
+
+On Darwin a named pipe is a pair of local sockets, and a blocking `read(2)` that starts while the writer is still open
+can miss the end of the pipe and wait for ever: `soreceive()` drops the socket lock before it sleeps (to update the
+sender, `uipc_rcvd()`), a last close in that gap sets `SS_CANTRCVMORE` and wakes nobody, and `soreceive()` then
+rechecks only for data before `sbwait()` (issues #7998, #8008).  `select(2)` does not lose it: the close sets the
+condition under the read socket's lock, under which `soo_select()` checks and registers.  Measured (4 processes at
+once, the writer opening first): a threaded C reader of a named pipe hung 41 times in 160,000 rounds, while a reader
+of an anonymous pipe (`pipe_read()`, which checks for the end and sleeps under the pipe lock) or of a socket pair hung
+in none of 160,000 each.  Linux (`pipe_read()`, `unix_stream_data_wait()`) and FreeBSD (`pipe_read()`) check for the
+end and sleep under one lock, so they have no such gap.
+
+`readData()` waits before it reads.  The other reads of a file (`qore_qf_private::read()`: the character reads of
+`readLine()`, `readUntil()` and `getchar()`, `readCheck()` for the binary integers, and the decoder of a stateful
+encoding) wait on Darwin as well when the descriptor is a named pipe or a socket (the receive path of both is
+`soreceive()`): with `qore_fd_readable_now()` first, then the cancellable wait of `qore_fd_wait_ready()`, and at the
+end that a read has returned as `readData()` does.  The kind of the descriptor is found out with `fstat()` at the
+first read after it changes (`read_wait`, reset by an open, a close, a redirect and `makeSpecial()`), so a read of a
+regular file, an anonymous pipe or a device checks a flag only; on other platforms the code is not compiled.  A
+descriptor changed outside the File (`dup2()` over a standard stream by other code) keeps the kind found before.
+
 ## Wait sites
 
 | Site | Wait |
 |------|------|
 | `qore_qf_private::readData()` (File reads with a wait), `File::isDataAvailable()` | `qore_cancellable_poll()` |
+| `qore_qf_private::read()` (reads of lines, characters and binary integers; Darwin) | `qore_cancellable_poll()` |
 | `StdoutOutputStream`, `StderrOutputStream` (blocked writes) | `qore_cancellable_poll()` |
 | `InputStream::readWithTimeout()`, `OutputStream::writeWithTimeout()` | `qore_poll_compat()` |
 | stream pumps of sockets (`qore_socket_poll_fd_revents_now()`), the `Socket::poll()` pre-check | `qore_poll_compat()` |
@@ -81,6 +104,8 @@ writes or closes.
 | `FileInputStream::readNonBlock()`, `FileOutputStream::writeNonBlock()` (checks that do not wait) | `qore_poll_compat()` (`FileStreamIo.h`) |
 
 Not affected: the backquote operator (anonymous pipes), socket waits, the terminal reads of `linenoise`, File reads
-without a wait (`read(2)` returns 0 at the end), and the `poll(2)` fallback of the event loop (not used on Darwin).
+without a wait on other platforms than Darwin (`read(2)` returns 0 at the end), and the `poll(2)` fallback of the
+event loop (not used on Darwin).
 
-Tests: `examples/test/qore/classes/File/FileFifo.qtest` and `examples/test/module-cpp-api/fifo/fifo-waits.qtest`.
+Tests: `examples/test/qore/classes/File/FileFifo.qtest`, `examples/test/qore/classes/File/FileFifoReadEnd.qtest`
+and `examples/test/module-cpp-api/fifo/fifo-waits.qtest`.

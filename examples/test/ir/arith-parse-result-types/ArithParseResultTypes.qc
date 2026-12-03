@@ -13,11 +13,14 @@
     IR tier and as AOT executables (qcc -O0 and -O3) must be that of the AST interpreter, whose results are checked with
     the expected results below.
 
-    - arith-result-cases.q (parts 1-4, 6 and 7: IR and JIT, tiered and the IR tier, AOT -O0 and -O3 of the cases of +
-      and -, AOT -O3 and -O0 of the cases of * and /): +, -, * and / applied to parameters of plain, or-nothing, union
+    - arith-result-cases.q (parts 1-4 and 6-9: IR, tiered, AOT -O0 and -O3 of the cases of + and -, AOT -O3 and -O0
+      of the cases of * and /, the IR tier and JIT): +, -, * and / applied to parameters of plain, or-nothing, union
       and container types, with the result in a list literal; an AOT compile of all of them took up to 78 s of CPU
       time alone in a debug build and was killed at the runner's 300 s limit under load, so each AOT part compiles
-      half of them (the parse defines OnlyAddSub and OnlyMulDiv of the script)
+      half of them (the parse defines OnlyAddSub and OnlyMulDiv of the script); nearly all the time of a run in an
+      execution mode is the compilation of its 2,304 cases, to IR (8 s of CPU in a debug build, 12 s on the IR tier)
+      and to native code (20 s for JIT and for tiered execution), and parts 1 and 2, which ran two of them each,
+      exceeded the limit under load too (qore#8137), so each part runs one of them
     - arith-list-cases.q (part 5): list + list, list + element and element + list for list and element types (plain,
       soft, or-nothing, typed and untyped), with the result in a list literal in a named function
     - arith-container-cases.q (part 5): map expressions over typed lists, whose element type is the parse result type
@@ -159,11 +162,15 @@ class ArithParseResultTypesBase inherits QUnit::Test {
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
             ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
-        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+        # the generated top-level fixtures are split functions whose compile cost is over the default budget, which
+        # would keep them on the IR tier (qore#8296): they test native code generation, so they have no budget
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_MAX_LLVM_INSTRUCTIONS=0", libqore_dir, libqore_dir);
 
         addPartCase(1, "matrix cases: AST semantics", \astTest(), (MatrixScript, MatrixCount, MatrixExpected));
-        addPartCase(1, "matrix cases: IR and JIT", \modesTest(), (MatrixScript, ("ir", "jit"), False));
-        addPartCase(2, "matrix cases: tiered and IR tier", \modesTest(), (MatrixScript, ("tiered",), True));
+        addPartCase(1, "matrix cases: IR", \modesTest(), (MatrixScript, ("ir",), False));
+        addPartCase(9, "matrix cases: JIT", \modesTest(), (MatrixScript, ("jit",), False));
+        addPartCase(2, "matrix cases: tiered", \modesTest(), (MatrixScript, ("tiered",), False));
+        addPartCase(8, "matrix cases: IR tier", \modesTest(), (MatrixScript, (), True));
         addPartCase(3, "matrix cases of + and -: AOT -O0", \aotTest(), (MatrixScript, True, ("-O0",), "OnlyAddSub"));
         addPartCase(4, "matrix cases of + and -: AOT -O3", \aotTest(), (MatrixScript, True, ("-O3",), "OnlyAddSub"));
         addPartCase(5, "container cases: AST semantics", \astTest(),

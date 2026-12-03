@@ -1,0 +1,106 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# a module whose class has a destructor that runs folds with implicit argument contexts but reads no implicit
+# arguments itself, so that its compiled body (as an AOT module) sets no argument context of its own; see
+# implicit-fold-argv.qtest (qore#5809)
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%requires qore >= 2.0
+
+module ImplicitFoldArgvDtor {
+    version = "1.0";
+    desc = "a destructor that runs folds with implicit argument contexts";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ImplicitFoldArgvDtor {
+public hashdecl DtorHash {
+    auto a;
+    auto b;
+}
+
+#! the log of the objects released
+public class DtorLog {
+    public {
+        list<string> lines;
+    }
+}
+
+#! an object whose destructor runs folds with new hash<> bodies, reading no implicit argument itself
+public class DtorObj {
+    public {
+        DtorLog log;
+        string n;
+        int depth;
+    }
+
+    constructor(DtorLog l, string nn, int d = 0) {
+        log = l;
+        n = nn;
+        depth = d;
+    }
+
+    destructor() {
+        auto h = foldl new hash<DtorHash>(("a": $1, "b": $2)).a + $2, (1, 2, 3);
+        auto hr = foldr new hash<DtorHash>(("a": $1, "b": $2)).a + $2, (1, 2, 3);
+        auto d = depth
+            ? foldl new hash<DtorHash>(("a": $2)).a,
+                (new DtorObj(log, n + "a", depth - 1), new DtorObj(log, n + "b", depth - 1))
+            : NOTHING;
+        log.lines += sprintf("released %s %d %d %s", n, h, hr, d ? d.n : "-");
+    }
+}
+
+#! an iterator whose getValue() creates a new DtorObj object, so that only the current element is alive
+public class DtorIt inherits AbstractIterator {
+    public {
+        DtorLog log;
+        string p;
+        int i = 0;
+        int n;
+        int depth;
+    }
+
+    constructor(DtorLog l, string pp, int nn, int d = 0) {
+        log = l;
+        p = pp;
+        n = nn;
+        depth = d;
+    }
+
+    bool next() {
+        ++i;
+        return i <= n;
+    }
+
+    auto getValue() {
+        return new DtorObj(log, p + i, depth);
+    }
+
+    bool valid() {
+        return i > 0 && i <= n;
+    }
+}
+}

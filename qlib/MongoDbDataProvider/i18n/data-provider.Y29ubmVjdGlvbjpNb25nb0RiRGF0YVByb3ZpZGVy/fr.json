@@ -16,7 +16,7 @@
           "message": "Durée d'attente maximale pour établir une connexion, envoyée en tant qu'option URI `connectTimeoutMS`."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Délai d'expiration de connexion"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Nom que ce client signale au serveur, envoyé en tant qu'option URI `appName`.\n\nAtlas l'affiche à côté de chaque opération dans le suivi du cluster, ce qui permet de distinguer la charge d'une application de celle d'une autre. Valeur par défaut : `qore-mongodb` si cette option et l'URL ne définissent pas de nom."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.display_name": {
-          "source": "Application Name",
+          "source": "Application name",
           "message": "Nom de l'application"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Base de données contenant les identifiants de l'utilisateur, envoyée en tant qu'option URI `authSource`.\n\nAtlas stocke les utilisateurs de base de données dans `admin`, qui est également la base par défaut utilisée par le serveur lorsque cette option n'est pas définie ; définissez-la uniquement si les identifiants sont stockés ailleurs."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.display_name": {
-          "source": "Authentication Database",
+          "source": "Authentication database",
           "message": "Base de données d'authentification"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Base de données utilisée lorsque l'action ne précise pas de base, et base d'authentification par défaut lorsque `authsource` n'est pas définie."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.display_name": {
-          "source": "Default Database",
+          "source": "Default database",
           "message": "Base de données par défaut"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Durée d’attente pour une réponse sur une connexion établie, envoyée comme option URI `socketTimeoutMS`.\n\nC’est le seul délai qui limite un serveur ayant terminé la connexion TCP et cessant de répondre – un `mongod` bloqué, un pare-feu supprimant un flux établi, une correspondance NAT périmée, un conteneur suspendu – car `connect_timeout` et `server_selection_timeout` ont tous deux terminé avant l’attente d’une réponse.\n\n**Il s’applique à toutes les opérations du client**, donc il doit être plus long que la requête la plus lente que la connexion est censée exécuter ; pour limiter une requête de surveillance non supervisée, définissez `ping_timeout` plutôt que de réduire ce délai."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.display_name": {
-          "source": "Socket Timeout",
+          "source": "Socket timeout",
           "message": "Délai d’attente de connexion"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Durée d’attente pour trouver un serveur adapté, envoyée comme option URI `serverSelectionTimeoutMS`.\n\nC’est le délai sur lequel une connexion à un cluster inatteignable attend réellement, car le pilote sélectionne un serveur avant de se connecter à l’un d’eux."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.display_name": {
-          "source": "Server Selection Timeout",
+          "source": "Server selection timeout",
           "message": "Délai de sélection du serveur"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.short_desc": {
@@ -100,7 +100,7 @@
           "message": "La limite supérieure pour une seule ping de connexion.\n\nUne ping s'exécute sans surveillance, à intervalles réguliers, dans un thread sur lequel quelque chose d'autre attend, de sorte qu'elle est limitée indépendamment des délais d'attente applicables aux opérations de données : le client utilisé pour la ping limite `connectTimeoutMS`, `serverSelectionTimeoutMS` et `socketTimeoutMS` à cette valeur, quelle que soit l'URL ou les autres options, et le client retourné pour les opérations de données reste inchangé."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.display_name": {
-          "source": "Ping Timeout",
+          "source": "Ping timeout",
           "message": "Délai d'attente de la ping"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.short_desc": {

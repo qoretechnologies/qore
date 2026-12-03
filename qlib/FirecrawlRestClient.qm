@@ -185,7 +185,7 @@ public class FirecrawlRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Firecrawl API key for authentication",
                     "type": "string",
                     "desc": "The Firecrawl API key used for authentication; sent as a Bearer token in the "

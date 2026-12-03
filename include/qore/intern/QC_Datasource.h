@@ -53,6 +53,59 @@ DLLLOCAL extern QoreClass* QC_ABSTRACTSQLSTATEMENT;
 
 DLLLOCAL QoreClass* initDatasourceClass(QoreNamespace& ns);
 
+DLLEXPORT extern qore_classid_t CID_DATASOURCECREATORSNAPSHOT;
+DLLLOCAL extern QoreClass* QC_DATASOURCECREATORSNAPSHOT;
+DLLLOCAL QoreClass* initDatasourceCreatorSnapshotClass(QoreNamespace& ns);
+
+//! The private data of a DatasourceCreatorSnapshot object (qore#7910)
+/** Immutable after construction: the configuration of the datasources that it creates and the functional domains of
+    the code that created it, which the records of the code that chose their connections have
+*/
+class DatasourceCreatorSnapshot : public AbstractPrivateData {
+public:
+    //! creates the snapshot with the given configuration (a datasource string or hash, whose reference it takes)
+    DLLLOCAL DatasourceCreatorSnapshot(QoreValue config, const QoreParseOptions& domains)
+            : config(config), domains(domains) {
+    }
+
+    //! returns the configuration (not referenced)
+    DLLLOCAL QoreValue getConfig() const {
+        return config;
+    }
+
+    //! returns the functional domains of the code that created the snapshot
+    DLLLOCAL const QoreParseOptions& getDomains() const {
+        return domains;
+    }
+
+    //! releases the configuration with the caller's exception sink when the last reference is released
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) {
+        if (ROdereference()) {
+            config.discard(xsink);
+            config = QoreValue();
+            delete this;
+        }
+    }
+
+    DLLLOCAL virtual void deref() {
+        ExceptionSink xsink;
+        deref(&xsink);
+    }
+
+protected:
+    DLLLOCAL virtual ~DatasourceCreatorSnapshot() {
+        // released by deref() before, unless never referenced
+        if (!config.isNothing()) {
+            ExceptionSink xsink;
+            config.discard(&xsink);
+        }
+    }
+
+private:
+    QoreValue config;
+    const QoreParseOptions domains;
+};
+
 // mutation observer hashdecls; see design/datasource-mutation-observer.md
 DLLLOCAL TypedHashDecl* init_hashdecl_SqlMutationInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_SqlMutationEventInfo(QoreNamespace& ns);

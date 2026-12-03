@@ -104,7 +104,8 @@ class FailedObjectGraphsTest inherits QUnit::Test {
             assertEq(constructed, FailedGraphNode::constructed);
             assertEq(destroyed, FailedGraphNode::destroyed);
             assertEq(1, FailedGraphNode::escaped.size());
-            FailedGraphNode escaped = FailedGraphNode::escaped[0];
+            # the escaped object is deleted: a class type takes it as no value (qore#7779)
+            auto escaped = FailedGraphNode::escaped[0];
             assertThrows("OBJECT-ALREADY-DELETED", \escaped.getLabel());
             FailedGraphNode::escaped = ();
             assertEq("root", original.getLabel());
@@ -152,7 +153,8 @@ class FailedObjectGraphsTest inherits QUnit::Test {
             assertThrows("GRAPH-RESTORE-ERROR", \Serializable::deserialize(), (state,));
             assertEq(destroyed, FailedGraphNode::destroyed);
             assertEq(1, FailedGraphNode::escaped.size());
-            FailedGraphNode escaped = FailedGraphNode::escaped[0];
+            # the escaped object is deleted: a class type takes it as no value (qore#7779)
+            auto escaped = FailedGraphNode::escaped[0];
             assertThrows("OBJECT-ALREADY-DELETED", \escaped.getLabel());
             FailedGraphNode::escaped = ();
             auto restored = Serializable::deserialize(Serializable::serializeToData(value));
@@ -213,7 +215,8 @@ class FailedObjectGraphsTest inherits QUnit::Test {
         assertThrows("DERIVED-GRAPH-ERROR", \Serializable::deserialize(), (bad,));
         assertEq(destroyed, FailedGraphNode::destroyed);
         assertEq(1, FailedGraphNode::escaped.size());
-        FailedGraphNode escaped = FailedGraphNode::escaped[0];
+        # the escaped object is deleted: a class type takes it as no value (qore#7779)
+        auto escaped = FailedGraphNode::escaped[0];
         assertThrows("OBJECT-ALREADY-DELETED", \escaped.getLabel());
         FailedGraphNode::escaped = ();
         FailedGraphDerived restored = Serializable::deserialize(good);

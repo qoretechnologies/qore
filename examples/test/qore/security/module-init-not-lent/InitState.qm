@@ -1,0 +1,99 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! a module for module-init-not-lent.qtest, which the test loads through a module path that it prepends, so that it is
+#! not library code: the objects that its initialization creates (in its init closure and in the initializers of
+#! its constants and static members) are the module's state, which is not lent (qore#7870)
+
+%modern
+
+module InitState {
+    version = "1.0";
+    desc = "probe of the objects that a module that is not library code creates in its initialization";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        InitState::Registry::init();
+    };
+}
+
+public namespace InitState {
+    #! an object whose methods tell whether the code that calls them is restricted
+    public class Probe {
+        #! returns the domains that the calling code is restricted from, of the file system, the network and external
+        #! information (the domains that a lent object lends)
+        string probe() {
+            list<string> rv = ();
+            if (SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
+                rv += "FILESYSTEM";
+            }
+            if (SandboxManager::isCallerRestricted(DOM_NETWORK)) {
+                rv += "NETWORK";
+            }
+            if (SandboxManager::isCallerRestricted(DOM_EXTERNAL_INFO)) {
+                rv += "EXTERNAL_INFO";
+            }
+            return rv ? rv.join(",") : "none";
+        }
+
+        #! loads a module by its path and returns the object that its initialization created
+        Probe loadLate(string path, string name) {
+            load_module(path);
+            return InitState::Registry::getLate(name);
+        }
+    }
+
+    #! created by the initializer of a namespace constant
+    public const NsProbe = new Probe();
+
+    #! the module's registry of objects
+    public class Registry {
+        public {
+            #! created by the initializer of a class constant
+            const ClassProbe = new Probe();
+            #! created by the initializer of a static member
+            static Probe StaticProbe = new Probe();
+            #! created by the module's init closure
+            static *Probe InitProbe;
+            #! created when code calls getLazy() first
+            static *Probe LazyProbe;
+            #! the functions that return the objects of the modules that a lent method loads, by module name
+            static hash<string, code> LateGetters = {};
+        }
+
+        #! called by the module's init closure
+        static init() {
+            InitProbe = new Probe();
+        }
+
+        static Probe getNsConst() {
+            return NsProbe;
+        }
+
+        static Probe getClassConst() {
+            return ClassProbe;
+        }
+
+        static Probe getStatic() {
+            return StaticProbe;
+        }
+
+        static Probe getInit() {
+            return InitProbe;
+        }
+
+        #! creates the object when it is called first: by the host's code, it is lent
+        static Probe getLazy() {
+            if (!LazyProbe) {
+                LazyProbe = new Probe();
+            }
+            return LazyProbe;
+        }
+
+        #! returns the object of the module with the given name that a lent method loaded
+        static Probe getLate(string name) {
+            return call_function(LateGetters{name});
+        }
+    }
+}

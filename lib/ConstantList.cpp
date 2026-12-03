@@ -282,7 +282,8 @@ ConstantEntry::ConstantEntry(const ConstantEntry& old)
 QoreValue ConstantEntry::getParseValue(const QoreProgramLocation* consumer_loc) const {
     if (domain && parse_check_restriction(domain)) {
         parse_error(consumer_loc ? *consumer_loc : *loc, "parse options do not allow access to constant '%s' "
-            "(functional domain: %s)", getName(), qore_describe_source_domains(domain).c_str());
+            "(functional domain: %s)", getName(),
+            qore_describe_source_domains(qore_parse_options_denied_domains(parse_get_parse_options(), domain)).c_str());
         return QoreValue();
     }
     return runtime_ref ? QoreValue(static_cast<AbstractQoreNode*>(runtime_ref)) : val;
@@ -298,7 +299,8 @@ bool ConstantEntry::checkRuntimeDomain(ExceptionSink* xsink) const {
     }
     if (xsink) {
         xsink->raiseException("INVALID-CONSTANT-ACCESS", "parse options do not allow access to constant '%s' "
-            "(functional domain: %s)", getName(), qore_describe_source_domains(domain).c_str());
+            "(functional domain: %s)", getName(),
+            qore_describe_source_domains(qore_parse_options_denied_domains(runtime_get_parse_options(), domain)).c_str());
     }
     return false;
 }
@@ -542,7 +544,7 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
     ConstantEntryInitHelper ceih(*this);
 
-    if (!val.hasNode()) {
+    if (!val.hasNode() && !parseTypeInfo) {
         return 0;
     }
 
@@ -554,12 +556,8 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         QoreParseContext parse_context;
         parse_context.setFlags(PF_CONST_EXPRESSION);
 
-        // the constant names only the type parameters of its class, if any, also when it is first used in generic
-        // code (qore#7136)
-        DeclarationTypeParamScopeHelper type_param_scope;
-
-        // push parse class context
         qore_class_private* p = ptr.getClass();
+        DeclarationTypeParamScopeHelper type_param_scope(p ? p->cls : nullptr, "constant", name.c_str());
         QoreParseClassHelper qpch(p ? p->cls : nullptr, ptr.getNs());
 
         // ensure that there is no accessible local variable state
@@ -595,7 +593,9 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         {
             // the initializer is the value of the constant of the declared type (issue #5782)
             QoreParseTargetHelper target(parse_context, val, declaredTypeInfo);
-            err = parse_init_value(val, parse_context);
+            if (parse_init_value(val, parse_context)) {
+                err = -1;
+            }
         }
         if (declaredTypeInfo) {
             const QoreTypeInfo* exprTypeInfo = parse_context.typeInfo;
@@ -1013,13 +1013,25 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
 
         ConstantEntry* ce = i->second;
 
-        if (ce->getModuleName() || !get_module_context_name()) {
-            ce->ref();
-        } else {
-            ce = new ConstantEntry(*ce);
+        // the destructor does not run if the constructor fails: the entries copied and the references taken are
+        // released here (qore#7708)
+        try {
+            QORE_CLASS_COPY_FAULT_POINT();
+            if (ce->getModuleName() || !get_module_context_name()) {
+                ce->ref();
+            } else {
+                ce = new ConstantEntry(*ce);
+            }
+            try {
+                cnemap.append(cnemap_t::value_type(ce->getName(), ce));
+            } catch (...) {
+                ce->deref(nullptr);
+                throw;
+            }
+        } catch (...) {
+            clearIntern(nullptr);
+            throw;
         }
-
-        cnemap.append(cnemap_t::value_type(ce->getName(), ce));
         //printd(5, "ConstantList::ConstantList(old=%p) this=%p copying %s (%p)\n", &old, this, i->first,
         //  i->second->node);
     }

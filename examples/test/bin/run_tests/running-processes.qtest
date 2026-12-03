@@ -4,7 +4,7 @@
 
 %modern
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires FsUtil
 %requires QUnit
@@ -16,15 +16,16 @@
     watcher that BusyBox timeout leaves for up to a second after its command ended.  The processes are found first and
     examined afterwards, so a process can end in between, like such a watcher: it is not running, and does not fail
     the test, whether it is gone (CI job 213457 failed IRExecModeSmoke.qtest, whose tests had all passed, for a
-    process that was gone when it was examined) or a zombie that has not been reaped yet (CI job 213573 failed
-    StackGuardCompiled.qtest the same way for a zombie).
+    process that was gone when it was examined), exiting (PF_EXITING in its flags: CI job 266825 failed
+    CallStackGuard-1.qtest the same way for an exiting watcher, with no command line) or a zombie that has not been
+    reaped yet (CI job 213573 failed StackGuardCompiled.qtest the same way for a zombie).
 
     The function reads the /proc directory given in QORE_CI_PROC, so the cases are made with a directory tree of
     their own, where each process ID is a directory with the files that the function reads.
 */
 class RunningProcessesTest inherits QUnit::Test {
     constructor() : QUnit::Test("RunningProcessesTest", "1.0", \ARGV) {
-        addTestCase("running processes, BusyBox timeout watchers, and processes that are gone or zombies",
+        addTestCase("running processes, BusyBox timeout watchers, and processes that are gone, exiting or zombies",
             \testStates());
         addTestCase("no process", \testNone());
         set_return_value(main());
@@ -47,7 +48,8 @@ class RunningProcessesTest inherits QUnit::Test {
     #! makes the directory of a process with the given executable, command line and state (each omitted if NOTHING)
     /** The state is written as /proc/<pid>/stat has it: after the command name in parentheses
     */
-    private makeProcess(string proc, int pid, *string exe, *list<string> args, *string state, string name = "proc") {
+    private makeProcess(string proc, int pid, *string exe, *list<string> args, *string state, string name = "proc",
+            int flags = 0x400100) {
         string dir = sprintf("%s/%d", proc, pid);
         assertEq(0, mkdir(dir));
         if (exe) {
@@ -64,8 +66,8 @@ class RunningProcessesTest inherits QUnit::Test {
         if (state) {
             File f();
             f.open2(dir + "/stat", O_CREAT | O_WRONLY | O_TRUNC);
-            f.printf("%d (%s) %s 1 %d %d 0 -1 4194560 151 0 0 0 0 0 0 0 20 0 1 0 1234 5000000 300\n", pid, name, state,
-                pid, pid);
+            f.printf("%d (%s) %s 1 %d %d 0 -1 %d 151 0 0 0 0 0 0 0 20 0 1 0 1234 5000000 300\n", pid, name, state,
+                pid, pid, flags);
         }
     }
 
@@ -97,14 +99,26 @@ class RunningProcessesTest inherits QUnit::Test {
         makeProcess(proc.path, 110, "/usr/bin/qore", ("qore", "t.q"), "S", "a) Z (b");
         # a process that ended after its command line was read
         makeProcess(proc.path, 111, "/usr/bin/qore", ("qore", "u.q"));
+        # a process that is exiting but is not a zombie yet: PF_EXITING (0x4) is set in its flags, and once it has
+        # released its memory its command line is empty and its executable cannot be read, while its state is still R
+        # or D (CI job 266825 failed CallStackGuard-1.qtest, whose cases had all passed, for such a BusyBox timeout
+        # watcher, "pid 45621: ")
+        makeProcess(proc.path, 112, NOTHING, (), "R", "timeout", 0x400104);
+        makeProcess(proc.path, 113, NOTHING, (), "D", "timeout", 0x400104);
+        # the same before it released its memory
+        makeProcess(proc.path, 114, "/bin/busybox", ("timeout", "5", "sh"), "R", "timeout", 0x400104);
+        # a process in the middle of an exec, whose command line is empty until the new program's is set: running
+        makeProcess(proc.path, 115, "/usr/bin/qore", (), "R", "qore");
 
-        string out = runningProcesses(proc.path, (101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111));
+        string out = runningProcesses(proc.path, (101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113,
+            114, 115));
         assertEq("running 101 sleep 60 \n"
             "watcher 102\n"
             "watcher 103\n"
             "running 104 sh -c sleep 60 \n"
             "running 105 qore server.q \n"
-            "running 110 qore t.q \n", out);
+            "running 110 qore t.q \n"
+            "running 115 \n", out);
     }
 
     testNone() {

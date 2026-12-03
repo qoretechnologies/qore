@@ -382,8 +382,10 @@ bool ok = conn.migrate(10s);
   (`HTTP3-MIGRATION-TIMEOUT`, the connection is not migrated); a started migration is always waited for, as it makes no
   blocking calls; a connection that closes fails its pending requests (`HTTP3-CONNECTION-CLOSED`).
 
-ngtcp2 does not refuse a migration while the validation of a previous path runs: it abandons that validation.  The only
-refusal that clears with time is "no spare connection IDs" (`NGTCP2_ERR_CONN_ID_BLOCKED`): each migration uses one of
+ngtcp2 does not refuse a migration while the validation of a previous path runs: it abandons that validation.  A
+migration also waits until the server holds a spare connection ID of the client to answer on the new path (RFC 9000
+section 5.1.1, qore#7847; see below).  The refusal of ngtcp2 that clears with time is "no spare connection IDs"
+(`NGTCP2_ERR_CONN_ID_BLOCKED`): each migration uses one of
 the spare connection IDs that the server provided and retires the ID of the path it leaves (RFC 9000 section 9.5), and
 the server replaces a retired ID with a `NEW_CONNECTION_ID` frame.  An ngtcp2 server keeps at most
 `NGTCP2_MAX_SCID_POOL_SIZE` (8) connection IDs including the retired ones (`conn_required_num_new_connection_id()`), and
@@ -391,11 +393,26 @@ it drops a retired ID only one PTO after the `RETIRE_CONNECTION_ID` frame arrive
 (`conn_remove_retired_connection_id()`), so a client can make at most 7 migrations per PTO, and the replacement comes
 on a timer, not in answer to a request.  ngtcp2 offers the client no callback for an arriving connection ID, and
 `ngtcp2_conn_initiate_immediate_migration()` refuses with `NGTCP2_ERR_CONN_ID_BLOCKED` before it changes anything, so a
-migration that is refused for that reason stays pending (`migration_blocked`) and is tried again after each read of
-incoming packets in `handleReading()`, the event that can bring a new ID; the requests made after it wait for it.  Its
-requester's timeout applies, and expires with `HTTP3-MIGRATION-TIMEOUT` ("no spare connection ID became available").
+migration that is refused for that reason stays pending (`migration_blocked`) and is tried again at the end of each
+pass of `handleReading()` (reads, timers and writes); the requests made after it wait for it.  Its requester's timeout
+applies, and expires with `HTTP3-MIGRATION-TIMEOUT` ("no spare connection ID became available").
 The client never uses an ID it was not given or one it retired: ngtcp2 takes the new path's ID from the unused IDs the
 server provided, within the client's `active_connection_id_limit` (RFC 9000 section 5.1.1).
+
+The server needs a connection ID of the client's for the new path as well (RFC 9000 section 9.5): without one, an
+ngtcp2 1.25.0 server took the migration on the connection ID of the path that the client left and later closed the
+connection with `CONNECTION_ID_LIMIT_ERROR`, and an ngtcp2 1.26.0 server stays on the path that the client left, so
+the connection stalls.  ngtcp2 does not tell the client which of its connection IDs the server holds, so
+`QuicSession::serverSpareClientCidsLocked()` counts them: the client's IDs (its first one and those that
+`get_new_connection_id` issues, until `remove_connection_id` removes them) that the server has neither used (the
+destination of a received 1-RTT packet) nor taken for the path of a migration that the client received nothing on,
+less one for each migration since the client received a packet with an ID that the server had not used before.  A
+migration whose path validation fails without the client receiving anything on the path takes none.
+`SocketQuicClientPollOperation::migrateConnection()` and `QuicSession::initiateMigration()` treat no spare ID as
+`NGTCP2_ERR_CONN_ID_BLOCKED` (the migration waits; `SocketPollOperation::migrateQuicConnection()` raises
+`QUIC-MIGRATION-ERROR`), and the client replaces the IDs that the server retires, so the wait clears.  The count takes
+an issued ID as held once its `NEW_CONNECTION_ID` frame is sent, and the order of issue for the order in which the
+server received the IDs (see `QuicSession::noteReceivedDcidLocked()`).
 `migrateAll()` drains a connection that cannot be migrated, so new requests get a new connection; errors of the
 caller (`SOCKET-SYNC-ON-IO-THREAD-ERROR`, `THREAD-CANCELLED`, `PROGRAM-INTERRUPTED`) end it instead.
 

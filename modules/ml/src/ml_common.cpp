@@ -26,8 +26,32 @@
 */
 
 #include "ml_common.h"
+#include "QoreMLModel.h"
 
 #include <limits>
+#include <new>
+
+//! Sizes a matrix for the given number of rows and columns of input data
+/** The rows of the data can be the same list or hash, so the size of the matrix is not bounded by the memory that
+    the data holds.
+
+    @return 0 if OK, -1 if an \c ML-DATA-ERROR exception was raised
+*/
+static int mlAllocMatrix(MatrixXd& matrix, size_t n_rows, size_t n_cols, ExceptionSink* xsink) {
+    try {
+        matrix.resize(static_cast<Eigen::Index>(n_rows), static_cast<Eigen::Index>(n_cols));
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-DATA-ERROR", "not enough memory for a matrix of %zu rows of %zu columns", n_rows,
+            n_cols);
+        return -1;
+    }
+    return 0;
+}
+
+#ifdef DEBUG
+#include <atomic>
+#include <condition_variable>
+#endif
 
 int mlCheckFieldKeys(const std::vector<std::string>& field_names, ExceptionSink* xsink) {
     for (size_t i = 0; i < field_names.size(); ++i) {
@@ -75,7 +99,10 @@ MatrixXd qoreListOfHashesToMatrix(const QoreListNode* data,
 
     size_t n_rows = data->size();
     size_t n_cols = field_names.size();
-    MatrixXd matrix(n_rows, n_cols);
+    MatrixXd matrix;
+    if (mlAllocMatrix(matrix, n_rows, n_cols, xsink)) {
+        return MatrixXd();
+    }
 
     for (size_t i = 0; i < n_rows; ++i) {
         QoreValue row_val = data->retrieveEntry(i);
@@ -115,7 +142,10 @@ MatrixXd qoreListOfListsToMatrix(const QoreListNode* data, ExceptionSink* xsink)
     }
 
     size_t n_rows = data->size();
-    MatrixXd matrix(n_rows, n_cols);
+    MatrixXd matrix;
+    if (mlAllocMatrix(matrix, n_rows, n_cols, xsink)) {
+        return MatrixXd();
+    }
 
     for (size_t i = 0; i < n_rows; ++i) {
         QoreValue row_val = data->retrieveEntry(i);
@@ -243,3 +273,139 @@ RowVectorXd qoreListToRowVector(const QoreListNode* list, ExceptionSink* xsink) 
     }
     return row;
 }
+
+int QoreMLModel::getRecordRow(const StateLock& lk, const QoreHashNode* record, RowVectorXd& row, const char* err,
+        const char* desc, ExceptionSink* xsink, std::vector<std::string>* names) const {
+    assert(&lk.model == this);
+    std::vector<std::string> field_names = getFieldNamesLocked();
+    if (field_names.empty()) {
+        xsink->raiseException(err, "%s", desc);
+        return -1;
+    }
+    // a result keyed by the field names cannot have a field name with a NUL character
+    if (names && mlCheckFieldKeys(field_names, xsink)) {
+        return -1;
+    }
+    RowVectorXd new_row = qoreHashToRowVector(record, field_names, xsink);
+    if (*xsink) {
+        return -1;
+    }
+    ML_DBG_HOLD_POINT("record-mapped");
+    row.swap(new_row);
+    if (names) {
+        names->swap(field_names);
+    }
+    return 0;
+}
+
+int QoreMLModel::getRecordMatrix(const StateLock& lk, const QoreListNode* data, MatrixXd& X, VectorXd& y,
+        const char* err, const char* desc, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
+    std::vector<std::string> field_names = getFieldNamesLocked();
+    std::string target_name = getTargetFieldLocked();
+    if (field_names.empty() || target_name.empty()) {
+        xsink->raiseException(err, "%s", desc);
+        return -1;
+    }
+    if (!data || data->empty()) {
+        xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
+        return -1;
+    }
+
+    size_t n_rows = data->size();
+    size_t n_cols = field_names.size();
+    MatrixXd new_X(n_rows, n_cols);
+    VectorXd new_y(n_rows);
+    for (size_t i = 0; i < n_rows; ++i) {
+        QoreValue row_val = data->retrieveEntry(i);
+        if (row_val.getType() != NT_HASH) {
+            xsink->raiseException("ML-DATA-ERROR", "data element %zu is not a hash", i);
+            return -1;
+        }
+        const QoreHashNode* row = row_val.get<const QoreHashNode>();
+        for (size_t j = 0; j < n_cols; ++j) {
+            new_X(i, j) = mlRecordField(row, field_names[j]).getAsFloat();
+        }
+        new_y(i) = mlRecordField(row, target_name).getAsFloat();
+    }
+    ML_DBG_HOLD_POINT("record-mapped");
+    X.swap(new_X);
+    y.swap(new_y);
+    return 0;
+}
+
+#ifdef DEBUG
+namespace {
+//! the hold point of the tests of the state locks (qore#7893)
+struct MLDbgHold {
+    std::mutex m;
+    std::condition_variable cond;
+    //! true while a point is armed and not reached, read without the lock by the points that are not armed
+    std::atomic<bool> armed{false};
+    //! the armed point
+    std::string point;
+    //! a thread was held at the point
+    bool held = false;
+    //! the held thread may continue, or the hold was released before the point was reached
+    bool released = false;
+    //! a thread waited for the lock of a model or of a validator while a thread was held
+    bool contended = false;
+};
+
+MLDbgHold ml_dbg_hold;
+}
+
+void mlDbgHoldPoint(const char* point) {
+    if (!ml_dbg_hold.armed.load()) {
+        return;
+    }
+    std::unique_lock<std::mutex> lk(ml_dbg_hold.m);
+    if (!ml_dbg_hold.armed.load() || ml_dbg_hold.point != point) {
+        return;
+    }
+    ml_dbg_hold.armed.store(false);
+    ml_dbg_hold.held = true;
+    ml_dbg_hold.cond.notify_all();
+    ml_dbg_hold.cond.wait(lk, [] { return ml_dbg_hold.released; });
+}
+
+void mlDbgNoteLockWait() {
+    std::lock_guard<std::mutex> lk(ml_dbg_hold.m);
+    if (ml_dbg_hold.held && !ml_dbg_hold.released) {
+        ml_dbg_hold.contended = true;
+        ml_dbg_hold.released = true;
+        ml_dbg_hold.cond.notify_all();
+    }
+}
+
+void mlDbgHoldArm(const std::string& point) {
+    std::lock_guard<std::mutex> lk(ml_dbg_hold.m);
+    ml_dbg_hold.point = point;
+    ml_dbg_hold.held = false;
+    ml_dbg_hold.released = false;
+    ml_dbg_hold.contended = false;
+    ml_dbg_hold.armed.store(true);
+}
+
+bool mlDbgHoldWait() {
+    std::unique_lock<std::mutex> lk(ml_dbg_hold.m);
+    ml_dbg_hold.cond.wait(lk, [] { return ml_dbg_hold.held || ml_dbg_hold.released; });
+    return ml_dbg_hold.held;
+}
+
+QoreHashNode* mlDbgHoldRelease() {
+    bool held, contended;
+    {
+        std::lock_guard<std::mutex> lk(ml_dbg_hold.m);
+        ml_dbg_hold.armed.store(false);
+        ml_dbg_hold.released = true;
+        ml_dbg_hold.cond.notify_all();
+        held = ml_dbg_hold.held;
+        contended = ml_dbg_hold.contended;
+    }
+    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    h->setKeyValue("held", held, nullptr);
+    h->setKeyValue("contended", contended, nullptr);
+    return h;
+}
+#endif

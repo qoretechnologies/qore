@@ -31,6 +31,7 @@
 #include "ml_common.h"
 
 #include <random>
+#include <mutex>
 
 DLLEXPORT extern qore_classid_t CID_CROSSVALIDATOR;
 DLLLOCAL extern QoreClass* QC_CROSSVALIDATOR;
@@ -51,7 +52,9 @@ public:
         }
     }
 
-    //! Generate k-fold split indices
+    //! Generate k-fold split indices (thread-safe)
+    /** a seeded validator gives the same splits in the same order whatever the threads do
+    */
     DLLLOCAL QoreListNode* split(int n_samples, ExceptionSink* xsink);
 
     //! Getters
@@ -60,6 +63,8 @@ public:
 private:
     int n_folds;
     bool do_shuffle;
+    //! the lock of the generator: the splits draw their numbers from it one after the other (qore#7893)
+    std::mutex mtx;
     std::mt19937 rng;
 };
 

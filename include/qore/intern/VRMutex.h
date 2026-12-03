@@ -6,7 +6,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -45,6 +45,10 @@ public:
 
     // grabs the lock recursively, returns >= 0 for OK, -1 for error
     DLLLOCAL int enter(ExceptionSink *xsink);
+
+    // grabs the lock recursively without blocking, returns >= 0 for OK, -1 if another thread holds it or the lock has
+    // been deleted
+    DLLLOCAL int tryEnter();
 
     // releases the lock, returns 0 if the lock is unlocked, -1 if there are still more calls to exit
     DLLLOCAL int exit();

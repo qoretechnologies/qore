@@ -1,0 +1,388 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - exclusive creation of files and directories (O_EXCL, mkdir) and the atomic no-replace rename of the system under concurrency in a locked root directory
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The create and mkdir actions reserve a path with the exclusive option, and move and copy without overwrite never
+# replace a target: of the threads that make the same request for one absent path at the same time, exactly one
+# succeeds and the others raise PATH-EXISTS-ERROR (qore#8069).  The confinement to the root directory is unchanged.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires FileDataProvider
+
+%exec-class FileDataProviderNoReplaceTest
+
+class FileDataProviderNoReplaceTest inherits QUnit::Test {
+    private {
+        #! the test directory
+        string dir;
+        #! the root directory of the provider
+        string root;
+        #! a directory outside of the root directory
+        string outside;
+
+        #! the number of concurrent requests
+        const Threads = 12;
+
+        #! the number of rounds
+        const Rounds = 8;
+    }
+
+    constructor() : QUnit::Test("FileDataProvider no-replace", "1.0", \ARGV) {
+        addTestCase("the request and response types", \typesTest());
+        addTestCase("create with exclusive", \createExclusiveTest());
+        addTestCase("create without exclusive replaces the file", \createReplaceTest());
+        addTestCase("concurrent exclusive creates of one file", \createConcurrentTest());
+        addTestCase("a failed exclusive create keeps a file created at the path in between",
+            \createFailureKeepsReplacementTest());
+        addTestCase("mkdir with and without exclusive", \mkdirTest());
+        addTestCase("concurrent exclusive mkdirs of one directory", \mkdirConcurrentTest());
+        addTestCase("concurrent mkdirs without exclusive: exactly one creates", \mkdirConcurrentCreatedTest());
+        addTestCase("concurrent moves without overwrite to one absent target", \moveConcurrentTest());
+        addTestCase("concurrent copies without overwrite to one absent target", \copyConcurrentTest());
+        addTestCase("the confinement to the root directory is unchanged", \confinementTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("qore-fdp-no-replace-");
+        root = dir + DirSep + "root";
+        outside = dir + DirSep + "outside";
+        mkdir(root);
+        mkdir(outside);
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    typesTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        hash<string, AbstractDataField> create_fields = fdp.getChildProviderEx("create").getRequestType().getFields();
+        assertTrue(create_fields.exclusive.getType().isAssignableFrom(BoolType), "create has exclusive");
+        assertEq(False, create_fields.exclusive.getDefaultValue());
+        hash<string, AbstractDataField> mkdir_fields = fdp.getChildProviderEx("mkdir").getRequestType().getFields();
+        assertTrue(mkdir_fields.exclusive.getType().isAssignableFrom(BoolType), "mkdir has exclusive");
+        assertEq(False, mkdir_fields.exclusive.getDefaultValue());
+        hash<string, AbstractDataField> resp = fdp.getChildProviderEx("mkdir").getResponseType().getFields();
+        assertEq(("created", "path"), sort(keys resp), "the mkdir response");
+
+        # the action catalog offers the options
+        hash<string, hash<DataProviderActionInfo>> actions
+            = DataProviderActionCatalog::getActionHash(FileDataProvider::AppName);
+        hash<DataProviderActionInfo> create_action = actions.create;
+        assertTrue(exists create_action.options.exclusive, "the create action has the exclusive option");
+        hash<DataProviderActionInfo> mkdir_action = actions.mkdir;
+        assertTrue(exists mkdir_action.options.exclusive, "the mkdir action has the exclusive option");
+        assertEq(("created", "path"), sort(keys mkdir_action.output_type.getFields()), "the mkdir action output");
+    }
+
+    createExclusiveTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        AbstractDataProvider create = fdp.getChildProviderEx("create");
+        hash<auto> h = create.doRequest({"path": "ce.txt", "data": "first", "exclusive": True});
+        assertEq(root + DirSep + "ce.txt", h.path);
+        assertEq("first", readFile(root + DirSep + "ce.txt"));
+        assertThrows("PATH-EXISTS-ERROR", \create.doRequest(), {"path": "ce.txt", "data": "second",
+            "exclusive": True});
+        assertEq("first", readFile(root + DirSep + "ce.txt"), "the file is not replaced");
+
+        # binary data and the mode
+        h = create.doRequest({"path": "ce.bin", "data": <0001ff>, "exclusive": True, "mode": 0600});
+        assertEq(<0001ff>, ReadOnlyFile::readBinaryFile(root + DirSep + "ce.bin"));
+        assertEq(0600, hstat(root + DirSep + "ce.bin").mode & 0777);
+
+        # an existing directory
+        mkdir(root + DirSep + "ce-dir");
+        assertThrows("PATH-EXISTS-ERROR", \create.doRequest(), {"path": "ce-dir", "data": "x", "exclusive": True});
+        assertTrue(is_dir(root + DirSep + "ce-dir"));
+    }
+
+    createReplaceTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        AbstractDataProvider create = fdp.getChildProviderEx("create");
+        create.doRequest({"path": "cr.txt", "data": "a long first content"});
+        create.doRequest({"path": "cr.txt", "data": "second"});
+        assertEq("second", readFile(root + DirSep + "cr.txt"), "the default replaces the file as before");
+        create.doRequest({"path": "cr.txt", "data": "third", "exclusive": False});
+        assertEq("third", readFile(root + DirSep + "cr.txt"));
+    }
+
+    createConcurrentTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        for (int round = 0; round < Rounds; ++round) {
+            string name = "cc-" + round + ".pdf";
+            list<hash<auto>> reqs = map ("path": name, "data": sprintf("arrival %d: %s", $1, get_random_string(64)),
+                "exclusive": True), xrange(Threads);
+            list<auto> results = contend(fdp, "create", reqs);
+            int winner = checkOneWinner(results, "create round " + round);
+            assertEq(reqs[winner].data, readFile(root + DirSep + name), "the file is the winner's exactly");
+        }
+    }
+
+    # an exclusive create that fails after it created its file removes only its own file, never a file that another
+    # process created at the path in between (qore#8069): the test hook runs after the request created its file and
+    # before it writes it; it moves the file at the path away, if there is one, creates another file there, and raises
+    # an exception, which makes the write fail
+    createFailureKeepsReplacementTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        string sub_dir = root + DirSep + "cf";
+        mkdir(sub_dir);
+        string target = sub_dir + DirSep + "out.pdf";
+        FileDataProvider fdp({"root": root, "lock": True});
+        AbstractDataProvider create = fdp.getChildProviderEx("create");
+        *bool target_existed;
+        setCreateHook(sub (string path) {
+            assertEq(target, path, "the hook gets the target path");
+            target_existed = path_exists(path);
+            if (target_existed) {
+                rename(path, sub_dir + DirSep + "moved");
+            }
+            writeFile(path, "theirs");
+            throw "TEST-WRITE-FAILURE", "the write of the request fails";
+        });
+        on_exit setCreateHook();
+        assertThrows("TEST-WRITE-FAILURE", \create.doRequest(), {"path": "cf/out.pdf", "data": "ours",
+            "exclusive": True});
+        assertEq("theirs", readFile(target), "the file created at the path in between is kept");
+        assertFalse(target_existed, "the path is not created before the file is complete");
+        assertEq(("out.pdf",), listNames(sub_dir), "the request's own file is removed");
+
+        # a file created at the path while the request writes is kept, and the request fails
+        remove_tree(sub_dir);
+        mkdir(sub_dir);
+        setCreateHook(sub (string path) {
+            if (path_exists(path)) {
+                rename(path, sub_dir + DirSep + "moved");
+            }
+            writeFile(path, "theirs");
+        });
+        assertThrows("PATH-EXISTS-ERROR", \create.doRequest(), {"path": "cf/out.pdf", "data": "ours",
+            "exclusive": True});
+        assertEq("theirs", readFile(target), "the file created at the path in between is kept");
+        assertEq(("out.pdf",), listNames(sub_dir), "the request's own file is removed");
+
+        # without the hook, the file is created with the mode of the request
+        setCreateHook();
+        remove_tree(sub_dir);
+        mkdir(sub_dir);
+        create.doRequest({"path": "cf/out.pdf", "data": "ours", "exclusive": True, "mode": 0640});
+        assertEq("ours", readFile(target));
+        assertEq(0640, hstat(target).mode & 0777);
+        assertEq(("out.pdf",), listNames(sub_dir), "no temporary file is left");
+    }
+
+    # sets or removes the test hook of FsUtil (a debug build of the library only)
+    private static setCreateHook(*code<nothing(string)> hook) {
+        call_function("FsUtil::dbg_set_create_no_replace_hook", hook);
+    }
+
+    mkdirTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        AbstractDataProvider mk = fdp.getChildProviderEx("mkdir");
+        assertEq({"path": root + DirSep + "md", "created": True}, mk.doRequest({"path": "md"}));
+        assertEq({"path": root + DirSep + "md", "created": False}, mk.doRequest({"path": "md"}),
+            "an existing directory is not created");
+        assertThrows("PATH-EXISTS-ERROR", \mk.doRequest(), {"path": "md", "exclusive": True});
+        # with missing parents
+        assertEq({"path": root + DirSep + "md/p/q", "created": True},
+            mk.doRequest({"path": "md/p/q", "exclusive": True}));
+        assertTrue(is_dir(root + DirSep + "md/p/q"));
+        # a trailing separator names the same directory
+        assertThrows("PATH-EXISTS-ERROR", \mk.doRequest(), {"path": "md/p/q/", "exclusive": True});
+        # a file at the path is an error, also without exclusive
+        writeFile(root + DirSep + "md-file", "x");
+        assertThrows("DIR-CREATE-FAILURE", \mk.doRequest(), {"path": "md-file"});
+        assertThrows("PATH-EXISTS-ERROR", \mk.doRequest(), {"path": "md-file", "exclusive": True});
+        # a directory that cannot be created is an error
+        # (a locked provider refuses the path that cannot be resolved first: SANDBOX-ERROR)
+        assertThrows("SANDBOX-ERROR", \mk.doRequest(), {"path": "md-file/sub"});
+        FileDataProvider plain();
+        assertThrows("DIR-CREATE-FAILURE", \plain.getChildProviderEx("mkdir").doRequest(),
+            {"path": root + DirSep + "md-file" + DirSep + "sub"});
+        assertEq("x", readFile(root + DirSep + "md-file"));
+    }
+
+    mkdirConcurrentTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        for (int round = 0; round < Rounds; ++round) {
+            # also with parents that are missing
+            string name = "reservation-" + round + DirSep + "r";
+            list<hash<auto>> reqs = map ("path": name, "exclusive": True), xrange(Threads);
+            list<auto> results = contend(fdp, "mkdir", reqs);
+            int winner = checkOneWinner(results, "mkdir round " + round);
+            assertEq(True, results[winner].created);
+            assertTrue(is_dir(root + DirSep + name));
+        }
+    }
+
+    mkdirConcurrentCreatedTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        for (int round = 0; round < Rounds; ++round) {
+            string name = "shared-" + round;
+            list<hash<auto>> reqs = map ("path": name), xrange(Threads);
+            list<auto> results = contend(fdp, "mkdir", reqs);
+            assertEq(Threads, (select results, $1.typeCode() == NT_HASH).size(), "every request succeeds");
+            assertEq(1, (select results, $1.created).size(), "exactly one request created the directory");
+        }
+    }
+
+    moveConcurrentTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        for (int round = 0; round < Rounds; ++round) {
+            string base = "mv-" + round;
+            mkdir(root + DirSep + base);
+            mkdir(root + DirSep + base + DirSep + "archive");
+            list<hash<auto>> reqs;
+            list<string> contents;
+            foreach int i in (xrange(Threads)) {
+                string src = base + DirSep + "in-" + i + ".pdf";
+                contents += sprintf("delivery %d %s", i, get_random_string(64));
+                writeFile(root + DirSep + src, contents[i]);
+                reqs += {"source": src, "target": base + DirSep + "archive" + DirSep + "invoice.pdf"};
+            }
+            list<auto> results = contend(fdp, "move", reqs);
+            int winner = checkOneWinner(results, "move round " + round);
+            assertEq(contents[winner], readFile(root + DirSep + base + DirSep + "archive" + DirSep + "invoice.pdf"));
+            foreach hash<auto> r in (reqs) {
+                if ($# != winner) {
+                    assertEq(contents[$#], readFile(root + DirSep + r.source), "a loser's file is left as it was");
+                }
+            }
+        }
+    }
+
+    copyConcurrentTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        for (int round = 0; round < Rounds; ++round) {
+            string base = "cp-" + round;
+            mkdir(root + DirSep + base);
+            list<hash<auto>> reqs;
+            list<string> contents;
+            foreach int i in (xrange(Threads)) {
+                string src = base + DirSep + "in-" + i;
+                contents += sprintf("copy %d %s", i, strmul("y", 2048 * (i + 1)));
+                writeFile(root + DirSep + src, contents[i]);
+                reqs += {"source": src, "target": base + DirSep + "out"};
+            }
+            list<auto> results = contend(fdp, "copy", reqs);
+            int winner = checkOneWinner(results, "copy round " + round);
+            assertEq(contents[winner], readFile(root + DirSep + base + DirSep + "out"));
+            list<string> names = sort(listNames(root + DirSep + base));
+            assertEq(sort((map "in-" + $1, xrange(Threads)) + ("out",)), names, "no temporary file is left");
+        }
+    }
+
+    confinementTest() {
+        FileDataProvider fdp({"root": root, "lock": True});
+        writeFile(outside + DirSep + "secret", "outside");
+        # paths outside of the root directory are refused as before
+        assertThrows("SANDBOX-ERROR", \fdp.getChildProviderEx("create").doRequest(),
+            {"path": "../outside/new", "data": "x", "exclusive": True});
+        assertFalse(exists hlstat(outside + DirSep + "new"));
+        assertThrows("SANDBOX-ERROR", \fdp.getChildProviderEx("mkdir").doRequest(),
+            {"path": "../outside/d", "exclusive": True});
+        assertFalse(exists hlstat(outside + DirSep + "d"));
+        writeFile(root + DirSep + "conf-src", "inside");
+        assertThrows("SANDBOX-ERROR", \fdp.getChildProviderEx("move").doRequest(),
+            {"source": "conf-src", "target": "../outside/moved"});
+        assertThrows("SANDBOX-ERROR", \fdp.getChildProviderEx("copy").doRequest(),
+            {"source": "conf-src", "target": "../outside/copied"});
+        assertEq("inside", readFile(root + DirSep + "conf-src"));
+        assertEq(("secret",), listNames(outside), "nothing is created outside of the root directory");
+
+        if (Option::HAVE_UNIX_FILEMGT) {
+            # a symbolic link that leads outside
+            symlink(outside, root + DirSep + "out-link");
+            assertThrows("SANDBOX-ERROR", \fdp.getChildProviderEx("create").doRequest(),
+                {"path": "out-link/new", "data": "x", "exclusive": True});
+            assertThrows("SANDBOX-ERROR", \fdp.getChildProviderEx("mkdir").doRequest(),
+                {"path": "out-link/d", "exclusive": True});
+            assertEq(("secret",), listNames(outside), "nothing is created through the link");
+        }
+
+        # a read-only provider refuses the requests
+        FileDataProvider ro({"root": root, "lock": True, "readonly": True});
+        assertThrows("READONLY-ERROR", \ro.getChildProviderEx("create").doRequest(),
+            {"path": "ro-new", "data": "x", "exclusive": True});
+        assertThrows("READONLY-ERROR", \ro.getChildProviderEx("mkdir").doRequest(),
+            {"path": "ro-dir", "exclusive": True});
+        assertFalse(exists hlstat(root + DirSep + "ro-new"));
+        assertFalse(exists hlstat(root + DirSep + "ro-dir"));
+    }
+
+    #! Makes the requests in a thread each, all started together; returns their responses or error codes
+    private list<auto> contend(FileDataProvider fdp, string action, list<hash<auto>> reqs) {
+        Counter ready(reqs.size());
+        Counter go(1);
+        Queue q();
+        foreach hash<auto> req in (reqs) {
+            background runOne(fdp.getChildProviderEx(action), $#, req, ready, go, q);
+        }
+        ready.waitForZero();
+        go.dec();
+        hash<string, auto> by_index;
+        for (int k = 0; k < reqs.size(); ++k) {
+            list<auto> r = q.get();
+            by_index{r[0]} = r[1];
+        }
+        list<auto> results = ();
+        for (int k = 0; k < reqs.size(); ++k) {
+            push results, by_index{k};
+        }
+        return results;
+    }
+
+    private runOne(AbstractDataProvider prov, int i, hash<auto> req, Counter ready, Counter go, Queue q) {
+        auto result;
+        try {
+            ready.dec();
+            go.waitForZero();
+            result = prov.doRequest(req);
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+        q.push((i, result));
+    }
+
+    #! Checks that exactly one request succeeded and the others raised PATH-EXISTS-ERROR; returns the winner
+    private int checkOneWinner(list<auto> results, string label) {
+        list<auto> ok = select results, $1.typeCode() == NT_HASH;
+        assertEq(1, ok.size(), label + ": exactly one request succeeds: " + sprintf("%y", results));
+        assertEq(Threads - 1, (select results, $1 === "PATH-EXISTS-ERROR").size(),
+            label + ": the others raise PATH-EXISTS-ERROR: " + sprintf("%y", results));
+        foreach auto r in (results) {
+            if (r.typeCode() == NT_HASH) {
+                return $#;
+            }
+        }
+        return -1;
+    }
+
+    private static list<string> listNames(string path) {
+        Dir d();
+        d.chdir(path);
+        return d.listNames() ?? ();
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+        f.close();
+    }
+
+    private static string readFile(string path) {
+        return ReadOnlyFile::readTextFile(path);
+    }
+}

@@ -354,6 +354,13 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - the connection information of
+      @ref WebSocketClient::WebSocketClientDataProvider "WebSocketClientDataProvider" shows the URL of its client
+      without its password
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
+    - the debug log entry of a connection no longer shows the client's observers, which can hold credentials, and
+      a subclass can send a message that holds a credential without the message in the debug log
+      (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>)
     - new @ref WebSocketClient::WebSocketClientWithSerialization::sendDataOnConnection() "sendDataOnConnection()" sends
       a message only if the client's connection is the one with the given ID, so a message that belongs to one
       connection (a heartbeat) and was held across a reconnect is dropped instead of being sent on the new connection
@@ -400,7 +407,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       @ref WebSocketClient::WebSocketClient "WebSocketClient", as subclasses return other clients (see
       @ref override_return_types); \c getAsync() raises \c CONNECTION-ASYNC-UNSUPPORTED for a connection whose client
       is not a @ref WebSocketClient::WebSocketClientWithSerialization "WebSocketClientWithSerialization"
-    - a connection closed because a message was larger than the maximum message size of 16 MiB is reported with its
+    - the \c max_message_size constructor option sets the incoming message limit on HTTP/1.1, HTTP/2 and HTTP/3,
+      including the size after permessage-deflate decompression
+    - a connection closed because a message was larger than the maximum message size is reported with its
       close code 1009 (Message Too Big) and reason, on HTTP/1.1, HTTP/2 and HTTP/3: added
       @ref WebSocketClient::WebSocketClient::getCloseCode() "WebSocketClient::getCloseCode()" and
       @ref WebSocketClient::WebSocketClient::getCloseReason() "WebSocketClient::getCloseReason()", which return the
@@ -1710,6 +1719,9 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         #! Active/negotiated extensions
         *list<AbstractWebSocketExtension> active_extensions;
 
+        #! Maximum incoming message size in bytes, or zero for the built-in limits
+        int max_message_size = 0;
+
         #! RSV bits used by active extensions (bitmask)
         int extension_rsv_mask = 0;
 
@@ -1898,6 +1910,9 @@ WebSocketClient ws(\event(), {
           \a validator is provided
         - \c cookie: an optional cookie value (e.g., \c "name=value" or \c "n1=v1; n2=v2") sent as a
           \c Cookie header with the initial HTTP WebSocket upgrade request
+        - \c max_message_size: maximum incoming message size in bytes on HTTP/1.1, HTTP/2 and HTTP/3, also
+          applied to the decompressed payload with permessage-deflate; 0 (default) uses the 16 MiB frame limit
+          and the extension's decompression limit
         - \c extensions: a list of @ref WebSocketUtil::AbstractWebSocketExtension "AbstractWebSocketExtension" instances
           to offer to the server (e.g., @ref WebSocketUtil::PerMessageDeflateExtension for compression)
         - \c logger: an optional @ref Qore::Logger::LoggerInterface "LoggerInterface" object for internal logging
@@ -3025,7 +3040,7 @@ ws.connect();
         which has the same code as a rule), or @ref WebSocketUtil::WSCC_AbnormalClosure "WSCC_AbnormalClosure" (1006)
         when no close frame was received.  For example
         @ref WebSocketUtil::WSCC_MessageTooBig "WSCC_MessageTooBig" (1009) when a message was larger than the maximum
-        message size of 16 MiB, whether the client or the server received it.  Called in the closing callback, it
+        message size configured by the receiving endpoint. Called in the closing callback, it
         returns the code of the connection being reported closed, even when a new connection was started meanwhile.
 
         @return the close status code; 0 if no connection was closed
@@ -3432,6 +3447,21 @@ ws.setEventQueue();
     */
     send(string str) {
         logDebug("sending string: %y (open: %y)", LoggerUtil::getArgSummary(str), isOpen());
+        sendTextIntern(str);
+    }
+
+    #! Sends a string message that the caller has logged (or logged in a redacted form)
+    /** As send(string), without the debug log entry of the message, for a message that holds a credential (such as
+        the token of a login message), so that a logger cannot obtain it (qore#7887)
+
+        @param str the message to send
+
+        @throw WEBSOCKET-CLOSING-ERROR see send(string)
+        @throw WEBSOCKET-NOT-CONNECTED-ERROR see send(string)
+
+        @since WebSocketClient 2.5
+    */
+    private sendTextIntern(string str) {
         # during the close handshake of a connection taken by this client, its operation raises
         # WEBSOCKET-CLOSING-ERROR
         *object po = poll_op ?? closing_op;
@@ -3465,6 +3495,20 @@ ws.setEventQueue();
     */
     send(binary bin) {
         logDebug("sending binary: %y (open: %y)", LoggerUtil::getArgSummary(bin), isOpen());
+        sendBinaryIntern(bin);
+    }
+
+    #! Sends a binary message that the caller has logged (or logged in a redacted form)
+    /** As send(binary), without the debug log entry of the message (see sendTextIntern())
+
+        @param bin the message to send
+
+        @throw WEBSOCKET-CLOSING-ERROR see send(binary)
+        @throw WEBSOCKET-NOT-CONNECTED-ERROR see send(binary)
+
+        @since WebSocketClient 2.5
+    */
+    private sendBinaryIntern(binary bin) {
         # during the close handshake of a connection taken by this client, its operation raises
         # WEBSOCKET-CLOSING-ERROR
         *object po = poll_op ?? closing_op;
@@ -3756,6 +3800,14 @@ ws.setEventQueue();
             asyncapi_validator = AsyncApi::AsyncApi3Loader::fromUrl(http_opts.asyncapi);
             asyncapi_channel = remove http_opts.asyncapi_channel;
             remove http_opts.asyncapi;
+        }
+
+        if (http_opts.hasKey("max_message_size")) {
+            auto size = remove http_opts.max_message_size;
+            if (!size.intp() || int(size) < 0) {
+                raiseError("max_message_size must be a non-negative integer size in bytes; got %y", size);
+            }
+            max_message_size = int(size);
         }
 
         # process WebSocket extensions option
@@ -4510,7 +4562,7 @@ ws.setEventQueue();
                 # WS poll op conflict on the same fd (causes kqueue issues on macOS)
                 try { controller.cancel(ws_sock); } catch () {}
                 poll_op = new WebSocketClientPollOperation(ws_sock, transport, 0,
-                    active_extensions, timeout_ms, logger, raw_callback, on_poll_complete);
+                    active_extensions, timeout_ms, logger, raw_callback, on_poll_complete, max_message_size);
                 c.op = poll_op;
                 # Enable keepalive heartbeat (default 20s) and optional idle-timeout.
                 # The heartbeat sends a PING when recv-idle; the idle-timeout closes
@@ -4541,7 +4593,7 @@ ws.setEventQueue();
             # the poll operation to the async I/O controller. Create an adapter
             # that reads from the stream handle and parses WS frames.
             poll_op = new WebSocketClientHcioPollOp(hcio_stream, active_extensions,
-                logger, raw_callback, on_poll_complete, remove hcio_frame_queue);
+                logger, raw_callback, on_poll_complete, remove hcio_frame_queue, max_message_size);
             c.op = poll_op;
             # the end of a close started by the client is waited for with WebSocketClientHcioPollOp::waitClosed()
             remove async_state_queue;
@@ -5542,28 +5594,6 @@ ws.setEventQueue();
         }
     }
 
-    #! Applies incoming extension transforms in reverse order
-    private data applyIncomingExtensions(data msg, hash<WsMsgInfo> h) {
-        if (!active_extensions) {
-            return msg;
-        }
-
-        hash<auto> ctx = {
-            "op": h.op,
-            "fin": h.fin,
-            "rsv1": h.rsv1,
-            "rsv2": h.rsv2,
-            "rsv3": h.rsv3,
-        };
-
-        # Apply transforms in reverse order
-        for (int i = active_extensions.size() - 1; i >= 0; --i) {
-            msg = active_extensions[i].transformIncoming(msg, ctx);
-        }
-
-        return msg;
-    }
-
     private handlePing(hash<auto> h) {
         # In async I/O mode, the poll operation already sent the pong reply
     }
@@ -5857,10 +5887,22 @@ ws.setEventQueue();
         *int deadline = timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : NOTHING;
         # the connection error of the last attempt that was retried, which a timeout of the connect then reports
         *hash<ExceptionInfo> retried_error;
+        *HttpClientIo::HttpClientStreamHandle retried_stream;
         while (True) {
             # not after the destructor began, also not as a retry; the destructor shuts the manager down, which ends
             # the acquisition
             checkHandshakeCanceled(hcio_mgr);
+            # if a prior attempt was retried and the deadline has now passed before the next acquisition starts,
+            # report the same timeout as when the deadline expired right after that attempt failed (qore#8309)
+            if (retried_error && connectDeadlinePassed(deadline)) {
+                if (retried_stream && !retried_stream.isSubmitted()) {
+                    hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
+                    HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg, retried_error);
+                }
+                HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(sprintf("no connection to %s "
+                    "was acquired within the request's time: the time ran out when an attempt failed",
+                    getHcioTargetKey()), NOTHING, retried_error);
+            }
             # the manager stays registered for the destructor through the whole attempt: the TLS handshake of an
             # HTTP/2 or HTTP/3 connection can be waited for in startStreaming() (the stream waits for its connection to
             # be ready), after acquireStream() returned
@@ -5869,15 +5911,29 @@ ws.setEventQueue();
             # ALPN (H1/H2) and Alt-Svc (H3). We use the same stream for the
             # WS handshake — no probe-and-discard.
             HttpClientIo::HttpClientStreamHandle stream;
+            bool expired_before_wait = False;
             try {
-                stream = hcio_mgr.acquireStream(http_opts.url, NOTHING, getConnectTimeLeft(deadline));
+                stream = hcio_mgr.acquireStream(http_opts.url, NOTHING, getConnectTimeLeft(deadline),
+                    \expired_before_wait);
             } catch (hash<ExceptionInfo> ex) {
                 if (handshake_canceled) {
                     rethrow;
                 }
-                # the deadline ended the acquisition: final, with the error of an attempt retried before it
+                # the deadline ended the acquisition: final, with the error of an attempt retried before it;
+                # if the deadline expired before this acquisition started waiting, report the same timeout as
+                # when the deadline passed right after the previous attempt failed (qore#8309)
                 if (ex.err == "HTTPCLIENT-TIMEOUT") {
                     if (retried_error) {
+                        if (expired_before_wait) {
+                            if (retried_stream && !retried_stream.isSubmitted()) {
+                                hash<auto> to = retried_stream.getConnectWaitTimeout(timeout_ms);
+                                HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(to.desc, to.arg,
+                                    retried_error);
+                            }
+                            HttpClientIo::HttpClientConnectionManager::throwAttemptTimeout(sprintf("no connection to "
+                                "%s was acquired within the request's time: the time ran out when an attempt failed",
+                                getHcioTargetKey()), NOTHING, retried_error);
+                        }
                         throwRetriedConnectTimeout(ex, retried_error);
                     }
                     rethrow;
@@ -5897,6 +5953,7 @@ ws.setEventQueue();
                     logInfo("WebSocket connection error (%s: %s); retrying on a fresh connection (%d/%d)",
                         ex.err, ex.desc, retries, getHcioMaxConnectRetries());
                     retried_error = ex;
+                    remove retried_stream;
                     continue;
                 }
                 rethrow;
@@ -5964,6 +6021,7 @@ ws.setEventQueue();
                     remove hcio_stream;
                     remove hcio_frame_queue;
                     retried_error = ex;
+                    retried_stream = stream;
                     continue;
                 }
                 # The HTTP connection itself negotiated fine, but the RFC 8441/9220
@@ -6201,7 +6259,7 @@ ws.setEventQueue();
         # (the registration is made on an HTTP/2 connection only)
         stream.getConnectionView().registerStreamQueue(stream.getStreamId(), frame_queue);
         try {
-            stream.installFrameState(frame_queue);
+            stream.installFrameState(frame_queue, NOTHING, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but the stream is closed (%s: %s); "
                 "the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2", http_opts.url, ex.err,
@@ -6419,6 +6477,31 @@ class MyObserver inherits Observer {
         send(serializeData(value));
     }
 
+    #! Sends a value that holds a credential; the debug log shows the given redacted value instead (qore#7887)
+    /** @param value the value to serialize and send over the WebSocket
+        @param log_value the value to show in the debug log instead of \a value, with the credential masked
+
+        The message is not sent with send() or sendData(), so a subclass that overrides them to trace or hook the
+        messages that it sends overrides this method too to see such a message
+
+        @throw WEBSOCKET-NOT-CONNECTED-ERROR the client is not connected (see @ref send())
+        @throw WEBSOCKET-CLOSING-ERROR the close handshake of the connection started (see @ref send())
+
+        @since WebSocketClient 2.5
+    */
+    private sendSensitiveData(auto value, auto log_value) {
+        hash<auto> headers = {};
+        validateOutgoingMessage(\value, \headers);
+        data msg = serializeData(value);
+        logDebug("sending %s: %y (open: %y)", msg.typeCode() == NT_STRING ? "string" : "binary",
+            LoggerUtil::getArgSummary(log_value), isOpen());
+        if (msg.typeCode() == NT_STRING) {
+            sendTextIntern(msg);
+        } else {
+            sendBinaryIntern(msg);
+        }
+    }
+
     #! Sends string data over the web socket only if the client's connection is the one with the given ID
     /** A message that belongs to one connection (a heartbeat, a keep-alive, an acknowledgement of what that connection
         received) must not be sent on another: sendData() sends on the client's connection at the time it is called,
@@ -6473,7 +6556,8 @@ class MyObserver inherits Observer {
         @since WebSocketClient 2.5 raised from this hook; before, it was raised after connectIntern() returned
     */
     private connectionOpened(hash<auto> info) {
-        logDebug("Connected; raising connect event: %y", observer_map);
+        # the observers are not logged: they can hold credentials of their own, such as a token (qore#7887)
+        logDebug("Connected; raising connect event: %y", info);
         notifyObservers(EVENT_WS_CONNECTED, info);
     }
 
@@ -6846,7 +6930,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
             },
             "options": HttpConnection::ConnectionScheme.options + {
                 "data": <ConnectionOptionInfo>{
-                    "display_name": "Data Serialization",
+                    "display_name": "Data serialization",
                     "short_desc": "Sets the data serialization option",
                     "type": "string",
                     "desc": "Sets the data serialization option",
@@ -6874,7 +6958,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                     "default_value": False,
                 },
                 "raise_ping_events": <ConnectionOptionInfo>{
-                    "display_name": "Raise Ping Events?",
+                    "display_name": "Raise ping events?",
                     "short_desc": "Raise events for WebSocket pings?",
                     "type": "bool",
                     "desc": "Raise events for WebSocket pings?",
@@ -6888,14 +6972,14 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                         "`Cookie` header with the initial HTTP WebSocket upgrade request",
                 },
                 "token": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token",
+                    "display_name": "Authorization token",
                     "short_desc": "Set an authorization token",
                     "type": "string",
                     "desc": "Any token to use for the initial HTTP request to authenticate with the server",
                     "sensitive": True,
                 },
                 "token_type": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token Type",
+                    "display_name": "Authorization token type",
                     "short_desc": "The type of authorization token",
                     "type": "string",
                     "desc": "The type of `token` to use for the `Authorization` header; ignored if no `token` "
@@ -6903,7 +6987,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                     "default_value": "Bearer",
                 },
                 "version": <ConnectionOptionInfo>{
-                    "display_name": "WebSocket Version",
+                    "display_name": "WebSocket version",
                     "short_desc": "Sets the WebSocket protocol version",
                     "type": "int",
                     "desc": "The WebSocket protocol version to use in the client",
@@ -7456,7 +7540,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             new_client.setLogger(logger);
         }
         info("WebSocketClientDataProvider: replacing WebSocket client object %y (%s) with %y (%s)",
-            client.uniqueHash(), client.getUrl(), new_client.uniqueHash(), new_client.getUrl());
+            client.uniqueHash(), client.getSafeUrl(), new_client.uniqueHash(), new_client.getSafeUrl());
         client.handoverObservers(new_client);
         # shut down the old client's I/O explicitly, then destroy it by reference count (clean
         # async-shutdown drain while valid) rather than force-deleting it while in-flight async I/O
@@ -7485,7 +7569,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             "connected": client.isOpen(),
             "reconnecting": client.isReconnecting(),
             "auto_reconnect": client.getReconnect(),
-            "url": client.getUrl(),
+            "url": client.getSafeUrl(),
             "info": client.getConnectionInfo(),
         };
     }
@@ -7668,7 +7752,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
             "start_time": start_time,
             "end_time": end_time,
             "duration_ms": duration_ms,
-            "url": client.getUrl(),
+            "url": client.getSafeUrl(),
             "protocol": client.isHttp3() ? "HTTP/3" : (client.isHttp2() ? "HTTP/2" : "HTTP/1.1"),
             "request_body": msg,
             "request_size": msg_size,
@@ -8020,6 +8104,9 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
         #! Active/negotiated extensions
         *list<AbstractWebSocketExtension> active_extensions;
 
+        #! Maximum incoming message size in bytes, or zero for the built-in limits
+        int max_message_size = 0;
+
         #! Logger wrapper for debug output
         *Logger::LoggerInterface logger;
 
@@ -8070,14 +8157,16 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
         @param logger optional logger
         @param raw_callback optional callback for raw frame inspection before extension transforms
         @param on_poll_complete callback for delivery scheduling (called from worker thread)
+        @param max_message_size maximum incoming message size in bytes (0 uses the built-in limits)
     */
     constructor(HTTPClient hc, string transport, int stream_id,
             *list<AbstractWebSocketExtension> active_extensions,
             timeout timeout_ms,
             *Logger::LoggerInterface logger,
             *code raw_callback,
-            *code on_poll_complete)
-        : WebSocketClientPollOperationBase(hc) {
+            *code on_poll_complete, int max_message_size = 0)
+        : WebSocketClientPollOperationBase(hc, max_message_size) {
+        self.max_message_size = max_message_size;
         self.active_extensions = active_extensions;
         self.logger = logger;
         self.raw_callback = raw_callback;
@@ -8105,6 +8194,7 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
         @param logger optional logger
         @param raw_callback optional raw frame callback
         @param on_poll_complete callback for delivery scheduling
+        @param max_message_size maximum incoming message size in bytes (0 uses the built-in limits)
 
         @since WebSocketClient 2.5
     */
@@ -8113,8 +8203,9 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
             timeout timeout_ms,
             *Logger::LoggerInterface logger,
             *code raw_callback,
-            *code on_poll_complete)
-        : WebSocketClientPollOperationBase(sock) {
+            *code on_poll_complete, int max_message_size = 0)
+        : WebSocketClientPollOperationBase(sock, max_message_size) {
+        self.max_message_size = max_message_size;
         self.active_extensions = active_extensions;
         self.logger = logger;
         self.raw_callback = raw_callback;
@@ -8170,8 +8261,12 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
             processReceivedCppFrame(frame);
             have_frames = True;
         }
-        if (have_frames && on_poll_complete) {
-            on_poll_complete();
+        # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+        if (have_frames) {
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
+            }
         }
     }
 
@@ -8214,14 +8309,18 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
         if (isClosed()) {
             recv_channel.send({"type": "closed", "code": getCloseCode(),
                 "reason": getCloseReason()});
-            if (on_poll_complete) {
-                on_poll_complete();
+            # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
             }
         } else if (hasError()) {
             *hash<auto> err = getError();
             recv_channel.send({"type": "error", "error": err});
-            if (on_poll_complete) {
-                on_poll_complete();
+            # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
             }
         }
     }
@@ -8332,6 +8431,7 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
             hash<auto> ctx = {
                 "op": op,
                 "fin": True,
+                "max_message_size": max_message_size,
                 "rsv1": frame.rsv1 ?? False,
                 "rsv2": frame.rsv2 ?? False,
                 "rsv3": frame.rsv3 ?? False,
@@ -8380,8 +8480,17 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
             # Apply incoming extension transforms
             auto processed = frame.data;
             if (active_extensions) {
-                for (int i = active_extensions.size() - 1; i >= 0; --i) {
-                    processed = active_extensions[i].transformIncoming(processed, ctx);
+                try {
+                    for (int i = active_extensions.size() - 1; i >= 0; --i) {
+                        processed = active_extensions[i].transformIncoming(processed, ctx);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "WEBSOCKET-MESSAGE-TOO-BIG") {
+                        rethrow;
+                    }
+                    failed_for_error = True;
+                    WebSocketClientPollOperationBase::sendClose(WSCC_MessageTooBig, "Message too big");
+                    return;
                 }
             }
 
@@ -8490,6 +8599,9 @@ public class WebSocketClientHcioPollOp {
 
         #! Active WebSocket extensions
         *list<AbstractWebSocketExtension> active_extensions;
+
+        #! Maximum incoming message size in bytes, or zero for the built-in limits
+        int max_message_size = 0;
 
         #! Logger
         *Logger::LoggerInterface logger;
@@ -8610,13 +8722,15 @@ public class WebSocketClientHcioPollOp {
         @param on_poll_complete callback for delivery scheduling
         @param frame_queue the queue whose frame state the handshake installed on the stream, if any; without it the
         frame state is installed here
+        @param max_message_size maximum incoming message size in bytes (0 uses the built-in limits)
     */
     constructor(HttpClientIo::HttpClientStreamHandle stream,
             *list<AbstractWebSocketExtension> active_extensions,
             *Logger::LoggerInterface logger,
             *code raw_callback,
             *code on_poll_complete,
-            *Queue frame_queue) {
+            *Queue frame_queue, int max_message_size = 0) {
+        self.max_message_size = max_message_size;
         self.stream = stream;
         # the frame state was installed with this queue by the handshake (see
         # WebSocketClient::connectH2H3WebSocketOnStream()); the frames that arrived since are delivered by the initial
@@ -8661,7 +8775,12 @@ public class WebSocketClientHcioPollOp {
         # body bytes from the old Channel and hands them to the new frame
         # state so the decoder sees a contiguous byte stream across the swap.
         if (!frame_queue) {
-            stream.installFrameState(msg_queue);
+            if (max_message_size) {
+                stream.installFrameState(msg_queue, NOTHING, max_message_size);
+            } else {
+                # A caller can supply a stream handle implementing the original method.
+                stream.installFrameState(msg_queue);
+            }
         }
     }
 
@@ -8695,8 +8814,12 @@ public class WebSocketClientHcioPollOp {
         # Frames that arrive before start() stay in msg_queue; initialDrain()
         # drains them, and the client schedules their delivery when it drained
         # something (runInitialDrain(), issue #6154).
-        if (have_frames && started && on_poll_complete) {
-            on_poll_complete();
+        # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+        if (have_frames && started) {
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
+            }
         }
         # a round is bounded: the frames that it left in the queue are drained by the next round, which is scheduled
         # here, as no notification may come for them (a burst with nothing after it, issue #6156)
@@ -8956,6 +9079,7 @@ public class WebSocketClientHcioPollOp {
             "op": op,
             "fin": True,
             "first": True,
+            "max_message_size": max_message_size,
             "rsv1": rsv1,
             "rsv2": rsv2,
             "rsv3": rsv3,
@@ -9021,8 +9145,17 @@ public class WebSocketClientHcioPollOp {
 
         auto processed = msg_payload;
         if (active_extensions) {
-            for (int i = active_extensions.size() - 1; i >= 0; --i) {
-                processed = active_extensions[i].transformIncoming(processed, ctx);
+            try {
+                for (int i = active_extensions.size() - 1; i >= 0; --i) {
+                    processed = active_extensions[i].transformIncoming(processed, ctx);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "WEBSOCKET-MESSAGE-TOO-BIG") {
+                    rethrow;
+                }
+                failed_for_error = True;
+                sendClose(WSCC_MessageTooBig, "Message too big");
+                return;
             }
         }
 
@@ -9461,10 +9594,15 @@ public class WebSocketClientHcioPollOp {
         try {
             stream.sendData(frame_data);
         } catch (hash<ExceptionInfo> ex) {
+            # The transport session can disappear after the stream's state check. HTTP2-ERROR and QUIC-ERROR
+            # also report other send failures, so only translate their missing-session errors.
             if (ex.err == "HTTPCLIENT-STREAM-CLOSED"
                     || ex.err == "HTTPCLIENT-STATE-ERROR"
                     || ex.err == "HTTP2-STATE-ERROR"
-                    || ex.err == "HTTP3-STATE-ERROR") {
+                    || ex.err == "HTTP3-STATE-ERROR"
+                    || ex.err == "HTTP3-CONNECTION-CLOSED"
+                    || (ex.err == "HTTP2-ERROR" && ex.desc == "no HTTP/2 session active")
+                    || (ex.err == "QUIC-ERROR" && ex.desc == "no active QUIC session on this socket")) {
                 markClosedAndEnqueue(WSCC_AbnormalClosure, "connection lost: " + ex.desc);
                 logError("send failed: %s: %s", ex.err, ex.desc);
                 throw "WEBSOCKET-ERROR",
@@ -9663,8 +9801,12 @@ public class WebSocketClientHcioPollOp {
     }
 
     private notifyDelivery() {
-        if (started && on_poll_complete) {
-            on_poll_complete();
+        if (started) {
+            # the callback is read once: clearCallbacks() clears the member from another thread (qore#8041)
+            *code cb = on_poll_complete;
+            if (cb) {
+                cb();
+            }
         }
     }
 }

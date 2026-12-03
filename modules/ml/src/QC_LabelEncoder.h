@@ -38,8 +38,14 @@ public:
     //! Learn categories from a Qore list of values
     DLLLOCAL void fit(const QoreListNode* values, ExceptionSink* xsink);
 
+    //! fit() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void fitLocked(const StateLock& lk, const QoreListNode* values, ExceptionSink* xsink);
+
     //! Transform values to integer labels
     DLLLOCAL QoreListNode* transform(const QoreListNode* values, ExceptionSink* xsink) const;
+
+    //! transform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* transformLocked(const StateLock& lk, const QoreListNode* values, ExceptionSink* xsink) const;
 
     //! Inverse transform: integer labels back to original values
     DLLLOCAL QoreListNode* inverseTransform(const QoreListNode* labels,
@@ -48,22 +54,24 @@ public:
     //! Fit and transform in one step
     DLLLOCAL QoreListNode* fitTransform(const QoreListNode* values, ExceptionSink* xsink);
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "LabelEncoder"; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
 
     //! Get the learned classes (in order of their integer encoding)
     DLLLOCAL QoreListNode* getClasses(ExceptionSink* xsink) const;
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreLabelEncoder* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     bool fitted = false;
@@ -71,7 +79,6 @@ private:
     //! with the keyed hash of the process (qore#7750)
     qore_keyed_string_map<int> class_to_label;
     std::vector<std::string> field_names;
-    mutable std::mutex mtx;
 };
 
 #endif

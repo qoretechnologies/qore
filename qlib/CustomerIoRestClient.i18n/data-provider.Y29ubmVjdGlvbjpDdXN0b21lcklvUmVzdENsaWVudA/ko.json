@@ -32,7 +32,7 @@
           "message": "App API와 함께 Bearer 토큰 인증에 사용되는 Customer.io App API 키입니다.\n\n**App API 키를 얻으려면:**\n1. [Customer.io](https://fly.customer.io)에 로그인하세요\n2. [설정 > API 자격 증명](https://fly.customer.io/settings/api_credentials?keyType=app)으로 이동하세요\n3. App API 키를 생성하거나 복사하세요\n\n**참고:** App API 키는 데이터 읽기 및 메시지 전송에 사용됩니다."
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.display_name": {
-          "source": "App API Key",
+          "source": "App API key",
           "message": "App API 키"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Track API 기본 인증의 비밀번호로 사용되는 Customer.io 추적 API 키입니다.\n\n**추적 API 키 찾기:**\n1. [Customer.io](https://fly.customer.io)에 로그인하세요\n2. [설정 > API 자격 증명](https://fly.customer.io/settings/api_credentials)으로 이동하세요\n3. 추적 API 키 아래에 귀하의 API 키가 표시됩니다."
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.display_name": {
-          "source": "Tracking API Key",
+          "source": "Tracking API key",
           "message": "추적 API 키"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.short_desc": {

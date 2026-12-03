@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# an older copy of the library module PcrShadow in a subdirectory of a directory of library code, which restricted
+# code adds to its own module path in program-creator-restrictions-directive.qtest (PcrDirectiveChild.q)
+
+%modern
+
+module PcrShadow {
+    version = "0.9";
+    desc = "an older copy of the library module named PcrShadow";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrShadow {
+public string sub who() {
+    return "old-library";
+}
+}

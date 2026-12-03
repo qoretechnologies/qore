@@ -1,0 +1,395 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Http3ConnectQueueFlowControl.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#5877: Socket::registerQuicConnectStreamQueue() takes a Queue with a maximum size: the data that it has no room
+    for waits on the connection without the stream's flow-control credit, so the client sends no more than the stream's
+    window (256 KiB) beyond what the Queue holds while its reader pauses, and every byte reaches the Queue in order once
+    the reader resumes.  A Queue that is deleted takes no more data, which is discarded with its credit granted.  The
+    data held for a Queue that is deregistered goes, in its order, to the next registration, with its credit granted.
+    The bytes that the connection holds for the Queues without their credit are counted by a debug hook (dbg_quic_connect_queue_stats()), which
+    also tells the test when they reach a threshold (dbg_quic_connect_queue_watch()), and by another that tells it when
+    the client's stream runs out of credit (dbg_quic_client_stream_blocked_watch()), so that no wait depends on the
+    time.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class Http3ConnectQueueFlowControlTest
+
+#! The window of a stream of the server's QUIC sessions (QUIC_SERVER_INITIAL_MAX_STREAM_DATA)
+const StreamWindow = 256 * 1024;
+
+#! The bytes that the client sends on the tunnel: several windows
+const TunnelBytes = 1024 * 1024;
+
+#! The size of each write of the client
+const ChunkSize = 8192;
+
+#! The values that the bounded Queue holds
+const QueueMax = 2;
+
+#! The reader of the tunnel starts reading when this is released
+our Counter g_release;
+
+#! The Queue of the deleted-Queue case is deleted, or that of the deregistered-Queue case deregistered, when this is
+#! released
+our Counter g_delete;
+
+#! Decremented by a handler when its Queue is registered: the client's data goes to it from then on
+our Counter g_registered;
+
+#! returns the data that a Queue holds, without waiting
+binary sub take_all(Queue q) {
+    binary received = binary();
+    while (q.size()) {
+        auto chunk = q.get();
+        if (!exists chunk) {
+            break;
+        }
+        received += chunk;
+    }
+    return received;
+}
+
+#! Registers a bounded Queue for its tunnel, then reads it once released and answers with the size and the MD5 of the
+#! data received
+class BoundedReaderHandler inherits AbstractHttpSocketHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (is_extended_connect(cx, hdr)) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "streaming": True,
+            };
+        }
+        return makeResponse(400, "expected extended CONNECT");
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        hash<auto> hi = cx."header-info";
+        Queue bounded(QueueMax);
+        # replaces the server's unlimited Queue
+        s.registerQuicConnectStreamQueue(hi.session_id, hi.stream_id, bounded);
+        g_registered.dec();
+        code send = hi.send_stream_data;
+        g_release.waitForZero(60s);
+        # the data that reached the server's Queue before it was replaced comes first; the registration is done when
+        # it returns, so the server's Queue gets nothing more
+        binary received = take_all(hi.stream_data_queue);
+        while (True) {
+            auto chunk = bounded.get(60s);
+            if (!exists chunk) {
+                break;
+            }
+            received += chunk;
+        }
+        send(binary(sprintf("%d %s", received.size(), received.toMD5())));
+        send(NOTHING, True);
+        return False;
+    }
+}
+
+#! Registers a bounded Queue for its tunnel and deletes it before reading
+class DeletedQueueHandler inherits AbstractHttpSocketHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (is_extended_connect(cx, hdr)) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "streaming": True,
+            };
+        }
+        return makeResponse(400, "expected extended CONNECT");
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        hash<auto> hi = cx."header-info";
+        Queue bounded(QueueMax);
+        s.registerQuicConnectStreamQueue(hi.session_id, hi.stream_id, bounded);
+        g_registered.dec();
+        code send = hi.send_stream_data;
+        # deleted when the test has seen that the connection holds data for it: the Queue is full
+        g_delete.waitForZero(60s);
+        delete bounded;
+        g_release.waitForZero(60s);
+        send(binary("deleted"));
+        send(NOTHING, True);
+        return False;
+    }
+}
+
+#! Registers a bounded Queue for its tunnel, deregisters it while the connection holds data for it (or not, if the next
+#! registration replaces it), then registers an unlimited Queue, which gets the data held and the rest; answers with
+#! the size and the MD5 of the data received
+class DeregisteredQueueHandler inherits AbstractHttpSocketHandler {
+    private {
+        bool deregister;
+    }
+
+    constructor(bool deregister) {
+        self.deregister = deregister;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (is_extended_connect(cx, hdr)) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "streaming": True,
+            };
+        }
+        return makeResponse(400, "expected extended CONNECT");
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        hash<auto> hi = cx."header-info";
+        Queue bounded(QueueMax);
+        s.registerQuicConnectStreamQueue(hi.session_id, hi.stream_id, bounded);
+        g_registered.dec();
+        code send = hi.send_stream_data;
+        # deregistered when the test has seen that the connection holds data for it: the Queue is full
+        g_delete.waitForZero(60s);
+        if (deregister) {
+            s.deregisterQuicConnectStreamQueue(hi.session_id, hi.stream_id);
+        }
+        # the data held for the bounded Queue is kept for the next registration, ahead of the data that follows
+        Queue rest();
+        s.registerQuicConnectStreamQueue(hi.session_id, hi.stream_id, rest);
+        # the data of the server's Queue came first, then that of the bounded Queue, which gets nothing more
+        binary received = take_all(hi.stream_data_queue) + take_all(bounded);
+        while (True) {
+            auto chunk = rest.get(60s);
+            if (!exists chunk) {
+                break;
+            }
+            received += chunk;
+        }
+        send(binary(sprintf("%d %s", received.size(), received.toMD5())));
+        send(NOTHING, True);
+        return False;
+    }
+}
+
+class Http3ConnectQueueFlowControlTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+    }
+
+    constructor() : Test("Http3ConnectQueueFlowControl", "1.0", \ARGV) {
+        addTestCase("a bounded Queue whose reader pauses holds no more than the stream's window",
+            \pausedReaderTest());
+        addTestCase("a deleted Queue discards the tunnel's data", \deletedQueueTest());
+        addTestCase("the data held for a deregistered Queue goes to the next registration", \deregisteredQueueTest(),
+            "deregistered");
+        addTestCase("the data held for a replaced Queue goes to the next registration", \deregisteredQueueTest(),
+            "replaced");
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setHandler("bounded", "/bounded", NOTHING, new BoundedReaderHandler());
+        server.setHandler("deleted", "/deleted", NOTHING, new DeletedQueueHandler());
+        server.setHandler("deregistered", "/deregistered", NOTHING, new DeregisteredQueueHandler(True));
+        server.setHandler("replaced", "/replaced", NOTHING, new DeregisteredQueueHandler(False));
+        server.waitForAsyncIo();
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            delete server;
+        }
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the bytes that the connection holds are counted by a debug hook");
+        }
+        g_release = new Counter(1);
+        g_delete = new Counter(1);
+        g_registered = new Counter(1);
+    }
+
+    tearDown() {
+        # a handler that still waits is released
+        foreach Counter c in ((g_release, g_delete)) {
+            if (c.getCount()) {
+                c.dec();
+            }
+        }
+        call_function("dbg_quic_connect_queue_watch", 0, NOTHING);
+        call_function("dbg_quic_client_stream_blocked_watch", NOTHING);
+    }
+
+    private HTTPClient getClient() {
+        return new HTTPClient({
+            "url": sprintf("https://127.0.0.1:%d", port),
+            "http3_mode": "required",
+            "timeout": 60s,
+            "ssl_verify_cert": False,
+        });
+    }
+
+    #! the data of the tunnel: each chunk differs, so that the order is checked
+    private static binary chunkData(int i) {
+        return binary(strmul(chr(65 + (i % 26)), ChunkSize));
+    }
+
+    #! sends the tunnel's data and its end in a thread of its own; returns the Counter that it decrements when done
+    private Counter sendTunnel(HTTPClient client, int stream_id, Queue errors) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                for (int i = 0; i < TunnelBytes / ChunkSize; ++i) {
+                    client.sendHttp3StreamData(stream_id, chunkData(i), False, 60000);
+                }
+                client.sendHttp3StreamData(stream_id, NOTHING, True, 60000);
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(get_exception_string(ex));
+            }
+        }();
+        return done;
+    }
+
+    #! reads the stream's data until the stream is closed
+    private static binary readAll(HTTPClient client, int stream_id) {
+        binary result = binary();
+        while (!client.isHttp3StreamClosed(stream_id)) {
+            *binary chunk = client.readHttp3StreamData(stream_id, 60000);
+            if (chunk) {
+                result += chunk;
+            }
+        }
+        return result;
+    }
+
+    pausedReaderTest() {
+        # told "blocked" when the client's stream has no credit, or the bytes held when the connection holds more
+        # than a window for the Queue, whichever comes first
+        Queue first();
+        call_function("dbg_quic_connect_queue_watch", StreamWindow + 1, first);
+        call_function("dbg_quic_client_stream_blocked_watch", first);
+        HTTPClient client = getClient();
+        hash<auto> resp = client.sendHttp3Connect("/bounded", NOTHING, "bounded-tunnel");
+        assertEq(200, resp.status_code);
+        int stream_id = resp.stream_id;
+        # the handler's Queue takes the data from its registration: the data is sent then
+        assertEq(0, g_registered.waitForZero(60s), "the handler registered its Queue");
+        Queue errors();
+        Counter done = sendTunnel(client, stream_id, errors);
+
+        # the stream's credit is withheld for the data that the Queue has no room for: the client is blocked before
+        # the connection holds more than a window
+        assertEq("blocked", first.get(60s), "the client's stream runs out of credit");
+        hash<auto> blocked_stats = call_function("dbg_quic_connect_queue_stats");
+        assertLe(StreamWindow, blocked_stats.max_pending, sprintf("the connection held at most a window: %y",
+            blocked_stats));
+        call_function("dbg_quic_connect_queue_watch", 0, NOTHING);
+        call_function("dbg_quic_client_stream_blocked_watch", NOTHING);
+        # told when the connection holds half a window for the Queue: the client's data waits for room in the Queue
+        Queue reached();
+        call_function("dbg_quic_connect_queue_watch", StreamWindow / 2, reached);
+        assertGe(StreamWindow / 2, reached.get(60s), "the connection holds the data that the Queue has no room for");
+        # the reader resumes: the data that waits goes to the Queue as it gets room
+        g_release.dec();
+        assertEq(0, done.waitForZero(60s), "the client sent the whole tunnel");
+        assertEq(0, errors.size(), errors.size() ? errors.get() : "");
+
+        assertEq(expectedAnswer(), readAll(client, stream_id).toString(), "every byte arrived in order");
+
+        hash<auto> stats = call_function("dbg_quic_connect_queue_stats");
+        # the stream's credit was withheld for the data that the Queue had no room for: the client could not send
+        # more than the stream's window beyond what the Queue held
+        assertLe(StreamWindow, stats.max_pending, sprintf("the connection held at most a window: %y", stats));
+        assertEq(0, stats.pending, "nothing is held after the end of the tunnel");
+    }
+
+    #! the expected answer of a handler that received the whole tunnel
+    private static string expectedAnswer() {
+        binary expected = binary();
+        map expected += chunkData($1), xrange(TunnelBytes / ChunkSize);
+        return sprintf("%d %s", TunnelBytes, expected.toMD5());
+    }
+
+    deregisteredQueueTest(string path) {
+        Queue reached();
+        call_function("dbg_quic_connect_queue_watch", StreamWindow / 2, reached);
+        HTTPClient client = getClient();
+        hash<auto> resp = client.sendHttp3Connect("/" + path, NOTHING, path + "-tunnel");
+        assertEq(200, resp.status_code);
+        int stream_id = resp.stream_id;
+        assertEq(0, g_registered.waitForZero(60s), "the handler registered its Queue");
+        Queue errors();
+        Counter done = sendTunnel(client, stream_id, errors);
+        # the Queue is full and the connection holds data for it: it is deregistered or replaced
+        assertGe(StreamWindow / 2, reached.get(60s), "the connection holds the data that the Queue has no room for");
+        g_delete.dec();
+        # the credit of the data held is granted: the client sends the whole tunnel, which arrives whole and in order
+        assertEq(0, done.waitForZero(60s), "the client sent the whole tunnel");
+        assertEq(0, errors.size(), errors.size() ? errors.get() : "");
+        assertEq(expectedAnswer(), readAll(client, stream_id).toString(), "every byte arrived in order");
+        assertEq(0, call_function("dbg_quic_connect_queue_stats").pending, "nothing is held after the end");
+    }
+
+    deletedQueueTest() {
+        Queue reached();
+        call_function("dbg_quic_connect_queue_watch", 1, reached);
+        HTTPClient client = getClient();
+        hash<auto> resp = client.sendHttp3Connect("/deleted", NOTHING, "deleted-tunnel");
+        assertEq(200, resp.status_code);
+        int stream_id = resp.stream_id;
+        # the handler's Queue takes the data from its registration: the data is sent then
+        assertEq(0, g_registered.waitForZero(60s), "the handler registered its Queue");
+        Queue errors();
+        Counter done = sendTunnel(client, stream_id, errors);
+        # the Queue is full and the connection holds data for it: it is deleted
+        assertGe(1, reached.get(60s), "the connection holds the data that the Queue has no room for");
+        g_delete.dec();
+        # the deleted Queue takes no more data, whose credit is granted: the client sends the whole tunnel although
+        # nothing reads it
+        assertEq(0, done.waitForZero(60s), "the client sent the whole tunnel");
+        assertEq(0, errors.size(), errors.size() ? errors.get() : "");
+        g_release.dec();
+        assertEq("deleted", readAll(client, stream_id).toString());
+        assertEq(0, call_function("dbg_quic_connect_queue_stats").pending, "nothing is held for the deleted Queue");
+    }
+}

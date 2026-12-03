@@ -35,6 +35,20 @@
 
 #define _QORE_QOREOBJECT_H
 
+#include <qore/ReferenceHolder.h>
+
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
+class QoreClass;
+class QoreMethod;
+class QoreValue;
+class RuntimeConfig;
+class AbstractPrivateData;
+class ExceptionSink;
+
+#include <qore/AbstractQoreNode.h>
+
 class AutoVLock;
 class VRMutex;
 class BuiltinCopy;
@@ -420,6 +434,9 @@ public:
         @param method the method to evaluate
         @param args the arguments for the method (may be 0)
         @param xsink if an error occurs, the Qore-language exception information will be added here
+
+        @note a call of a method of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
+        any of its variants has a functional domain, as a direct call is
     */
     DLLEXPORT QoreValue evalMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink);
 
@@ -448,6 +465,9 @@ public:
         @return the value returned by the method; the caller owns any reference returned
 
         @since %Qore 0.9
+
+        @note a call of a method of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
+        any of its variants has a functional domain, as a direct call is
     */
     DLLEXPORT QoreValue evalMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args, ExceptionSink* xsink);
 
@@ -679,34 +699,68 @@ public:
     DLLEXPORT void externalDelete(qore_classid_t key, ExceptionSink* xsink);
 
     //! executes a normal object method variant
+    /** The variant is decided as if the call selected it for the arguments: its functional domains are checked
+        against the options of the Program that the method call enters (the Program of the class, if it is not the
+        current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
+        method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
+    */
     DLLEXPORT QoreValue evalMethodVariant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
             const QoreListNode* args, ExceptionSink* xsink);
 
     //! executes a normal object method variant
-    /** @since %Qore 0.9
+    /** The variant is decided as if the call selected it for the arguments: its functional domains are checked
+        against the options of the Program that the method call enters (the Program of the class, if it is not the
+        current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
+        method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
+
+        @since %Qore 0.9
     */
     DLLEXPORT QoreValue evalMethodVariant(const QoreMethod& method, const QoreClass* class_ctx,
                 const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink);
 
     //! executes a static method
     /** @since %Qore 0.9
+
+        @note a call of a method of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
+        any of its variants has a functional domain, as a direct call is
     */
     DLLEXPORT static QoreValue evalStaticMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink);
 
     //! executes a static method with the given class context to access private:internal methods
     /** @since %Qore 0.9
+
+        @note a call of a method of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
+        any of its variants has a functional domain, as a direct call is
     */
     DLLEXPORT static QoreValue evalStaticMethod(const QoreMethod& method, const QoreClass* class_ctx,
             const QoreListNode* args, ExceptionSink* xsink);
 
     //! executes a static method variant
-    /** @since %Qore 0.9
+    /** The variant is decided as if the call selected it for the arguments: its functional domains are checked
+        against the options of the Program that the method call enters (the Program of the class, if it is not the
+        current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
+        method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
+
+        @since %Qore 0.9
     */
     DLLEXPORT static QoreValue evalStaticMethodVariant(const QoreMethod& method,
             const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink);
 
     //! executes a static method variant with the given class context to access private:internal methods
-    /** @since %Qore 0.9
+    /** The variant is decided as if the call selected it for the arguments: its functional domains are checked
+        against the options of the Program that the method call enters (the Program of the class, if it is not the
+        current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
+        method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
+
+        @since %Qore 0.9
     */
     DLLEXPORT static QoreValue evalStaticMethodVariant(const QoreMethod& method, const QoreClass* class_ctx,
             const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink);

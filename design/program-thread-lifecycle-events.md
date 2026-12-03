@@ -168,10 +168,14 @@ reported by `FINISHED`. Each request is published once, and always before the th
 - **Claims.** The thread records its hub, `thread_id` and Program ID in its `ThreadEntry` (`lifecycle_hub`,
   `lifecycle_thread_id`, `lifecycle_pgm_id`) under `thread_list.lck` after publishing `STARTED`
   (`QoreThreadList::setLifecycleHub()`), and clears them when its code has ended, right after its outcome is taken
-  (`clearLifecycleHub()`). `QoreThreadList::cancelThread()` claims a new request (the `QCR_THREAD_CANCEL` bit was
-  not set) under the lock: it gives it the thread's next claim generation and records the claim
-  (`QoreLifecycleCancelClaim`: generation and reason) in the entry. Further requests while one is pending claim
-  nothing; a request after `clear_thread_cancel()` claims again.
+  (`clearLifecycleHub()`). `QoreThreadList::cancelThread()` claims a new request (one that applies to the thread's
+  Program while no such request was pending: neither an unscoped one nor one scoped to the thread's Program) under
+  the lock: it gives it the thread's next claim generation and records the claim (`QoreLifecycleCancelClaim`:
+  generation and reason) in the entry. Further requests while one is pending claim nothing; a pending request
+  scoped to another Program does not count; a request after `clear_thread_cancel()` claims again.
+  `CANCEL_REQUESTED` is therefore published once per pending episode, with the reason of the first request that
+  applies to the thread's Program; the request finally raised in the thread can be another one, with another
+  reason (an unscoped request is raised before one scoped to the thread's Program, for example).
 - **Publication.** The canceller publishes its claim after it releases the lock, holding a reference to the hub,
   and then removes the claim from the entry (`releaseLifecycleCancelClaim()`), so that the claims of a thread that
   is cancelled many times do not accumulate. The thread publishes the claims made before the hub was set (a

@@ -25,6 +25,9 @@ class TestDiscordWebSocketClient inherits DiscordWebSocketClient {
         #! all payloads passed to sendData()
         list<auto> sent();
 
+        #! the values logged for the payloads that hold the token (qore#7887)
+        list<auto> sent_log();
+
         #! flipped by the stubbed startHeartbeatThreadIntern() so tests can assert it would have started
         bool started_heartbeat_thread = False;
 
@@ -60,6 +63,12 @@ class TestDiscordWebSocketClient inherits DiscordWebSocketClient {
     sendData(auto value) {
         holdIfRequested();
         sent += value + {"on_cid": current_cid};
+    }
+
+    #! captures a message that holds the token as sendData() does; the logged value is kept in \c sent_log
+    private sendSensitiveData(auto value, auto log_value) {
+        sent_log += log_value;
+        sendData(value);
     }
 
     #! as the real method: the message is sent only if the client's connection is the one that it belongs to, which is
@@ -466,6 +475,12 @@ public class Main inherits QUnit::Test {
             assertEq(2, c.sent[0].op);
             # the IDENTIFY's payload must NOT carry session_id (would mean a stray RESUME body)
             assertNothing(c.sent[0].d.session_id);
+            # the token is sent, and logged masked (qore#7887)
+            assertEq("x", c.sent[0].d.token);
+            assertEq(1, c.sent_log.size());
+            assertEq(DiscordWebSocketClient::MaskedToken, c.sent_log[0].d.token);
+            assertEq(c.sent[0] - "on_cid" + {"d": c.sent[0].d + {"token": DiscordWebSocketClient::MaskedToken}},
+                c.sent_log[0]);
         }
 
         # Resumable session → RESUME (op 6), no IDENTIFY (op 2)
@@ -479,6 +494,11 @@ public class Main inherits QUnit::Test {
             # RESUME payload must carry the seeded session
             assertEq("session-xyz", c.sent[0].d.session_id);
             assertEq(99, c.sent[0].d.seq);
+            # the token is sent, and logged masked (qore#7887)
+            assertEq("x", c.sent[0].d.token);
+            assertEq(1, c.sent_log.size());
+            assertEq(DiscordWebSocketClient::MaskedToken, c.sent_log[0].d.token);
+            assertEq("session-xyz", c.sent_log[0].d.session_id);
             # and the watchdog must be armed waiting for RESUMED/INVALID_SESSION
             assertTrue(c.testResumeWatchdogActive());
         }

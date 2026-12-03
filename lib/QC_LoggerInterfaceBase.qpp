@@ -55,7 +55,7 @@ class MyLogger inherits LoggerInterfaceBase {
 
     @since %Qore 3.0
 */
-qclass LoggerInterfaceBase [arg=LoggerInterfaceBaseDummy* lib; ns=Qore];
+qclass LoggerInterfaceBase [arg=LoggerInterfaceBaseDummy* lib; ns=Qore; flags=noQoreValues];
 
 //! Logs a message with an integer level and format arguments
 /** @param level the integer log level

@@ -77,6 +77,8 @@ module SwaggerDataProvider {
     @section swaggerdataprovider_relnotes Release Notes
 
     @subsection swaggerdataprovider_v1_4 SwaggerDataProvider v1.4
+    - the description of a request data provider shows the URL of its client without its password
+      (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
     - the operations of a path ending in a slash, such as \c /oauth/token/, are under a child provider whose name is
       the empty segment after the slash (\c "oauth/token//POST"), while those of \c /oauth/token are under
       \c "oauth/token/POST"

@@ -64,11 +64,19 @@ public class GraphQLExecutor {
         bool validate_documents = True;
         #! the maximum query complexity (total field count); @ref NOTHING uses the validator default
         *int max_complexity;
+        #! the resolvers that the executor was given, which get the context value (see runsRestrictedCode())
+        list<code> resolver_code = ();
+    }
+
+    private:internal {
+        #! the restriction epoch at which the executor and its resolvers were found trusted, or 0 (qore#7303)
+        int trusted_epoch = 0;
     }
 
     #! creates the executor for the given schema and resolver map
     /** @param n_schema the schema to execute against
-        @param n_resolvers the resolver map (type name -> field name -> resolver code)
+        @param n_resolvers the resolver map (type name -> field name -> resolver code); the resolvers of each type
+        are a hash
         @param n_scalar_coercers optional custom-scalar coercers, keyed by scalar type name; each
         value is a hash that may contain:
         - \c input: <tt>auto sub (auto value)</tt> — validates/parses a client input value for the
@@ -77,6 +85,8 @@ public class GraphQLExecutor {
 
         Built-in scalars (\c Int, \c Float, \c String, \c Boolean, \c ID) are always validated by
         the engine. A custom scalar with no registered coercer passes its value through unchanged.
+    
+        @throw GRAPHQL-EXECUTOR-ERROR the resolvers of a type are not a hash (qore#7303)
     */
     constructor(GraphQLSchema n_schema, hash<auto> n_resolvers, *hash<auto> n_scalar_coercers) {
         schema = n_schema;
@@ -98,6 +108,25 @@ public class GraphQLExecutor {
             };
         }
 
+        # the resolvers that the executor was given, for runsRestrictedCode() (qore#7303); the resolvers of a type are
+        # a hash of field resolvers: another value (such as an object whose members hold code) could hold code that
+        # the check does not see
+        foreach hash<auto> type in (n_resolvers.pairIterator()) {
+            if (!exists type.value) {
+                continue;
+            }
+            if (type.value.typeCode() != NT_HASH) {
+                throw "GRAPHQL-EXECUTOR-ERROR", sprintf("the resolvers of type %y are given as %s; expecting a hash of "
+                    "field resolvers", type.key, type.value.fullType());
+            }
+            foreach string field in (keys type.value) {
+                auto resolver = type.value{field};
+                if (resolver.callp()) {
+                    push resolver_code, resolver;
+                }
+            }
+        }
+
         # merge user resolvers with introspection resolvers, per type (field maps merged so that
         # user field resolvers on the query type are preserved alongside the meta-field resolvers)
         effective_resolvers = n_resolvers;
@@ -109,6 +138,65 @@ public class GraphQLExecutor {
     #! returns the schema this executor runs against
     GraphQLSchema getSchema() {
         return schema;
+    }
+
+    #! Returns @ref True if the executor runs the code of a restricted %Program with the context value (qore#7303)
+    /** The executor is of a restricted %Program
+        (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()": a subclass
+        that restricted code declares, or an executor that restricted code created), or one of the resolvers that it
+        was given is
+        (@ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()").
+        A decision that the executor is trusted is kept with the restriction epoch
+        (@ref sandbox_restriction_epoch "SandboxManager::getRestrictionEpoch()"), so a call costs a load of the epoch
+        while no change of state could restrict its code, and a sandbox policy tightened after the executor was
+        created counts; it fails closed: @ref True if it cannot be decided.
+
+        @param epoch set to the restriction epoch at which the executor is trusted, or 0 if it is restricted or if
+        the calling code is restricted (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()",
+        failing closed), as the epoch tells of the changes of state of every %Program
+
+        The method is final, so that a subclass cannot change the decision; the handlers of the module check the class
+        of the executor themselves as well
+
+        A caller that passes a context value with credentials, such as the request context of an HTTP request, gives
+        such an executor the context without them (see @ref graphqlhandler_credentials)
+
+        @return @ref True if the executor runs the code of a restricted %Program with the context value
+
+        @since GraphQL 1.0
+    */
+    final bool runsRestrictedCode(*reference<int> epoch) {
+        # the decision kept while the restriction epoch does not change
+        int kept = trusted_epoch;
+        if (kept && kept == SandboxManager::getRestrictionEpoch()) {
+            epoch = GraphQLExecutor::callerIsRestricted() ? 0 : kept;
+            return False;
+        }
+        int self_epoch;
+        int code_epoch;
+        bool rv;
+        try {
+            rv = SandboxManager::isFromRestrictedProgram(self, \self_epoch)
+                || SandboxManager::isCodeFromRestrictedProgram(resolver_code, \code_epoch);
+        } catch (hash<ExceptionInfo> ex) {
+            # fails closed
+            rv = True;
+        }
+        # kept only when both answers were made at the same epoch
+        int e = (!rv && self_epoch && self_epoch == code_epoch) ? self_epoch : 0;
+        trusted_epoch = e;
+        # the epoch is given only to trusted code: it tells of the changes of state of every Program (qore#7303)
+        epoch = (e && !GraphQLExecutor::callerIsRestricted()) ? e : 0;
+        return rv;
+    }
+
+    #! Returns @ref True if the calling code is restricted; fails closed
+    private:internal static bool callerIsRestricted() {
+        try {
+            return SandboxManager::isRestricted();
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
     }
 
     #! enables or disables pre-execution document validation and sets the complexity budget

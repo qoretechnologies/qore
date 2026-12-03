@@ -60,6 +60,36 @@ public:
     DLLLOCAL static QoreTensor* fromColumns(const QoreListNode* columns, const QoreStringNode* dtype,
         ExceptionSink* xsink);
 
+    //! Creates a non-nullable buffer of @a count elements of @a type for a tensor
+    /** The size of the buffer can be given by a shape whose dimensions are not bounded by any data (a shape with a
+        zero dimension holds no elements), so a buffer whose size in bytes cannot be represented or allocated is
+        refused with an \c ML-TENSOR-SHAPE-ERROR exception.
+
+        @param what the operation, for the exception message
+        @return the new buffer, or nullptr if an exception was raised
+    */
+    DLLLOCAL static QoreBufferNode* newBuffer(QoreBufferElementType type, uint64_t count, const char* what,
+        ExceptionSink* xsink);
+
+    //! The most nested lists or buffers that a conversion of a tensor without elements creates
+    /** A shape with a zero dimension holds no elements, so its other dimensions are not bounded by any data; the
+        lists or buffers of its conversion to Qore values (one for each position before the zero dimension) are
+        limited to this number.
+    */
+    static constexpr uint64_t MaxEmptyOutputNodes = 1048576;
+
+    //! Checks the lists that the conversion of a tensor with the given shape to nested lists creates
+    /** A tensor with elements gives at most one list per element and dimension; a tensor without elements gives
+        one list for each position of its shape before its first zero dimension, which must not exceed
+        @ref MaxEmptyOutputNodes.
+
+        @param err the exception code
+        @param what the conversion, for the exception message
+        @return 0 if OK, -1 if an exception was raised
+    */
+    DLLLOCAL static int checkEmptyOutput(const std::vector<int64_t>& shape, uint64_t elements, const char* err,
+        const char* what, ExceptionSink* xsink);
+
     //! Concatenates row-major tensors along their first dimension.
     DLLLOCAL static QoreTensor* concatRows(const QoreListNode* tensors, ExceptionSink* xsink);
 

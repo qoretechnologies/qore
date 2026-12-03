@@ -15,7 +15,8 @@
 
     Each container is made from run-time values, so that it is not a constant the parse tree keeps, in a function of
     its own, so that its last strong reference is released when the function returns in every execution mode.  Each
-    check prints "name=value", 1 if it passed and 0 if it did not.
+    check prints "name=value", 1 if it passed and 0 if it did not.  A container read after its free is held as auto,
+    as a typed variable takes it as no value (qore#7760).
 */
 namespace WeakContainerChecks {
 our list<auto> wl;
@@ -48,7 +49,7 @@ int sub list_iterates_nothing() {
 int sub list_taken_and_released() {
     make_list();
     for (int i = 0; i < 5; ++i) {
-        list<auto> x = wl;
+        auto x = wl;
         remove x;
     }
     return wl.size() == 0 ? 1 : 0;
@@ -57,7 +58,7 @@ int sub list_taken_and_released() {
 #! a list that has gone out of scope cannot be changed through a new reference to it
 int sub list_changed_after_free() {
     make_list();
-    list<auto> x = wl;
+    auto x = wl;
     string err;
     try {
         x += "z";
@@ -71,7 +72,7 @@ int sub list_changed_after_free() {
 #! the same for an element assigned by index
 int sub list_index_changed_after_free() {
     make_list();
-    list<auto> x = wl;
+    auto x = wl;
     string err;
     try {
         x[0] = "z";
@@ -85,7 +86,7 @@ int sub list_index_changed_after_free() {
 #! the same for an element inserted at the start
 int sub list_unshift_after_free() {
     make_list();
-    list<auto> x = wl;
+    auto x = wl;
     string err;
     try {
         unshift x, "z";
@@ -104,7 +105,7 @@ int sub hash_reads_empty() {
 int sub hash_taken_and_released() {
     make_hash();
     for (int i = 0; i < 5; ++i) {
-        hash<auto> x = wh;
+        auto x = wh;
         remove x;
     }
     return wh.size() == 0 ? 1 : 0;
@@ -113,7 +114,7 @@ int sub hash_taken_and_released() {
 #! a hash that has gone out of scope cannot be changed through a new reference to it
 int sub hash_changed_after_free() {
     make_hash();
-    hash<auto> x = wh;
+    auto x = wh;
     string err;
     try {
         x.z = "z";
@@ -127,7 +128,7 @@ int sub hash_changed_after_free() {
 #! the same for a key given at run time
 int sub hash_dynamic_key_changed_after_free() {
     make_hash();
-    hash<auto> x = wh;
+    auto x = wh;
     string key = "z";
     string err;
     try {

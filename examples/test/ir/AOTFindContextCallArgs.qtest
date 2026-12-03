@@ -107,11 +107,25 @@ main();
             + quote(libdir) + " ";
     }
 
+    #! runs a command in its default environment with the given prefix and checks that it succeeds; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
     private string run(list<string> args, string prefix = "") {
-        int status;
-        string output = backquote(prefix + env() + (map quote($1), args).join(" ") + " 2>&1", \status);
-        assertEq(0, status, output);
-        return output;
+        return runCommand(args, prefix).out;
+    }
+
+    #! runs a program like run() and checks that it writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + env()
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
     }
 
     private static write(string path, string body) {
@@ -123,7 +137,7 @@ main();
     executionModes() {
         foreach string mode in (ExecModeHarness::ExecModes) {
             # the JIT compiles synchronously, so the native code runs
-            assertEq(Expected, run((qore, "--exec-mode=" + mode, source), "QORE_JIT_SYNC_COMPILE=1 "), mode);
+            assertEq(Expected, runProgram((qore, "--exec-mode=" + mode, source), "QORE_JIT_SYNC_COMPILE=1 "), mode);
         }
         # tiered execution kept on the IR tier: nothing is compiled to native code, nothing runs on the AST
         assertEq(Expected, ExecModeHarness::run_ir_tier(env() + quote(qore) + " --exec-mode=tiered "
@@ -135,7 +149,7 @@ main();
         foreach string level in (("-O0", "-O3")) {
             string executable = dir.path + "/fixture";
             run((qcc, level, "-o", executable, source));
-            assertEq(Expected, run((executable,)), level);
+            assertEq(Expected, runProgram((executable,)), level);
             unlink(executable);
         }
     }
@@ -146,14 +160,14 @@ main();
         write(dir.path + "/run-source.qr", "%requires ./AOTFindCallArgsMod.qm\n" + Driver);
         write(dir.path + "/run-qmod.qr", "%requires ./AOTFindCallArgsMod.qmod\n" + Driver);
         foreach string mode in (ExecModeHarness::ExecModes) {
-            assertEq(ModuleExpected, run((qore, "--exec-mode=" + mode, dir.path + "/run-source.qr"),
+            assertEq(ModuleExpected, runProgram((qore, "--exec-mode=" + mode, dir.path + "/run-source.qr"),
                 "QORE_JIT_SYNC_COMPILE=1 "), "source module " + mode);
         }
         foreach string level in (("-O0", "-O3")) {
             string qmod = dir.path + "/AOTFindCallArgsMod.qmod";
             run((qcc, level, "-m", dir.path + "/AOTFindCallArgsMod.qm", "-o", qmod));
             foreach string mode in (ExecModeHarness::ExecModes) {
-                assertEq(ModuleExpected, run((qore, "--exec-mode=" + mode, dir.path + "/run-qmod.qr"),
+                assertEq(ModuleExpected, runProgram((qore, "--exec-mode=" + mode, dir.path + "/run-qmod.qr"),
                     "QORE_JIT_SYNC_COMPILE=1 "), "compiled module " + level + " " + mode);
             }
             unlink(qmod);
@@ -173,7 +187,7 @@ main();
                 dir.path + "/main.qr"));
             string executable = dir.path + "/app";
             run((qcc, "-o", executable, lib + "/object.qo", lib + "/main.qo"));
-            assertEq(ModuleExpected, run((executable,)), "linked objects " + level);
+            assertEq(ModuleExpected, runProgram((executable,)), "linked objects " + level);
             unlink(executable);
             unlink(lib + "/object.qo");
             unlink(lib + "/main.qo");

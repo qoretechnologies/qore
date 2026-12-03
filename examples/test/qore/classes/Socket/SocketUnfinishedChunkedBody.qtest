@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/1.1 chunked bodies and headers read from local sockets, with read timeouts
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -378,13 +377,12 @@ class SocketUnfinishedChunkedBodyTest inherits QUnit::Test {
         }
         assertTrue(conn.unfinishedHttpChunkedBody(), label);
         assertFalse(conn.pendingHttpChunkedBody(), label);
-        date start = now_us();
-        assertThrows("SOCKET-HTTP-ERROR", "chunked message body", \conn.readHTTPHeader(), (5s,), label);
-        assertThrows("SOCKET-HTTP-ERROR", "chunked message body", \conn.readHTTPHeaderString(), (5s,), label);
+        # the refusal comes before any read: with no time to wait, a read would end in a timeout or take the rest of
+        # the body as the header (no bound on the wall clock: qore#6535)
+        assertThrows("SOCKET-HTTP-ERROR", "chunked message body", \conn.readHTTPHeader(), (0,), label);
+        assertThrows("SOCKET-HTTP-ERROR", "chunked message body", \conn.readHTTPHeaderString(), (0,), label);
         assertThrows("SOCKET-HTTP-ERROR", "chunked message body", \conn.startPollReadHttpHeader(), NOTHING,
             label);
-        # the refusal does not wait for the timeout
-        assertLt(4s, now_us() - start, label);
     }
 
     #! reads a chunked body with the given reader; returns the exception raised, if any

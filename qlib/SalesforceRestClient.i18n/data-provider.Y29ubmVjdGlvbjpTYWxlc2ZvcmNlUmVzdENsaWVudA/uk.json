@@ -16,7 +16,7 @@
           "message": "Версія API Salesforce для використання; використовуйте `auto` (за замовчуванням), щоб використовувати останню версію API"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "URL служби ідентифікації Salesforce.com, повернутий під час процесу входу через OAuth2 (встановлюється автоматично під час входу)"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.aWRfc2VydmljZV91cmw.display_name": {
-          "source": "ID Service URL",
+          "source": "ID service URL",
           "message": "URL служби ідентифікації"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.aWRfc2VydmljZV91cmw.short_desc": {
@@ -60,7 +60,7 @@
           "message": "URL виходу з системи OAuth / відкликання токена"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2xvZ291dF91cmw.display_name": {
-          "source": "OAuth2 Revocation URL",
+          "source": "OAuth2 revocation URL",
           "message": "URL відкликання OAuth2"
         },
         "connection.U2FsZXNmb3JjZVJlc3RDbGllbnQ.scheme.U2FsZXNmb3JjZVJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2xvZ291dF91cmw.short_desc": {

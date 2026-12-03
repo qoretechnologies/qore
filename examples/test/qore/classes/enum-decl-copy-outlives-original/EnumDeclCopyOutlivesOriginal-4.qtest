@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires ../../../TestInterpreter.qm
+
+%include EnumDeclCopyOutlivesOriginal.qc
+
+%exec-class EnumDeclCopyOutlivesOriginalPart4
+
+#! runs part 4 of 4 of the cases of EnumDeclCopyOutlivesOriginalBase
+class EnumDeclCopyOutlivesOriginalPart4 inherits EnumDeclCopyOutlivesOriginalBase {
+    constructor() : EnumDeclCopyOutlivesOriginalBase("EnumDeclCopyOutlivesOriginalPart4", 4) {
+    }
+}

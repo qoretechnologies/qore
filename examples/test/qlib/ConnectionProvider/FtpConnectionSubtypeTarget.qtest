@@ -1,0 +1,431 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%include ../../qore/classes/FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires DataProvider
+%requires ConnectionProvider
+%requires FtpPoller
+
+%exec-class FtpConnectionSubtypeTargetTest
+
+#! The FTP poller of an FTP connection polls the connection's server and directory with its login: the caller's
+#! "url", "username" and "password" options cannot point it at another target (qore#7874)
+class FtpConnectionSubtypeTargetTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the Programs that the connection is given to
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the code of the Programs that the connection is given to
+        const Code = "%modern
+object sub get_poller(object conn, *hash<auto> opts) {
+    return conn.getDataProvider(\"ftppoller\", opts);
+}
+
+string sub try_poller(object conn, *hash<auto> opts) {
+    try {
+        conn.getDataProvider(\"ftppoller\", opts);
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+
+        #! the longest time to wait for the first file event of a poller
+        const EventTimeout = 30s;
+
+        #! the password of the connections; must never appear in an error message
+        const Password = "connpass";
+    }
+
+    private {
+        #! the FTP server; PORT only supports IPv4, so "localhost", which may resolve to an IPv6 address, is not used
+        FtpServer serv;
+
+        #! the port of the server
+        int port;
+
+        #! the parent directory of the polled directories
+        TmpDir parent();
+
+        #! the connection's directory, with the file "a.txt"
+        string dir;
+
+        #! another directory, with the file "b.txt"
+        string other;
+    }
+
+    constructor() : QUnit::Test("FtpConnectionSubtypeTarget", "1.0") {
+        serv = new FtpServer(0, m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        # the fixture serves the files themselves (by their absolute paths)
+        serv.setDirect();
+        # the pollers log in with the connection's credentials only
+        serv.setLogin("user", Password);
+        port = serv.getPort();
+
+        dir = parent.path + DirSep + "conn";
+        other = parent.path + DirSep + "other";
+        foreach string d in ((dir, dir + DirSep + "sub", dir + "x", other)) {
+            mkdir(d);
+        }
+        createFile(dir, "a.txt");
+        foreach string d in ((dir + DirSep + "sub", dir + "x", other, parent.path)) {
+            createFile(d, "b.txt");
+        }
+
+        addTestCase("without a target the poller polls the connection's target", \defaultTargetTest());
+        addTestCase("a URL that names the connection's target is accepted", \sameUrlTest());
+        addTestCase("a login that is the connection's is accepted", \sameLoginTest());
+        addTestCase("a URL that names another target is refused", \otherUrlTest());
+        addTestCase("a login that is not the connection's is refused", \otherLoginTest());
+        addTestCase("target options that are not strings are refused", \nonStringTest());
+        addTestCase("the other poller options are the caller's", \otherOptionsTest());
+        addTestCase("the subtype's option info is unchanged", \optionInfoTest());
+        addTestCase("a subdirectory of the polled directory is not a file", \subdirectoryTest());
+        foreach string mode in (keys Modes) {
+            addTestCase("connection given to another Program, " + mode, \otherProgramTest(), mode);
+            addTestCase("connection lent to restricted code, " + mode, \lentRestrictedTest(), mode);
+        }
+        set_return_value(main());
+    }
+
+    #! creates a file with the given name in the given directory
+    private static createFile(string dir, string name) {
+        File f();
+        f.open2(dir + DirSep + name, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(name);
+        f.close();
+    }
+
+    #! returns the connection's URL
+    private string getUrl(string path = dir, bool credentials = True) {
+        return sprintf("ftp://%s127.0.0.1:%d%s", credentials ? "user:" + Password + "@" : "", port, path);
+    }
+
+    #! returns an FTP connection to the connection's directory
+    private FtpConnection getConnection(*string url, *hash<auto> opts) {
+        return new FtpConnection("ftp", "ftp", url ?? getUrl(), {"monitor": False}, opts ?? {});
+    }
+
+    #! returns the name of the first file event of the given poller
+    /** A poll that fails is logged by the poller, which tries again only after its error delay, so a timeout gives
+        what the poller logged
+    */
+    private static string getFirstEventName(AbstractDataProvider provider) {
+        FtpDelayedPollerDataProvider dp = cast<FtpDelayedPollerDataProvider>(provider);
+        FtpConnectionSubtypeTargetLogRecorder recorder();
+        Logger logger("ftp-poller", LoggerLevel::getLevelInfo());
+        logger.addAppender(recorder);
+        dp.setLogger(logger);
+        FtpConnectionSubtypeTargetObserver observer();
+        dp.registerObserver(observer);
+        dp.observersReady();
+        on_exit dp.stopEvents();
+        try {
+            return observer.q.get(EventTimeout).name;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "QUEUE-TIMEOUT") {
+                rethrow ex.err, sprintf("%s; the poller logged: %y", ex.desc, recorder.getMessages());
+            }
+            rethrow;
+        }
+    }
+
+    #! checks that the poller polls the connection's directory, which holds the file "a.txt" only
+    private checkPolls(AbstractDataProvider dp, string label) {
+        on_exit delete dp;
+        assertEq("FtpDelayedPollerDataProvider", dp.className(), label);
+        assertEq("a.txt", getFirstEventName(dp), label);
+    }
+
+    #! the options of a poller that leaves the files in place
+    private static hash<auto> getOptions(*hash<auto> opts) {
+        return {"remote_file_disposition": "NONE"} + opts;
+    }
+
+    #! returns the error of creating the poller with the given options, or "OK"
+    private static string tryPoller(FtpConnection conn, *hash<auto> opts) {
+        try {
+            AbstractDataProvider dp = conn.getDataProvider("ftppoller", getOptions(opts));
+            delete dp;
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! checks that the given options are refused for the given option
+    private checkRefused(FtpConnection conn, hash<auto> opts, string option, string label) {
+        string err = tryPoller(conn, opts);
+        assertRegex("^DATA-PROVIDER-ERROR: ", err, label);
+        assertRegex("uses the connection's server, directory and login", err, label);
+        assertNeq(-1, err.find(sprintf("the %y option names another target", option)), label);
+        # neither the connection's nor the caller's password is given in the message
+        assertEq(-1, err.find(Password), label);
+        assertEq(-1, err.find("otherpass"), label);
+    }
+
+    defaultTargetTest() {
+        FtpConnection conn = getConnection();
+        foreach *hash<auto> opts in ((NOTHING, {"url": NOTHING}, {"url": ""}, {"username": "", "password": ""})) {
+            checkPolls(conn.getDataProvider("ftppoller", getOptions(opts)), sprintf("opts %y", opts));
+        }
+
+        # the connection's credentials in its options
+        conn = getConnection(getUrl(dir, False), {"username": "user", "password": Password});
+        checkPolls(conn.getDataProvider("ftppoller", getOptions()), "credentials in options");
+    }
+
+    sameUrlTest() {
+        FtpConnection conn = getConnection();
+        # the URL is compared after normalization, and may leave out the login
+        list<string> urls = (
+            getUrl(),
+            getUrl(dir, False),
+            sprintf("ftp://user@127.0.0.1:%d%s", port, dir),
+            sprintf("FTP://user:%s@127.0.0.1:%d%s", Password, port, dir),
+            getUrl(dir + "/"),
+            getUrl(dir + "//"),
+            getUrl(dir + "/./"),
+            getUrl(replace(dir, DirSep, "//")),
+        );
+        foreach string url in (urls) {
+            checkPolls(conn.getDataProvider("ftppoller", getOptions({"url": url})), url);
+        }
+
+        # the default port and host names without regard to case
+        conn = getConnection("ftp://user:" + Password + "@ftp.example.invalid/pub");
+        foreach string url in ("ftp://user:" + Password + "@ftp.example.invalid:21/pub",
+                "ftp://FTP.Example.Invalid/pub/") {
+            # the poller connects when it is created, which fails; the target is accepted
+            string err = tryPoller(conn, {"url": url});
+            assertNeq("OK", err, url);
+            assertFalse(err =~ /^DATA-PROVIDER-ERROR: /, url);
+        }
+
+        # the URL of a connection that has its credentials in its options may give them
+        conn = getConnection(getUrl(dir, False), {"username": "user", "password": Password});
+        checkPolls(conn.getDataProvider("ftppoller", getOptions({"url": getUrl()})), "credentials in options");
+    }
+
+    sameLoginTest() {
+        FtpConnection conn = getConnection();
+        foreach hash<auto> opts in ({"username": "user"}, {"password": Password},
+                {"username": "user", "password": Password}, {"url": getUrl(), "username": "user"}) {
+            checkPolls(conn.getDataProvider("ftppoller", getOptions(opts)), sprintf("%y", keys opts));
+        }
+
+        # credentials in the connection's options
+        conn = getConnection(getUrl(dir, False), {"username": "user", "password": Password});
+        checkPolls(conn.getDataProvider("ftppoller", getOptions({"username": "user", "password": Password})),
+            "credentials in options");
+    }
+
+    otherUrlTest() {
+        FtpConnection conn = getConnection();
+        list<string> urls = (
+            # other directories
+            getUrl(other),
+            getUrl(parent.path),
+            getUrl(dir + DirSep + "sub"),
+            getUrl(dir + "x"),
+            getUrl(dir + DirSep + "sub" + DirSep + ".."),
+            getUrl(dir + DirSep + ".."),
+            getUrl("/"),
+            # the login directory
+            getUrl(""),
+            # other ports, hosts and schemes
+            sprintf("ftp://user:%s@127.0.0.1:%d%s", Password, port + 1, dir),
+            sprintf("ftp://user:%s@127.0.0.1%s", Password, dir),
+            sprintf("ftp://user:%s@127.0.0.2:%d%s", Password, port, dir),
+            sprintf("ftp://user:%s@ftp.example.invalid:%d%s", Password, port, dir),
+            sprintf("ftp://user:%s@[::1]:%d%s", Password, port, dir),
+            sprintf("ftps://user:%s@127.0.0.1:%d%s", Password, port, dir),
+            # other credentials in the URL
+            sprintf("ftp://other:%s@127.0.0.1:%d%s", Password, port, dir),
+            sprintf("ftp://user:otherpass@127.0.0.1:%d%s", port, dir),
+            sprintf("ftp://USER:%s@127.0.0.1:%d%s", Password, port, dir),
+            sprintf("ftp://other@127.0.0.1:%d%s", port, dir),
+            # no host
+            "ftp://" + dir,
+            dir,
+        );
+        foreach string url in (urls) {
+            checkRefused(conn, {"url": url}, "url", url);
+        }
+
+        # the connection's directory without the server
+        conn = getConnection(getUrl("/"));
+        checkRefused(conn, {"url": getUrl("")}, "url", "the login directory of a connection to /");
+        conn = getConnection(getUrl(""));
+        checkRefused(conn, {"url": getUrl("/")}, "url", "/ for a connection to the login directory");
+    }
+
+    otherLoginTest() {
+        FtpConnection conn = getConnection();
+        checkRefused(conn, {"username": "other"}, "username", "username");
+        checkRefused(conn, {"username": "USER"}, "username", "username case");
+        checkRefused(conn, {"password": "otherpass"}, "password", "password");
+        checkRefused(conn, {"url": getUrl(), "password": "otherpass"}, "password", "URL and password");
+
+        # a connection without credentials does not take the caller's
+        conn = getConnection(getUrl(dir, False));
+        checkRefused(conn, {"username": "user", "password": "otherpass"}, "username", "anonymous");
+        checkRefused(conn, {"url": sprintf("ftp://user:otherpass@127.0.0.1:%d%s", port, dir)}, "url",
+            "anonymous URL");
+
+        # credentials in the connection's options
+        conn = getConnection(getUrl(dir, False), {"username": "user", "password": Password});
+        checkRefused(conn, {"password": "otherpass"}, "password", "credentials in options");
+        checkRefused(conn, {"url": sprintf("ftp://user:otherpass@127.0.0.1:%d%s", port, dir)}, "url",
+            "credentials in options, URL");
+    }
+
+    nonStringTest() {
+        FtpConnection conn = getConnection();
+        foreach string option in ("url", "username", "password") {
+            foreach auto v in ((1, True, (getUrl(),), {"url": getUrl()})) {
+                checkRefused(conn, {option: v}, option, sprintf("%s: %y", option, v));
+            }
+        }
+    }
+
+    otherOptionsTest() {
+        TmpDir tmp();
+        # the directory has one file for each mask
+        createFile(tmp.path, "b.dat");
+        createFile(tmp.path, "c.txt");
+        FtpConnection conn = getConnection(getUrl(tmp.path));
+        AbstractDataProvider dp = conn.getDataProvider("ftppoller", getOptions({
+            "url": getUrl(tmp.path),
+            "mask": "*.txt",
+            "poll_interval": 1,
+        }));
+        {
+            on_exit delete dp;
+            assertEq("c.txt", getFirstEventName(dp));
+        }
+
+        dp = conn.getDataProvider("ftppoller", getOptions({"mask": "*.dat"}));
+        on_exit delete dp;
+        assertEq("b.dat", getFirstEventName(dp));
+    }
+
+    optionInfoTest() {
+        FtpConnection conn = getConnection();
+        hash<auto> info = conn.getDataProviderSubtypes().ftppoller;
+        assertEq(keys FtpPollerDataProviderBase::ConstructorOptions, keys info);
+        assertTrue(info.url.required);
+    }
+
+    #! the server gives the modification time and size of a regular file only, so the poller takes a subdirectory
+    #! of the polled directory for what it is, whatever the order of the listing
+    subdirectoryTest() {
+        FtpClient ftp(getUrl());
+        ftp.connect();
+        on_exit ftp.disconnect();
+        foreach string cmd in ("MDTM", "SIZE") {
+            assertEq(550, ftp.sendControlMessage(cmd, dir + DirSep + "sub").code, cmd + " of a directory");
+            assertEq(2, ftp.sendControlMessage(cmd, dir + DirSep + "a.txt").code / 100, cmd + " of a file");
+        }
+
+        # the listing of the connection's directory has the file and the subdirectory, in any order
+        FtpConnectionSubtypeTargetPoller poller(new FtpClient(getUrl()), {"path": dir});
+        assertEq(("a.txt",), (map $1.name, poller.getFiles(dir)));
+
+        # a directory that has only a subdirectory has no file to poll
+        TmpDir tmp();
+        mkdir(tmp.path + DirSep + "sub");
+        poller = new FtpConnectionSubtypeTargetPoller(new FtpClient(getUrl(tmp.path)), {"path": tmp.path});
+        assertEq((), poller.getFiles(tmp.path));
+        assertFalse(poller.runOnce());
+        assertEq((), poller.events);
+    }
+
+    #! a Program that is not restricted from the network that is given the connection gets the same poller
+    otherProgramTest(string mode) {
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "ftp-subtype-" + mode);
+        FtpConnection conn = getConnection();
+        assertRegex("^DATA-PROVIDER-ERROR: ", p.callFunction("try_poller", conn, getOptions({"url": getUrl(other)})));
+        assertRegex("^DATA-PROVIDER-ERROR: ", p.callFunction("try_poller", conn, getOptions({"username": "other"})));
+        checkPolls(p.callFunction("get_poller", conn, getOptions()), "no URL");
+        checkPolls(p.callFunction("get_poller", conn, getOptions({"url": getUrl(dir + "/")})), "same URL");
+    }
+
+    #! code restricted from the network that is lent the connection cannot give a target option at all
+    lentRestrictedTest(string mode) {
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "ftp-subtype-restricted-" + mode);
+        FtpConnection conn = getConnection();
+        foreach hash<auto> opts in ({"url": getUrl(other)}, {"url": getUrl()}, {"username": "other"},
+                {"password": Password}) {
+            assertRegex("^PERMISSION-DENIED: .*data provider option", p.callFunction("try_poller", conn, opts),
+                sprintf("%y", keys opts));
+        }
+    }
+}
+
+#! records the messages that the poller logs
+class FtpConnectionSubtypeTargetLogRecorder inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex m();
+    }
+
+    constructor() : LoggerAppenderWithLayout("recorder", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            AutoLock al(m);
+            push msgs, params.toString();
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return msgs;
+    }
+}
+
+#! a poller that records its file events
+class FtpConnectionSubtypeTargetPoller inherits FtpPoller {
+    public {
+        list<hash<FtpPollerFileEventInfo>> events = ();
+    }
+
+    constructor(FtpClient ftp, hash<auto> opts) : FtpPoller(ftp, opts) {
+    }
+
+    singleFileEvent(hash<FtpPollerFileEventInfo> event) {
+        events += event;
+    }
+
+    postSingleFileEvent(hash<FtpPollerFileEventInfo> event) {
+    }
+}
+
+#! queues the file events of a poller
+class FtpConnectionSubtypeTargetObserver inherits Observer {
+    public {
+        Queue q();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        q.push(data_);
+    }
+}

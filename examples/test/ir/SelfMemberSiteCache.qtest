@@ -1,0 +1,269 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class SelfMemberSiteCacheTest
+
+#! The cached reads of members of self and the stores of them to locals of the identical type (qore#7856)
+/** JIT and AOT code reads a member of self with qore_rt_load_self_member_cached(), which caches the class-side
+    resolution of the member in a cache of the site, and stores the value of a member to a local of the identical
+    exact type without qore_rt_coerce_value(): the values, the exceptions (a deleted object, a type error) and the
+    copy-on-write of the values stored are those of the AST interpreter in every execution mode and in qcc executables,
+    and the generated code uses the cached read and skips the coercion only for the stores of the identical type.
+*/
+class SelfMemberSiteCacheTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        string fixture = get_script_dir() + "/SelfMemberSiteCache.qr";
+        *string expected;
+
+        #! the methods whose stores of a member have the identical type: no coercion
+        const ExactMethods = ("exactHash", "exactPublic", "exactObject", "exactInternal", "exactHashDecl",
+            "exactTransient", "exactUnset", "exactList", "exactLoop", "derivedInternal", "declared", "readPrivate");
+        #! the methods whose stores of a member convert or check the value: the coercion is made
+        const CoercedMethods = ("compatibleHash", "compatibleNothing", "compatibleObject", "convertingHash",
+            "convertingList");
+        #! the environment of the control, which compiles the code of the base
+        const DisabledEnv = "QORE_DISABLE_IR_SELF_MEMBER_SITE_CACHE=1 QORE_DISABLE_IR_EXACT_SELF_MEMBER_STORE=1 ";
+        const Controls = ({"name": "enabled", "env": "", "enabled": True},
+            {"name": "disabled", "env": DisabledEnv, "enabled": False});
+
+        #! the directory of the compiled files, removed when the test ends
+        TmpDir dir("qore-self-member-site-cache-");
+        #! the LLVM IR dumps by control name
+        hash<string, string> dumps;
+    }
+
+    constructor() : Test("self member site cache", "1.0", \ARGV) {
+        addTestCase("interpreter results", \interpreter());
+        addTestCase("execution modes match the interpreter", \modes());
+        addTestCase("the reads of members use the site cache", \loads());
+        addTestCase("the stores of the identical type skip the coercion", \stores());
+        addTestCase("qcc executables match the interpreter", \aot());
+        addTestCase("concurrent fills of one site", \threads());
+        addTestCase("classes freed, private:internal shadowing and closures", \classes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env() {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " ";
+    }
+
+    #! runs a qcc compile and returns its output
+    private string compile(string args, string prefix = "") {
+        int status;
+        string out = backquote(prefix + env() + quote(qcc) + " " + args + " 2>&1", \status);
+        assertEq(0, status, out);
+        # negative: the compile does not refuse any function
+        assertNRegex("cannot serialize function|slot map walk did not assign", out);
+        return out;
+    }
+
+    #! runs a qcc executable: its output on stdout, with its stderr checked apart from the module loader's warnings
+    private string runExecutable(string executable, string prefix = "") {
+        hash<ModeRunResult> r = ExecModeHarness::run_command(env() + prefix + quote(executable), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, executable);
+        return r.stdout;
+    }
+
+    private string getExpected() {
+        return expected ?? (expected = ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=ast "
+            + quote(fixture)));
+    }
+
+    private assertLine(string out, string line) {
+        assertTrue(inlist(line, out.split("\n")), line);
+    }
+
+    interpreter() {
+        string out = getExpected();
+        # checked by hand
+        assertLine(out, "exact hash: {k: \"priv\"}");
+        assertLine(out, "exact public: {k: \"pub\"}");
+        assertLine(out, "exact object: \"Mutex\"");
+        assertLine(out, "exact internal: {k: \"base-internal\"}");
+        assertLine(out, "exact hashdecl: \"hash<SmPair>:2:x\"");
+        assertLine(out, "exact transient: {k: \"transient\"}");
+        assertLine(out, "exact unset: \"null\"");
+        assertLine(out, "exact list: \"list<int>:[1, 2, 3]\"");
+        # the members keep their values when the locals that the stores gave are changed
+        assertLine(out, "exact copy on write: \"{k: \\\"changed\\\"} {k: \\\"priv\\\"} [1, 2, 3, 4] [1, 2, 3]\"");
+        assertLine(out, "exact loop: 50");
+        # the member holds the hash that its initializer gave, whose type an assignment to *hash<auto> keeps
+        assertLine(out, "compatible hash: \"hash<string, string>:{k: \\\"priv\\\"}\"");
+        # negative: no value is a type error for a type that requires a value
+        assertLine(out, "compatible nothing: \"RUNTIME-TYPE-ERROR\"");
+        assertLine(out, "compatible object: \"Mutex\"");
+        assertLine(out, "converting hash: \"hash<string, float>:{a: 1.0}\"");
+        assertLine(out, "converting list: \"list<float>:[1.0, 2.0, 3.0]\"");
+        assertLine(out, "weak store: \"{k: \\\"priv\\\"}\"");
+        assertLine(out, "after: {k: \"priv\"}");
+        # the class context selects the internal member of its own class
+        assertLine(out, "SmDerived 0: {k: \"priv\"} {k: \"base-internal\"} {k: \"base-internal\"}");
+        assertLine(out, "SmDerived 0 derived: {k: \"derived-internal\"}");
+        assertLine(out, "SmDerived6 2: {k: \"priv\"} {k: \"base-internal\"} {k: \"base-internal\"}");
+        assertLine(out, "SmDerived3 2 derived: {k: \"derived-internal\"}");
+        assertLine(out, "gate declared: {k: \"declared\"}");
+        assertLine(out, "gate undeclared: \"gate:other\"");
+        assertLine(out, "private inheritance: {k: \"priv\"}");
+        assertLine(out, "concurrent bad reads: null");
+        # negative: a read of a member of a deleted object
+        assertLine(out, "deleted: \"OBJECT-ALREADY-DELETED\"");
+    }
+
+    modes() {
+        string ast = getExpected();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
+                + quote(fixture)), mode);
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier(env() + quote(qore) + " --exec-mode=tiered " + quote(fixture)),
+            "IR tier");
+        # the control without the cache and without the skipped coercions
+        assertEq(ast, ExecModeHarness::run_stdout(env() + DisabledEnv + quote(qore) + " --exec-mode=jit "
+            + quote(fixture)), "jit control");
+    }
+
+    #! returns the bodies of the functions of the LLVM IR dump of the method (the function and its fast entry)
+    private static list<string> getBodies(string dump, string method) {
+        list<string> bodies = ();
+        # the name of a method is followed by its parameter types and the hash: Class__method_<types>__h<hash>
+        string marker = "__" + method + "_";
+        foreach string def in (dump.split("\ndefine ")) {
+            int end = def.find("\n}\n");
+            string head = def.substr(0, def.find("\n"));
+            if (end > 0 && head.find(marker) >= 0) {
+                bodies += def.substr(0, end);
+            }
+        }
+        return bodies;
+    }
+
+    #! returns the number of calls in the code of the runtime functions named \a name, or whose names start with it
+    private static int countCalls(string code, string name, *bool prefix) {
+        *list<*string> called = (code =~ x/@(qore_rt_[a-z_]+)\(/g);
+        return (select called ?? (), prefix ? $1.equalPartial(name) : $1 == name).size();
+    }
+
+    #! returns the number of calls in the code that apply the type of a local to a value stored to it: its coercion,
+    #! or the assignment of a local whose store takes the lvalue path (a soft list type)
+    private static int countConversions(string code) {
+        return countCalls(code, "qore_rt_coerce_value", True) + countCalls(code, "qore_rt_lv_path_assign", True);
+    }
+
+    #! returns the LLVM IR dump of the fixture compiled with qcc -O0 and checks the executable compiled with it
+    private string getDump(hash<auto> control) {
+        if (*string dump = dumps{control.name}) {
+            return dump;
+        }
+        string executable = dir.path + "/" + control.name;
+        string dump = compile("-O0 -o " + quote(executable) + " " + quote(fixture),
+            control.env + "QORE_DUMP_IR_BEFORE_OPT=1 ");
+        assertEq(getExpected(), runExecutable(executable), control.name);
+        return dumps{control.name} = dump;
+    }
+
+    #! the reads of members take the cached path, and the control the path of the base
+    loads() {
+        foreach hash<auto> control in (Controls) {
+            string dump = getDump(control);
+            assertEq(control.enabled, countCalls(dump, "qore_rt_load_self_member_cached") > 0, control.name);
+            assertEq(!control.enabled, countCalls(dump, "qore_rt_load_self_member") > 0, control.name);
+            foreach string method in (ExactMethods + CoercedMethods) {
+                int cached = (foldl $1 + $2, (map countCalls($1, "qore_rt_load_self_member_cached"),
+                    getBodies(dump, method))) ?? 0;
+                assertEq(control.enabled, cached > 0, control.name + " " + method);
+            }
+        }
+    }
+
+    #! the stores of members to locals of the identical exact type are not coerced; the other stores are
+    stores() {
+        foreach hash<auto> control in (Controls) {
+            string dump = getDump(control);
+            foreach string method in (ExactMethods) {
+                list<string> bodies = getBodies(dump, method);
+                assertGt(0, bodies.size(), control.name + " " + method);
+                int coercions = (foldl $1 + $2, (map countConversions($1), bodies)) ?? 0;
+                assertEq(control.enabled, coercions == 0, control.name + " " + method);
+            }
+            # negative: a compatible or converting type keeps its coercion
+            foreach string method in (CoercedMethods) {
+                list<string> bodies = getBodies(dump, method);
+                assertGt(0, bodies.size(), control.name + " " + method);
+                int coercions = (foldl $1 + $2, (map countConversions($1), bodies)) ?? 0;
+                assertGt(0, coercions, control.name + " " + method);
+            }
+        }
+    }
+
+    #! runs a fixture in each execution mode and as a qcc -O3 executable: the outputs are those of the AST interpreter
+    /** @param name the name of the fixture next to the test, without its extension
+        @param lines lines that the output of the AST interpreter has, checked by hand
+
+        @return the output of the AST interpreter
+    */
+    private string checkFixture(string name, list<string> lines) {
+        string path = get_script_dir() + "/" + name + ".qr";
+        string ast = ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=ast " + quote(path));
+        map assertLine(ast, $1), lines;
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
+                + quote(path)), name + " " + mode);
+        }
+        string executable = dir.path + "/" + name;
+        compile("-O3 -o " + quote(executable) + " " + quote(path));
+        assertEq(ast, runExecutable(executable), name + " qcc -O3");
+        return ast;
+    }
+
+    #! 8 threads read one site with objects of 9 classes: the fills race, replace entries in turn, and the readers
+    #! reject entries that are being written; every value read is checked by the fixture
+    threads() {
+        checkFixture("SelfMemberSiteCacheThreads", ("threads 8 bad null",));
+    }
+
+    #! the sites of a base class read objects of subclasses of child Programs, which are deleted with their classes;
+    #! a closure that reads members of self is called from a method of another class
+    classes() {
+        checkFixture("SelfMemberSiteCacheClasses", (
+            "0 Derived readM={who: \"base-internal\"} readP=\"base-internal-p\"",
+            "0 Derived dReadM=[\"derived-internal\"] dReadP=\"derived-internal-p\"",
+            "0 Mid midReadM={who: \"base-internal\"}",
+            "0 Gated getX=\"gate:x\"",
+            "2 Cl closure=[\"base-private-q\", {who: \"base-public\"}]",
+            "pgm 0: [{who: \"base-internal\"}, \"base-internal-p\", {who: \"x0\"}]",
+            "pgm 7: [{who: \"base-internal\"}, \"base-internal-p\", {who: \"x7\"}]",
+        ));
+    }
+
+    aot() {
+        string ast = getExpected();
+        string executable = dir.path + "/fixture";
+        foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                string label = prefix + level;
+                compile(level + " -o " + quote(executable) + " " + quote(fixture), prefix);
+                assertEq(ast, runExecutable(executable, prefix), label);
+            }
+        }
+    }
+}

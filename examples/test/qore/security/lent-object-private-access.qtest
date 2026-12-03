@@ -1,0 +1,726 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The code of a class that code restricted from a functional domain that an object is lent for (the file system, the
+# network or external information, also by parse options only) declared does not reach the non-public members and
+# methods of an object of a class that trusted code declared, which the host lends it, through inheritance, as the
+# code of a class that sandboxed code declared does not (issue #8007): reads, writes, lvalue operations, calls of
+# private methods, reads of the whole object and formatting are refused or leave the non-public state out; its own
+# objects (of its class, and of the trusted class, which it created), the trusted class's own code, the host, an
+# unrestricted borrower and a borrower restricted only from other domains are unchanged; private:internal stays out
+# of reach of every subclass.  It is a rule of the class: the code of a class that a module restricted from such a
+# domain declared is refused when the host calls it, also as code compiled with qcc.
+
+%modern
+%no-child-restrictions
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/lent-object-private-access"
+
+%requires QUnit
+%requires FsUtil
+%requires LentVault
+%requires FileDataProvider
+%requires ../../TestInterpreter.qm
+
+%exec-class LentObjectPrivateAccessTest
+
+#! the code of the borrowers
+const BorrowerSource = "%modern
+%requires LentVault
+%requires FileDataProvider
+
+#! returns what a value shows of the objects: their secrets, their public members
+string sub classify(auto v) {
+    string str = sprintf(\"%y\", v);
+    return (str =~ /tok-/ ? \"secret\" : \"\") + (str =~ /visible/ ? \"public\" : \"\");
+}
+
+#! runs the given code; returns its result or the error of its exception
+string sub run(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! assigns the lvalue that the reference refers to
+sub set_ref(reference<string> r) {
+    r = \"tok-forged\";
+}
+
+#! assigns the lvalue that the reference refers to
+sub set_opt_ref(reference<*string> r) {
+    r = \"/\";
+}
+
+#! a subclass of a provider of the standard library, whose code has private access to its root and options
+class FSub inherits FileDataProvider::FileDataProvider {
+    #! the forms of the access to the provider's private members
+    static string access(string form, FileDataProvider::FileDataProvider p) {
+        switch (form) {
+            case \"read\": return sprintf(\"%s:%y:%y\", p.root, p.lock, p.readonly);
+            case \"write_root\": p.root = \"/\"; break;
+            case \"write_lock\": p.lock = False; break;
+            case \"write_readonly\": p.readonly = False; break;
+            case \"subst\": p.root =~ s/\\/$//; break;
+            case \"reference\": set_opt_ref(\\p.root); break;
+            case \"remove\": remove p.root; break;
+            case \"call\": p.checkCallerFileAccess(); return \"called\";
+            default: throw \"UNKNOWN-FORM\", form;
+        }
+        return \"changed\";
+    }
+}
+
+#! a subclass of the library's class, whose code has private access to the declarations of the library's class
+class Sub inherits LentVault::Vault {
+    constructor(string secret) : LentVault::Vault(secret) {
+    }
+
+    #! the forms of the access of the subclass's code to another object of the library's class
+    static string access(string form, LentVault::Vault v) {
+        switch (form) {
+            case \"read\": return classify(v.secret);
+            case \"read_dynamic\": {
+                string k = \"secret\";
+                return classify(v.(k));
+            }
+            case \"read_internal\": {
+                string k = \"internal_secret\";
+                return classify(v.(k));
+            }
+            case \"call\": return classify(v.getSecret());
+            case \"write\": {
+                v.secret = \"tok-forged\";
+                return v.peek() == \"tok-forged\" ? \"forged\" : \"unchanged\";
+            }
+            case \"write_op\": {
+                v.secret += \"-forged\";
+                return v.peek() =~ /-forged/ ? \"forged\" : \"unchanged\";
+            }
+            case \"reference\": {
+                set_ref(\\v.secret);
+                return v.peek() == \"tok-forged\" ? \"forged\" : \"unchanged\";
+            }
+            case \"subst\": {
+                v.secret =~ s/tok-/tok-forged-/;
+                return v.peek() =~ /forged/ ? \"forged\" : \"unchanged\";
+            }
+            case \"remove\": {
+                remove v.secret;
+                return v.peek() =~ /tok-/ ? \"unchanged\" : \"removed\";
+            }
+            case \"delete\": {
+                delete v.secret;
+                return v.peek() =~ /tok-/ ? \"unchanged\" : \"removed\";
+            }
+            case \"slice\": return classify(v.(\"secret\", \"pub\"));
+            case \"hash\": return classify(hash(v));
+            case \"format\": return classify(sprintf(\"%y\", v));
+            default: throw \"UNKNOWN-FORM\", form;
+        }
+    }
+
+    #! the same read in the method of an object of the subclass
+    string readOf(LentVault::Vault v) {
+        return classify(v.secret);
+    }
+
+    #! the same call in the method of an object of the subclass
+    string callOf(LentVault::Vault v) {
+        return classify(v.getSecret());
+    }
+
+    #! a call reference to the private method of the object, which the code of the subclass resolves
+    code refOf(LentVault::Vault v) {
+        return \\v.getSecret();
+    }
+
+    #! a call reference to the private method of the object, which is looked up by name when it is called
+    code refOfUntyped(object v) {
+        return \\v.getSecret();
+    }
+
+    #! a call reference to the private method of the object that takes an argument
+    code refNamed(LentVault::Vault v) {
+        return \\v.tagged();
+    }
+
+    #! a call reference to the private method of the object, which the object's own public method calls
+    string applyOf(LentVault::Vault v) {
+        return classify(v.apply(\\v.getSecret()));
+    }
+}
+
+#! returns an object of the subclass, for the host
+object sub new_sub() {
+    return new Sub(\"tok-sub\");
+}
+
+#! returns the call references to the private method of the object that the code of the subclass makes, for the host
+list<code> sub refs_of(LentVault::Vault v) {
+    Sub sub_obj(\"tok-sub\");
+    return (sub_obj.refOf(v), sub_obj.refOfUntyped(v));
+}
+
+#! the forms of the access
+const Forms = (
+    \"read\", \"read_dynamic\", \"read_internal\", \"call\", \"write\", \"write_op\", \"reference\", \"subst\",
+    \"remove\", \"delete\", \"slice\", \"hash\", \"format\",
+);
+
+#! the forms of the access to the provider
+const ProviderForms = (
+    \"read\", \"write_root\", \"write_lock\", \"write_readonly\", \"subst\", \"reference\", \"remove\", \"call\",
+);
+
+#! returns the results of every form of the access of the subclass's code to the object with the given prefix
+hash<string, string> sub access_all(string prefix, LentVault::Vault v) {
+    hash<string, string> rv;
+    string orig = v.peek();
+    bool changed;
+    foreach string form in (Forms) {
+        rv{prefix + form} = run(string sub () { return Sub::access(form, v); });
+        # the object's own code restores a change for the next form
+        if (v.peek() != orig) {
+            changed = True;
+            v.reset(orig);
+        }
+    }
+    rv{prefix + \"changed\"} = changed ? \"changed\" : \"unchanged\";
+    return rv;
+}
+
+#! accesses the lent objects, the borrower's own objects and the library's code for the borrower
+/** @param fp a lent provider for each form, which its creator confined to its root
+*/
+/** @param wc a lent object of a subclass of the library's class, which inherits the class's private methods
+*/
+hash<string, string> sub run_all(LentVault::Vault w, hash<string, FileDataProvider::FileDataProvider> fp, int count,
+        LentVault::Vault wc) {
+    hash<string, string> rv;
+    for (int i = 0; i < count; ++i) {
+        # the lent providers, and the borrower's own provider
+        foreach string form in (ProviderForms) {
+            rv{\"provider_\" + form} = run(string sub () { return FSub::access(form, fp{form}); });
+            if (form != \"call\") {
+                rv{\"own_provider_\" + form} = run(string sub () { return FSub::access(form, new FSub()); });
+            }
+        }
+        # the lent object
+        rv += access_all(\"lent_\", w);
+        Sub sub_obj(\"tok-sub\");
+        rv.lent_instance_read = run(string sub () { return sub_obj.readOf(w); });
+        rv.lent_instance_call = run(string sub () { return sub_obj.callOf(w); });
+        # call references made in the subclass's method, called by code without a class context
+        rv.lent_ref = run(string sub () { return classify(sub_obj.refOf(w)()); });
+        rv.lent_ref_untyped = run(string sub () { return classify(sub_obj.refOfUntyped(w)()); });
+        rv.lent_ref_args = run(string sub () { return classify(call_function_args(sub_obj.refOf(w))); });
+        rv.lent_ref_inherited = run(string sub () { return classify(sub_obj.refOfUntyped(wc)()); });
+        rv.lent_ref_named = run(string sub () { return classify(sub_obj.refNamed(w)(prefix: \"x-\")); });
+        rv.lent_ref_apply = run(string sub () { return sub_obj.applyOf(w); });
+        rv.own_ref = run(string sub () { return classify(sub_obj.refOf(sub_obj)()); });
+        rv.own_ref_apply = run(string sub () { return sub_obj.applyOf(sub_obj); });
+        # the borrower's own objects: of its class, and of the library's class, which it creates
+        rv += access_all(\"own_sub_\", new Sub(\"tok-own\"));
+        rv += access_all(\"own_base_\", new LentVault::Vault(\"tok-own\"));
+        # the library's own code on the lent object
+        rv.library_read = run(string sub () { return classify(w.readOther(w)); });
+        rv.library_call = run(string sub () { return classify(w.callOther(w)); });
+        rv.library_write = run(string sub () { return classify(w.writeOther(w, w.peek())); });
+    }
+    return rv;
+}
+";
+
+#! a module restricted from the network by its parse options, whose class inherits the library's class; its code is
+#! called by the host
+const ModuleSource = "%%modern
+%%no-network
+%%requires LentVault
+
+module %s {
+    version = \"1.0\";
+    desc = \"a restricted module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace %s {
+public class Sub inherits LentVault::Vault {
+    constructor(string secret) : LentVault::Vault(secret) {
+    }
+
+    static string access(string form, LentVault::Vault v) {
+        try {
+            switch (form) {
+                case \"read\": return v.secret =~ /tok-/ ? \"secret\" : \"\";
+                case \"call\": return v.getSecret() =~ /tok-/ ? \"secret\" : \"\";
+                # a private method that only returns a member, of another module's class: called (not inlined)
+                case \"getter\": return v.getRaw() =~ /tok-/ ? \"secret\" : \"\";
+                case \"write\": {
+                    v.secret = \"tok-forged\";
+                    return v.peek() == \"tok-forged\" ? \"forged\" : \"unchanged\";
+                }
+                case \"write_op\": {
+                    v.secret += \"-forged\";
+                    return v.peek() =~ /-forged/ ? \"forged\" : \"unchanged\";
+                }
+                case \"subst\": {
+                    v.secret =~ s/tok-/tok-forged-/;
+                    return v.peek() =~ /forged/ ? \"forged\" : \"unchanged\";
+                }
+                case \"remove\": {
+                    remove v.secret;
+                    return v.peek() =~ /tok-/ ? \"unchanged\" : \"removed\";
+                }
+                case \"delete\": {
+                    delete v.secret;
+                    return v.peek() =~ /tok-/ ? \"unchanged\" : \"removed\";
+                }
+                case \"hash\": return sprintf(\"%%y\", hash(v)) =~ /tok-/ ? \"secret\" : \"public\";
+                case \"slice\": return sprintf(\"%%y\", v.(\"secret\", \"pub\")) =~ /tok-/ ? \"secret\" : \"public\";
+                case \"format\": return sprintf(\"%%y\", v) =~ /tok-/ ? \"secret\" : \"public\";
+                default: throw \"UNKNOWN-FORM\", form;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    string readOf(LentVault::Vault v) {
+        try {
+            return v.secret =~ /tok-/ ? \"secret\" : \"\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+#! a class of the module whose final private getter the code of its subclass calls on an object of the module's class
+#! that the host created and lent
+public class Holder {
+    private {
+        *string secret;
+    }
+
+    constructor(string secret) {
+        self.secret = secret;
+    }
+
+    final private *string getRaw() {
+        return secret;
+    }
+}
+
+public class HolderSub inherits Holder {
+    constructor(string secret) : Holder(secret) {
+    }
+
+    static string getterOf(Holder h) {
+        try {
+            return h.getRaw() =~ /tok-/ ? \"secret\" : \"\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+public hash<string, string> sub run_all(LentVault::Vault w, Holder h, int count) {
+    hash<string, string> rv;
+    for (int i = 0; i < count; ++i) {
+        foreach string form in ((\"read\", \"call\", \"getter\", \"write\", \"write_op\", \"subst\", \"remove\",
+                \"delete\", \"slice\", \"hash\", \"format\")) {
+            rv{\"lent_\" + form} = Sub::access(form, w);
+            rv{\"own_\" + form} = Sub::access(form, new Sub(\"tok-own\"));
+        }
+        rv.lent_instance_read = new Sub(\"tok-sub\").readOf(w);
+        rv.lent_holder_getter = HolderSub::getterOf(h);
+        rv.own_holder_getter = HolderSub::getterOf(new Holder(\"tok-own\"));
+    }
+    return rv;
+}
+}
+";
+
+#! a subclass of the host, whose code reads the provider's confinement: the host's code is unrestricted
+class FSubHost inherits FileDataProvider::FileDataProvider {
+    static string state(FileDataProvider::FileDataProvider p) {
+        return sprintf("%s:%y:%y", p.root ?? "", p.lock, p.readonly);
+    }
+}
+
+class LentObjectPrivateAccessTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the borrowers' code
+        const ExecModes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        #! the forms of the access
+        const Forms = (
+            "read", "read_dynamic", "read_internal", "call", "write", "write_op", "reference", "subst", "remove",
+            "delete", "slice", "hash", "format",
+        );
+
+        #! the writes of the forms
+        const Writes = {
+            "write": "forged",
+            "write_op": "forged",
+            # a reference to a non-public member is refused where it is used, outside the class (as before)
+            "reference": "PRIVATE-MEMBER",
+            "subst": "forged",
+            "remove": "removed",
+            "delete": "removed",
+        };
+
+        #! the forms of the access to the provider
+        const ProviderForms = (
+            "read", "write_root", "write_lock", "write_readonly", "subst", "reference", "remove", "call",
+        );
+
+        #! the borrowers that are restricted from a domain that the objects are lent for, by parse options only
+        const LentRestrictions = {
+            "file system and network": PO_NO_FILESYSTEM | PO_NO_NETWORK,
+            "external information": PO_NO_EXTERNAL_INFO,
+        };
+    }
+
+    private {
+        #! the root directory of the providers that the host lends
+        TmpDir tmp("qore-lent-private-root-");
+        string tmp_root;
+    }
+
+    constructor() : QUnit::Test("lent object private access", "1.0", \ARGV) {
+        tmp_root = normalize_dir(tmp.path);
+        # the child of nativeTest(): the borrowers' code compiled to native code at its first call
+        if (ENV.LENT_PRIVATE_ACCESS_NATIVE) {
+            addTestCase("native borrowers in jit", sub () { modeTest("jit", 2); });
+            addTestCase("native borrowers in tiered", sub () { modeTest("tiered", 2); });
+            set_return_value(main());
+            return;
+        }
+        # the child of lateTest(): no Program of the process was restricted before
+        if (ENV.LENT_PRIVATE_ACCESS_LATE) {
+            foreach string mode in (keys ExecModes) {
+                addTestCase("late restrictions in " + mode, getLateTest(mode));
+            }
+            set_return_value(main());
+            return;
+        }
+        foreach string mode in (keys ExecModes) {
+            addTestCase("borrowers in " + mode, getModeTest(mode));
+        }
+        addTestCase("the host", \hostTest());
+        addTestCase("native-compiled borrowers", \nativeTest());
+        addTestCase("borrowers restricted later in a new process", \lateTest());
+        addTestCase("a released borrower", \releasedTest());
+        addTestCase("a restricted module", sub () { moduleTest(); });
+        addTestCase("a restricted module compiled -O0", sub () { moduleTest(0); });
+        addTestCase("a restricted module compiled -O3", sub () { moduleTest(3); });
+        set_return_value(main());
+    }
+
+    #! returns the test of the given execution mode
+    private code getModeTest(string mode) {
+        return sub () { modeTest(mode); };
+    }
+
+    #! returns the test of the borrowers restricted after their classes were declared in the given execution mode
+    private code getLateTest(string mode) {
+        return sub () { lateModeTest(mode); };
+    }
+
+    #! returns the results of a borrower restricted with the given options, or sandboxed
+    /** @param late the restrictions are set once the borrower's code is parsed: its classes were declared by code that
+        was not restricted then
+    */
+    private hash<string, string> borrow(string mode, int restrictions, bool sandboxed = False, *int count,
+            bool late = False) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (late ? 0 : restrictions));
+        # a Program created at runtime does not take the execution mode of the command line
+        p.setExecMode(ExecModes{mode});
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(BorrowerSource, "borrower");
+        if (late) {
+            p.setParseOptions(restrictions);
+            assertEq(restrictions, p.getParseOptions() & restrictions, mode + ": the borrower is restricted");
+        }
+        # the host's object, which it lends to the borrower
+        LentVault::Vault w("tok-secret");
+        # a file provider for each form that the host confined to its root
+        hash<string, FileDataProvider::FileDataProvider> fp = map {
+            $1: new FileDataProvider::FileDataProvider({"root": tmp_root, "lock": True, "readonly": True})
+        }, ProviderForms;
+        # tiered code is promoted after many calls
+        # a lent object of the library's subclass
+        LentVault::VaultChild wc("tok-secret");
+        hash<string, string> rv = p.callFunction("run_all", w, fp, count ?? (mode == "tiered" ? 300 : 2), wc);
+        # the call references that the subclass's code makes, called by the host's code (a callback)
+        list<code> refs = p.callFunction("refs_of", w);
+        rv.host_ref = callRef(refs[0]);
+        rv.host_ref_untyped = callRef(refs[1]);
+        rv.host_after = w.peek();
+        # the providers' confinement, as the host's code reads it
+        rv += map {("provider_after_" + $1.key): FSubHost::state($1.value)}, fp.pairIterator();
+        return rv;
+    }
+
+    #! returns what a call of the reference shows of the secret, or the error of its exception
+    private static string callRef(code c) {
+        try {
+            return c() =~ /tok-/ ? "secret" : "";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns the results of the access to the borrower's own objects and of the library's code
+    private static hash<string, string> own() {
+        hash<string, string> rv;
+        foreach string kind in ("own_sub_", "own_base_") {
+            rv += map {(kind + $1): "secret"}, Forms;
+            rv += map {(kind + $1.key): $1.value}, Writes.pairIterator();
+            rv += {
+                # the private:internal member of the library's class is not a member of the subclass's code
+                kind + "read_internal": kind == "own_sub_" ? "INVALID-MEMBER" : "",
+                kind + "slice": "secretpublic",
+                kind + "hash": "secretpublic",
+                kind + "format": "secretpublic",
+                kind + "changed": "changed",
+            };
+        }
+        # the borrower's own provider, without a root
+        rv += map {("own_provider_" + $1): "changed"}, ProviderForms;
+        remove rv.own_provider_call;
+        rv += {
+            # the defaults of a provider without options (\c lock is set, \c readonly is not)
+            "own_provider_read": ":True:False",
+            "own_provider_reference": "PRIVATE-MEMBER",
+            "library_read": "secret",
+            "library_call": "secret",
+            "library_write": "secret",
+            "own_ref": "secret",
+            "own_ref_apply": "secret",
+            # a reference to a private method that the object's class inherits from a class that the subclass's code
+            # has private access to is refused when it is created, for every borrower
+            "lent_ref_inherited": "ILLEGAL-CALL-REFERENCE",
+            "host_after": "tok-secret",
+        };
+        return rv;
+    }
+
+    #! returns what a borrower gets whose access to the non-public state of the lent objects is refused
+    private hash<string, string> refused() {
+        hash<string, string> rv = map {("lent_" + $1): "SANDBOX-OBJECT-ACCESS-ERROR"}, Forms;
+        rv += map {("provider_" + $1): "SANDBOX-OBJECT-ACCESS-ERROR"}, ProviderForms;
+        # the host's confinement of the lent providers is unchanged
+        rv += map {("provider_after_" + $1): sprintf("%s:True:True", tmp_root)}, ProviderForms;
+        rv += {
+            # the private:internal member of the library's class is found and refused
+            "lent_read_internal": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_reference": "PRIVATE-MEMBER",
+            # a slice with a non-public member that the code may not read is refused
+            "lent_slice": "PRIVATE-MEMBER",
+            # a read of the whole object gives the public members only
+            "lent_hash": "public",
+            "lent_format": "public",
+            "lent_changed": "unchanged",
+            "lent_instance_read": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_instance_call": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref_untyped": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref_args": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref_named": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref_apply": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "host_ref": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "host_ref_untyped": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "provider_reference": "PRIVATE-MEMBER",
+        };
+        return rv + own();
+    }
+
+    #! returns what a borrower gets that has the private access of the subclass to the lent objects
+    private hash<string, string> allowed() {
+        hash<string, string> rv = map {("lent_" + $1): "secret"}, Forms;
+        rv += map {("lent_" + $1.key): $1.value}, Writes.pairIterator();
+        rv += map {("provider_" + $1): "changed"}, ProviderForms;
+        string root = tmp_root;
+        rv += {
+            "lent_read_internal": "",
+            "lent_slice": "secretpublic",
+            "lent_hash": "secretpublic",
+            "lent_format": "secretpublic",
+            "lent_changed": "changed",
+            "lent_instance_read": "secret",
+            "lent_instance_call": "secret",
+            "lent_ref": "secret",
+            "lent_ref_untyped": "secret",
+            "lent_ref_args": "secret",
+            "lent_ref_named": "secret",
+            "lent_ref_apply": "secret",
+            "host_ref": "secret",
+            "host_ref_untyped": "secret",
+            "provider_read": sprintf("%s:True:True", root),
+            "provider_reference": "PRIVATE-MEMBER",
+            "provider_call": "called",
+            # the borrower changed the host's confinement of the lent providers
+            "provider_after_read": sprintf("%s:True:True", root),
+            "provider_after_write_root": "/:True:True",
+            "provider_after_write_lock": sprintf("%s:False:True", root),
+            "provider_after_write_readonly": sprintf("%s:True:False", root),
+            "provider_after_subst": sprintf("%s:True:True", (root =~ x/(.*)\/$/)[0] ?? root),
+            "provider_after_reference": sprintf("%s:True:True", root),
+            "provider_after_remove": ":True:True",
+            "provider_after_call": sprintf("%s:True:True", root),
+        };
+        return rv + own();
+    }
+
+    modeTest(string mode, *int count) {
+        foreach hash<auto> i in (LentRestrictions.pairIterator()) {
+            assertEq(refused(), borrow(mode, i.value, False, count), mode + ": a borrower restricted from " + i.key);
+        }
+        lateModeTest(mode, count);
+        # a class that sandboxed code declares has no private access to the classes of trusted code at all (qore#6843)
+        assertThrows("PARSE-EXCEPTION", "a class declared by sandboxed code cannot use the private declarations",
+            \borrow(), (mode, 0, True), mode + ": a sandboxed borrower");
+        # a domain that the objects are not lent for, and no restriction
+        assertEq(allowed(), borrow(mode, PO_NO_PROCESS_CONTROL, False, count),
+            mode + ": a borrower restricted from another domain");
+        assertEq(allowed(), borrow(mode, 0, False, count), mode + ": an unrestricted borrower");
+    }
+
+    #! the borrowers restricted once their classes are declared: the rule follows the options that their Program has
+    lateModeTest(string mode, *int count) {
+        foreach hash<auto> i in (LentRestrictions.pairIterator()) {
+            assertEq(refused(), borrow(mode, i.value, False, count, True),
+                mode + ": a borrower restricted from " + i.key + " after its classes were declared");
+        }
+    }
+
+    #! the borrowers restricted once their classes are declared, in a child in which no Program was restricted before
+    lateTest() {
+        # the child runs all of its cases, whatever cases this process selects
+        string out = backquote(sprintf("env -u QUNIT_INCLUDE -u QUNIT_EXCLUDE -u QUNIT_SHARD "
+            "LENT_PRIVATE_ACCESS_LATE=1 '%s' --enable-debug '%s' 2>&1",
+            TestInterpreter::qore_interpreter(), get_script_path()));
+        assertRegex("Ran 4 test cases, 4 succeeded", out, "the borrowers restricted later");
+    }
+
+    #! the object of a borrower's subclass after the borrower's Program released its class: its code does not run
+    releasedTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM | PO_NO_NETWORK);
+        p.parse(BorrowerSource, "borrower");
+        object o = p.callFunction("new_sub");
+        LentVault::Vault w("tok-secret");
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \o.readOf(), w, "the restricted subclass's method");
+        delete p;
+        assertThrows("PROGRAM-ERROR", \o.readOf(), w, "the method of the released class");
+        assertEq("tok-secret", w.peek(), "the lent object is unchanged");
+    }
+
+    hostTest() {
+        LentVault::Vault w("tok-secret");
+        LentVault::Vault other("tok-other");
+        assertEq("tok-secret", w.readOther(w), "the library's code reads its object");
+        assertEq("tok-secret", other.callOther(w), "the library's code calls the private method of its object");
+        assertEq("tok-changed", other.writeOther(w, "tok-changed"), "the library's code changes its object");
+        assertEq("tok-changed", w.peek(), "the change is made");
+        assertRegex("tok-changed", sprintf("%Y", w), "the host formats its object");
+    }
+
+    #! the borrowers in jit and tiered execution in a child whose native compilation is synchronous and follows the
+    #! first call of a function, so that the methods of the borrowers' subclasses run as native code
+    nativeTest() {
+        string out = backquote(sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            "QORE_JIT_TIMING=1 LENT_PRIVATE_ACCESS_NATIVE=1 '%s' --enable-debug '%s' 2>&1",
+            TestInterpreter::qore_interpreter(), get_script_path()));
+        assertRegex("Ran 2 test cases, 2 succeeded", out, "the native borrowers");
+        # the subclasses' methods that access the lent objects (Sub::access() and FSub::access(), Sub::readOf(),
+        # Sub::callOf()) were compiled to native code after their first call: the second iteration of each borrower,
+        # whose results are checked, runs them as native code
+        foreach string m in ("access", "readOf", "callOf") {
+            assertRegex("\\[BG-JIT\\] compiled '" + m + "(@[0-9_]+)?' and promoted to JIT tier", out,
+                m + "() was compiled to native code");
+        }
+    }
+
+    #! the code of a restricted module that the host calls, from its source or compiled with qcc at the given level
+    moduleTest(*int opt) {
+        *string qcc;
+        if (exists opt) {
+            qcc = TestInterpreter::qcc_compiler();
+            if (!qcc) {
+                testSkip("qcc is not available; set QCC to test compiled code");
+            }
+        }
+        string name = exists opt ? sprintf("LentRestrictedSubO%d", opt) : "LentRestrictedSubSrc";
+        TmpDir tmp("qore-lent-private-");
+        string src = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(ModuleSource, name, name));
+        f.close();
+        string path = src;
+        if (exists opt) {
+            path = tmp.path + DirSep + name + ".qmod";
+            string mod_dir = get_script_dir() + "lent-object-private-access";
+            string out = backquote(sprintf("QORE_MODULE_DIR='%s:%s' '%s' --module -O%d --strip-source -o '%s' "
+                "'%s' 2>&1",
+                mod_dir, ENV.QORE_MODULE_DIR ?? "", qcc, opt, path, src));
+            if (!is_file(path)) {
+                throw "COMPILE-ERROR", out;
+            }
+            # the compiled module is loaded, not its source
+            unlink(src);
+        }
+        load_module(path);
+        LentVault::Vault w("tok-secret");
+        # an object of the module's class that the host creates and lends
+        object h = create_object(name + "::Holder", "tok-secret");
+        hash<string, string> rv = call_function(name + "::run_all", w, h, 2);
+        hash<string, string> expected = {
+            "lent_read": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_call": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_getter": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_write": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_write_op": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_subst": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_remove": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_delete": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_slice": "PRIVATE-MEMBER",
+            "lent_hash": "public",
+            "lent_format": "public",
+            "lent_instance_read": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_holder_getter": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "own_holder_getter": "secret",
+            "own_read": "secret",
+            "own_call": "secret",
+            "own_getter": "secret",
+            "own_write": "forged",
+            "own_write_op": "forged",
+            "own_subst": "forged",
+            "own_remove": "removed",
+            "own_delete": "removed",
+            "own_slice": "secret",
+            "own_hash": "secret",
+            "own_format": "secret",
+        };
+        string label = exists opt ? sprintf("compiled -O%d", opt) : "source";
+        assertEq(expected, rv, label + ": the code of a restricted module's subclass");
+        assertEq("tok-secret", w.peek(), label + ": the lent object is unchanged");
+    }
+}

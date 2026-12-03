@@ -51,7 +51,7 @@ class CMakeGenericRebuildTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         write(late_object_module, replace(read(late_object_module),
             "late-defined qcc object dependency",
             "rebuilt qcc object dependency"));
-        string module_rebuild = run(buildCommand(build_dir));
+        string module_rebuild = runBuild(project.root, buildCommand(build_dir));
         assertTrue(module_rebuild.find(
                 "batch bootstrapping cmake-smoke (24 sources)") != -1,
             "same-path qmod replacement reruns one coherent batch bootstrap: "
@@ -61,7 +61,7 @@ class CMakeGenericRebuildTest inherits CMakeBuildHelpersTestBase::GenericQccObje
 
         write(sibling_const_consumer, read(sibling_const_consumer)
             + "# force incremental sibling const_ref resolution\n");
-        string sibling_const_incremental = run(buildCommand(build_dir));
+        string sibling_const_incremental = runBuild(project.root, buildCommand(build_dir));
         assertTrue(sibling_const_incremental.find("compiling 1 stale component(s)") != -1
                 && sibling_const_incremental.find("siblingconstconsumer_qc.qo") != -1,
             "consumer-only rebuild exercises sibling static-default const_ref resolution: "
@@ -82,7 +82,7 @@ class CMakeGenericRebuildTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         # selects cross-source preload inputs.
         write(provider, read(provider)
             + "\nstring sub cmakeQoIncrementalSymbol() { return \"incremental\"; }\n");
-        string symbol_rebuild = run(buildCommand(build_dir));
+        string symbol_rebuild = runBuild(project.root, buildCommand(build_dir));
         string updated_source_symbols = read(
             build_dir + "/qo-scripts/source-symbols.manifest");
         assertTrue(updated_source_symbols.find(
@@ -100,14 +100,14 @@ class CMakeGenericRebuildTest inherits CMakeBuildHelpersTestBase::GenericQccObje
 
         string bootstrap_stamp = build_dir + "/qo/.qcc-scc/.qcc-batch-bootstrap.stamp";
         unlink(bootstrap_stamp);
-        string adopted = run(buildCommand(build_dir));
+        string adopted = runBuild(project.root, buildCommand(build_dir));
         assertTrue(is_file(bootstrap_stamp)
                 && adopted.find("qcc: script-context .qo") == -1,
             "existing current object tree is adopted without recompiling the batch: " + adopted);
 
         unlink(bootstrap_stamp);
         write(provider, read(provider) + "# force stale-tree detection\n");
-        string stale_adoption = run(buildCommand(build_dir));
+        string stale_adoption = runBuild(project.root, buildCommand(build_dir));
         assertTrue(stale_adoption.find("qcc: script-context .qo") != -1,
             "existing stale object tree is batch rebuilt instead of adopted: " + stale_adoption);
     }

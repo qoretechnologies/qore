@@ -32,7 +32,7 @@
           "message": "HTTP Basic 認証で使用される Insightly API キーです。\n\nAPI キーは、空のパスワードとともにユーザー名として送信されます。\n\n**API キーの取得方法:**\n1. Insightly アカウントにログインします\n2. 画面右上隅のプロフィールアバターをクリックします\n3. **ユーザー設定** に移動します\n4. **API** セクションを見つけ、API キーをコピーします"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Insightlyのポッド/リージョンは、APIエンドポイントURLを決定します。\n\n利用可能なポッド:\n- `na1` - 北米（デフォルト）\n- `eu1` - ヨーロッパ\n- `au1` - オーストラリア\n\nポッドはInsightlyのURLから確認できます（例：`na1.insightly.com` はポッド `na1` を意味します）。指定がない場合、`na1` がデフォルトです。"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.display_name": {
-          "source": "Pod/Region",
+          "source": "Pod/region",
           "message": "ポッド/リージョン"
         },
         "connection.SW5zaWdodGx5UmVzdENsaWVudA.scheme.SW5zaWdodGx5UmVzdENvbm5lY3Rpb24.option.cG9k.short_desc": {

@@ -105,6 +105,17 @@ sub typeOfArgv() {
     list<int> li = (1, 2, 3);
     printf("%y\n", (foldl $1 + $2 + elements $$, li));
     printf("%y\n", (map elements $$, li));
+    # $$ is a list<auto> for each element, including NULL; NOTHING gives no list (#7914).
+    list<auto> items = (1, "s", new list<int>(2, 3), NULL, NOTHING);
+    printf("map types: %y\n", map $$.fullType(), items);
+    printf("captured types: %y\n", map $1.fullType(), (map $$, li));
+    printf("nested element type: %s\n", (map $$[0].fullType(), items)[2]);
+    printf("select type: %y\n", select li, $$.fullType() == "list<auto>");
+    printf("map-select type: %y\n", map $$.fullType(), li, $$.fullType() == "list<auto>");
+    printf("stream type: %d\n", count $$.fullType() == "list<auto>", items.iterator());
+    printf("fold types: %s %s\n", (foldl $$.fullType(), (1, 2)), (foldr $$.fullType(), (1, 2)));
+    # The constructor argument is evaluated in the runtime implicit context.
+    printf("materialized types: %y\n", map (new list<string>($$.fullType()))[0], li);
 }
 
 # the values of a fold are released in the order of the AST interpreter (qore#5806)

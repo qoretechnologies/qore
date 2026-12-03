@@ -1,0 +1,21 @@
+module's closure called by the script: 6217796
+module's closure without captured variables called by the script: 6997564
+module's function reference called by the script: 6997564
+script's reference to the module's function: 6997564
+module's closure called by the module: 6367756
+module's closure given back to the module: 6322212
+script's closure called by the module: 6197804
+script's function reference called by the module: 6997564
+module's closure exception: DIVISION-BY-ZERO at <anonymous closure> <- host_call <- <anonymous closure>
+module's closure created in another thread: 6689876
+module's closure called in another thread: 6972012
+another Program: 12680352
+another Program's closure: 6585460
+deleted Program's closure: 268 PROGRAM-ERROR
+sandboxed Program's module calls: 12680352
+script's module closure called in the sandboxed Program: 6756516
+sandboxed Program's module closure called by the script: 6684316
+sandboxed Program's own closure called by the module: 21500
+sandbox-bound module closure: 6442164
+script's module closure called in a Program with parse restrictions: 7051980
+script's module closure called in a Program without thread control: 6809828

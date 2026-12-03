@@ -1,0 +1,201 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires TelnetClient
+%requires SmtpClient
+%requires Pop3Client
+%requires ImapClient
+%requires MllpUtil
+%requires RedisDataProvider
+%requires MemcachedDataProvider
+%requires MongoDbDataProvider
+%requires Pop3ClientDataProvider
+%requires ImapClientDataProvider
+
+%exec-class NetworkClientsRestrictedTest
+
+#! an object whose serialization data the deserialization test changes to that of a client
+class SerializableHost inherits Serializable {
+    private {
+        string host = "x";
+    }
+}
+
+#! Tests that the library network clients refuse a creator restricted from the network (qore#6943, part 2)
+/** Library code runs with its own %Program's options, so a client that connects to the host that its creator gives
+    connected also for code restricted from the network (PO_NO_NETWORK): the constructors of the clients are in the
+    NETWORK functional domain, so such code cannot create them, also through a data provider; a client that the host
+    created and lent connects for the code that it is lent to.
+*/
+class NetworkClientsRestrictedTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Source = "%modern
+%requires TelnetClient
+%requires SmtpClient
+%requires Pop3Client
+%requires ImapClient
+%requires MllpUtil
+%requires RedisDataProvider
+%requires MemcachedDataProvider
+%requires MongoDbDataProvider
+%requires Pop3ClientDataProvider
+%requires ImapClientDataProvider
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub new_obj(string cls, softlist<auto> args) {
+    return run(sub () { object o = create_object_args(cls, args); });
+}
+# deserializes a Redis client from data
+string sub deserialize_redis(hash<SerializationInfo> data) {
+    return run(sub () { object o = Serializable::deserialize(data); });
+}
+# a client of a connection that the host lent, not connected
+string sub lent_connection(object conn) {
+    return run(sub () { object o = conn.get(False); });
+}
+# a client for a server of its own from a data provider that the host lent
+string sub lent_dp_client(object dp, string method, string url) {
+    return run(sub () { object o = call_object_method(dp, method, {\"url\": url}); });
+}
+# connects a client that the host lent
+string sub lent_connect(object client) {
+    return run(sub () { client.connect(); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("NetworkClientsRestricted", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("clients created by restricted code, " + m, sub () { createTest(m); });
+            addTestCase("data providers created by restricted code, " + m, sub () { providerTest(m); });
+            addTestCase("clients of the host, " + m, sub () { lentTest(m); });
+            addTestCase("deserialization, " + m, sub () { deserializeTest(m); });
+            addTestCase("references are refused when parsed, " + m, sub () { parseTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! the clients, the arguments of their constructors and True if the constructor connects
+    private static list<list<auto>> getClients() {
+        return (
+            ("TelnetClient::TelnetClient", ("127.0.0.1", 1)),
+            ("TelnetClient::TelnetClient", ("127.0.0.1:1",)),
+            ("SmtpClient::SmtpClient", ("127.0.0.1", 1)),
+            ("SmtpClient::SmtpClient", ("smtp://127.0.0.1:1",)),
+            ("SmtpClient::SmtpClient", ("smtp://127.0.0.1:1", {})),
+            ("Pop3Client::Pop3Client", ("pop3://u:p@127.0.0.1:1",)),
+            ("ImapClient::ImapClient", ("imap://u:p@127.0.0.1:1",)),
+            # these constructors connect by default
+            ("MllpUtil::MllpClient", (), True),
+            ("MllpUtil::MllpClient", ("mllp://127.0.0.1:1", False)),
+            ("MllpUtil::MllpClient", ("127.0.0.1", 1, {"no_connect": True})),
+            ("RedisDataProvider::RedisClient", (), True),
+            ("RedisDataProvider::RedisClient", ("redis://127.0.0.1:1", False)),
+            ("MemcachedDataProvider::MemcachedClient", ({"host": "127.0.0.1", "port": 1},)),
+            # a listener binds and listens
+            ("MllpUtil::MllpListener", ("127.0.0.1:0",)),
+        );
+    }
+
+    #! Code restricted from the network cannot create a client
+    private createTest(string mode) {
+        Program nonet = getProgram("nonet", mode);
+        Program unr = getProgram("unrestricted", mode);
+        foreach list<auto> c in (NetworkClientsRestrictedTest::getClients()) {
+            string desc = sprintf("new %s(%d args) %s", c[0], c[1].size(), mode);
+            assertEq("INVALID-FUNCTION-ACCESS", nonet.callFunction("new_obj", c[0], c[1]), "nonet " + desc);
+            # an unrestricted caller creates a client whose constructor does not connect
+            if (!c[2]) {
+                assertEq("ok", unr.callFunction("new_obj", c[0], c[1]), "unrestricted " + desc);
+            }
+        }
+    }
+
+    #! Code restricted from the network cannot create a data provider that connects to the host of its options
+    private providerTest(string mode) {
+        Program nonet = getProgram("nonet", mode);
+        # the data provider creates the client of the module, whose constructor is in the NETWORK domain
+        assertEq("INVALID-FUNCTION-ACCESS", nonet.callFunction("new_obj", "RedisDataProvider::RedisDataProvider",
+            {"url": "redis://127.0.0.1:1"}), "nonet Redis data provider " + mode);
+        # the MongoDB client is the builtin client of the mongodb module
+        assertEq("PERMISSION-DENIED", nonet.callFunction("new_obj", "MongoDbDataProvider::MongoDbDataProvider",
+            {"url": "mongodb://127.0.0.1:1"}), "nonet MongoDB data provider " + mode);
+    }
+
+    #! A client that the host created connects for the code that it is lent to
+    private lentTest(string mode) {
+        Program nonet = getProgram("nonet", mode);
+        # no server listens on port 1: the connection is attempted and refused by the peer
+        RedisDataProvider::RedisClient redis("redis://127.0.0.1:1", False);
+        string rv = nonet.callFunction("lent_connect", redis);
+        assertNeq("INVALID-FUNCTION-ACCESS", rv, "lent Redis client " + mode);
+        assertNeq("PERMISSION-DENIED", rv, "lent Redis client " + mode);
+        assertNeq("ok", rv, "lent Redis client: no server " + mode);
+        # a connection that the host created and lent creates its client for the code that it is lent to
+        RedisDataProvider::RedisConnection conn("r", "redis", "redis://127.0.0.1:1");
+        # it connects (no server listens on port 1)
+        rv = nonet.callFunction("lent_connection", conn);
+        assertNeq("INVALID-FUNCTION-ACCESS", rv, "lent Redis connection " + mode);
+        assertNeq("PERMISSION-DENIED", rv, "lent Redis connection " + mode);
+        # a data provider that the host created and lent creates no client for a server of the borrower
+        Pop3ClientDataProvider::Pop3ClientDataProvider pop3({"url": "pop3://127.0.0.1:1", "username": "u",
+            "password": "p"});
+        assertEq("PERMISSION-DENIED", nonet.callFunction("lent_dp_client", pop3, "getPop3ClientConnection",
+            "pop3://u:p@127.0.0.1:2"), "lent POP3 data provider: a server of the borrower " + mode);
+        ImapClientDataProvider::ImapClientDataProvider imap({"url": "imap://127.0.0.1:1", "username": "u",
+            "password": "p"});
+        assertEq("PERMISSION-DENIED", nonet.callFunction("lent_dp_client", imap, "getImapClientConnection",
+            "imap://u:p@127.0.0.1:2"), "lent IMAP data provider: a server of the borrower " + mode);
+    }
+
+    #! A Redis client cannot be deserialized by code restricted from the network
+    private deserializeTest(string mode) {
+        # the data of a client of a server that the data names, made from the data of an object of another class
+        hash<SerializationInfo> data = Serializable::serializeToData(new SerializableHost());
+        data._index."0"._class = "RedisDataProvider::RedisClient";
+        data._index."0"._class_data = {"RedisDataProvider::RedisClient": {"host": "127.0.0.1", "port": 1}};
+        assertEq("PERMISSION-DENIED", getProgram("nonet", mode).callFunction("deserialize_redis", data),
+            "nonet Redis client deserialization " + mode);
+        assertEq("ok", getProgram("unrestricted", mode).callFunction("deserialize_redis", data),
+            "unrestricted Redis client deserialization " + mode);
+    }
+
+    #! Code restricted from the network cannot reference the constructors
+    private parseTest(string mode) {
+        foreach string f in (("new TelnetClient::TelnetClient(\"h\", 1)", "new SmtpClient::SmtpClient(\"smtp://h\")",
+                "new Pop3Client::Pop3Client(\"pop3://h\")", "new ImapClient::ImapClient(\"imap://h\")",
+                "new MllpUtil::MllpClient()", "new RedisDataProvider::RedisClient()",
+                "new MemcachedDataProvider::MemcachedClient({})")) {
+            Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+            p.setExecMode(Modes{mode});
+            assertThrows("PARSE-EXCEPTION", "functional domain: NETWORK", \p.parse(),
+                ("%requires TelnetClient\n%requires SmtpClient\n%requires Pop3Client\n%requires ImapClient\n"
+                    "%requires MllpUtil\n%requires RedisDataProvider\n%requires MemcachedDataProvider\n"
+                    "sub f() { auto x = " + f + "; }", "nonet-parse"), f + " " + mode);
+        }
+    }
+
+    #! returns a Program of the given kind
+    private Program getProgram(string kind, string mode) {
+        Program p(PO_NEW_STYLE | (kind == "nonet" ? PO_NO_NETWORK : 0));
+        p.setExecMode(Modes{mode});
+        p.parse(Source, kind);
+        return p;
+    }
+}

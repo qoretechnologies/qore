@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - checks run in child processes with explicit execution modes
-# test-platform: macos - JIT and AOT exception unwinding and handler ownership
 
 %modern
 %no-child-restrictions

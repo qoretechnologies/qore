@@ -1,0 +1,79 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class TypedListGapTypeErrorTest
+
+#! qore#6631: an assignment that leaves a gap in a typed list with a value of another type raises the gap error
+/** An assignment past the end of a list whose element type does not take NOTHING (list<int> l = (1,); l[3] = "x";)
+    both leaves a gap and assigns a value of another type.  The AST interpreter checks the gap when it takes the
+    element (qore_list_private::getLValue()), before the value, and raised the gap error; the IR interpreter, JIT and
+    AOT code checked the value against the element type first and the gap only when they stored it
+    (QoreListNode::setEntry()), and raised the type error (both RUNTIME-TYPE-ERROR, with different messages).  Every
+    execution mode now checks the gap first, so all of them raise the same error with the same message.
+
+    The script next to the test (typed-list-gap-type-error/gap-type.q) runs in every execution mode, on the IR tier
+    and as AOT executables (qcc -O0 and -O3), and its output, which has the error messages in full, must be the
+    expected one (typed-list-gap-type-error/expected.txt).
+*/
+class TypedListGapTypeErrorTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        # the expected output of the script
+        string expected;
+    }
+
+    constructor() : QUnit::Test("typed list gap and type error", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        expected = ReadOnlyFile::readTextFile(get_script_dir() + "/typed-list-gap-type-error/expected.txt");
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode,
+                scriptPath())), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
+            scriptPath())), ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks the output of the executables
+    private aotTest() {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("typed-list-gap-type-error-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/gap-type%s", dir.path, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            assertEq(expected, ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+        }
+    }
+
+    #! returns the path of the script
+    private string scriptPath() {
+        return get_script_dir() + "/typed-list-gap-type-error/gap-type.q";
+    }
+}

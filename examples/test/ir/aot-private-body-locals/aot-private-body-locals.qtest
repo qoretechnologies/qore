@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - the fixture runs in separate interpreters and qcc executables
-# test-platform: macos - qcc native code generation and linking
 
 %modern
 %no-child-restrictions
@@ -109,7 +108,10 @@ class PrivateBodyLocalsTest inherits QUnit::Test {
             string diagnostics = backquote(sprintf("%s -O%d -o %s %s/reflection.q 2>&1", qcc, opt, reflected,
                 get_script_dir()));
             assertTrue(is_file(reflected), diagnostics);
-            assertEq("private unavailable" + AfterSet + "parent 7 captured 9\nparent after write 21\n", ExecModeHarness::run_any(reflected + " -b"),
+            # the frame of the caller, which calls inspectParent() through call_function(), is one of AOT code: its
+            # native value is unavailable there too and cannot be set (qore#8030)
+            assertEq("private unavailable" + AfterSet + "parent unavailable captured 9\nwrite AOT-FRAME-ERROR\n",
+                ExecModeHarness::run_any(reflected + " -b"),
                 "an unavailable native value and a writable capture in the same frame");
             string foreign = sprintf("%s/foreign-%d", tmp, opt);
             diagnostics = backquote(sprintf("%s -O%d -o %s %s/foreign-reflection.q 2>&1", qcc, opt, foreign,

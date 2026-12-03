@@ -284,8 +284,13 @@ public class ConnectionPresentationCatalog {
         @throw I18N-LOCALE-ERROR for an invalid locale
         @par Example
         ConnectionPresentationCatalog view("de"); view.projectScheme(http_scheme);
+
+        @throw PERMISSION-DENIED the discovery options name a catalog search path (\c search_path or \c override_path)
+            and the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     constructor(string requested_locale, *hash<auto> discovery_opts = NOTHING) {
+        check_catalog_search_path(discovery_opts);
         locale = requested_locale == "root" ? "root" : I18n::canonicalize_locale(requested_locale);
         self.discovery_opts = discovery_opts;
     }

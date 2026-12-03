@@ -1,0 +1,25 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of locked-options-restate.qtest: its initialization, which runs while the file that requires it is parsed,
+# calls the code that the test set in LockedRestateHook, which changes the options of the parsing Program (qore#8070)
+
+%modern
+
+%requires LockedRestateHook
+
+module LockedRestateTighten {
+    version = "1.0";
+    desc = "changes the options of the parsing Program when it is loaded";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = \LockedRestateTighten::init();
+}
+
+public namespace LockedRestateTighten {
+    #! calls the code that the test set
+    sub init() {
+        LockedRestateHook::call();
+    }
+}

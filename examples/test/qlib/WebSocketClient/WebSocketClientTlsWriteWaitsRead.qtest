@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# While the read of a partly received TLS record must be retried, OpenSSL allows no other TLS operation: a write then
+# writes nothing and waits for the socket to be readable (SOCK_POLLIN).  A pass of the WebSocket client's poll
+# operation drives its send before its receive, and the receive can complete the record; the send must be driven
+# again then, as the peer may send nothing more before it gets the message (qore#8065).  Before, the pass waited only
+# for the socket to be readable, and a message that the peer waited for was never sent.
+#
+# dbg_tls_write_waits_read() has the socket's TLS writes wait for a read in this way until a read returns data.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires WebSocketUtil
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientTlsWriteWaitsReadTest
+
+#! The bound on a wait for something that happens at once: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The bound on the wait for the client's message: without the fix the message is never sent
+const SendBoundMs = 20000;
+
+public class WebSocketClientTlsWriteWaitsReadTest inherits QUnit::Test {
+    constructor() : Test("WebSocketClientTlsWriteWaitsReadTest", "1.0") {
+        addTestCase("a message whose TLS write waited for the read of a partly received record is sent after the "
+            "read", \writeAfterReadTest());
+        addTestCase("a message whose TLS write waits for the read is sent once the read returns data, not before",
+            \waitsForReadTest());
+        set_return_value(main());
+    }
+
+    #! Skips the test unless the library has its debugging hooks
+    private requireDebugHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_tls_write_waits_read() is only in debug builds");
+        }
+    }
+
+    #! Returns a connected pair of TLS sockets: \c client and \c server
+    private static hash<auto> tlsPair() {
+        Socket listener();
+        listener.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        listener.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        Queue accepted();
+        background sub () {
+            try {
+                Socket conn = listener.accept(HangGuard);
+                conn.upgradeServerToSSL(HangGuard);
+                accepted.push(conn);
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        Socket client();
+        client.connectSSL(sprintf("127.0.0.1:%d", listener.getPort()), HangGuard);
+        auto server = accepted.get(HangGuard);
+        if (!(server instanceof Socket)) {
+            client.close();
+            throw "TLS-PAIR-ERROR", sprintf("the server side of the connection was not accepted: %y", server);
+        }
+        return {"client": client, "server": server};
+    }
+
+    #! Drives the operation until the peer can read data, the operation ends, or no event comes within the bound
+    /** @return True if the peer can read data, False if the operation stalled: it waits for an event that does not
+        come
+    */
+    private static bool driveUntilPeerReadable(WebSocketClientPollOperation op, Socket peer, int bound_ms) {
+        int deadline = clock_getmillis() + bound_ms;
+        while (True) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (op.goalReached() || !pi) {
+                return peer.isDataAvailable(0);
+            }
+            # waits for the peer's data, which can arrive after a pass, or for what the operation waits for; the
+            # operation is driven again only for the latter, as the I/O controller would
+            while (True) {
+                if (peer.isDataAvailable(0)) {
+                    return True;
+                }
+                int remaining = deadline - clock_getmillis();
+                if (remaining <= 0) {
+                    return False;
+                }
+                *list<hash<SocketPollInfo>> ready = Socket::poll((pi, <SocketPollInfo>{
+                    "socket": peer,
+                    "events": SOCK_POLLIN,
+                }), milliseconds(remaining));
+                if (!ready) {
+                    # neither comes: the operation stalls
+                    return False;
+                }
+                if (select ready, $1.socket == pi.socket) {
+                    break;
+                }
+            }
+        }
+    }
+
+    #! Starts the client's poll operation with a message to send whose TLS writes wait for a read
+    /** @return the poll info of the pass whose send waited for the read
+    */
+    private hash<SocketPollInfo> startWaitingSend(WebSocketClientPollOperation op, Socket client) {
+        # the first pass starts the receive
+        *hash<SocketPollInfo> pi = op.continuePoll();
+        assertEq(SOCK_POLLIN, pi.events, "the operation waits for the server's frames");
+        # from now on the client's TLS writes wait for a read, as while a partly received TLS record is read
+        call_function("dbg_tls_write_waits_read", client);
+        op.sendText("request");
+        # this pass starts the send
+        pi = op.continuePoll();
+        assertEq(SOCK_POLLIN | SOCK_POLLOUT, pi.events, "the send waits for the socket to be writable");
+        # this pass's write waits for the read, which finds nothing
+        pi = op.continuePoll();
+        assertEq(SOCK_POLLIN, pi.events, "the write waits for the socket to be readable");
+        return pi;
+    }
+
+    #! The server sends the rest of the TLS record (a frame); the read in the same pass completes it, and the message
+    #! whose write waited for it is sent then, though the server sends nothing more before it gets the message
+    writeAfterReadTest() {
+        requireDebugHooks();
+        hash<auto> pair = tlsPair();
+        Socket client = pair.client;
+        Socket server = pair.server;
+        WebSocketClientPollOperation op(client, "http1", 0, NOTHING, 0, NOTHING, NOTHING, NOTHING);
+        on_exit {
+            op.abort();
+            client.close();
+            server.close();
+        }
+
+        startWaitingSend(op, client);
+        server.send(ws_encode_message("nudge"));
+        assertTrue(driveUntilPeerReadable(op, server, SendBoundMs),
+            "the client's message is sent after the read that the write waited for");
+        hash<WsMsgInfo> msg = ws_read_message(server, HangGuard);
+        assertEq(WSOP_Text, msg.op, "the client's message is a text frame");
+        assertEq("request", msg.msg, "the client's message");
+        *hash<auto> nudge = op.getReceivedMessage();
+        assertEq("text", nudge.type, "the client got the server's frame");
+        assertEq("nudge", nudge.data, "the server's frame");
+    }
+
+    #! Without data from the server, the write keeps waiting for the read: nothing is sent, and the operation waits
+    #! only for the socket to be readable (no busy loop on writability)
+    waitsForReadTest() {
+        requireDebugHooks();
+        hash<auto> pair = tlsPair();
+        Socket client = pair.client;
+        Socket server = pair.server;
+        WebSocketClientPollOperation op(client, "http1", 0, NOTHING, 0, NOTHING, NOTHING, NOTHING);
+        on_exit {
+            op.abort();
+            client.close();
+            server.close();
+        }
+
+        startWaitingSend(op, client);
+        # more passes with nothing to read: each waits for the socket to be readable, and nothing is written
+        for (int i = 0; i < 3; ++i) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            assertEq(SOCK_POLLIN, pi.events, "the write still waits for the socket to be readable");
+        }
+        assertFalse(server.isDataAvailable(0), "nothing was written while the write waits for the read");
+
+        server.send(ws_encode_message("nudge"));
+        assertTrue(driveUntilPeerReadable(op, server, SendBoundMs),
+            "the client's message is sent once the read has returned data");
+        hash<WsMsgInfo> msg = ws_read_message(server, HangGuard);
+        assertEq("request", msg.msg, "the client's message");
+    }
+}

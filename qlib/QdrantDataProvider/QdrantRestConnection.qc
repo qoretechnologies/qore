@@ -67,7 +67,7 @@ public class QdrantRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "api_key": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The Qdrant API key for authentication",
                     "type": "string",
                     "desc": "The API key for authenticating with the Qdrant server; sent as the `api-key` header",

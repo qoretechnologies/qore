@@ -77,18 +77,20 @@ public:
     //! Access the underlying sparse matrix
     DLLLOCAL const SparseMatrixXd& getMatrix() const { return matrix; }
 
-    //! SparseMatrix is immutable after construction — always reports fitted
-    DLLLOCAL bool isFitted() const override { return true; }
-
     //! Algorithm tag used by the serialization framework
     DLLLOCAL std::string getAlgorithmName() const override { return "SparseMatrix"; }
-
-    //! Serialize to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
 
     //! Deserialize from binary
     DLLLOCAL static QoreSparseMatrix* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    //! SparseMatrix is immutable after construction — always reports fitted
+    DLLLOCAL bool isFittedLocked() const override {
+        return true;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
 
 private:
     SparseMatrixXd matrix;

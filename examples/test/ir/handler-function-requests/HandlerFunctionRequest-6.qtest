@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in AST child processes and in qcc executables
-# test-platform: macos - debugger attach, and AOT code generation and linking of the debug IR of handlers
 
 # Copyright 2026 Qore Technologies, s.r.o.
 

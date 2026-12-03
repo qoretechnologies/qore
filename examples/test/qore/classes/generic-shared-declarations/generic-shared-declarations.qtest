@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the fixtures run in child interpreters and qcc executables
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class GenericSharedDeclarationsTest
+
+class GenericSharedDeclarationsTest inherits QUnit::Test {
+    private {
+        const Expected = "4 ok 9 2 7 sample\n";
+        const Rejected = {
+            "invalid": ("static variable 'Shared::item'", "static variable 'Shared::items'",
+                "static variable 'Shared::boxes'", "static variable 'Shared::initialized'",
+                "constant 'Shared::Scalar'", "constant 'Shared::Closure'"),
+            "deferred": ("constant 'Shared::Body'",),
+        };
+    }
+
+    constructor() : QUnit::Test("GenericSharedDeclarations", "1.0", \ARGV) {
+        addTestCase("shared values and method type parameters", \checkDeclarations());
+        set_return_value(main());
+    }
+
+    private checkErrors(string label, hash<ExecModeHarness::ModeRunResult> result, list<string> declarations) {
+        assertNeq(0, result.rc, label + " exit status");
+        foreach string decl in (declarations) {
+            string msg = decl + " is shared by all specializations and cannot use class type parameter 'T'";
+            assertTrue(result.stderr.find(msg) >= 0, sprintf("%s: expected %s, got %s", label, msg, result.stderr));
+        }
+        assertTrue(result.stderr.find("PARSE-TYPE-ERROR") >= 0, label);
+    }
+
+    private checkDeclarations() {
+        string dir = get_script_dir();
+        string qore = TestInterpreter::qore_interpreter();
+        string qcc = TestInterpreter::qcc_compiler() ?? "qcc";
+        TmpDir tmp("qore-shared-declarations-");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string cmd = sprintf("'%s' --exec-mode=%s ", qore, mode);
+            foreach string fixture in (keys Rejected) {
+                checkErrors(mode + " " + fixture, ExecModeHarness::run_command(cmd + "'" + dir + "/" + fixture + ".q'"),
+                    Rejected{fixture});
+            }
+            assertEq(Expected, ExecModeHarness::run(cmd + "'" + dir + "/valid.q'"), mode);
+        }
+        assertEq(Expected, ExecModeHarness::run_ir_tier(sprintf("'%s' --exec-mode=tiered '%s/valid.q'", qore, dir)),
+            "tiered IR");
+        foreach string opt in (("-O0", "-O3")) {
+            foreach string fixture in (keys Rejected) {
+                string exe = tmp.path + "/" + fixture + opt;
+                checkErrors(opt + " " + fixture, ExecModeHarness::run_command(
+                    sprintf("'%s' %s -o '%s' '%s/%s.q'", qcc, opt, exe, dir, fixture)), Rejected{fixture});
+                assertFalse(is_file(exe), fixture + opt);
+            }
+            string exe = tmp.path + "/valid" + opt;
+            hash<ExecModeHarness::ModeRunResult> compile = ExecModeHarness::run_command(
+                sprintf("'%s' %s -o '%s' '%s/valid.q'", qcc, opt, exe, dir));
+            assertEq(0, compile.rc, compile.out);
+            hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command("'" + exe + "'");
+            assertEq(0, result.rc, result.out);
+            assertEq(Expected, result.out, opt);
+        }
+    }
+}

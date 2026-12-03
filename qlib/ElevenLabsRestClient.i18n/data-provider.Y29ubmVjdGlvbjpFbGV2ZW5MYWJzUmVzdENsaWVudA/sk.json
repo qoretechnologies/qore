@@ -24,7 +24,7 @@
           "message": "API kľúč ElevenLabs používaný na overenie; odosielaný ako hlavička `xi-api-key`. K získaniu kľúča sa prihláste na [elevenlabs.io](https://elevenlabs.io) a prejdite do **Profil + API kľúč** v ponuke v ľavom dolnom rohu"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.RWxldmVuTGFic1Jlc3RDbGllbnQ.scheme.RWxldmVuTGFic1Jlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - caller-domain checks of file reads and writes in temporary directories and of connections to closed local ports
 
 %modern
 %no-child-restrictions

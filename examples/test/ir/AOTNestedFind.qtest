@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - the checks run the interpreter and compiled executables as child processes
-# test-platform: macos - qcc compiles the program to native code (executables and a linked script object)
 
 %modern
 %no-child-restrictions
@@ -9,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTNestedFindTest
@@ -51,8 +51,18 @@ context (q) {
         set_return_value(main());
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     private write(string path, string body) {
@@ -69,14 +79,15 @@ context (q) {
         TmpDir tmp("qore-aot-nested-find-");
         string src = tmp.path + "/nested-find.qr";
         write(src, Body);
-        string expected = run(sprintf("%s %s -b %s", env(), qore_bin, src));
+        string expected = runProgram(sprintf("%s %s -b %s", env(), qore_bin, src), "interpreter");
         # the result of every find is the value that the AST interpreter gives
         # the output of the AST interpreter: one line per row of the context for each of the six statements
         assertEq("\"y\"\n\"z\"\n\"z\"\n\"y\"\n\"y\"\n\"z\"\n\"y\"\n\"z\"\n\"z\"\n\"y\"\n\"y\"\n\"z\"\n\"y\"\n\"z\"\n\"z\"\n"
             + "\"y\"\n\"y\"\n\"z\"\n", expected, "interpreter output");
         assertFalse(expected.find("EXCEPTION") != -1, "no exception: " + expected);
         foreach string mode in ("ir", "jit", "tiered") {
-            assertEq(expected, run(sprintf("%s %s -b --exec-mode=%s %s", env(), qore_bin, mode, src)),
+            assertEq(expected, runProgram(sprintf("%s %s -b --exec-mode=%s %s", env(), qore_bin, mode, src),
+                "exec mode " + mode),
                 "exec mode " + mode);
         }
     }
@@ -85,12 +96,12 @@ context (q) {
         TmpDir tmp("qore-aot-nested-find-");
         string src = tmp.path + "/nested-find.qr";
         write(src, Body);
-        string expected = run(sprintf("%s %s -b %s", env(), qore_bin, src));
+        string expected = runProgram(sprintf("%s %s -b %s", env(), qore_bin, src), "interpreter");
         foreach string opt in ("-O0", "-O3") {
             string exe = tmp.path + "/exe" + opt;
             string out = run(sprintf("%s %s %s -o %s %s", env(), qcc_bin, opt, exe, src));
             assertTrue(is_file(exe), "executable compiled with " + opt + ": " + out);
-            assertEq(expected, run(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, exe)),
+            assertEq(expected, runProgram(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, exe), "executable " + opt),
                 "executable " + opt + " matches the interpreter");
         }
     }
@@ -99,7 +110,7 @@ context (q) {
         TmpDir tmp("qore-aot-nested-find-");
         string src = tmp.path + "/nested-find.qr";
         write(src, Body);
-        string expected = run(sprintf("%s %s -b %s", env(), qore_bin, src));
+        string expected = runProgram(sprintf("%s %s -b %s", env(), qore_bin, src), "interpreter");
         # a program linked from script objects runs only its entry function: the same code in a main()
         string main_src = tmp.path + "/nested-find-main.qr";
         string main_body = replace(Body, "hash<auto> q =", "int sub main() {\nhash<auto> q =") + "return 0;\n}\n";
@@ -111,7 +122,7 @@ context (q) {
         string linked = tmp.path + "/linked";
         string link_out = run(sprintf("%s %s -o %s %s/*.qo", env(), qcc_bin, linked, qo_dir));
         assertTrue(is_file(linked), "linked executable compiled: " + link_out);
-        assertEq(expected, run(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, linked)),
+        assertEq(expected, runProgram(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, linked), "linked .qo"),
             "linked .qo matches the interpreter");
     }
 }

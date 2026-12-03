@@ -1,0 +1,302 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() and the fork handler of the collector's scan completion wait (mutex and condition)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ForkScanDoneWaitTest
+
+#! Counts destructor calls so that the child can show that its cycles are collected
+class ForkScanCounted {
+    public {
+        static int dc = 0;
+    }
+
+    destructor() {
+        ++ForkScanCounted::dc;
+    }
+}
+
+#! The members of the cycle that the parent's scans collide on, each its own class so that a scan can be held by the
+#! class of its root
+class ForkScanX inherits ForkScanCounted {
+    public {
+        any next;
+    }
+}
+
+class ForkScanY inherits ForkScanCounted {
+    public {
+        any next;
+    }
+}
+
+class ForkScanZ inherits ForkScanCounted {
+    public {
+        any next;
+    }
+}
+
+#! The members of the cycles that the child's scans collide on
+class ForkScanCX inherits ForkScanCounted {
+    public {
+        any next;
+    }
+}
+
+class ForkScanCY inherits ForkScanCounted {
+    public {
+        any next;
+    }
+}
+
+class ForkScanCZ inherits ForkScanCounted {
+    public {
+        any next;
+    }
+}
+
+#! A child of fork() can wait for scans of the collector to complete, and wake the scans waiting for its own
+/** A scan that collides with another one waits until it has completed, on the process-wide lock and condition of the
+    scan completion wait.  They had no fork handler: a child created while a scan of another thread waited on the
+    condition inherited the waiter of a thread that does not exist in it, and glibc's condition variable waits in a
+    broadcast until the waiters of the group that it closes have left, so the child's second broadcast (the completion
+    of its second scan that another scan waited for) waited forever, and so did the scan waiting for it; a child created
+    while another thread held the lock waited forever for it at its first scan wait.  Both are now created again in
+    the child (see design/fork-handlers.md).
+
+    The child reports its result through a pipe and the parent waits for it for a limited time only: a child that does
+    not end is killed and the test fails.
+*/
+class ForkScanDoneWaitTest inherits QUnit::Test {
+    public {
+        #! the time the parent waits for a child to report and end
+        const Timeout = 60s;
+        #! the scan collisions that a child makes, each with a broadcast on the condition
+        const ChildRounds = 3;
+        #! the cycles that a child collects
+        const ChildCycles = 20;
+    }
+
+    private {
+        #! the members of the cycle that the parent's scans collide on, read by the scanning threads from here
+        list<auto> graph = ();
+        #! the members of the cycle that a child's scans collide on
+        list<auto> child_graph = ();
+    }
+
+    constructor() : QUnit::Test("fork scan done wait", "1.0", \ARGV) {
+        addTestCase("fork() while a scan waits for another scan to complete", \waiterTest());
+        addTestCase("fork() while another thread holds the lock of the scan completion wait", \lockHeldTest());
+        addTestCase("fork() while no scan waits", \noWaiterTest());
+        set_return_value(main());
+    }
+
+    #! The parent forks while scan B waits for scan A to complete, which a hook holds
+    waiterTest() {
+        checkHooks();
+        graph = makeCycle(new ForkScanX(), new ForkScanY(), new ForkScanZ());
+        Counter a_held(1);
+        Counter a_release(1);
+        Counter done();
+        hash<auto> results;
+        Mutex m();
+
+        # a failed assertion releases the hold and waits for the scans, so that no thread is left holding a scan
+        on_exit {
+            release(a_release);
+            done.waitForZero();
+        }
+
+        code<nothing(string, int)> scan = nothing sub (string name, int i) {
+            on_exit done.dec();
+            hash<auto> h = call_function("dbg_rset_scan", graph, i, True);
+            m.lock();
+            on_exit m.unlock();
+            results{name} = h;
+        };
+
+        # A holds its root, X
+        call_function("dbg_hold_scan", "ForkScanX", a_held, a_release);
+        done.inc();
+        int a_tid = background scan("A", 0);
+        assertEq(0, a_held.waitForZero(Timeout), "A holds its root");
+
+        # B reaches X and waits on the condition until A has completed
+        done.inc();
+        background scan("B", 1);
+        assertTrue(call_function("dbg_wait_scan_done_waiters", a_tid, 1, Timeout), "B waits for A's scan");
+
+        string child = forkChild();
+
+        release(a_release);
+        done.waitForZero();
+        assertEq("ok", child, "the child waited for its scans and woke the scans waiting for them");
+        assertFalse(results.A.skipped, "A made its scan");
+        assertEq(1, results.B.restarts, "B gave up one pass, waiting for A");
+
+        ForkScanCounted::dc = 0;
+        graph = ();
+        assertEq(3, ForkScanCounted::dc, "the parent's cycle is collected");
+    }
+
+    #! The parent forks while another thread holds the lock of the scan completion wait
+    /** dbg_fork_while_type_lock_held() holds the lock in another thread until the fork handler takes it; the child
+        exits with 98 at once if it inherited the lock held.
+    */
+    lockHeldTest() {
+        checkHooks();
+        hash<auto> r = call_function("dbg_fork_while_type_lock_held", "scan_done_wait");
+        assertNeq(98, r.status, "the child did not inherit the lock held");
+        assertEq(0, r.status, "the child took the lock");
+        assertTrue(r.waited, "fork() waited for the thread holding the lock");
+    }
+
+    #! The parent forks while no scan waits; the child still collects cycles and makes scans collide
+    noWaiterTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        assertEq("ok", forkChild(), "the child waited for its scans and collected its cycles");
+        # the parent goes on collecting
+        ForkScanCounted::dc = 0;
+        for (int i = 0; i < ChildCycles; ++i) {
+            makeCycle(new ForkScanCX(), new ForkScanCY(), new ForkScanCZ());
+        }
+        assertEq(ChildCycles * 3, ForkScanCounted::dc, "the parent's cycles are collected after fork()");
+    }
+
+    #! Skips the test case in a build without fork() or without the debug hooks
+    private checkHooks() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hooks that hold scans and wait for scan waits are only in debug builds");
+        }
+    }
+
+    #! Returns a cycle x -> z -> y -> x held only by a list, so that a scan of a member is not deferred
+    private static list<auto> makeCycle(object x, object y, object z) {
+        y.next = x;
+        x.next = z;
+        z.next = y;
+        return (x, y, z);
+    }
+
+    #! Creates a child with fork() that runs childWork() and returns what it reported
+    /** A child that does not report and end within the time limit is killed; the result then says so.
+    */
+    private string forkChild() {
+        hash<PipeInfo> pipe = File::getPipe();
+        # the child must not write the parent's buffered output again when it exits
+        flush();
+        int pid = fork();
+        if (!pid) {
+            # the child never returns to the test, also if the write fails
+            on_exit Qore::exit(0);
+            pipe.read.close();
+            pipe.write.write(childWork());
+        }
+        pipe.write.close();
+        assertGt(0, pid);
+        string result;
+        try {
+            # the read ends when the child has exited and closed its end of the pipe
+            while (*binary data = pipe.read.readBinary(4096, Timeout)) {
+                result += data.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "FILE-READ-TIMEOUT") {
+                rethrow;
+            }
+            kill(pid, SIGKILL);
+            result += sprintf("%s(the child did not end within %y and was killed)", result ? " " : "", Timeout);
+        }
+        return result;
+    }
+
+    #! Runs in the child: makes scans collide and collects cycles; returns "ok" or what went wrong
+    private string childWork() {
+        try {
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                child_graph = makeCycle(new ForkScanCX(), new ForkScanCY(), new ForkScanCZ());
+                for (int round = 0; round < ChildRounds; ++round) {
+                    *string err = childRound(round);
+                    if (err) {
+                        return err;
+                    }
+                }
+                ForkScanCounted::dc = 0;
+                child_graph = ();
+                if (ForkScanCounted::dc != 3) {
+                    return sprintf("the child's collision cycle was not collected (%d destructors)",
+                        ForkScanCounted::dc);
+                }
+            }
+            ForkScanCounted::dc = 0;
+            for (int i = 0; i < ChildCycles; ++i) {
+                makeCycle(new ForkScanCX(), new ForkScanCY(), new ForkScanCZ());
+            }
+            if (ForkScanCounted::dc != ChildCycles * 3) {
+                return sprintf("the child collected %d of %d objects", ForkScanCounted::dc, ChildCycles * 3);
+            }
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! Runs in the child: scan D waits for scan C to complete, and C's completion wakes it with a broadcast
+    private *string childRound(int round) {
+        Counter c_held(1);
+        Counter c_release(1);
+        Counter done();
+        hash<auto> results;
+        Mutex m();
+
+        on_exit {
+            release(c_release);
+            done.waitForZero();
+        }
+
+        code<nothing(string, int)> scan = nothing sub (string name, int i) {
+            on_exit done.dec();
+            hash<auto> h = call_function("dbg_rset_scan", child_graph, i, True);
+            m.lock();
+            on_exit m.unlock();
+            results{name} = h;
+        };
+
+        call_function("dbg_hold_scan", "ForkScanCX", c_held, c_release);
+        done.inc();
+        int c_tid = background scan("C", 0);
+        if (c_held.waitForZero(Timeout)) {
+            return sprintf("round %d: C did not hold its root", round);
+        }
+
+        done.inc();
+        background scan("D", 1);
+        if (!call_function("dbg_wait_scan_done_waiters", c_tid, 1, Timeout)) {
+            return sprintf("round %d: D did not wait for C's scan", round);
+        }
+
+        release(c_release);
+        done.waitForZero();
+        if (results.D.restarts != 1) {
+            return sprintf("round %d: D gave up %d passes, expected 1", round, results.D.restarts);
+        }
+    }
+
+    #! Lets a held scan go on, unless it has already been released
+    private static release(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+}

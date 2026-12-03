@@ -344,6 +344,10 @@ bool ProgramControl::isDefined(string parse_define) [flags=NAMED_ARGS] {
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 auto ProgramControl::getDefine(string parse_define) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -354,19 +358,36 @@ auto ProgramControl::getDefine(string parse_define) [flags=NAMED_ARGS] {
     if (q_check_no_nul(parse_define->c_str(), parse_define->size())) {
         return QoreValue();
     }
-   TempEncodingHelper t(parse_define, QCS_DEFAULT, xsink);
-   return t ? qore_program_private::runTimeGetDefine(p, t->c_str()) : QoreValue();
+    TempEncodingHelper t(parse_define, QCS_DEFAULT, xsink);
+    if (!t) {
+        return QoreValue();
+    }
+    ValueHolder rv(qore_program_private::runTimeGetDefine(p, t->c_str()), xsink);
+    // a define holding code of the host is host code fetched by name (qore#7693)
+    if (*xsink || qore_program_check_fetched_code_value(p, *rv, "ProgramControl::getDefine()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Retrieves all @ref conditional_parsing "parse defines" in the current Program
 /** see Qore::Program::getAllDefines "Program::getAllDefines()"
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 *hash<auto> ProgramControl::getAllDefines() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   return qore_program_private::runTimeGetAllDefines(p);
+    ValueHolder rv(qore_program_private::runTimeGetAllDefines(p), xsink);
+    // a define holding code of the host is host code fetched by name (qore#7693)
+    if (*xsink || qore_program_check_fetched_code_value(p, *rv, "ProgramControl::getAllDefines()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Get program id
@@ -491,6 +512,10 @@ bool ProgramControl::existsFunction(string function_name) [flags=RET_VALUE_ONLY,
     information: code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets them empty, as they
     are in its own %Program, from a %Program that is not restricted from external information itself, whatever name
     it uses for them (since %Qore 3.0); see @ref sandbox_program_process_information
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 auto ProgramControl::getGlobalVariable(string variable_name, *reference<bool> found) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -509,6 +534,10 @@ auto ProgramControl::getGlobalVariable(string variable_name, *reference<bool> fo
     ValueHolder rv(xsink);
     if (!q_check_no_nul(variable_name->c_str(), variable_name->size())) {
         rv = p->getGlobalVariableValue(t->c_str(), is_found);
+    }
+    // code of the Program that code restricted from external information fetches by name fails closed (qore#7693)
+    if (qore_program_check_fetched_code_value(p, *rv, "ProgramControl::getGlobalVariable()", xsink)) {
+        return QoreValue();
     }
 
     if (found) {
@@ -530,6 +559,10 @@ auto ProgramControl::getGlobalVariable(string variable_name, *reference<bool> fo
     information: code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets them empty, as they
     are in its own %Program, from a %Program that is not restricted from external information itself (since
     %Qore 3.0); see @ref sandbox_program_process_information
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
  */
 hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -538,7 +571,12 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     }
    if (!p->checkAllowDebugging(xsink))
       return QoreValue();
-   return p->getGlobalVars();
+   // code of the Program that code restricted from external information fetches by name fails closed (qore#7693)
+   ReferenceHolder<QoreHashNode> rv(p->getGlobalVars(), xsink);
+   if (qore_program_check_fetched_code_value(p, *rv, "ProgramControl::getGlobalVars()", xsink)) {
+      return QoreValue();
+   }
+   return rv.release();
 }
 
 //! set the value of a global variable
@@ -549,6 +587,9 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
 
 
     @throw UNKNOWN-VARIABLE the variable name contains a NUL character (since %Qore 3.0)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the variable is a
+    process-information variable (\c Qore::ARGV, \c Qore::QORE_ARGV, \c Qore::ENV) of a %Program that is not (since
+    %Qore 3.0; see @ref sandbox_program_process_information)
  */
 nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -623,6 +664,10 @@ hash<auto> h = pc.getTopLevelLocalVars();
     @endcode
 
     @since %Qore 3.0
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
 */
 hash<auto> ProgramControl::getTopLevelLocalVars() [dom=DEBUGGER] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -632,7 +677,12 @@ hash<auto> ProgramControl::getTopLevelLocalVars() [dom=DEBUGGER] {
    if (!p->checkAllowDebugging(xsink)) {
       return QoreValue();
    }
-   return qore_program_private::get(*p)->getTopLevelLocalVars(xsink);
+   ReferenceHolder<QoreHashNode> rv(qore_program_private::get(*p)->getTopLevelLocalVars(xsink), xsink);
+   // code of the Program that code restricted from external information fetches by name fails closed (qore#7693)
+   if (rv && qore_program_check_fetched_code_value(p, *rv, "ProgramControl::getTopLevelLocalVars()", xsink)) {
+      return QoreValue();
+   }
+   return rv.release();
 }
 
 //! get information related to statement id

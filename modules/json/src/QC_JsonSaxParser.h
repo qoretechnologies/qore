@@ -84,6 +84,13 @@ private:
         const char* where = "JsonSaxParser::parse()";
     };
 
+    //! Raises JSON-SAX-PARSE-ERROR with the formatted description, unless an exception has been raised already
+    /** An error reading the input (ex: \c INVALID-ENCODING for text that is not valid in its encoding, or an exception
+        of the stream) or an exception of the callback ends the parse, and is the error reported: the parser sees the
+        end of the input after it, which is not a parse error of its own (qore#6719)
+    */
+    DLLLOCAL static void raiseParseError(ParseState& state, const char* fmt, ...) QORE_PRINTF_FORMAT(2, 3);
+
     //! Check sandbox depth limit - no-op if no sandbox
     DLLLOCAL bool checkSandboxLimits(ParseState& state);
 

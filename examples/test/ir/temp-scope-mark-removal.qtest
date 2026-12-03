@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class TempScopeMarkRemovalTest
+
+#! qore#6569: the IR interpreter releases each temp scope whole when a temp pushed before the scope is removed in it
+/** The IR interpreter records the size of a frame's cleanup entries when it enters a temp scope (the scope's mark),
+    and its release of the scope releases the entries after it, and the scope's sentinel.  A removal of an entry that
+    was pushed before the mark (the value that a foldl iteration keeps is one of its operands, a temp of the
+    iteration) moved the entries after it down, the sentinel with them, but not the mark: the release of the scope
+    left its sentinel, and in a loop the sentinels piled up, one per iteration, until the enclosing scope was released,
+    and each later removal searched through them, which made a foldl over a list quadratic in the length of the list.
+    Every removal of a temp entry now moves the marks entered after it down, and a debug build checks at each release
+    of a scope that its sentinel is where its mark says, which every case of the script below failed before the fix.
+    The output of the script is the same without the fix, so only a debug build (as the CI test jobs run) shows a
+    regression; the long list is there for the assertions of each of its iterations.
+
+    The script next to the test (temp-scope-mark-removal/temp-marks.q) runs in every execution mode, on the IR tier
+    and as AOT executables (qcc -O0 and -O3), and its output, with the order in which the destructors of the objects
+    run, must be the expected one (temp-scope-mark-removal/expected.txt), that of the AST interpreter.
+*/
+class TempScopeMarkRemovalTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        # the expected output of the script
+        string expected;
+    }
+
+    constructor() : QUnit::Test("temp scope mark removal", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        expected = ReadOnlyFile::readTextFile(get_script_dir() + "/temp-scope-mark-removal/expected.txt");
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode,
+                scriptPath())), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
+            scriptPath())), ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks the output of the executables
+    private aotTest() {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("temp-scope-mark-removal-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/temp-marks%s", dir.path, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            assertEq(expected, ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+        }
+    }
+
+    #! returns the path of the script
+    private string scriptPath() {
+        return get_script_dir() + "/temp-scope-mark-removal/temp-marks.q";
+    }
+}

@@ -96,9 +96,10 @@ public bool sub get_mod_caller_scoped() {
     (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()") or a capability
     (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()").
 
-    The modules that the variable names by their module name when this module is initialized are loaded as the
-    host's, also for code with restrictions; a module that it names by its path, or that it names only later, is
-    loaded by the calling code, with the calling code's restrictions (see @ref program_creator_restrictions).
+    The modules that the variable names by their module name in the environment that the process started with
+    (\c ENV, which setenv() does not change) are loaded as the host's, also for code with restrictions; a module
+    that it names by its path is loaded by the calling code, with the calling code's restrictions (see
+    @ref program_creator_restrictions).
     For code that a sandbox or its parse options restrict, a provider module must therefore be configured by its
     module name and found in a directory of library code in the module path; an entry that is a path is loaded as a
     module of the calling code, restricted like it.
@@ -309,8 +310,8 @@ namespace Priv {
     # QORE_DATASOURCE_PROVIDERS (qore#7860)
     /* A Program that module code creates while restricted code is on the call stack takes the restrictions of that
        code: the Program is created, and the provider module loaded in it, in a trusted build, as the host's Program.
-       The build does only that: the module is a module name (no path) that QORE_DATASOURCE_PROVIDERS named when this
-       module was initialized, which it checks, and the datasource string is resolved after the build returns, by
+       The build does only that: the module is a module name (no path) that QORE_DATASOURCE_PROVIDERS named when the
+       process started, which it checks, and the datasource string is resolved after the build returns, by
        the caller's code, so that it is governed by the caller's sandbox (the walk of the sandbox of the calling code,
        through the caller's Programs on the call stack), its interrupts and its limits; the functional-domain checks
        of the provider's code have the options of the provider's Program, as for any Program of the host.  Without
@@ -319,7 +320,7 @@ namespace Priv {
     */
     class DatasourceProviderProgramLoader {
         private:internal {
-            #! the module names that the process configured, as when the module was initialized
+            #! the module names that the process configured, from the environment that it started with
             static list<string> modules = DatasourceProviderProgramLoader::initModules();
             #! the trusted build capability, or nothing if it could not be created
             static *code build = DatasourceProviderProgramLoader::initBuild();
@@ -334,8 +335,10 @@ namespace Priv {
                 : DatasourceProviderProgramLoader::loadIntern(mod);
         }
 
-        #! returns the module names that the process configured when the module is initialized; the entries that
-        #! are not module names (paths, for example) are left out: the capability never loads them
+        #! returns the module names that the process configured: those of the environment that it started with
+        #! (the module's ENV, which setenv() does not change, also if the module is initialized only after code
+        #! changed the variable; qore#7693); the entries that are not module names (paths, for example) are left
+        #! out: the capability never loads them
         private:internal static list<string> initModules() {
             try {
                 *string v = ENV.QORE_DATASOURCE_PROVIDERS;

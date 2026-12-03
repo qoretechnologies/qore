@@ -14,10 +14,10 @@
 #   caller ends it without counting it (the command, if it is still running, is listed itself)
 # - "running <pid> <command line>": any other process
 # Nothing is printed for a process that has ended: one that was listed but ended before it was examined here, such
-# as a watcher whose command had ended, is not running, whether it is gone or a zombie that its parent has not reaped
-# yet (an orphaned watcher waits for the process with PID 1 to reap it).  The executable is read before the command
-# line and the state, so a process that ends in between is not taken for a process other than a watcher.  /proc is
-# ${QORE_CI_PROC} if set.
+# as a watcher whose command had ended, is not running, whether it is gone, exiting (PF_EXITING) or a zombie that its
+# parent has not reaped yet (an orphaned watcher waits for the process with PID 1 to reap it).  The executable is read
+# before the command line and the state, so a process that ends in between is not taken for a process other than a
+# watcher.  /proc is ${QORE_CI_PROC} if set.
 qore_ci_running_processes() {
     _qore_ci_proc=${QORE_CI_PROC:-/proc}
     for _qore_ci_rp in "$@"; do
@@ -34,6 +34,23 @@ qore_ci_running_processes() {
         _qore_ci_rp_state=${_qore_ci_rp_stat##*) }
         case "${_qore_ci_rp_state%% *}" in
             Z|X|x) continue ;;
+        esac
+        # a process that is exiting, but is not a zombie yet, has ended too: the kernel sets PF_EXITING (0x4) in its
+        # flags, the 7th field after the command name, before it releases the process's memory, and with it its command
+        # line and its executable, so that it can be neither recognized nor listed with its command (CI job 266825
+        # failed CallStackGuard-1.qtest, whose cases had all passed, for such a BusyBox timeout watcher on Alpine
+        # arm64: "pid 45621: "); a process in the middle of an exec, whose command line is empty too, is not exiting
+        read -r _qore_ci_rp_s _qore_ci_rp_ppid _qore_ci_rp_pgrp _qore_ci_rp_sid _qore_ci_rp_tty _qore_ci_rp_tpgid \
+            _qore_ci_rp_flags _qore_ci_rp_rest <<EOF
+${_qore_ci_rp_state}
+EOF
+        case "${_qore_ci_rp_flags}" in
+            ''|*[!0-9]*) ;;
+            *)
+                if [ $((_qore_ci_rp_flags & 4)) -ne 0 ]; then
+                    continue
+                fi
+                ;;
         esac
         case "${_qore_ci_rp_exe}" in
             */busybox)

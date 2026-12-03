@@ -106,8 +106,16 @@ QoreHashNode* Http2PollOperationPriv::continuePoll(ExceptionSink* xsink) {
         switch (h2_state) {
             case H2ServerState::INIT:
             case H2ServerState::READING:
-            case H2ServerState::WAIT_READ:
+            case H2ServerState::WAIT_READ: {
+#ifdef DEBUG
+                QoreHashNode* rv = continueReadPoll(xsink);
+                dbg_pass_poll_info = nullptr;
+                dbgFinishDrainReadPass(rv, xsink);
+                return rv;
+#else
                 return continueReadPoll(xsink);
+#endif
+            }
 
             case H2ServerState::SENDING:
                 return continueSendPoll(xsink);
@@ -301,6 +309,83 @@ void Http2PollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
     }
 }
 
+#ifdef DEBUG
+namespace {
+// the state of the dbg_h2_server_fail_drain_read() test hook (issue #7846)
+struct DbgH2ServerDrainReadFailure {
+    QoreThreadLock m;
+    QoreCondition cond;
+    // the next drain read of a pass with a poll info that has a stream's data fails; read without the lock by every
+    // drain read that has data, so that the drains take the lock only when the hook is armed
+    std::atomic<bool> armed{false};
+    // the pass whose drain read failed has ended
+    bool done = false;
+    // what the pass did with its poll info: "released", "returned" or "leaked"
+    const char* result = nullptr;
+};
+
+DbgH2ServerDrainReadFailure dbg_h2_server_drain_read_failure;
+}
+
+void qore_dbg_h2_server_fail_drain_read(bool arm) {
+    AutoLocker al(dbg_h2_server_drain_read_failure.m);
+    dbg_h2_server_drain_read_failure.armed.store(arm, std::memory_order_release);
+    dbg_h2_server_drain_read_failure.done = false;
+    dbg_h2_server_drain_read_failure.result = nullptr;
+    dbg_h2_server_drain_read_failure.cond.broadcast();
+}
+
+const char* qore_dbg_h2_server_wait_drain_read_pass(int64_t timeout_ms) {
+    AutoLocker al(dbg_h2_server_drain_read_failure.m);
+    int64_t deadline_us = q_get_monotonic_us() + timeout_ms * 1000;
+    while (!dbg_h2_server_drain_read_failure.done) {
+        int64_t now_us = q_get_monotonic_us();
+        if (now_us >= deadline_us) {
+            return nullptr;
+        }
+        dbg_h2_server_drain_read_failure.cond.wait2(&dbg_h2_server_drain_read_failure.m,
+            (deadline_us - now_us + 999) / 1000);
+    }
+    return dbg_h2_server_drain_read_failure.result;
+}
+
+bool Http2PollOperationPriv::dbgFailDrainRead(ExceptionSink* xsink) {
+    if (!dbg_pass_poll_info || !dbg_h2_server_drain_read_failure.armed.load(std::memory_order_acquire)) {
+        return false;
+    }
+    {
+        AutoLocker al(dbg_h2_server_drain_read_failure.m);
+        // another connection's drain can have taken it
+        if (!dbg_h2_server_drain_read_failure.armed.load(std::memory_order_relaxed)) {
+            return false;
+        }
+        dbg_h2_server_drain_read_failure.armed.store(false, std::memory_order_relaxed);
+    }
+    assert(!dbg_drain_read_pass_info);
+    // the reference taken here shows after the pass whether the pass released its own
+    dbg_drain_read_pass_info = const_cast<QoreHashNode*>(dbg_pass_poll_info);
+    dbg_drain_read_pass_info->ref();
+    xsink->raiseException("HTTP2-ERROR", "the read of the stream's data failed (dbg_h2_server_fail_drain_read())");
+    return true;
+}
+
+void Http2PollOperationPriv::dbgFinishDrainReadPass(const QoreHashNode* rv, ExceptionSink* xsink) {
+    if (!dbg_drain_read_pass_info) {
+        return;
+    }
+    // the pass returned its poll info, released it (only the hook's reference is left), or dropped it
+    const char* result = rv == dbg_drain_read_pass_info
+        ? "returned"
+        : (dbg_drain_read_pass_info->reference_count() == 1 ? "released" : "leaked");
+    dbg_drain_read_pass_info->deref(xsink);
+    dbg_drain_read_pass_info = nullptr;
+    AutoLocker al(dbg_h2_server_drain_read_failure.m);
+    dbg_h2_server_drain_read_failure.done = true;
+    dbg_h2_server_drain_read_failure.result = result;
+    dbg_h2_server_drain_read_failure.cond.broadcast();
+}
+#endif
+
 QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
     // Handle WAIT_READ: start fresh from the existing inner op
     if (h2_state == H2ServerState::WAIT_READ) {
@@ -313,7 +398,12 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
         return nullptr;
     }
 
-    QoreHashNode* poll_info = current_op->continuePoll(xsink);
+    // the poll info of the step is held until the pass returns it: a pass that ends without returning it releases it
+    // (issue #7846)
+    ReferenceHolder<QoreHashNode> poll_info(current_op->continuePoll(xsink), xsink);
+#ifdef DEBUG
+    dbg_pass_poll_info = *poll_info;
+#endif
     if (*xsink) {
         // Store the error info from xsink for later inspection via hasError()/getError()
         error_info = new QoreHashNode(autoTypeInfo);
@@ -336,6 +426,8 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
         clear_xsink.clear();
         clearStreamQueues(&clear_xsink);
         setClosed("a read failed (see the error)");
+        // a poll info that the step returned with its exception is released
+        poll_info = nullptr;
         return nullptr;
     }
 
@@ -345,6 +437,7 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
     drainStreamQueues(xsink);
     if (*xsink) {
         setClosed("the data of a CONNECT stream could not be delivered to its handler (see the error)");
+        poll_info = nullptr;
         return nullptr;
     }
 
@@ -353,6 +446,7 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
     deliverPersistentSessionClose(xsink);
     if (*xsink) {
         setClosed("the end of a persistent request could not be delivered to its handler (see the error)");
+        poll_info = nullptr;
         return nullptr;
     }
 
@@ -366,22 +460,24 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
         int srv = qore_socket_object_private(sock).flushHttp2PendingDataForAsyncPoll(xsink);
         if (*xsink) {
             setClosed("the data pending to be sent could not be flushed (see the error)");
+            poll_info = nullptr;
             return nullptr;
         }
         if (srv < 0) {
             xsink->raiseException("HTTP2-FLUSH-ERROR", "error flushing pending HTTP/2 data");
             setClosed("the data pending to be sent could not be flushed");
+            poll_info = nullptr;
             return nullptr;
         }
         // sendPendingData returns SOCK_POLLIN / SOCK_POLLOUT when the
         // non-blocking flush needs another readiness event.
         flush_events = srv & (SOCK_POLLIN | SOCK_POLLOUT);
         if (flush_events && poll_info) {
-            QoreHashNode* pi = poll_info;
-            int events = pi->getKeyValue("events").getAsBigInt();
-            pi->setKeyValue("events", events | flush_events, xsink);
+            int events = poll_info->getKeyValue("events").getAsBigInt();
+            poll_info->setKeyValue("events", events | flush_events, xsink);
             if (*xsink) {
                 setClosed("the poll events of the pending data could not be set (see the error)");
+                poll_info = nullptr;
                 return nullptr;
             }
         }
@@ -390,17 +486,17 @@ QoreHashNode* Http2PollOperationPriv::continueReadPoll(ExceptionSink* xsink) {
     if (poll_info) {
         // a drained connection is closed instead of waiting for more data (qore#5899)
         if (isDrainComplete()) {
-            poll_info->deref(xsink);
+            poll_info = nullptr;
             clearStreamQueues(xsink);
             setClosed("the connection was drained");
             return nullptr;
         }
         if (closeIfSessionDone(xsink)) {
-            poll_info->deref(xsink);
+            poll_info = nullptr;
             return nullptr;
         }
         // Inner op needs more polling
-        return poll_info;
+        return poll_info.release();
     }
 
     // Read complete
@@ -691,6 +787,22 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
     wakeIoThread(&wake_xsink);
 }
 
+void Http2PollOperationPriv::setStreamWebSocketMessageLimit(int32_t stream_id, size_t size) {
+    // Registrations move from the pending queue to the active map in continuePoll(), under these locks in order.
+    AutoLocker op(op_lock);
+    AutoLocker pending(sq_lock);
+    for (auto it = pending_stream_registrations.rbegin(); it != pending_stream_registrations.rend(); ++it) {
+        if (it->first == stream_id && it->second.frame_state) {
+            it->second.frame_state->setMaxMessageSize(size);
+            return;
+        }
+    }
+    auto it = stream_queues.find(stream_id);
+    if (it != stream_queues.end() && it->second.frame_state) {
+        it->second.frame_state->setMaxMessageSize(size);
+    }
+}
+
 void Http2PollOperationPriv::registerPersistentSessionQueue(Queue* queue, QoreObject* queue_obj,
         ExceptionSink* xsink) {
     Queue* old_q = nullptr;
@@ -901,6 +1013,14 @@ void Http2PollOperationPriv::drainStreamQueues(ExceptionSink* xsink) {
                 data->deref(xsink);
                 break;
             }
+#ifdef DEBUG
+            // only a read that has the stream's data fails: a pass without data for the stream, such as the one that
+            // the write of a response makes, leaves the hook armed for the pass that the data makes (issue #8112)
+            if (dbgFailDrainRead(xsink)) {
+                data->deref(xsink);
+                return;
+            }
+#endif
             if (info.frame_state) {
                 // Frame-state fast path: feed raw bytes to the C++ frame
                 // decoder, which pushes typed message hashes to info.queue
@@ -1614,6 +1734,14 @@ nothing Http2PollOperationBase::registerStreamFrameState(int stream_id,
 
     priv->registerStreamFrameState(static_cast<int32_t>(stream_id), queue_ptr,
         const_cast<QoreObject*>(obj_queue));
+}
+
+//! Sets the incoming WebSocket message size limit for one registered CONNECT stream before accepting it
+/** @param stream_id the HTTP/2 stream ID
+    @param size the limit in bytes (0 uses the 16 MiB default)
+*/
+nothing Http2PollOperationBase::setStreamWebSocketMessageLimit(int stream_id, int size) [flags=NAMED_ARGS] {
+    priv->setStreamWebSocketMessageLimit(static_cast<int32_t>(stream_id), size > 0 ? size : 0);
 }
 
 //! Clears all stream queue registrations

@@ -1,0 +1,75 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DebuggerAttachConstantInitTest
+
+#! Tests that the top-level local variables of a Program are instantiated when a debugger attaches to it while its
+#! constants are initialized (qore#5860)
+/** A constant's initializer attaches a debugger, which lives in a Program of its own, to the Program being parsed;
+    the debugger's callbacks enter the Program while the initializer runs.  The top-level local variables, declared
+    before and after the constant, are then used by the top-level code.
+*/
+class DebuggerAttachConstantInitTest inherits QUnit::Test {
+    public {
+        #! the code of the debugger's Program
+        const DebuggerSrc = "
+class D inherits DebugProgram {
+    onAttach(ProgramControl pgm, reference rs, reference rts) { rs = DebugRun; }
+    onDetach(ProgramControl pgm, reference rs, reference rts) {}
+    onStep(ProgramControl pgm, int b, *int s, *int bp, reference flow, reference rs, reference rts) {
+        rs = DebugRun;
+    }
+    onFunctionEnter(ProgramControl pgm, int s, reference rs, reference rts) { rs = DebugRun; }
+    onFunctionExit(ProgramControl pgm, int s, reference result, reference rs, reference rts) { rs = DebugRun; }
+    onException(ProgramControl pgm, int s, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+        rs = DebugRun;
+    }
+    onExit(ProgramControl pgm, int s, reference result, reference rs, reference rts) {}
+}
+D sub attach(ProgramControl target) { D d(); d.addProgram(target); return d; }
+";
+
+        #! the code of the Program that its constant's initializer attaches the debugger to
+        const TargetSrc = "
+our Program DP;
+our object R;
+our *string Result;
+bool sub attach() {
+    DP = new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+    DP.parse(Src, \"debugger\");
+    R = DP.callFunction(\"attach\", ProgramControl::getProgram());
+    return True;
+}
+int before = 1;
+const Attached = attach();
+string after = \"a\";
+{
+    int inner = 2;
+    Result = sprintf(\"%d %s %d %y\", before, after, inner, Attached);
+}
+";
+    }
+
+    constructor() : QUnit::Test("debugger attach during constant init", "1.0") {
+        addTestCase("top-level local variables", \topLevelLocalsTest());
+        set_return_value(main());
+    }
+
+    topLevelLocalsTest() {
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        # the code of the debugger's Program, which the constant's initializer reads
+        string src = sprintf("const Src = binary_to_string(parse_base64_string(%y));\n",
+            make_base64_string(DebuggerSrc));
+        pgm.parse(src + TargetSrc, "target");
+        pgm.run();
+        assertEq("1 a 2 True", pgm.getGlobalVariable("Result"));
+    }
+}

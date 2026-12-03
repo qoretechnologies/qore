@@ -203,6 +203,15 @@ static int create_pinned(QoreSandboxManager& sm, const qore_qd_private& priv, in
         int rc = q_sandbox_pin_path(sm, path.c_str(), QSEC_CREATE, true, pin, x);
         if (!rc) {
             rc = mkdirat(pin.dirfd, pin.leaf.c_str(), mode);
+            if (rc) {
+                int err = errno;
+                // a directory created concurrently since it was found missing is not an error (qore#8069)
+                struct stat sbuf;
+                if (err == EEXIST && !fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, 0) && S_ISDIR(sbuf.st_mode)) {
+                    continue;
+                }
+                errno = err;
+            }
         }
         if (rc) {
             if (local_xsink) {
@@ -277,7 +286,7 @@ QoreListNode* QoreDir::list(ExceptionSink* xsink, int stat_filter, const QoreStr
     if (check_dir_policy(*priv, QSEC_READ, xsink)) {
         return nullptr;
     }
-    return priv->list(xsink, stat_filter, regex, regex_options, full, false);
+    return priv->list(xsink, stat_filter, regex, regex_options, full, false).release();
 }
 
 QoreListNode* QoreDir::listReadable(ExceptionSink* xsink, int stat_filter, const QoreString* regex, int regex_options,
@@ -286,7 +295,7 @@ QoreListNode* QoreDir::listReadable(ExceptionSink* xsink, int stat_filter, const
     if (check_dir_policy(*priv, QSEC_READ, xsink)) {
         return nullptr;
     }
-    return priv->list(xsink, stat_filter, regex, regex_options, full, true);
+    return priv->list(xsink, stat_filter, regex, regex_options, full, true).release();
 }
 
 int QoreDir::mkdir(ExceptionSink* xsink, const char* subdir, int mode) const {
@@ -458,7 +467,7 @@ QoreListNode *QoreDir::stat(ExceptionSink* xsink) const {
         }
     }
 #endif
-    return priv->stat(xsink);
+    return priv->stat(xsink).release();
 }
 
 QoreHashNode *QoreDir::hstat(ExceptionSink* xsink) const {
@@ -476,7 +485,7 @@ QoreHashNode *QoreDir::hstat(ExceptionSink* xsink) const {
         }
     }
 #endif
-    return priv->hstat(xsink);
+    return priv->hstat(xsink).release();
 }
 
 #ifdef Q_HAVE_STATVFS
@@ -502,6 +511,6 @@ QoreHashNode *QoreDir::statvfs(ExceptionSink* xsink) const {
         }
     }
 #endif
-    return priv->statvfs(xsink);
+    return priv->statvfs(xsink).release();
 }
 #endif

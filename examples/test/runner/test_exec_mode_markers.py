@@ -173,9 +173,6 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - AOTDumpInfoFindCallRef (#6235): its checks run qcc --dump-info in child processes
         # - AOTInstanceOfTypePath (#5976): its checks run an AOT-compiled module and the same module's source in the
         #   AST interpreter in child processes
-        # - AOTModuleDelClosure (#6015): its checks compile modules and scripts with qcc and run the interpreter and the
-        #   compiled programs in child processes
-        # - AOTNestedFind (#5974): its checks run the interpreter, qcc and the compiled programs in child processes
         # - AOTModuleMissingDependencyFallback (#7004): its checks compile modules and run drivers that load them, in
         #   child processes that set their own --exec-mode, and compiled with qcc
         # - GenericCacheRelease: GenericCacheRelease.qr runs in child processes that set their own --exec-mode
@@ -188,6 +185,11 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as a loaded module is not checked again for the next Program (#5803, #6438)
         # - qlib-restricted-callers: each case loads the modules in a restricted Program in a child process of its own
         #   (#6337)
+        # - module-domains-process-info and UtilDomains-<n> (#6954): each case loads a library module first in a
+        #   restricted Program in a child process of its own, whose Programs set their own execution modes, as a
+        #   loaded module is not loaded again for the next Program
+        # - module-own-options (#6874): each case loads library modules in both orders in restricted and unrestricted
+        #   Programs in a child process of its own, whose Programs set their own execution modes
         # - nested-module-parse: the module is loaded in a child process whose module path holds it (#5803, #5938)
         # - RestSchemaModuleLazyTypes-<n>: the modules are loaded and compared in child processes
         # - WebSocketProgramEnd: the server whose Program ends with an open connection is a child process; the
@@ -211,8 +213,6 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   under valgrind
         # - broken-list-range-past-end (#5757): its check runs a legacy script, which only the AST interpreter runs,
         #   in a child process with --exec-mode=ast
-        # - AOTModuleInitException (#6217): its checks run in child processes of the interpreter and of qcc
-        #   executables
         # - deferred-callback-runtime-parse-options (#6208): its checks run in child processes that set their own
         #   execution modes
         # - thread-reaper (#6433): its checks run in child processes without an execution mode, whose native thread
@@ -263,6 +263,10 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - aot-cross-module-caller-mask (#7101): its checks run in child processes that set their own --exec-mode
         # - stdio-sandbox-change (#7670): its checks run in child interpreters that set their own --exec-mode, as the
         #   calls can close or redirect the standard streams of the process that makes them
+        # - stdio-redirect-sandbox (#8338): its checks run in child interpreters that set their own --exec-mode, whose
+        #   standard streams are /dev/null, as the calls redirect and reopen the standard streams of the process
+        # - stdio-std-descriptor-sandbox (#8347): its checks run in child interpreters that set their own --exec-mode,
+        #   started with a standard descriptor closed
         # - short-string-native-access (#7038): its probes run in child processes that set their own --exec-mode and
         #   as qcc executables
         # - short-string-access of the dataframe, i18n, logger_bin and tokenizer modules (#7062): their probes run in
@@ -281,26 +285,47 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   modules loaded from source and compiled with qcc
         # - self-held-program-module-decls-exit (#7533): its scripts run in child processes without an execution mode,
         #   as the checks are of the exit of the process that holds the Program
-        # - AOTEmptyRegex (#7623): its checks run in child processes that set their own execution modes and in qcc
-        #   executables
         # - sandbox-timezone-paths-library (#7566): its checks run in child interpreters without an execution mode,
         #   started with a module directory of library code, as a module's initialization runs once in a process
+        # - ThreadPool task-cancel-callback-process (#7784): its checks run in child processes of its own binary started
+        #   without an execution mode, whose output, standard error and exit it reads
+        # - ThreadPool worker-start-failure (#8063): its checks run in child processes of its own binary started without
+        #   an execution mode, whose output, standard error and exit it reads, as the report is on the standard error
         # - small-main-stack-startup (#7663): its checks run in child interpreters and a qcc executable without an
         #   execution mode, under a small stack rlimit, as the checks are of the start of the process
         # - module-hash-deps and module-deps-hash (#7796): their checks load modules from source and compiled with qcc
         #   in child processes that set their own execution modes, as a module is loaded once in a process
         # - qcc-require-cycles (#7808): its checks compile modules with qcc and load them from source and AOT in child
         #   processes that set their own execution modes
+        # - frame-boundary-alloc-failure (#8106): its checks run in child processes that set their own --exec-mode, as
+        #   the stack blocks that fail are the child's, and the AST child ended with an assertion before the fix
+        # - openssl-missing-provider (#8222): its checks run in child processes of its own binary started without an
+        #   execution mode, with no OpenSSL provider modules, as the checks are of the start of the process
+        # - LibraryMemberRefusal-<part> (#8205): its checks run in child processes of its own binary started without an
+        #   execution mode, whose restricted Programs set their own execution modes, as a module is loaded once in a
+        #   process
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
+                                 "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
+                                 "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
+                                 "examples/test/qore/functions/openssl-missing-provider.qtest",
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
-                                 "examples/test/ir/AOTEmptyRegex.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
                                  "examples/test/qore/security/aot-cross-module-caller-mask.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-1.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-2.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-3.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-4.qtest",
                                  "examples/test/qore/misc/alloc-failure/alloc-failure.qtest",
+                                 "examples/test/qore/misc/alloc-failure/frame-boundary-alloc-failure.qtest",
+                                 "examples/test/qore/misc/ValgrindSuppressions-1.qtest",
+                                 "examples/test/qore/misc/ValgrindSuppressions-2.qtest",
+                                 "examples/test/qore/misc/ValgrindSuppressions-3.qtest",
+                                 "examples/test/qore/misc/ValgrindSuppressions-4.qtest",
+                                 "examples/test/qore/misc/ValgrindSuppressions-5.qtest",
                                  "examples/test/qore/misc/aot-dependency-domains/aot-dependency-domains.qtest",
                                  "examples/test/ir/AOTFusedFoldVerify.qtest",
                                  "examples/test/ir/JITFinalizeCancellation.qtest",
@@ -308,11 +333,12 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/ir/AOTInstanceOfTypePath.qtest",
                                  "examples/test/ir/AOTDumpInfoPendingConstants.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
-                                 "examples/test/ir/AOTModuleInitException.qtest",
                                  "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",
                                  "examples/test/qore/classes/Serializable/DeserializationSizes.qtest",
                                  "examples/test/qore/security/method-call-program-context.qtest",
                                  "examples/test/qore/security/stdio-sandbox-change.qtest",
+                                 "examples/test/qore/security/stdio-redirect-sandbox.qtest",
+                                 "examples/test/qore/security/stdio-std-descriptor-sandbox.qtest",
                                  "examples/test/qore/classes/FtpClient/FtpPortAcceptUnreferenced.qtest",
                                  "examples/test/qore/functions/user-functional-domains/library-registry-origin.qtest",
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",
@@ -333,10 +359,10 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/security/sandbox-module-source-policy-library.qtest",
                                  "examples/test/qore/threads/deferred-callback-runtime-parse-options.qtest",
                                  "examples/test/qore/threads/thread-data-clear-reentrant.qtest",
+                                 "examples/test/qore/vars/constant-teardown-bg-compile.qtest",
                                  "examples/test/qore/vars/timezone-spelling-casefold.qtest",
-                                 "examples/test/ir/AOTModuleDelClosure.qtest",
-                                 "examples/test/ir/AOTNestedFind.qtest",
                                  "examples/test/ir/AOTModuleMissingDependencyFallback.qtest",
+                                 "examples/test/ir/AOTModuleOptionalDependencyClosure.qtest",
                                  "examples/test/ir/GenericCacheRelease.qtest",
                                  "examples/test/ir/IrEnvironmentLookups.qtest",
                                  "examples/test/qore/threads/restricted-first-modules.qtest",
@@ -351,6 +377,11 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-2.qtest",
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/module-own-options.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/library-aot-dependency-choice.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
                                  "examples/test/qlib/DataProvider/QdpNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionOptions.qtest",

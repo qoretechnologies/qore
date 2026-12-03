@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a fixture of SelfMemberSiteCache.qtest (qore#7856): private:internal members of
+# the same name in a base and a subclass, private:internal inheritance, a member gate, a closure that reads
+# members of self called from a method of another class, and subclasses of child Programs that are deleted,
+# whose classes are freed while the sites of the base class keep entries for them
+class Base {
+    private:internal {
+        *hash<auto> m = {"who": "base-internal"};
+        string p = "base-internal-p";
+    }
+    private { string q = "base-private-q"; }
+    public {
+        *hash<auto> pub = {"who": "base-public"};
+    }
+    *hash<auto> readM() {
+        *hash<auto> h = m;
+        return h;
+    }
+    string readP() {
+        return p;
+    }
+}
+
+class Derived inherits Base {
+    private:internal {
+        *list<auto> m = ("derived-internal",);
+        string p = "derived-internal-p";
+    }
+    auto dReadM() {
+        *list<auto> l = m;
+        return l;
+    }
+    string dReadP() {
+        return p;
+    }
+}
+
+class Mid inherits private:internal Base {
+    auto midReadM() {
+        return readM();
+    }
+}
+
+class Gated inherits Base {
+    auto memberGate(string n) {
+        return "gate:" + n;
+    }
+    auto getX() {
+        return self.x;
+    }
+}
+
+# closures created in a method, called from another class context
+class Caller {
+    auto callIt(code c) {
+        return c();
+    }
+}
+
+class Cl inherits Base {
+    code getClosure() {
+        return auto sub () { return (q, pub); };
+    }
+}
+
+list<object> objs = (new Base(), new Derived(), new Mid(), new Gated(), new Cl(), new Derived(), new Base());
+for (int r = 0; r < 3; ++r) {
+    foreach object o in (objs) {
+        if (o instanceof Base) {
+            printf("%d %s readM=%y readP=%y\n", r, o.className(), cast<Base>(o).readM(), cast<Base>(o).readP());
+        }
+        if (o instanceof Derived) {
+            printf("%d %s dReadM=%y dReadP=%y\n", r, o.className(), cast<Derived>(o).dReadM(),
+                cast<Derived>(o).dReadP());
+        }
+        if (o instanceof Mid) {
+            printf("%d %s midReadM=%y\n", r, o.className(), cast<Mid>(o).midReadM());
+        }
+        if (o instanceof Gated) {
+            printf("%d %s getX=%y\n", r, o.className(), cast<Gated>(o).getX());
+        }
+        if (o instanceof Cl) {
+            printf("%d %s closure=%y\n", r, o.className(), (new Caller()).callIt(cast<Cl>(o).getClosure()));
+        }
+    }
+}
+
+# classes created and freed in a loop: new serials, possibly at reused addresses; the sites of Base read them
+for (int i = 0; i < 8; ++i) {
+    Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+    p.importClass("Base");
+    p.parse(sprintf("class X%d inherits Base { private:internal { *hash<auto> m = {\"who\": \"x%d\"}; } "
+        "*hash<auto> mine() { return m; } } "
+        "auto sub run() { X%d x(); return (x.readM(), x.readP(), x.mine()); }", i, i, i), "p");
+    printf("pgm %d: %y\n", i, p.callFunction("run"));
+    delete p;
+}

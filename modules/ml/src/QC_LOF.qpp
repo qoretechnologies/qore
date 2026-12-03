@@ -28,6 +28,8 @@
 #include "qore/Qore.h"
 #include "QC_LOF.h"
 
+#include <limits>
+
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclLOFResult;
 
@@ -38,6 +40,10 @@ extern const TypedHashDecl* hashdeclLOFResult;
 
     LOF scores greater than 1.0 indicate potential anomalies. The score represents the
     ratio of the local density of a point's neighbors to the point's own local density.
+
+    Neighbors at the same distance are taken in the order of the training data, and a NaN distance (from a NaN or
+    infinite value) is infinite, the farthest, both when fitting and when scoring, so that the same model and input
+    give the same score on every run and platform.
 
     @par Complexity
     Fitting is O(n^2) where n is the number of reference data points (computes all
@@ -71,7 +77,7 @@ qclass LOF [arg=QoreLOF* lof; ns=Qore::ML; vparent=AbstractMLAnomalyDetector];
 
 //! Creates an LOF model with the given options
 /** @param options a hash with the following optional keys:
-    - \c k (int): number of nearest neighbors to use (default: 20)
+    - \c k (int): number of nearest neighbors to use (default: 20); 1 to 2147483647
     - \c threshold (float): LOF score threshold for anomaly classification (default: 1.5)
 
     @par Example:
@@ -97,12 +103,14 @@ LOF::constructor(*hash<auto> options) {
         }
     }
 
-    if (k < 1) {
+    // k is checked as a 64-bit value before it is stored as an int (qore#7853)
+    if (k < 1 || k > std::numeric_limits<int>::max()) {
         xsink->raiseException("ML-LOF-ERROR",
-            "k must be >= 1; got " QLLD, k);
+            "k must be 1 to %d; got " QLLD, std::numeric_limits<int>::max(), k);
         return;
     }
-    if (threshold <= 0.0) {
+    // a threshold that is not a number is refused (qore#7852)
+    if (!(threshold > 0.0)) {
         xsink->raiseException("ML-LOF-ERROR",
             "threshold must be > 0.0; got %f", threshold);
         return;
@@ -139,8 +147,8 @@ nothing LOF::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    lof->setFieldNames(field_names);
-    lof->fit(matrix, xsink);
+    // the field names are the model's only when the fit succeeds (qore#7854)
+    lof->fit(matrix, xsink, &field_names);
 }
 
 //! Trains the model on a numeric matrix
@@ -178,17 +186,14 @@ hash<LOFResult> result = lof.score({"x": 10.0, "y": 10.0});
     @throw ML-LOF-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<LOFResult> LOF::score(hash<auto> record) {
-    const std::vector<std::string>& field_names = lof->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-LOF-ERROR",
-            "model was fitted with fitMatrix(); use scoreMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*lof);
+    RowVectorXd point;
+    if (lof->getRecordRow(lk, record, point, "ML-LOF-ERROR",
+            "model was fitted with fitMatrix(); use scoreMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return lof->score(point, xsink);
+    return lof->scoreLocked(lk, point, xsink);
 }
 
 //! Scores multiple rows in matrix form

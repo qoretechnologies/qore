@@ -84,6 +84,9 @@ QoreStringNode* QoreLoggerAppender::getName() const {
 */
 void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
         ReferenceHolder<QoreLoggerAppenderQueue>& holder) {
+    // the queue object that the member held, released after the lock, so that the write releases nothing that runs
+    // code: the write then fails only if it is refused, and changes nothing then (qore#7950)
+    ReferenceHolder<QoreObject> displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (active) {
         xsink->raiseException("LOGGER-ERROR", "Appender is opened");
@@ -91,18 +94,21 @@ void QoreLoggerAppender::setQueue(ExceptionSink* xsink, const QoreObject* queue,
     }
     //printd(5, "QoreLoggerAppender::setQueue() this: %p self: %p old queue: %p qq: %p new: %p\n", this, self,
     //    this->queue, qqueue, queue);
+    // the member holds the reference to the queue object: it is written first, and the appender changes only if
+    // the write is not refused (qore#7950)
+    assert(!queue == !holder);
+    displaced = this->queue ? this->queue->objectRefSelf() : nullptr;
+    self->setValue("q", queue ? QoreValue(queue->objectRefSelf()) : QoreValue(), xsink);
+    if (*xsink) {
+        return;
+    }
     if (qqueue) {
         qqueue->deref(xsink);
         qqueue = nullptr;
     }
     this->queue = const_cast<QoreObject*>(queue);
     if (queue) {
-        self->setValue("q", queue->objectRefSelf(), xsink);
-        assert(holder);
         qqueue = holder.release();
-    } else {
-        assert(!holder);
-        self->setValue("q", QoreValue(), xsink);
     }
 }
 
@@ -149,6 +155,8 @@ bool QoreLoggerAppender::isOpen() const {
 */
 void QoreLoggerAppender::addFilter(ExceptionSink* xsink, const QoreObject* filter, bool top) {
     ReferenceHolder<QoreObject> filt(filter->objectRefSelf(), xsink);
+    // the list that the member held, released after the lock (see setFiltersLocked())
+    ReferenceHolder<QoreListNode> displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (filters) {
         ConstListIterator i(filters);
@@ -162,19 +170,25 @@ void QoreLoggerAppender::addFilter(ExceptionSink* xsink, const QoreObject* filte
     // the filters internal member is set to a new list, so that the garbage collector sees the change
     ReferenceHolder<QoreListNode> l(filters ? filters->copy() : new QoreListNode(QC_LOGGERFILTER->getTypeInfo()),
         xsink);
-    if (top) {
-        l->insert(filt.release(), xsink);
-    } else {
-        l->push(filt.release(), xsink);
+    // a list that cannot be made (ex: no memory) is not published
+    if (top ? l->insert(filt.release(), xsink) : l->push(filt.release(), xsink)) {
+        return;
     }
-    assert(!*xsink);
-    setFiltersLocked(xsink, l.release());
+    setFiltersLocked(xsink, l.release(), displaced);
 }
 
-void QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l) {
+int QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l,
+        ReferenceHolder<QoreListNode>& displaced) {
     assert(!owns_refs);
+    // the list that the member holds is kept, so that the write releases nothing that runs code (the destructor of a
+    // filter): the write then fails only if it is refused, and changes nothing then (qore#7950)
+    displaced = filters ? filters->listRefSelf() : nullptr;
+    // the member holds the list's reference, which a refused write releases: the filters change only after it
+    if (self->setMemberValue("filters", QC_LOGGERAPPENDER, l, xsink)) {
+        return -1;
+    }
     filters = l;
-    self->setMemberValue("filters", QC_LOGGERAPPENDER, l, xsink);
+    return 0;
 }
 
 void QoreLoggerAppender::destructor(ExceptionSink* xsink) {
@@ -200,6 +214,8 @@ void QoreLoggerAppender::removeFilter(ExceptionSink* xsink, const QoreObject* fi
     // the removed filter is released after the lock, so that its destructor, if it runs, does not run with the lock
     // held
     ReferenceHolder<QoreListNode> removed(xsink);
+    // the list that the member held, released after the lock (see setFiltersLocked())
+    ReferenceHolder<QoreListNode> displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (!filters) {
         return;
@@ -209,8 +225,9 @@ void QoreLoggerAppender::removeFilter(ExceptionSink* xsink, const QoreObject* fi
         if (i.getValue().get<const QoreObject>() == filter) {
             // the filters internal member is set to a new list, so that the garbage collector sees the change
             ReferenceHolder<QoreListNode> l(filters->copy(), xsink);
+            // the filter stays in the chain if the change is refused; the extracted reference is released then too
             removed = l->extract(i.index(), 1);
-            setFiltersLocked(xsink, l.release());
+            setFiltersLocked(xsink, l.release(), displaced);
             return;
         }
     }
@@ -223,9 +240,13 @@ void QoreLoggerAppender::removeAllFilters(ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> removed(xsink);
     QoreAutoRWWriteLocker awl(lock);
     if (filters) {
+        // the member is written first: the chain is cleared only if the write is not refused (qore#7950); the list
+        // is kept, so that the write releases nothing that runs code, and released after the lock
         removed = filters->listRefSelf();
+        if (self->setMemberValue("filters", QC_LOGGERAPPENDER, QoreValue(), xsink)) {
+            return;
+        }
         filters = nullptr;
-        self->setMemberValue("filters", QC_LOGGERAPPENDER, QoreValue(), xsink);
     }
 }
 
@@ -250,8 +271,13 @@ QoreListNode* QoreLoggerAppender::getFilters() {
 bool QoreLoggerAppender::pushEvent(ExceptionSink* xsink, int64 type, QoreValue params) {
     {
         QoreAutoRWReadLocker awl(lock);
-        if (queue) {
-            return pushQueueLocked(xsink, type, params);
+        // a queue whose object was destroyed is processed by nobody: the event is processed synchronously (qore#7881)
+        if (queue && !(qqueue && qqueue->isClosed())) {
+            bool rv = pushQueueLocked(xsink, type, params);
+            // also when the queue was closed while the event was pushed
+            if (rv || *xsink || !qqueue || !qqueue->isClosed()) {
+                return rv;
+            }
         }
     }
 
@@ -264,8 +290,8 @@ bool QoreLoggerAppender::pushQueueLocked(ExceptionSink* xsink, int64 type, const
     assert(queue);
     //printd(5, "QoreLoggerAppender::pushQueueLocked() queue: %p qqueue: %p type: %d\n", queue, qqueue, type);
     if (qqueue) {
-        qqueue->push(xsink, self, type, params);
-        return true;
+        // false if the event was not queued: also when the queue was closed (qore#7881)
+        return qqueue->push(xsink, self, type, params);
     }
 
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
@@ -287,8 +313,12 @@ bool QoreLoggerAppender::pushQueueLocked(ExceptionSink* xsink, int64 type, const
     @see @ref processEvent()
 */
 bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreValue params) {
-    if (queue) {
-        return pushQueueLocked(xsink, type, params);
+    // see pushEvent() (qore#7881)
+    if (queue && !(qqueue && qqueue->isClosed())) {
+        bool rv = pushQueueLocked(xsink, type, params);
+        if (rv || *xsink || !qqueue || !qqueue->isClosed()) {
+            return rv;
+        }
     }
 
     processEvent(type, params, xsink);
@@ -424,4 +454,29 @@ void QoreLoggerAppender::setupMethods() {
     assert(ensureAtomicOperationsMeth);
     processEventImplMeth = cls->findMethod("processEventImpl");
     assert(processEventImplMeth);
+}
+
+QoreListNode* QoreLoggerAppender::getValuesForCheck() {
+    // the filters, queue and layout are the internal members too, which the check also walks (qore#7848)
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        if (lock.tryrdlock()) {
+            return nullptr;
+        }
+        ON_BLOCK_EXIT_OBJ(lock, &QoreRWLock::unlock);
+        if (filters) {
+            rv->push(filters->refSelf(), nullptr);
+        }
+        if (queue) {
+            rv->push(queue->objectRefSelf(), nullptr);
+        }
+        addValuesForCheckLocked(**rv);
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_logger_appender_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLoggerAppender*>(pd)->getValuesForCheck();
 }

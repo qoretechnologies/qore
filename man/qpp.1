@@ -1,5 +1,5 @@
 .\" Copyright (C) 2026 Qore Technologies, s.r.o.
-.TH QPP 1 "September 2026" "Qore" "User Commands"
+.TH QPP 1 "November 2026" "Qore" "User Commands"
 .SH NAME
 qpp \- generate C++ bindings and documentation from Qore QPP definitions
 .SH SYNOPSIS
@@ -75,6 +75,15 @@ after a
 comment and a
 .B /** */
 comment.
+.PP
+Each member of a
+.B hashdecl
+has a
+.B //!
+comment of one or more lines, optionally followed by a
+.B /** */
+comment, and then its declaration on the next line.  A member declaration whose
+type is not a type is an error that names its line.
 .PP
 Any other text is C++ code that is copied into the generated source, such as
 the methods of a C++ class with the name of a class of the file.  A function or

@@ -32,7 +32,7 @@
           "message": "Der Lemlist-API-Schlüssel zur Authentifizierung.\n\nUm Ihren API-Schlüssel zu finden, melden Sie sich bei Lemlist an und gehen Sie zu **Einstellungen** → **Integrierungen** → **API & Webhooks**, dann klicken Sie auf **Schlüssel generieren**."
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

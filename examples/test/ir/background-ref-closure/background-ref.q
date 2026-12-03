@@ -50,6 +50,27 @@ string sub in_handler() {
     return rv;
 }
 
+#! A debugger can dismiss the throw and reach a second, inline copy of the same background helper.
+string sub in_throwing_handler() {
+    string rv;
+    code c = sub () {
+        int h = 5;
+        on_exit {
+            Counter done(1);
+            background sub (reference<int> r) { r -= 2; done.dec(); }(\h);
+            done.waitForZero();
+            rv = sprintf("h=%d", h);
+        }
+        throw "EXPECTED";
+    };
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        rv += " " + ex.err;
+    }
+    return rv;
+}
+
 #! a background expression in the expression of another one (a nested helper), each with references
 string sub nested() {
     string rv;
@@ -103,6 +124,7 @@ sub main() {
         printf("in closure: %s\n", in_closure());
         printf("same name in parent: %s\n", same_name_in_parent());
         printf("in handler: %s\n", in_handler());
+        printf("in throwing handler: %s\n", in_throwing_handler());
         printf("nested: %s\n", nested());
         printf("several: %s\n", several());
         printf("closure param: %s\n", closure_param());

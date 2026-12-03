@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%exec-class AotReflectiveFrameTest
+
+#! AOT-compiled code never keeps the old value of a local or a parameter that code it called set
+/** In a Program that allows the debugger, code that a frame calls can replace a local or a parameter of the frame by
+    name with set_local_var_value().  AOT-compiled code keeps some variables in native code and refuses to set them
+    (AOT-FRAME-ERROR); a variable that it keeps on the stack is set and must be read again.  AOT code did neither: it
+    did not reload a receiver after an override of the method that it called replaced it, and the frame of a call
+    made through a builtin function such as call_function() was not taken to be one of AOT code, so that its native
+    variables were set without an error and the code kept their old values (qore#8030).
+
+    Every execution mode must print what the AST interpreter prints; a program compiled with qcc at -O0 and -O3 must
+    print for each case what the AST interpreter prints, or AOT-FRAME-ERROR, and for the receivers, which it keeps on
+    the stack, what the AST interpreter prints.
+*/
+class AotReflectiveFrameTest inherits QUnit::Test {
+    public {
+        #! the cases whose variables AOT code keeps on the stack: they are set, never refused
+        const StackCases = ("optionalReceiver", "receiver", "objectParam");
+
+        #! the cases that check the result of a typed write or its refusal
+        const TypedCases = ("typedListConverted", "typedListRefused", "readOnlyParam");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string prefix;
+        string worker = get_script_dir() + "/aot-reflective-frame.qr";
+    }
+
+    constructor() : QUnit::Test("AotReflectiveFrame", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT", \aotTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string astOutput() {
+        string ast = ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=ast "
+            + quote(worker), ExecModeHarness::NativeCheck::None);
+        list<string> lines = ast.split("\n");
+        assertEq(10, lines.size(), "the AST interpreter prints a line for each case");
+        foreach string name in (TypedCases) {
+            assertTrue(inlist(sprintf("%s: %y", name, True), lines), name + ": AST result");
+        }
+        return ast;
+    }
+
+    modesTest() {
+        string ast = astOutput();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode
+                + " " + quote(worker), ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode=tiered "
+            + quote(worker)), ExecModeHarness::IRTierName);
+    }
+
+    aotTest() {
+        if (!qcc_bin) {
+            testSkip("no qcc");
+        }
+        # the line of each case, by its name
+        hash<string, string> expected = map {($1 =~ x/^([^:]+): /)[0]: $1}, astOutput().split("\n");
+        TmpDir tmp("qore-aot-reflective-frame-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "aot-reflective-frame" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " " + quote(worker));
+            assertTrue(is_file(exe), opt + ": qcc produced the executable");
+            list<string> lines = ExecModeHarness::run_any(prefix + quote(exe) + " -b").split("\n");
+            assertEq(expected.size(), lines.size(), opt + ": a line for each case");
+            foreach string line in (lines) {
+                string name = (line =~ x/^([^:]+): /)[0];
+                assertTrue(expected.hasKey(name), opt + ": " + name + " is a case");
+                if (inlist(name, StackCases)) {
+                    assertEq(expected{name}, line, opt + ": " + name);
+                } else if (line != expected{name}) {
+                    assertEq(name + ": AOT-FRAME-ERROR", line, opt + ": " + name + " gives the value or is refused");
+                }
+            }
+        }
+    }
+}

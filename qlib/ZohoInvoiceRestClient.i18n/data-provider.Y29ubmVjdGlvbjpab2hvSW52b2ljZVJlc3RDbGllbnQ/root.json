@@ -120,8 +120,8 @@
           "message": "Japan data center"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.option.c3ViZG9tYWlu.display_name": {
-          "source": "Sub Domain",
-          "message": "Sub Domain"
+          "source": "Sub domain",
+          "message": "Sub domain"
         },
         "connection.Wm9ob0ludm9pY2VSZXN0Q2xpZW50.scheme.Wm9ob0ludm9pY2VSZXN0Q29ubmVjdGlvbg.option.c3ViZG9tYWlu.short_desc": {
           "source": "Zoho subdomain",

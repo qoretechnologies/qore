@@ -1,0 +1,299 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class LargeFrameLocalsTest
+
+/*  Calls whose locals fill more than one block of the thread's local variable stack or closure variable stack
+    (qore#8106).
+
+    The stacks are in blocks of 64 entries, and keep the blocks after the current one that they have used, up to a
+    bound (16 blocks), for the next calls.  These tests check that the entries of the kept blocks, which held
+    the variables of earlier calls, give each new call its own values and keep no value of an earlier call alive, in
+    calls of 130 to 1000 parameters matched at run time, in recursions whose frames fill the stack beyond the bound
+    (so that blocks are freed as the recursion returns and allocated again by the next one), in exceptions that unwind
+    through such frames, with closures that capture more than 64 variables in recursions that fill the closure variable
+    stack beyond its bound, and in threads that do all this at the same time.
+*/
+
+public class LargeFrameLocalsTest inherits QUnit::Test {
+    public {
+        #! the numbers of parameters of the functions called
+        const ParamCounts = (130, 205, 300, 1000);
+
+        #! the locals of each frame of the recursions
+        const RecursionLocals = 70;
+
+        #! the depth of the recursions: 100 frames of 74 entries is about 116 blocks, beyond the 16 spare blocks kept
+        const RecursionDepth = 100;
+
+        #! the variables that the closures capture
+        const ClosureVars = 150;
+
+        #! the depth of the closure recursions: 20 frames of 151 entries is about 47 blocks of the closure variable
+        #! stack, beyond the 16 spare blocks kept
+        const ClosureDepth = 20;
+
+        #! the threads that run the calls at the same time
+        const Threads = 4;
+    }
+
+    private {
+        #! the Program with the generated functions
+        Program pgm;
+
+        #! the errors of the threads
+        list<string> thread_errs = ();
+
+        #! the lock of thread_errs
+        Mutex thread_mutex();
+    }
+
+    constructor() : QUnit::Test("LargeFrameLocalsTest", "1.0") {
+        addTestCase("many parameters", \manyParamsTest());
+        addTestCase("deep recursion of large frames", \recursionTest());
+        addTestCase("exceptions through large frames", \exceptionTest());
+        addTestCase("closures with many captures", \closureTest());
+        addTestCase("threads", \threadTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        pgm = new Program(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        pgm.parse(getSource(), "large-frame-locals");
+    }
+
+    #! returns the source of the generated functions
+    static string getSource() {
+        string src = "
+our int live;
+class Tracked {
+    public { int v; }
+    constructor(int v) { self.v = v; ++live; }
+    destructor() { --live; }
+}
+list<auto> sub values(int n, int base) {
+    list<auto> l = ();
+    for (int i = 0; i < n; ++i) {
+        l += new Tracked(base + i);
+    }
+    return l;
+}
+int sub live() { return live; }
+";
+        # functions of many parameters, of two variants, so that a call with arguments of no type when parsed is
+        # matched at run time; each returns a checksum of all of its parameters
+        foreach int n in (ParamCounts) {
+            list<string> params = map sprintf("Tracked p%d", $1), xrange(n);
+            list<string> other = map sprintf("%s p%d", $1 ? "Tracked" : "string", $1), xrange(n);
+            # a statement for each parameter: a single expression of all would be nested too deeply for the parser
+            list<string> sum = map sprintf("s += p%d.v * %d;", $1, $1 + 1), xrange(n);
+            src += sprintf("int sub f%d(%s) { int s = 0; %s return s; }\n", n, params.join(", "), sum.join(" "));
+            src += sprintf("int sub f%d(%s) { return -1; }\n", n, other.join(", "));
+            list<string> args = map sprintf("l[%d]", $1), xrange(n);
+            src += sprintf("int sub call%d(list<auto> l) { return f%d(%s); }\n", n, n, args.join(", "));
+        }
+
+        # a recursion of frames of many locals, each holding an object: returns the sum of the locals of all frames,
+        # or throws at the given depth
+        list<string> decls = map sprintf("Tracked v%d = new Tracked(n * %d + %d);", $1, RecursionLocals, $1),
+            xrange(RecursionLocals);
+        list<string> rsum = map sprintf("s += v%d.v;", $1), xrange(RecursionLocals);
+        src += sprintf("int sub rec(int n, int depth, int throw_at) {
+    %s
+    if (n == throw_at) {
+        throw \"LARGE-FRAME\", sprintf(\"%%d\", n), live;
+    }
+    int s = 0;
+    %s
+    return n + 1 < depth ? s + rec(n + 1, depth, throw_at) : s;
+}
+", decls.join("\n    "), rsum.join(" "));
+
+        # a closure that captures many variables, which are on the closure variable stack while the frame runs; it is
+        # called recursively, so that the captures of each frame are on the stack together
+        list<string> cdecls = map sprintf("int c%d = n + %d;", $1, $1), xrange(ClosureVars);
+        list<string> csum = map sprintf("s += c%d;", $1), xrange(ClosureVars);
+        src += sprintf("int sub closure_rec(int n, int depth) {
+    %s
+    code c = int sub () { int s = 0; %s return s; };
+    int s = c();
+    return n + 1 < depth ? s + closure_rec(n + 1, depth) : s;
+}
+", cdecls.join("\n    "), csum.join(" "));
+        return src;
+    }
+
+    #! returns the checksum that f<n>() returns for the values of values(n, base)
+    static int expectedCall(int n, int base) {
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            s += (base + i) * (i + 1);
+        }
+        return s;
+    }
+
+    #! returns the sum that rec() returns for the given depth
+    static int expectedRec(int depth) {
+        int s = 0;
+        for (int n = 0; n < depth; ++n) {
+            for (int i = 0; i < RecursionLocals; ++i) {
+                s += n * RecursionLocals + i;
+            }
+        }
+        return s;
+    }
+
+    #! returns the sum that closure_rec() returns for the given depth
+    static int expectedClosure(int depth) {
+        int s = 0;
+        for (int n = 0; n < depth; ++n) {
+            for (int i = 0; i < ClosureVars; ++i) {
+                s += n + i;
+            }
+        }
+        return s;
+    }
+
+    #! calls each function of many parameters with new values, checking the result and the objects left alive
+    callAll() {
+        for (int round = 0; round < 3; ++round) {
+            foreach int n in (ParamCounts) {
+                int base = round * 10000 + n;
+                int rv;
+                {
+                    list<auto> l = pgm.callFunction("values", n, base);
+                    rv = pgm.callFunction("call" + n, l);
+                }
+                assertEq(expectedCall(n, base), rv, sprintf("f%d() round %d", n, round));
+            }
+        }
+    }
+
+    manyParamsTest() {
+        callAll();
+        # the kept blocks of the stack hold no value of the calls
+        assertEq(0, pgm.callFunction("live"));
+    }
+
+    recursionTest() {
+        # more than once: the second recursion takes the blocks that the first kept, and allocates the others again
+        for (int i = 0; i < 3; ++i) {
+            assertEq(expectedRec(RecursionDepth), pgm.callFunction("rec", 0, RecursionDepth, -1));
+            assertEq(0, pgm.callFunction("live"));
+        }
+        # a shallower recursion after a deep one
+        assertEq(expectedRec(10), pgm.callFunction("rec", 0, 10, -1));
+        assertEq(0, pgm.callFunction("live"));
+    }
+
+    exceptionTest() {
+        for (int i = 0; i < 3; ++i) {
+            # at the deepest frame, then at shallower ones
+            int throw_at = RecursionDepth - 1 - i * (RecursionDepth / 3);
+            try {
+                pgm.callFunction("rec", 0, RecursionDepth, throw_at);
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("LARGE-FRAME", ex.err);
+                assertEq(string(throw_at), ex.desc);
+                # all objects of the frames up to the one that threw were alive when it threw
+                assertEq((throw_at + 1) * RecursionLocals, ex.arg);
+            }
+            # the frames that the exception unwound released their objects
+            assertEq(0, pgm.callFunction("live"));
+            # and the stack is usable afterwards
+            assertEq(expectedRec(RecursionDepth), pgm.callFunction("rec", 0, RecursionDepth, -1));
+        }
+        assertEq(0, pgm.callFunction("live"));
+    }
+
+    closureTest() {
+        # more than once: the second recursion takes the blocks that the first kept, and allocates the others again
+        for (int i = 0; i < 3; ++i) {
+            assertEq(expectedClosure(ClosureDepth), pgm.callFunction("closure_rec", 0, ClosureDepth));
+        }
+        assertEq(expectedClosure(1), pgm.callFunction("closure_rec", 0, 1));
+    }
+
+    threadTest() {
+        Counter c();
+        for (int t = 0; t < Threads; ++t) {
+            c.inc();
+            background runThread(t, c);
+        }
+        c.waitForZero();
+        assertEq((), thread_errs);
+        assertEq(0, pgm.callFunction("live"));
+    }
+
+    #! runs the calls in a thread, recording any error in thread_errs
+    private runThread(int t, Counter c) {
+        on_exit c.dec();
+        try {
+            for (int i = 0; i < 2; ++i) {
+                foreach int n in (ParamCounts) {
+                    int base = t * 100000 + i * 1000 + n;
+                    int rv;
+                    {
+                        list<auto> l = pgm.callFunction("values", n, base);
+                        rv = pgm.callFunction("call" + n, l);
+                    }
+                    if (rv != expectedCall(n, base)) {
+                        throw "ERROR", sprintf("thread %d: f%d() returned %d, expected %d", t, n, rv,
+                            expectedCall(n, base));
+                    }
+                }
+                int rv = pgm.callFunction("rec", 0, RecursionDepth, -1);
+                if (rv != expectedRec(RecursionDepth)) {
+                    throw "ERROR", sprintf("thread %d: rec() returned %d", t, rv);
+                }
+                bool thrown;
+                try {
+                    pgm.callFunction("rec", 0, RecursionDepth, RecursionDepth / 2);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "LARGE-FRAME") {
+                        rethrow;
+                    }
+                    thrown = True;
+                }
+                if (!thrown) {
+                    throw "ERROR", sprintf("thread %d: rec() threw no exception", t);
+                }
+                rv = pgm.callFunction("closure_rec", 0, ClosureDepth);
+                if (rv != expectedClosure(ClosureDepth)) {
+                    throw "ERROR", sprintf("thread %d: closure_rec() returned %d", t, rv);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            thread_mutex.lock();
+            on_exit thread_mutex.unlock();
+            thread_errs += sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+        }
+    }
+}

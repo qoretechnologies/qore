@@ -9,7 +9,7 @@
 %modern
 %no-child-restrictions
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires ../../../TestInterpreter.qm
 %requires ../../../ExecModeHarness.qm
@@ -113,9 +113,14 @@ class TruncatedQmodTest inherits QUnit::Test {
     private string truncatedDir(int len) {
         string dir = make_tmp_dir("cut-", NOTHING, work);
         string copy = dir + "/" + Module + ".qmod";
-        # head -c: the first bytes of the file, as on every platform that has the module
-        assertEq(0, system(sprintf("head -c %d '%s' > '%s'", len, qmod_path, copy)), "copy " + len);
-        assertEq(len, hstat(copy).size, "length of the copy");
+        # the first bytes of the file, read and written here: head -c is not portable (BSD head refuses a count of 0)
+        @assert(len >= 0);
+        binary head = len ? ReadOnlyFile::readBinaryFile(qmod_path).substr(0, len) : binary();
+        File f();
+        f.open2(copy, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(head);
+        f.close();
+        assertEq(len, hstat(copy).size, "length of the copy " + len);
         return dir;
     }
 

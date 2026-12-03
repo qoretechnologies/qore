@@ -23,7 +23,7 @@
 */
 
 # minimum required Qore version
-%requires qore >= 1.0
+%requires qore >= 3.0
 
 %requires Util
 
@@ -31,7 +31,7 @@
 %modern
 
 module FsUtil {
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing file system related functionality";
     author = "Tomas Heger";
     url = "http://qore.org";
@@ -60,6 +60,7 @@ module FsUtil {
     @ref FsUtil::copy_file_obj()
     @ref FsUtil::copy_path()
     @ref FsUtil::copy_tree()
+    @ref FsUtil::create_file_no_replace()
     @ref FsUtil::join_paths()
     @ref FsUtil::make_tmp_dir()
     @ref FsUtil::make_tmp_file()
@@ -69,6 +70,7 @@ module FsUtil {
     @ref FsUtil::remove_tree()
     @ref FsUtil::same_file()
     @ref FsUtil::same_file_stat()
+    @ref FsUtil::walk()
 
     And the following multiplatform classes:
     @ref FsUtil::TmpDir
@@ -80,7 +82,31 @@ module FsUtil {
 
     @section fsutil_relnotes Release Notes
 
+    @subsection fsutil_v1_5 Version 1.5
+    - added @ref FsUtil::walk() to visit directory trees in top-down or bottom-up order (issue #3000)
+
     @subsection fsutil_v1_4 Version 1.4
+    - @ref FsUtil::move_path() "move_path()", @ref FsUtil::copy_path() "copy_path()",
+      @ref FsUtil::copy_file() "copy_file()" and @ref FsUtil::copy_tree() "copy_tree()" without \c overwrite never
+      replace a target, also one created concurrently: the target is checked and the file renamed or created
+      atomically (with @ref Qore::rename_no_replace() "rename_no_replace()"), so that of several
+      concurrent calls with the same absent target, exactly one succeeds and the others raise \c PATH-EXISTS-ERROR;
+      \c move_path() then does not replace a dangling symbolic link at the target; a copied file appears at the
+      target only complete, and a failed copy removes only its own temporary file
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+    - new function: @ref FsUtil::create_file_no_replace() "create_file_no_replace()", which writes a file to a
+      temporary file and renames it to its path without replacing a file there, or, in a directory where the sandbox
+      filesystem policy allows creating but not deleting files, to an unnamed file that it links to its path (Linux)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>)
+    - the functions that read, write, create or remove files at a path that their caller gives (and
+      @ref FsUtil::make_tmp_dir() "make_tmp_dir()" and @ref FsUtil::make_tmp_file() "make_tmp_file()") are in the
+      @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from the file system cannot call them
+      (see @ref sandbox_caller_domains;
+      <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    - @ref FsUtil::TmpDir "TmpDir" and @ref FsUtil::TmpFile "TmpFile" remove only the directory or file that they
+      created, whatever their \c path member is changed to, and cannot be copied (\c TMPDIR-COPY-ERROR,
+      \c TMPFILE-COPY-ERROR) (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - the temporary files and directories that are created without a directory for code restricted from external
       information are created in the platform's default temporary directory, as
       @ref Util::tmp_location() "tmp_location()" takes no directory from the environment for such code (see
@@ -346,13 +372,25 @@ bool b = path_exists("/tmp/mylink", True);       # True if target exists, False 
 bool b = path_exists("/tmp/broken_link");        # True (link itself exists)
 bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         @endcode
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
-    public bool sub path_exists(string path, bool follow_symlinks = False) {
+    public bool sub path_exists(string path, bool follow_symlinks = False) [dom=FILESYSTEM] {
+        return path_exists_intern(path, follow_symlinks);
+    }
+
+    #! The implementation of path_exists() for the code of the module, without the caller check
+    bool sub path_exists_intern(string path, bool follow_symlinks = False) {
         *hash<StatInfo> s = follow_symlinks ? hstat(path) : hlstat(path);
         return exists s;
     }
 
     const TMP_MAX_ATTEMPTS = 10000;
+
+    #! The maximum number of dangling symbolic links followed at the target of a copy without overwrite
+    const MaxSymlinkDepth = 40;
 
     #! Creates a unique temporary directory and returns its absolute path
     /** @param prefix prefix to be used in the newly created directory name
@@ -369,8 +407,17 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         The directory is created in a secure way and is readable and writable only by the current user.
         The caller is responsible for removing the temporary directory once it's needed no more.
 
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
-    public string sub make_tmp_dir(*string prefix, *string suffix, *string path) {
+    public string sub make_tmp_dir(*string prefix, *string suffix, *string path) [dom=FILESYSTEM] {
+        return make_tmp_dir_intern(prefix, suffix, path);
+    }
+
+    #! The implementation of make_tmp_dir() for the code of the module, without the caller check
+    string sub make_tmp_dir_intern(*string prefix, *string suffix, *string path) {
         if (exists path) {
             if (!is_writable(path)) {
                 throw "DIR-WRITE-ERROR", sprintf("%y is not a writable directory", path);
@@ -424,8 +471,17 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         The file is created in a secure way and is readable and writable only by the current user.
         The caller is responsible for removing the temporary file once it's needed no more.
 
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
-    public hash<TmpFileHash> sub make_tmp_file(*string prefix, *string suffix, *string path) {
+    public hash<TmpFileHash> sub make_tmp_file(*string prefix, *string suffix, *string path) [dom=FILESYSTEM] {
+        return make_tmp_file_intern(prefix, suffix, path);
+    }
+
+    #! The implementation of make_tmp_file() for the code of the module, without the caller check
+    hash<TmpFileHash> sub make_tmp_file_intern(*string prefix, *string suffix, *string path) {
         if (exists path) {
             if (!is_writable(path)) {
                 throw "FILE-WRITE-ERROR", sprintf("%y is not a writable directory", path);
@@ -475,6 +531,13 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
             string path;
         }
 
+        private:internal {
+            #! The directory that the constructor created, which the destructor removes (qore#6980)
+            /** Not @ref path, which any code that has the object can change
+            */
+            *string created_path;
+        }
+
         #! Creates a unique temporary directory and returns its absolute path
         /** @param prefix prefix to be used in the newly created directory name
             @param suffix suffix to be used in the newly created directory name
@@ -483,11 +546,26 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         */
         public constructor(*string prefix, *string suffix, *string path) {
             self.path = make_tmp_dir(prefix, suffix, path);
+            created_path = self.path;
             chdir(self.path);
         }
 
         public destructor() {
-            remove_tree(path);
+            # the directory that the object created (qore#6980: not checked for the code that releases it)
+            if (created_path) {
+                remove_tree_intern(created_path);
+            }
+        }
+
+        #! A temporary directory cannot be copied: it is removed when the object that created it is destroyed
+        /** @throw TMPDIR-COPY-ERROR always
+
+            @since %FsUtil 1.4
+        */
+        public copy() {
+            # the copy did not create the directory: its destructor removes nothing
+            created_path = NOTHING;
+            throw "TMPDIR-COPY-ERROR", "a temporary directory cannot be copied";
         }
     }
 
@@ -496,6 +574,13 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         public {
             string path;
             File file;
+        }
+
+        private:internal {
+            #! The file that the constructor created, which the destructor removes (qore#6980)
+            /** Not @ref path, which any code that has the object can change
+            */
+            *string created_path;
         }
 
         #! Creates and opens a unique temporary file and returns its absolute path as well as its File object
@@ -508,10 +593,25 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
             hash<TmpFileHash> f = make_tmp_file(prefix, suffix, path);
             self.path = f.path;
             self.file = f.file;
+            created_path = f.path;
         }
 
         public destructor() {
-            remove_file(path);
+            # the file that the object created (qore#6980: not checked for the code that releases it)
+            if (created_path) {
+                remove_file_intern(created_path);
+            }
+        }
+
+        #! A temporary file cannot be copied: it is removed when the object that created it is destroyed
+        /** @throw TMPFILE-COPY-ERROR always
+
+            @since %FsUtil 1.4
+        */
+        public copy() {
+            # the copy did not create the file: its destructor removes nothing
+            created_path = NOTHING;
+            throw "TMPFILE-COPY-ERROR", "a temporary file cannot be copied";
         }
     }
 
@@ -522,8 +622,17 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
 
         This function doesn't follow symlinks and it's merely a wrapper aroung unlink() call to ensure consistently
         named remove/copy/move functions in this module.
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
-    public sub remove_file(string path) {
+    public sub remove_file(string path) [dom=FILESYSTEM] {
+        remove_file_intern(path);
+    }
+
+    #! The implementation of remove_file() for the code of the module, without the caller check
+    sub remove_file_intern(string path) {
         if (unlink(path) != 0) {
             throw "REMOVE-FILE-ERROR", sprintf("Unable to remove %s: %s", path, strerror());
         }
@@ -543,8 +652,17 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         This function doesn't follow symlinks. As mentioned in description of REMOVE-TREE-ERROR exception, if only some
         parts of the tree can't be removed (e.g. due to permissions) and if fail_immediately is False, the tree is
         partially removed anyway and REMOVE-TREE-ERROR is thrown and describes what exactly went wrong for each error.
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
-    public sub remove_tree(string path, bool fail_immediately = True) {
+    public sub remove_tree(string path, bool fail_immediately = True) [dom=FILESYSTEM] {
+        remove_tree_intern(path, fail_immediately);
+    }
+
+    #! The implementation of remove_tree() for the code of the module, without the caller check
+    sub remove_tree_intern(string path, bool fail_immediately = True) {
         # Use a single-byte view of both path components. Directory entries are filesystem bytes
         # and may not be valid text in the process encoding or the caller's path encoding.
         Dir dir("ISO-8859-1");
@@ -558,11 +676,11 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
             try {
                 # Check for symlink first since is_dir follows symlinks
                 if (is_link(sub_path)) {
-                    remove_file(sub_path);
+                    remove_file_intern(sub_path);
                 } else if (is_dir(sub_path)) {
-                    remove_tree(sub_path);
+                    remove_tree_intern(sub_path);
                 } else {
-                    remove_file(sub_path);
+                    remove_file_intern(sub_path);
                 }
             } catch (hash<ExceptionInfo> err) {
                 if (fail_immediately) {
@@ -592,13 +710,151 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
 
         This wrapper function exists for convenience. Path can be a regular file, symlink or a directory,
         the respective functions for removing files/links or directories will be called.
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
-    public sub remove_path(string path) {
+    public sub remove_path(string path) [dom=FILESYSTEM] {
+        remove_path_intern(path);
+    }
+
+    #! The implementation of remove_path() for the code of the module, without the caller check
+    sub remove_path_intern(string path) {
         if (is_dir(path)) {
-            remove_tree(path);
+            remove_tree_intern(path);
         } else {
-            remove_file(path);
+            remove_file_intern(path);
         }
+    }
+
+    #! Visits each directory in a tree and gives its immediate entries to a callback
+    /** @param root the directory to start from; a link given as the root is followed
+        @param visit called as <tt>visit(path, directories, files)</tt>, once even for an empty directory.
+        The two lists contain entry names in filesystem order. A link to a directory is listed with the
+        directories, a dangling link with the files. The lists are snapshots. Paths and names use the root's
+        encoding. If a name is invalid in that encoding, the directory and its subtree use ISO-8859-1
+        so that joining the returned paths and names preserves the filesystem bytes.
+        @param topdown visits the directory before its descendants if @ref True, and after them otherwise
+        @param follow_links descends into links to directories if @ref True. A link to an ancestor is listed
+        but never revisited. Two independent paths to the same directory can both be visited.
+        @param onerror optional callback <tt>onerror(path, exception)</tt> for failed filesystem operations.
+        Returning from it skips the failed entry or directory and continues the walk. Without a handler the
+        error propagates. Exceptions from the callbacks propagate to the caller.
+
+        @par Example
+        @code{.py}
+%requires FsUtil
+FsUtil::walk(".", sub (string path, list<string> dirs, list<string> files) {
+    printf("%s contains %d directories and %d files\n", path, dirs.size(), files.size());
+});
+        @endcode
+
+        @since %FsUtil 1.5
+    */
+    public sub walk(string root, code visit, bool topdown = True, bool follow_links = False, *code onerror)
+            [dom=FILESYSTEM] {
+        check_caller_file_access("the root directory given to FsUtil::walk()");
+        list<hash<WalkDirectory>> pending = (new hash<WalkDirectory>({"path": root}),);
+        hash<string, bool> ancestors;
+        while (pending) {
+            hash<WalkDirectory> dir = pop pending;
+            if (exists dir.key) {
+                if (!topdown) {
+                    visit(dir.path, dir.dirs, dir.files);
+                }
+                remove ancestors{dir.key};
+                continue;
+            }
+
+            list<string> names;
+            try {
+                hash<StatInfo> info = ReadOnlyFile::hlstat(dir.path);
+                if (info.type == "SYMBOLIC-LINK") {
+                    if (!follow_links && dir.path != root) {
+                        continue;
+                    }
+                    info = ReadOnlyFile::hstat(dir.path);
+                }
+                # Filesystems without inode numbers still need distinct identities for descendants.
+                if (info.inode) {
+                    dir.key = sprintf("%d:%d", info.dev, info.inode);
+                } else {
+                    dir.key = follow_links ? realpath(dir.path) : dir.path;
+                }
+                if (ancestors{dir.key}) {
+                    continue;
+                }
+                Dir reader(dir.path.encoding());
+                reader.chdir(dir.path);
+                names = reader.listNames();
+            } catch (hash<ExceptionInfo> ex) {
+                if (!onerror || (ex.err !~ /^(FILE-HL?STAT-ERROR|REALPATH-ERROR|DIR-(CHDIR-ERROR|READ-ERROR|READ-FAILURE))$/)) {
+                    rethrow;
+                }
+                onerror(dir.path, ex);
+                continue;
+            }
+
+            # A directory can contain names that use different encodings. Give the callback compatible
+            # byte-preserving strings for the path and every entry when one of those names is invalid.
+            foreach string name in (names) {
+                if (!name.isEncodingValid()) {
+                    dir.path = binary_to_string(binary(dir.path), "ISO-8859-1");
+                    names = map binary_to_string(binary($1), "ISO-8859-1"), names;
+                    break;
+                }
+            }
+
+            list<string> children = ();
+            foreach string name in (names) {
+                string path = join_paths(dir.path, name);
+                try {
+                    hash<StatInfo> info = ReadOnlyFile::hlstat(path);
+                    bool link = info.type == "SYMBOLIC-LINK";
+                    if (link) {
+                        try {
+                            info = ReadOnlyFile::hstat(path);
+                        } catch (hash<ExceptionInfo> ex) {
+                            # A dangling or self-referential link is a file entry.
+                            if (ex.err != "FILE-HSTAT-ERROR"
+                                    || (ex.arg != ENOENT && ex.arg != ENOTDIR && ex.arg != ELOOP)) {
+                                rethrow;
+                            }
+                        }
+                    }
+                    if (info.type == "DIRECTORY") {
+                        push dir.dirs, name;
+                        if (!link || follow_links) {
+                            push children, path;
+                        }
+                    } else {
+                        push dir.files, name;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!onerror || ex.err !~ /^FILE-HL?STAT-ERROR$/) {
+                        rethrow;
+                    }
+                    onerror(path, ex);
+                }
+            }
+            if (topdown) {
+                visit(dir.path, dir.dirs, dir.files);
+            }
+            ancestors{dir.key} = True;
+            push pending, dir;
+            foreach string path in (reverse(children)) {
+                push pending, new hash<WalkDirectory>({"path": path});
+            }
+        }
+    }
+
+    #! A directory to enter, or one whose descendants are being visited if key is set
+    hashdecl WalkDirectory {
+        string path;
+        *string key;
+        list<string> dirs = ();
+        list<string> files = ();
     }
 
     #! Checks whether two stat hashes point to the same file or not
@@ -648,8 +904,18 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         If stat can't be retrieved for a path and ignore_errors is True, then the function returns False. This is
         because the most common error here is that one of the paths doesn't exist (or both). In that case the paths
         indeed don't point to the same file.
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
-    public bool sub same_file(string path1, string path2, bool follow_symlinks = True, bool ignore_errors = True) {
+    public bool sub same_file(string path1, string path2, bool follow_symlinks = True, bool ignore_errors = True)
+            [dom=FILESYSTEM] {
+        return same_file_intern(path1, path2, follow_symlinks, ignore_errors);
+    }
+
+    #! The implementation of same_file() for the code of the module, without the caller check
+    bool sub same_file_intern(string path1, string path2, bool follow_symlinks = True, bool ignore_errors = True) {
         *hash<StatInfo> stat1;
         *hash<StatInfo> stat2;
 
@@ -717,7 +983,7 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
     string sub copy_tree_internal(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False, bool merge = False, bool fail_immediately = True, *int depth) {
 
-        if (same_file(source, destination, follow_symlinks, True)) {
+        if (same_file_intern(source, destination, follow_symlinks, True)) {
             throw "SAME-DIR-ERROR", sprintf("%y and %y point to the same directory", source, destination);
         }
 
@@ -735,9 +1001,9 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         if (is_dir(destination) && (src_stat.type != "DIRECTORY" || !overwrite) && !merge) {  # works even for symlinks pointing to directories
             destination = join_paths(destination, basename(source));
         }
-        if (path_exists(destination)) {
+        if (path_exists_intern(destination)) {
             if (overwrite && !merge) {
-                remove_path(destination);
+                remove_path_intern(destination);
                 mkdir(destination, 0700);
             } else {
                 if (!merge) {
@@ -746,7 +1012,18 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                 }
             }
         } else {
-            mkdir(destination, 0700);
+            # the directory is created exclusively: without overwrite or merge, a directory created concurrently is
+            # never copied into (qore#8069)
+            try {
+                mkdir_ex(destination, 0700);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "DIR-CREATE-FAILURE" || ex.arg != Err::EEXIST) {
+                    rethrow;
+                }
+                if (!overwrite && !merge) {
+                    throw "PATH-EXISTS-ERROR", sprintf("Destination %y already exists", destination);
+                }
+            }
         }
 
         if (!exists depth || depth > 0) {
@@ -766,12 +1043,21 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                                            next_depth);
                     } else {
 
-                        if (merge && !overwrite && path_exists(dst_path)) {
+                        if (merge && !overwrite && path_exists_intern(dst_path)) {
                             # do nothing - we're merging without overwrite and the file already exists
+                        } else if (merge && !overwrite) {
+                            # a file created concurrently is kept as well (qore#8069)
+                            try {
+                                copy_file_intern(src_path, dst_path, follow_symlinks, overwrite);
+                            } catch (hash<ExceptionInfo> ex) {
+                                if (ex.err != "PATH-EXISTS-ERROR") {
+                                    rethrow;
+                                }
+                            }
                         } else {
                             # this will throw an exception for unsupported file types
                             # (only file and symlink are supported)
-                            copy_file(src_path, dst_path, follow_symlinks, overwrite);
+                            copy_file_intern(src_path, dst_path, follow_symlinks, overwrite);
                         }
                     }
                 } catch (hash<ExceptionInfo> err) {
@@ -837,10 +1123,31 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         the same filename in the destination directory. Symlinks in destination are always followed (even dangling
         links). Mode (permissions) bits are preserved but UID/GID, access time and modification time are not.
         If the file is copied correctly, the function returns the path to the new copy.
+
+        Without \a overwrite, an existing target is never replaced, also one created concurrently: a file is copied
+        with create_file_no_replace(), to a temporary file in the target's directory that is renamed to the target
+        without replacing it when the copy is complete (a dangling symbolic link at the target is followed, and the
+        file is created where it leads), and only the temporary file is removed if the copy fails; a symbolic link
+        is created atomically by the system.  Of several concurrent copies to the same absent target, exactly one succeeds, and
+        the others raise \c PATH-EXISTS-ERROR
+        (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+        The target is examined before the copy (whether it is a directory, the source itself, or exists), which
+        needs read access to it under a @ref Qore::SandboxManager "sandbox" filesystem policy; to create a file in a
+        directory where the policy allows creating and writing but not reading, use create_file_no_replace().
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
     public string sub copy_file(string source, string destination, bool follow_symlinks = False,
+            bool overwrite = False) [dom=FILESYSTEM] {
+        return copy_file_intern(source, destination, follow_symlinks, overwrite);
+    }
+
+    #! The implementation of copy_file() for the code of the module, without the caller check
+    string sub copy_file_intern(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False) {
-        if (same_file(source, destination, follow_symlinks, True)) {
+        if (same_file_intern(source, destination, follow_symlinks, True)) {
             throw "SAME-FILE-ERROR", sprintf("%y and %y point to the same file", source, destination);
         }
 
@@ -867,13 +1174,22 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         }
 
         if (src_stat.type == "SYMBOLIC-LINK" && !follow_symlinks) {
-            if (overwrite && path_exists(destination)) {
+            if (overwrite && path_exists_intern(destination)) {
                 # creating symlink at an existing path is not allowed but we want to overwrite whatever there is
                 # -> clean the destination first
                 unlink(destination);
             }
-            symlink(readlink(source), destination);
-        } else {
+            try {
+                symlink(readlink(source), destination);
+            } catch (hash<ExceptionInfo> ex) {
+                # the link is created atomically: a target created concurrently is not replaced (qore#8069)
+                if (!overwrite && ex.err == "SYMLINK-ERROR" && ex.arg == Err::EEXIST) {
+                    throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is "
+                        "forbidden", destination);
+                }
+                rethrow;
+            }
+        } else if (overwrite) {
             {
                 File src_obj();
                 File dst_obj();
@@ -882,10 +1198,266 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                 copy_file_obj(src_obj, dst_obj);
             }
             chmod(destination, src_stat.mode);
+        } else {
+            copy_file_no_replace(source, destination, src_stat.mode);
         }
 
         return destination;
     }
+
+    #! Copies a file to a target that it never replaces, also one created concurrently (qore#8069)
+    /** The copy is written with create_file_no_replace_intern(): to a private temporary file in the target's
+        directory, which is renamed to the target without replacing it when it is complete (or, in a directory where
+        the file-system policy allows creating but not deleting files, to an unnamed file that is linked to the
+        target); a dangling symbolic link at the target is followed, and the file is created where it leads
+
+        @param source the file to copy
+        @param destination the target, which must not exist
+        @param mode the mode of the copy
+
+        @throw PATH-EXISTS-ERROR the target exists
+    */
+    sub copy_file_no_replace(string source, string destination, int mode) {
+        File src_obj();
+        src_obj.open2(source, O_RDONLY);
+        # a dangling symbolic link at the target is followed, as for a copy with overwrite: the file is created
+        # where the link leads
+        string path = destination;
+        for (int i = 0; i < MaxSymlinkDepth; ++i) {
+            *hash<StatInfo> lst = hlstat(path);
+            if (lst.type != "SYMBOLIC-LINK" || exists hstat(path)) {
+                break;
+            }
+            string link = readlink(path);
+            path = absolute_path(link) ? link : join_paths(dirname(path), link);
+        }
+        try {
+            create_file_no_replace_intern(path, sub (File dst_obj) { copy_file_obj(src_obj, dst_obj); }, mode, True);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PATH-EXISTS-ERROR") {
+                throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is forbidden",
+                    destination);
+            }
+            rethrow;
+        }
+    }
+
+    #! Creates a file at a path that it never replaces, also one created concurrently
+    /** The file is written to a private temporary file in the same directory, created exclusively with a random name
+        that starts with \c ".", which is renamed to \a path with
+        @ref Qore::rename_no_replace() "rename_no_replace()" when it is complete: the file appears at \a path only
+        complete, and an existing file at \a path, also one created concurrently, is never replaced.  If the file
+        cannot be written or renamed, the temporary file is removed; nothing at \a path is ever removed, also when
+        another process created a file at \a path in the meantime
+        (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+
+        Renaming the temporary file, and removing it if it cannot be published, needs delete access in the directory
+        (and read access, to check that the temporary path still names the temporary file).  Where the
+        @ref Qore::SandboxManager "sandbox" filesystem policy in force for the caller allows creating (and writing)
+        files in the directory but not deleting or not reading them (see @ref sandbox_unnamed_files), the file is
+        instead created unnamed in the directory with @ref Qore::File::openUnnamed() "File::openUnnamed()", written, and
+        linked to \a path with @ref Qore::File::linkUnnamed() "File::linkUnnamed()", which never replaces a file
+        there; no name is ever removed, and if the file cannot be written or linked, the unnamed file disappears, so
+        nothing is left behind (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+        Unnamed files are supported only on Linux, on file systems that support them; elsewhere the function raises
+        \c UNNAMED-FILE-UNSUPPORTED in such a directory before anything is written.  Without a policy, or where the
+        policy also allows deleting and reading in the directory, the temporary file is used.
+
+        @param path the path of the file to create, which must not exist
+        @param write the code that writes the data of the file to the open file that it is given; it must not close
+        the file
+        @param mode the mode of the file; the process's umask is applied, as with
+        @ref Qore::File::open2() "File::open2()", unless \a exact_mode is @ref True
+        @param exact_mode if @ref True, the file has exactly the mode given, without the umask (as for a copy of a
+        file)
+
+        @par Example:
+        @code{.py}
+create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf); });
+        @endcode
+
+        @throw PATH-EXISTS-ERROR \a path exists; nothing was changed (where the policy does not allow reading
+        \a path, this is found only when the file is linked to it, after \a write was called)
+        @throw FILE-OPEN2-ERROR the temporary file cannot be created in the directory of \a path
+        @throw FILE-WRITE-ERROR the file cannot be closed after it was written (the temporary file is then removed;
+        an unnamed file has been linked to \a path already)
+        @throw RENAME-UNSUPPORTED the system cannot rename the file without replacing the target atomically (see
+        @ref Qore::rename_no_replace() "rename_no_replace()")
+        @throw UNNAMED-FILE-UNSUPPORTED the file-system policy allows creating but not deleting files in the directory
+        of \a path, and the system or its file system cannot create unnamed files there (see
+        @ref Qore::File::openUnnamed() "File::openUnnamed()"); nothing was written or created
+        @throw FILE-LINK-ERROR the unnamed file cannot be linked to \a path (see
+        @ref Qore::File::linkUnnamed() "File::linkUnnamed()"); nothing was created
+
+        @note
+        - an exception raised by \a write is raised again after the temporary file was removed (or the unnamed file
+          closed)
+        - the temporary file is created in the directory of \a path, so it needs the same access to the directory as
+          the file, and the access to remove the temporary file and to rename it: under a
+          @ref Qore::SandboxManager "sandbox" filesystem policy, it needs create and delete access in the directory
+          of \a path (for the temporary file), but no delete access to \a path itself, which is never deleted or
+          replaced; the unnamed file needs only the access to create and write files in the
+          directory and to create \a path; an existing \a path is reported before \a write is called only where
+          the policy also allows reading it
+        - the function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+          cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS)
+
+        @since %FsUtil 1.4
+    */
+    public sub create_file_no_replace(string path, code<nothing(File)> write, int mode = 0666, bool exact_mode = False)
+            [dom=FILESYSTEM] {
+        create_file_no_replace_intern(path, write, mode, exact_mode);
+    }
+
+    #! The implementation of create_file_no_replace() for the code of the module, without the caller check
+    sub create_file_no_replace_intern(string path, code<nothing(File)> write, int mode, bool exact_mode) {
+        # an existing target is reported before anything is written, where the file-system policy in force for the
+        # caller allows reading the path; the rename or the link checks it again atomically, also where the policy
+        # allows creating but not reading files there (qore#8259)
+        if (SandboxManager::isFilesystemAccessAllowed(path, QSEC_READ) && exists hlstat(path)) {
+            throw "PATH-EXISTS-ERROR", sprintf("%y already exists", path);
+        }
+        string dir = dirname(path);
+        # the temporary file is removed by its rename, and by the cleanup if it cannot be published, which needs delete
+        # access in the directory, and read access to check that the temporary path still names the temporary file:
+        # where the file-system policy in force for the caller allows creating but not deleting or reading files
+        # there, the file is created unnamed and linked to its path instead (qore#8259)
+        if (!SandboxManager::isFilesystemAccessAllowed(join_paths(dir, "." + get_random_string(16) + ".tmp"),
+                QSEC_DELETE | QSEC_READ)) {
+            create_file_no_replace_unnamed(path, dir, write, mode, exact_mode);
+            return;
+        }
+        File f();
+        string tmp_path;
+        for (int i = 0; ; ++i) {
+            tmp_path = join_paths(dir, "." + get_random_string(16) + ".tmp");
+            try {
+                f.open2(tmp_path, O_CREAT | O_EXCL | O_WRONLY, exact_mode ? 0600 : mode);
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "FILE-OPEN2-ERROR") {
+                    rethrow;
+                }
+                if (ex.arg == Err::EEXIST && i < TMP_MAX_ATTEMPTS - 1) {
+                    continue;
+                }
+                throw ex.err, sprintf("cannot create %y: %s", path, ex.desc), ex.arg;
+            }
+        }
+        # the identity of the temporary file: the cleanup removes the temporary path only while it names this file
+        hash<StatInfo> own = f.hstat();
+        bool published;
+        on_exit {
+            if (!published) {
+                # only the temporary file is removed, never anything at the target path; an error removing it leaves
+                # the error of the write or the rename
+                f.close();
+                try {
+                    *hash<StatInfo> cur = hlstat(tmp_path);
+                    if (cur && cur.dev == own.dev && cur.inode == own.inode) {
+                        unlink(tmp_path);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+        }
+%ifdef QoreDebug
+        # test hook (a debug build of the library only): the temporary file was created and is not written yet
+        if (*code hook = FsUtilDebug::create_no_replace_hook) {
+            hook(path);
+        }
+%endif
+        write(f);
+        if (f.close()) {
+            throw "FILE-WRITE-ERROR", sprintf("cannot close %y after writing it: %s", tmp_path, strerror());
+        }
+        if (exact_mode) {
+            chmod(tmp_path, mode);
+        }
+        rename_no_replace(tmp_path, path);
+        published = True;
+    }
+
+    #! Creates a file at a path that it never replaces as an unnamed file that is linked to the path (qore#8259)
+    /** For a directory where the file-system policy allows creating but not deleting files: no name has to be
+        removed, and an unnamed file that is not linked disappears when it is closed, so nothing is left behind on any
+        error
+    */
+    sub create_file_no_replace_unnamed(string path, string dir, code<nothing(File)> write, int mode,
+            bool exact_mode) {
+        File f();
+        try {
+            f.openUnnamed(dir, exact_mode ? 0600 : mode);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "UNNAMED-FILE-UNSUPPORTED") {
+                throw ex.err, sprintf("cannot create %y without replacing a file there: the file-system policy allows "
+                    "creating but not deleting files in %y, so a temporary file cannot be renamed there, and an "
+                    "unnamed file cannot be created there instead: %s", path, dir, ex.desc), ex.arg;
+            }
+            if (ex.err == "FILE-OPEN2-ERROR") {
+                throw ex.err, sprintf("cannot create %y: %s", path, ex.desc), ex.arg;
+            }
+            rethrow;
+        }
+        # an unnamed file that was not linked disappears when it is closed
+        bool linked;
+        on_exit if (!linked) {
+            f.close();
+        }
+%ifdef QoreDebug
+        # test hook (a debug build of the library only): the file was created and is not written yet
+        if (*code hook = FsUtilDebug::create_no_replace_hook) {
+            hook(path);
+        }
+%endif
+        write(f);
+        if (exact_mode) {
+            f.chmod(mode);
+        }
+        f.linkUnnamed(path);
+        linked = True;
+        # the file has its name now: an error closing it is reported, as an error of the write that it would be
+        if (f.close()) {
+            throw "FILE-WRITE-ERROR", sprintf("%y was created, but closing it after writing it failed: %s", path,
+                strerror());
+        }
+    }
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! The test hooks of the module; a debug build of the library only
+    class FsUtilDebug {
+        public {
+            #! the hook that create_file_no_replace() calls after it created the temporary file, with the target path
+            static *code create_no_replace_hook;
+        }
+    }
+
+    #! Sets the test hook that create_file_no_replace() calls after it created its temporary file and before it writes
+    #! it; a debug build of the library only
+    /** For tests (qore#8069): the hook is process-wide, so only trusted code with process control can set it; it is
+        also called by a copy without overwrite and by an exclusive create of the FileDataProvider module, which use
+        create_file_no_replace()
+
+        @param hook the hook, called with the target path, or @ref nothing to remove it; an exception that it raises
+        is raised by the call that called it (after its temporary file was removed)
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control
+    */
+    public sub dbg_set_create_no_replace_hook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
+        # the function's functional domain refuses a caller restricted with PO_NO_PROCESS_CONTROL; restricted
+        # Programs load this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain
+        # itself and would make the module fail to parse in such a Program
+        SandboxManager::checkProcessWideRegistrationOf("set the create_file_no_replace() hook of FsUtil", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the create_file_no_replace() hook of FsUtil from a context with "
+                "restricted process control";
+        }
+        FsUtilDebug::create_no_replace_hook = hook;
+    }
+    #! @endcond
+%endif
 
     #! Copies a directory tree from source to destination.
     /** @param source path to be copied (must be a directory or a symlink pointing to one if follow_symlinks is set)
@@ -910,8 +1482,22 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         only some parts of the tree can't be copied (e.g. due to permissions) and if fail_immediately is False, the tree
         is partially copied anyway and COPY-TREE-ERROR is thrown and describes what exactly went wrong for each error.
         If the whole tree is copied correctly, the function returns the path to the new copy.
+
+        Without \a overwrite, the destination directory is created exclusively: a directory created concurrently is
+        not copied into (\c PATH-EXISTS-ERROR), and the files are copied as by copy_file()
+        (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
     public string sub copy_tree(string source, string destination, bool follow_symlinks = False,
+            bool overwrite = False, bool fail_immediately = True, *int depth) [dom=FILESYSTEM] {
+        return copy_tree_intern(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
+    }
+
+    #! The implementation of copy_tree() for the code of the module, without the caller check
+    string sub copy_tree_intern(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False, bool fail_immediately = True, *int depth) {
         return copy_tree_internal(source, destination, follow_symlinks, overwrite, False, fail_immediately, depth);
     }
@@ -936,16 +1522,27 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         the respective functions for copying files/links or directories will be called. Destination can either be a
         path that doesn't exist on the filesystem yet (and then it will be created as a copy of source) or it can be
         an existing path if overwrite flag is set (and then the original contents will be replaced by a copy of
-        source).
+        source).  Without \a overwrite, an existing target is never replaced, also one created concurrently (see
+        copy_file() and copy_tree()).
         Mode (permissions) bits are preserved but UID/GID, access time and modification time are not. If the source is
         copied correctly, the function returns the path to the new copy.
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
     public string sub copy_path(string source, string destination, bool follow_symlinks = False,
+            bool overwrite = False, bool fail_immediately = True, *int depth) [dom=FILESYSTEM] {
+        return copy_path_intern(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
+    }
+
+    #! The implementation of copy_path() for the code of the module, without the caller check
+    string sub copy_path_intern(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False, bool fail_immediately = True, *int depth) {
         if (is_dir(source)) {
-            return copy_tree(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
+            return copy_tree_intern(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
         } else {
-            return copy_file(source, destination, follow_symlinks, overwrite);
+            return copy_file_intern(source, destination, follow_symlinks, overwrite);
         }
     }
 
@@ -970,8 +1567,18 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         the tree can't be copied and merged (e.g. due to permissions) and if fail_immediately is False, the tree
         is partially copied anyway and COPY-TREE-ERROR is thrown and describes what exactly went wrong for each error.
         If the whole tree is copied correctly, the function returns the path to the new copy.
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
     public string sub merge_tree(string source, string destination, bool follow_symlinks = False,
+            bool overwrite = False, bool fail_immediately = True, *int depth) [dom=FILESYSTEM] {
+        return merge_tree_intern(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
+    }
+
+    #! The implementation of merge_tree() for the code of the module, without the caller check
+    string sub merge_tree_intern(string source, string destination, bool follow_symlinks = False,
             bool overwrite = False, bool fail_immediately = True, *int depth) {
         return copy_tree_internal(source, destination, follow_symlinks, overwrite, True, fail_immediately, depth);
     }
@@ -985,15 +1592,35 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         @throws FILE-STAT-ERROR If stat call for the source path fails
         @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is False
         @throws RENAME-ERROR If the path cannot be moved (see @ref Qore::rename() "rename()")
+        @throws RENAME-UNSUPPORTED If the overwrite flag is False and the system cannot move the path without
+        replacing the target atomically (see @ref Qore::rename_no_replace() "rename_no_replace()")
 
         The Destination can be a directory, in which case, this function will attempt to move the source to
         the same filename in the destination directory unless \a overwrite is @ref True.
         Symlinks in destination are always followed (even dangling
         links). Mode (permissions) bits are preserved but UID/GID, access time and modification time are not.
         If the file is copied correctly, the function returns the path to the new location of the path.
+
+        Without \a overwrite, the path is moved with @ref Qore::rename_no_replace() "rename_no_replace()", which
+        checks the target and renames atomically: an existing target is never replaced, also one created
+        concurrently (nor a dangling symbolic link at the target), so that of several concurrent moves to the same
+        absent target, exactly one succeeds and the others raise \c PATH-EXISTS-ERROR and leave their sources as
+        they were (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>); where the system
+        cannot rename the source atomically, \c RENAME-UNSUPPORTED is raised (see
+        @ref Qore::rename_no_replace() "rename_no_replace()").  With \a overwrite, an existing target is replaced, and
+        an existing directory at the target is removed first.
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
-    public string sub move_path(string source, string destination, bool overwrite = False) {
-        if (same_file(source, destination, True, True)) {
+    public string sub move_path(string source, string destination, bool overwrite = False) [dom=FILESYSTEM] {
+        return move_path_intern(source, destination, overwrite);
+    }
+
+    #! The implementation of move_path() for the code of the module, without the caller check
+    string sub move_path_intern(string source, string destination, bool overwrite = False) {
+        if (same_file_intern(source, destination, True, True)) {
             throw "SAME-PATH-ERROR", sprintf("%y and %y point to the same file", source, destination);
         }
 
@@ -1013,14 +1640,23 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                 destination);
         }
 
-        if (exists dst_stat && dst_stat.type == "DIRECTORY") {
-            # check if directory is empty
-            if (overwrite) {
-                remove_path(destination);
-            } else {
-                throw "UNSUPPORTED-TYPE-ERROR", sprintf("Cannot overwrite target %y of type %y", destination,
-                    dst_stat.type);
+        if (!overwrite) {
+            # the target is checked and the path renamed atomically: a target created concurrently is never replaced
+            # (qore#8069)
+            try {
+                rename_no_replace(source, destination);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PATH-EXISTS-ERROR") {
+                    throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is "
+                        "forbidden", destination);
+                }
+                rethrow;
             }
+            return destination;
+        }
+
+        if (exists dst_stat && dst_stat.type == "DIRECTORY") {
+            remove_path_intern(destination);
         }
 
         rename(source, destination);
@@ -1045,14 +1681,24 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         will be kept there.
         Mode (permissions) bits are preserved but UID/GID, access time and modification time are not. If the source is
         copied correctly, the function returns the path to the new copy.
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
     public string sub merge_path(string source, string destination, bool follow_symlinks = False, bool overwrite = False,
-            bool fail_immediately = True, *int depth) {
+            bool fail_immediately = True, *int depth) [dom=FILESYSTEM] {
+        return merge_path_intern(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
+    }
+
+    #! The implementation of merge_path() for the code of the module, without the caller check
+    string sub merge_path_intern(string source, string destination, bool follow_symlinks = False,
+            bool overwrite = False, bool fail_immediately = True, *int depth) {
         if (is_dir(source)) {
-            return merge_tree(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
+            return merge_tree_intern(source, destination, follow_symlinks, overwrite, fail_immediately, depth);
         } else {
             # merge doesn't make sense with files and there is no merge_file() function, copy_file() is what we want
-            return copy_file(source, destination, follow_symlinks, overwrite);
+            return copy_file_intern(source, destination, follow_symlinks, overwrite);
         }
     }
 
@@ -1069,8 +1715,17 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
 
         Mode (permissions) bits are preserved but UID/GID, access time and modification time are not. If the whole tree
         (to the specified depth) is copied correctly, the function returns the path to the new copy.
+        @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+        cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS), also through a call
+        reference, @ref Qore::call_function() "call_function()" or the code of another module that calls it for that
+        code (see @ref sandbox_caller_domains)
     */
-    public string sub copy_dir_structure(string source, string destination, *int depth) {
+    public string sub copy_dir_structure(string source, string destination, *int depth) [dom=FILESYSTEM] {
+        return copy_dir_structure_intern(source, destination, depth);
+    }
+
+    #! The implementation of copy_dir_structure() for the code of the module, without the caller check
+    string sub copy_dir_structure_intern(string source, string destination, *int depth) {
         # prepare the source
         Dir src_dir();
         if (!src_dir.chdir(source)) {
@@ -1084,7 +1739,7 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         }
 
         # create destination directory
-        if (path_exists(destination)) {
+        if (path_exists_intern(destination)) {
             throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists", destination);
         }
         mkdir(destination, 0700);
@@ -1098,7 +1753,7 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
                     continue;
                 }
 
-                copy_dir_structure(src_path, join_paths(destination, name), next_depth);
+                copy_dir_structure_intern(src_path, join_paths(destination, name), next_depth);
             }
         }
 

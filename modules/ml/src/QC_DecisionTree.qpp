@@ -16,6 +16,23 @@ extern const TypedHashDecl* hashdeclDecisionTreeClassificationResult;
 extern const TypedHashDecl* hashdeclDecisionTreeRegressionResult;
 extern const TypedHashDecl* hashdeclFeatureImportanceInfo;
 
+// reads the integer option @p key into @p out when it is set; returns -1 after raising @p err if the value is outside
+// @p lo to @p hi (qore#7853), else 0
+static int dtIntOption(const QoreHashNode* options, const char* key, int64 lo, int64 hi, int64& out,
+        const char* err, ExceptionSink* xsink) {
+    QoreValue v = options->getKeyValue(key);
+    if (v.isNullOrNothing()) {
+        return 0;
+    }
+    int64 val = v.getAsBigInt();
+    if (val < lo || val > hi) {
+        xsink->raiseException(err, "%s must be in " QLLD " to " QLLD "; got " QLLD, key, lo, hi, val);
+        return -1;
+    }
+    out = val;
+    return 0;
+}
+
 //! CART Decision Tree for classification and regression
 /** Implements the Classification and Regression Tree (CART) algorithm with
     Gini impurity, entropy, or MSE split criteria. Supports both hash-based
@@ -41,54 +58,46 @@ extern const TypedHashDecl* hashdeclFeatureImportanceInfo;
     printf("Importances: %y\n", imp.importances);
     @endcode
 
+    @par Values that are not numbers
+    A feature value that is not a number (\c NaN, also a null or missing value) is ordered after all other values
+    and goes to the right branch of every split, both in training and in prediction.  The class labels of a
+    classification model are converted to integers: a label that is not a number in the range of a 32-bit integer
+    is refused with an @c ML-DECISION-TREE-ERROR exception.
+
     @since ml 1.0
 */
 qclass DecisionTree [arg=QoreDecisionTree* dt; ns=Qore::ML; vparent=AbstractMLClassifier];
 
 //! Creates a DecisionTree with the given options
 /** @param options a hash with:
-    - \c max_depth (*int): maximum tree depth (default 10; 0 = unlimited)
-    - \c min_samples_split (*int): minimum samples to split a node (default 2)
-    - \c min_samples_leaf (*int): minimum samples in each leaf (default 1)
+    - \c max_depth (*int): maximum tree depth (default 10; 0 or a negative value = unlimited); -2147483648 to
+      2147483647
+    - \c min_samples_split (*int): minimum samples to split a node (default 2); 2 to 2147483647
+    - \c min_samples_leaf (*int): minimum samples in each leaf (default 1); 1 to 2147483647
     - \c criterion (*string): split criterion — "gini" (default for classification),
       "entropy" (classification), or "mse" (default for regression)
     - \c task (*string): "classification" (default) or "regression"
-    - \c seed (*int): random seed for reproducibility (default 0 = random)
+    - \c seed (*int): random seed for reproducibility (default 0 = random); 0 to 4294967295
 
     @throw ML-DECISION-TREE-ERROR if options are invalid
 */
 DecisionTree::constructor(hash<auto> options) {
-    int max_depth = 10;
-    int min_samples_split = 2;
-    int min_samples_leaf = 1;
+    int64 max_depth = 10;
+    int64 min_samples_split = 2;
+    int64 min_samples_leaf = 1;
     std::string criterion;
     std::string task = "classification";
-    int64_t seed = 0;
+    int64 seed = 0;
 
     if (options) {
-        QoreValue v = options->getKeyValue("max_depth");
-        if (!v.isNullOrNothing()) {
-            max_depth = (int)v.getAsBigInt();
+        const char* err = "ML-DECISION-TREE-ERROR";
+        if (dtIntOption(options, "max_depth", -2147483648LL, 2147483647LL, max_depth, err, xsink)
+            || dtIntOption(options, "min_samples_split", 2, 2147483647LL, min_samples_split, err, xsink)
+            || dtIntOption(options, "min_samples_leaf", 1, 2147483647LL, min_samples_leaf, err, xsink)
+            || dtIntOption(options, "seed", 0, 4294967295LL, seed, err, xsink)) {
+            return;
         }
-        v = options->getKeyValue("min_samples_split");
-        if (!v.isNullOrNothing()) {
-            min_samples_split = (int)v.getAsBigInt();
-            if (min_samples_split < 2) {
-                xsink->raiseException("ML-DECISION-TREE-ERROR",
-                    "min_samples_split must be >= 2; got %d", min_samples_split);
-                return;
-            }
-        }
-        v = options->getKeyValue("min_samples_leaf");
-        if (!v.isNullOrNothing()) {
-            min_samples_leaf = (int)v.getAsBigInt();
-            if (min_samples_leaf < 1) {
-                xsink->raiseException("ML-DECISION-TREE-ERROR",
-                    "min_samples_leaf must be >= 1; got %d", min_samples_leaf);
-                return;
-            }
-        }
-        v = options->getKeyValue("task");
+        QoreValue v = options->getKeyValue("task");
         if (v.getType() == NT_STRING) {
             QoreStringValueHelper task_str(v);
             task = mlStdString(**task_str);
@@ -103,10 +112,6 @@ DecisionTree::constructor(hash<auto> options) {
         if (v.getType() == NT_STRING) {
             QoreStringValueHelper criterion_str(v);
             criterion = mlStdString(**criterion_str);
-        }
-        v = options->getKeyValue("seed");
-        if (!v.isNullOrNothing()) {
-            seed = v.getAsBigInt();
         }
     }
 
@@ -130,7 +135,7 @@ DecisionTree::constructor(hash<auto> options) {
     }
 
     self->setPrivate(CID_DECISIONTREE,
-        new QoreDecisionTree(max_depth, min_samples_split, min_samples_leaf,
+        new QoreDecisionTree((int)max_depth, (int)min_samples_split, (int)min_samples_leaf,
             criterion, task, seed));
 }
 
@@ -183,9 +188,8 @@ nothing DecisionTree::fit(list<hash<auto>> data, string target_field) {
         }
     }
 
-    dt->setFieldNames(feature_names);
-    dt->setTargetField(target);
-    dt->fit(X, y, xsink);
+    // the field names and the target field are set only when the fit succeeds
+    dt->fit(X, y, xsink, &feature_names, &target);
 }
 
 //! Trains the model on a numeric feature matrix and target vector
@@ -214,15 +218,14 @@ nothing DecisionTree::fitMatrix(list<auto> matrix, list<auto> target) {
     @throw ML-DECISION-TREE-ERROR if the model is not fitted, not a classification model, or features don't match
 */
 hash<DecisionTreeClassificationResult> DecisionTree::predictClassification(hash<auto> record) {
-    const std::vector<std::string>& field_names = dt->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-DECISION-TREE-ERROR",
-            "model was trained with matrix API; use predictClassificationMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*dt);
+    RowVectorXd point;
+    if (dt->getRecordRow(lk, record, point, "ML-DECISION-TREE-ERROR",
+            "model was trained with matrix API; use predictClassificationMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return dt->predictClassification(point, xsink);
+    return dt->predictClassificationLocked(lk, point, xsink);
 }
 
 //! Predicts a regression value for a single record hash
@@ -232,15 +235,14 @@ hash<DecisionTreeClassificationResult> DecisionTree::predictClassification(hash<
     @throw ML-DECISION-TREE-ERROR if the model is not fitted, not a regression model, or features don't match
 */
 hash<DecisionTreeRegressionResult> DecisionTree::predictRegression(hash<auto> record) {
-    const std::vector<std::string>& field_names = dt->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-DECISION-TREE-ERROR",
-            "model was trained with matrix API; use predictRegressionMatrix()");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*dt);
+    RowVectorXd point;
+    if (dt->getRecordRow(lk, record, point, "ML-DECISION-TREE-ERROR",
+            "model was trained with matrix API; use predictRegressionMatrix()", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) { return QoreValue(); }
-    return dt->predictRegression(point, xsink);
+    return dt->predictRegressionLocked(lk, point, xsink);
 }
 
 //! Classifies multiple rows in matrix form

@@ -89,7 +89,8 @@ that another thread starts meanwhile fail ("threads are active in the Program")
 
 ## Restrictions of module code
 
-A module is a capability: it is checked when it is loaded first (it inherits the loader's restrictions), and any
+A module is a capability: a module that is not library code is checked when it is loaded first (it inherits the
+loader's restrictions), a library module is parsed with its own options whatever loads it first (qore#6874), and any
 Program that imports it afterwards can use it.  Module code runs with its own Program's options; at run time only the
 sandbox governs it.  `qore_get_module_call_runtime_po_override()` is the single boundary hook for every call into module
 code (functions, methods, closures, call references, nested module calls):

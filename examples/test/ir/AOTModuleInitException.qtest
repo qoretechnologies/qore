@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes of the interpreter and of qcc executables
-# test-platform: macos - qcc executables that initialize the modules they require
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -12,6 +11,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 
 %exec-class AOTModuleInitExceptionTest
 
@@ -104,12 +104,12 @@ printf(\"%s\\n\", ModInitUser::f());
         f.write(body);
     }
 
-    #! runs a command; returns its output and its exit status
+    #! runs a command in its default environment; returns its output and its exit status: its output on stdout and
+    #! stderr apart from the warnings of the module loader and the native compilation trace, which are not output of
+    #! the command
     private hash<auto> run(string cmd) {
-        string out = backquote(cmd + " 2>&1; echo \"rc=$?\"");
-        *list<*string> m = (out =~ x/^(.*)rc=([0-9]+)\n$/s);
-        assertTrue(exists m[1], "exit status of: " + cmd);
-        return {"out": m[0] ?? "", "rc": (m[1] ?? "-1").toInt()};
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        return {"out": r.out, "rc": r.rc};
     }
 
     private string env(string mod_dir) {

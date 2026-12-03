@@ -74,18 +74,22 @@ public namespace CsvUtil {
         that data correspond to \c "headers" field order and the later when header names are read from Csv file header.
 
         <b>AbstractCsvIterator Option Field Types</b>
+
+        A line with fewer values than the fields has an empty value for the fields after its last value.  A
+        \c FIELD-VALUE-ERROR names the field, its type and the line.
+
         |!Name|!Description
         |\c "bool"|the value will be unconditionally converted to a \c bool using the @ref Qore::parse_boolean() function
         |\c "*bool"|the value will be converted to @ref nothing if empty, otherwise it will be converted to a \c bool using the @ref Qore::parse_boolean() function
-        |\c "int"|the value will be unconditionally converted to an @ref integer "integer" using the @ref Qore::int() function
+        |\c "int"|the value will be converted to an @ref integer "integer" using the @ref Qore::int() function; a value that is not an integer, also an empty value, raises \c FIELD-VALUE-ERROR
         |\c "*int"|the value will be converted to @ref nothing if empty, otherwise it will be converted to an @ref integer "integer" using the @ref Qore::int() function
-        |\c "float"|the value will be unconditionally converted to a @ref float "floating-point value" using the @ref Qore::float() function
+        |\c "float"|the value will be converted to a @ref float "floating-point value" using the @ref Qore::float() function; a value that is not a number, also an empty value, raises \c FIELD-VALUE-ERROR
         |\c "*float"|the value will be converted to @ref nothing if empty, otherwise it will be converted to a @ref float "floating-point value" using the @ref Qore::float() function
-        |\c "number"|the value will be unconditionally converted to an @ref number "arbitrary-precision number value" using the @ref Qore::number() function
+        |\c "number"|the value will be converted to an @ref number "arbitrary-precision number value" using the @ref Qore::number() function; a value that is not a number, also an empty value, raises \c FIELD-VALUE-ERROR
         |\c "*number"|the value will be converted to @ref nothing if empty, otherwise it will be converted to an @ref number "arbitrary-precision number value" using the @ref Qore::number() function
         |\c "string"|(the default) the value remains a string; no transformation is done on the input data
         |\c "*string"|the value will be converted to @ref nothing if empty, otherwise, it remains a string
-        |\c "date"|in this case dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
+        |\c "date"|an empty value is \c 1970-01-01Z; otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
         |\c "*date"|the value will be converted to @ref nothing if empty, otherwise dates are parsed directly with the @ref Qore::date() function (and therefore are tagged automatically with the current @ref time_zones "time zone"); to specify another date format, use the @ref abstractcsviterator_option_field_hash "hash format" documented below
 
         @subsection abstractcsviterator_option_field_hash Option Field Hash
@@ -728,6 +732,12 @@ while (i.next()) {
                 splice type, 0, 1;
             }
 
+            # an empty value, and the fields after the last value of a line with fewer values than the fields, have
+            # no value; a numeric field that is not optional needs one (qore#7935)
+            if (val.empty() && (type == "int" || type == "float" || type == "number")) {
+                throw "FIELD-VALUE-ERROR", sprintf("no %s value", type);
+            }
+
             # a value read with a ValueMask mask
             if (exists fh.mask) {
                 return handleMask(fh, type, val);
@@ -961,8 +971,17 @@ while (i.next()) {
                     hash<auto> fh = m_specs{type}{f};
                     auto val = values[fh.idx];
 
-                    # first apply type transformations
-                    val = handleType(fh, val);
+                    # first apply type transformations; an invalid value is an error of its field and line
+                    try {
+                        val = handleType(fh, val);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "FIELD-VALUE-ERROR") {
+                            throw ex.err, sprintf("field %y of type %y on line %d: %s", f, fh.type, lineNumber(),
+                                ex.desc),
+                                ex.arg;
+                        }
+                        rethrow;
+                    }
 
                     # execute any callable value on the processed value
                     if (fh.code) {

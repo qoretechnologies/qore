@@ -24,7 +24,7 @@
           "message": "`X-API-Key` ヘッダーを介して認証に使用される Systeme.io API キー。\n\n**API キーを取得するには：**\n1. Systeme.io アカウントにログイン\n2. **プロフィール設定** へ移動\n3. **パブリック API キー** セクションに移動\n4. **作成** をクリックして新しいキーを生成\n5. キーをすぐにコピー（後で再取得できません）\n\n**重要：** API キーは作成直後にのみ表示されます。キーを紛失した場合、削除して新しいキーを作成する必要があります。"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

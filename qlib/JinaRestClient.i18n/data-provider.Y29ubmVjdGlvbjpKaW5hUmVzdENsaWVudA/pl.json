@@ -20,7 +20,7 @@
           "message": "Wersja interfejsu API do użycia."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Wersja API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -32,7 +32,7 @@
           "message": "Klucz API Jina AI używany do uwierzytelniania typu Bearer. Uzyskaj klucz na [panelu sterowania Jina AI](https://jina.ai/api-dashboard/key-manager)."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -116,7 +116,7 @@
           "message": "Model embeddings Jina AI używany przez klientów embeddings, gdy ta połączenie jest wybrane do generowania embeddings; wysyłany jako parametr `model` do punktu końcowego `/embeddings`.\n\nPrzykładowe wartości: `jina-embeddings-v3` (wielojęzyczny, świadomy zadania; domyślny), `jina-embeddings-v2-base-en` (tylko angielski w wersji 2), `jina-embeddings-v2-base-code` (specjalizowany w kodzie)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Model osadzania"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -164,7 +164,7 @@
           "message": "Model rerankingu Jina AI używany przez klientów rerankingu, gdy to połączenie jest wybrane do rerankingu; wysyłany jako parametr `model` do punktu końcowego `/rerank`.\n\nModele rerankingu to osobna rodzina niż modele embeddings i nie mogą być wymienne.\n\nPrzykładowe wartości: `jina-reranker-v2-base-multilingual` (cross-encoder wielojęzyczny; domyślny), `jina-colbert-v2` (late-interaction, wielowektory)"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Model rerankingowy"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {

@@ -24,7 +24,7 @@
           "message": "BaseLinker API token používaný pro ověření. Je odesílán na každý požadavek jako hlavička `X-BLToken` HTTP (hrubý token, bez předpony `Bearer`).\n\n**Jak získat váš API token:**\n1. Přihlaste se do panelu BaseLinker\n2. Otevřete **Účet a ostatní** → **Můj účet**\n3. Otevřete kartu **API**\n4. Vytvořte nový token a zkopírujte jeho hodnotu"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

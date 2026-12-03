@@ -64,14 +64,18 @@
     with its feature macro _QORE_HAS_PROGRAM_EXTERNAL_DATA_EX (#6786), and
     qore_check_process_wide_registration() with its feature macro QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION (#6743),
     QoreNumberNode::getDecimalString() (#6837), qore_get_caller_program_id() and qore_get_caller_program() with
-    their feature macro QORE_HAVE_CALLER_PROGRAM (#6852), QoreHttpClientObject::setHttpFieldsAtTopLevel() and
-    getHttpFieldsAtTopLevel() (#6761), QoreSandboxManager::setIsolationDomain(), getIsolationDomain() and
+    their feature macro QORE_HAVE_CALLER_PROGRAM (#6852), qore_get_builtin_call_site_program() with its feature macro
+    _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM (#7028), qore_program_get_creator_sandbox() with its feature macro
+    _QORE_HAS_PROGRAM_CREATOR_SANDBOX (#7028), the feature macro _QORE_HAS_LENT_STATE_SERIALIZATION of the rule
+    that withholds the non-public state of lent objects from code restricted from a lent domain (#7983),
+    QoreHttpClientObject::setHttpFieldsAtTopLevel() and getHttpFieldsAtTopLevel() (#6761), QoreSandboxManager::setIsolationDomain(), getIsolationDomain() and
     qore_caller_isolation_domain() with their feature macro QORE_HAVE_ISOLATION_DOMAINS (#6536; the state of the
     isolation domain is in the private implementation, so the layout of QoreSandboxManager is unchanged), and
     QoreObject::setInternalMemberValue() and QoreObject::getReferencedInternalMemberValue() (#6839),
     qore_dbi_method_list::registerOption() with option flags, QDBI_OPT_SENSITIVE and their feature macro
     QORE_HAVE_DBI_SENSITIVE_OPTIONS (#7070), DBI_CAP_SENSITIVE_DBNAME and its feature macro
-    QORE_HAVE_DBI_SENSITIVE_DBNAME (#7275), QoreValue::resolveIndirectRef() (#7231),
+    QORE_HAVE_DBI_SENSITIVE_DBNAME (#7275), QDBI_OPT_DESTINATION, DBI_CAP_DESTINATION_OPTIONS and their feature macro
+    QORE_HAVE_DBI_DESTINATION_OPTIONS (#8343), QoreValue::resolveIndirectRef() (#7231),
     QoreHttpClientObject::getProxyURL(int) (#7236), qore_set_module_cleanup_handover_grace(),
     qore_get_module_cleanup_handover_grace() and qore_cleanup_left_library() with their feature macro
     _QORE_HAS_MODULE_CLEANUP_HANDOVER_GRACE (#7239), the ssl_trust_store member of
@@ -84,16 +88,7 @@
     qore_check_process_wide_registration_of() with its feature macro QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF and
     qore_register_sandbox_class_descriptor() with its feature macro QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR, and
     qore_class_set_private_data_value_free() and qore_class_set_private_data_visitor() with their feature macro
-    QORE_HAVE_PRIVATE_DATA_VALUE_CHECK (#7745), and the restriction classes of uncontrolled APIs
-    (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS, qore_uncontrolled_api_refused_options(),
-    qore_program_refuses_uncontrolled_apis(), qore_caller_uncontrolled_api_restricted_classes(),
-    qore_class_uncontrolled_api_refused_classes(), qore_variant_uncontrolled_api_refused_classes(),
-    QoreCallerRestrictionSnapshot, qore_module_declare_enforced_domains(), qore_module_get_enforced_domains(),
-    QoreModuleEnforcementScope, QoreModuleCommandRestrictions::getCallerRestrictions(int64),
-    QoreClass::setEnforcedDomains() and QoreClass::getEnforcedDomains()) with their feature macro
-    QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT, and qore_sandbox_refuses_uncontrolled_api_classes() and
-    QoreModuleCommandContext::getSandboxRestrictedClasses() (a member added to a class that only %Qore creates) with
-    their feature macro QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES (#7832);
+    QORE_HAVE_PRIVATE_DATA_VALUE_CHECK (#7745);
     changed in 2.3 (never in a released module API): qore_type_get_code_param_types() and
     qore_type_get_type_arguments() have forms that copy the types to a type_vec_t that the caller gives and return a
     bool (#6419), with their feature macros _QORE_HAS_CODE_PARAM_TYPES_BY_REF and _QORE_HAS_TYPE_ARGUMENTS_BY_REF;
@@ -102,8 +97,24 @@
     built with the earlier 2.3 headers load and run (#6936); SocketPollOperationBase::getReferencedSocketObject() is
     exported instead of inline, and the classes of qore/SocketPollOperation.h (SocketPollSocketOperationBase and its
     subclasses) have the base class SocketPollOperationMembers, which keeps the socket and goal of their objects (#6839)
+    @since %Qore 3.0: 2.4, which keeps opaque registrations across value transfers and releases them when
+    a module's inline holder code takes a raw node (#6049); additive in 2.4 (no layout change for modules built with
+    the earlier 2.4 headers): QoreCallContext and QoreCallContextHelper with their feature macro
+    _QORE_HAS_CALL_CONTEXT (#8158; new opaque classes in the new header qore/QoreCallContext.h);
+    qore_get_startup_environment() and qore_get_startup_environment_value() with their feature macro
+    _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215); the
+    restriction classes of uncontrolled APIs (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS,
+    qore_uncontrolled_api_refused_options(), qore_program_refuses_uncontrolled_apis(),
+    qore_caller_uncontrolled_api_restricted_classes(), qore_class_uncontrolled_api_refused_classes(),
+    qore_variant_uncontrolled_api_refused_classes(), QoreCallerRestrictionSnapshot,
+    qore_module_declare_enforced_domains(), qore_module_get_enforced_domains(), QoreModuleEnforcementScope,
+    QoreModuleCommandRestrictions::getCallerRestrictions(int64), QoreClass::setEnforcedDomains() and
+    QoreClass::getEnforcedDomains()) with their feature macro QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT, and
+    qore_sandbox_refuses_uncontrolled_api_classes() and QoreModuleCommandContext::getSandboxRestrictedClasses() (a
+    member added to a class that only %Qore creates) with their feature macro
+    QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES (#7832)
 */
-#define QORE_MODULE_API_MINOR 3
+#define QORE_MODULE_API_MINOR 4
 
 #define QORE_MODULE_COMPAT_API_MAJOR QORE_MODULE_API_MAJOR  //!< the major number of the earliest recommended Qore module API
 #define QORE_MODULE_COMPAT_API_MINOR QORE_MODULE_API_MINOR  //!< the minor number of the earliest recommended Qore module API
@@ -253,7 +264,7 @@ struct QoreModuleInfo {
         @warning the module API version is validated only after the description function has filled in the struct; a
         library that implements module API 2.2 or earlier creates a struct without this field, so a module that such a
         library may load (by an explicit path, or by a file name without the API suffix) sets it only if
-        is_module_api_supported(2, 3) is true; the library then refuses the module for its API version without the
+        is_module_api_supported(QORE_MODULE_API_MAJOR, QORE_MODULE_API_MINOR) is true; the library then refuses the module for its API version without the
         write
 
         @see QoreModuleCommandContext
@@ -384,7 +395,7 @@ public:
         @param enforced_domains the restriction classes that the module's runtime enforces (see
         qore_module_get_enforced_domains())
 
-        @since %Qore 3.0 (module API 2.3)
+        @since %Qore 3.0 (module API 2.4)
     */
     DLLEXPORT static QoreModuleCommandRestrictions getCallerRestrictions(int64 enforced_domains);
 
@@ -447,7 +458,7 @@ public:
         not enforce one of them, so a handler that refuses uncontrolled commands by \c PO_NO_UNCONTROLLED_APIS needs
         nothing more.  A command that a handler issues while it handles a command keeps them.
 
-        @since %Qore 3.0 (module API 2.3)
+        @since %Qore 3.0 (module API 2.4)
     */
     DLLEXPORT int64 getSandboxRestrictedClasses() const;
 
@@ -489,7 +500,7 @@ private:
 
     @return 0 for success, -1 if an exception was raised
 
-    @since %Qore 3.0 (module API 2.3)
+    @since %Qore 3.0 (module API 2.4)
 */
 DLLEXPORT int qore_module_declare_enforced_domains(int64 domains, ExceptionSink* xsink);
 
@@ -499,7 +510,7 @@ DLLEXPORT int qore_module_declare_enforced_domains(int64 domains, ExceptionSink*
     @return the classes (see qore_module_declare_enforced_domains()), or 0 if the module declared none, is not loaded or
     is not a binary module
 
-    @since %Qore 3.0 (module API 2.3)
+    @since %Qore 3.0 (module API 2.4)
 */
 DLLEXPORT int64 qore_module_get_enforced_domains(const char* module_name);
 
@@ -521,7 +532,7 @@ QoreModuleEnforcementScope scope("mymodule", &xsink);
 // enforce nothing (fail closed)
     @endcode
 
-    @since %Qore 3.0 (module API 2.3)
+    @since %Qore 3.0 (module API 2.4)
 */
 class QoreModuleEnforcementScope {
 public:
@@ -693,8 +704,8 @@ public:
 
         @return 0 for OK, -1 if an exception was raised
 
-        @note this C++ API is not restricted; the %Qore API (set_module_parse_option_mask()) requires a Program that
-        may control the process and has no sandbox manager
+        @note this C++ API is not restricted; the %Qore API (set_module_parse_option_mask()) requires code that may
+        control the process and is neither sandboxed nor acting for sandboxed code
 
         @since %Qore 3.0
     */

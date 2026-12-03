@@ -1,0 +1,549 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+# GoogleCloudStorageDataProvider loads GcpAuth, which finds Google credentials by itself: LiveProviderTest.qm
+# removes them from the environment unless live calls are enabled (the test gives fake credentials only)
+%requires ../../LiveProviderTest.qm
+%requires ConnectionProvider
+%requires GorgiasDataProvider
+%requires MailgunDataProvider
+%requires SendCloudDataProvider
+%requires GoogleCloudStorageDataProvider
+%requires ConnectDataProvider
+%requires QoreRagUtils
+%requires WebSocketClient
+%requires ServerSentEventClient
+
+%exec-class LentDataProviderConnectionTest
+
+#! A data provider that the host lends does not give restricted code its connection or the connection's credentials
+/** Lending a connection object lends its configuration: the code that the host lends a connection to can read it,
+    credentials included.  A host that wants restricted code to use a connection without its credentials lends it a
+    data provider created from the connection instead, so a data provider's public methods that return its
+    connection, or credentials that it took from the connection, refuse restricted code that the provider is lent
+    (\c PERMISSION-DENIED), also for a copy that the restricted code makes and for the child providers that share the
+    credentials, for each kind of restriction: parse options that restrict the file system and the network, a parse
+    option that restricts external information, and a sandbox that denies the file system and the network.  Restricted
+    code that creates a data provider itself, from a connection of its own or one that it was lent, reads it, and so do
+    the host and the code that it lends the connection itself to (qore#7945).
+*/
+class LentDataProviderConnectionTest inherits QUnit::Test {
+    public {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the kinds of restricted code
+        const Borrowers = ("po-fs-net", "po-ext", "sandbox");
+
+        #! the refusal of a data provider's connection or credentials: by the provider for code that parse options
+        #! restrict, and by SandboxManager::checkSecretAccess() for code that a sandbox restricts; the second
+        #! alternative is the refusal of all restricted code before qore#7945 allowed the creator, so that the checks of
+        #! lent providers show the same result on that code
+        const Denied = "^PERMISSION-DENIED: .*(cannot take the .* of an object that it does not own|is not given to "
+            "restricted code)";
+
+        #! the methods that give a provider's connection or credentials
+        const Methods = ("getConnection", "getWebhookSigningKey", "getSendCloudCredentials", "getAuthContext",
+            "getOptions", "getDatasource");
+
+        #! the refusal of a REST client to code restricted from the NETWORK domain
+        const NoClient = "^PERMISSION-DENIED: the calling code may not create an HTTP client connection manager";
+
+        #! the methods of the providers that create a REST client, which code restricted from NETWORK cannot do
+        const ClientMethods = {
+            "getConnection": True,
+            "getWebhookSigningKey": True,
+            "getSendCloudCredentials": True,
+            "getAuthContext": True,
+        };
+
+        #! the methods of the providers that are created from a connection
+        const ConnectionMethods = ("getConnection", "getWebhookSigningKey", "getSendCloudCredentials");
+
+        #! the child providers that share the credentials of their parent: method -> child name
+        const Children = {
+            "getWebhookSigningKey": "domains",
+            "getSendCloudCredentials": "parcels",
+            "getAuthContext": "list-buckets",
+        };
+
+        #! the code of the restricted Program: each function returns what the call gave, or the error
+        const Code = "%modern
+%requires GorgiasDataProvider
+%requires MailgunDataProvider
+%requires SendCloudDataProvider
+%requires GoogleCloudStorageDataProvider
+%requires ConnectDataProvider
+%requires QoreRagUtils
+
+# a data provider class of the restricted code, which calls the provider's getter itself
+class OwnGorgiasProvider inherits GorgiasDataProvider::GorgiasDataProvider {
+    constructor(GorgiasRestClient::GorgiasRestConnection conn) : GorgiasDataProvider::GorgiasDataProvider(conn) {
+    }
+
+    auto getOwnConnection() {
+        return getConnection();
+    }
+
+    static auto getConnectionOf(GorgiasDataProvider::GorgiasDataProvider other) {
+        return other.getConnection();
+    }
+}
+
+string sub why(hash<ExceptionInfo> ex) {
+    return ex.err + \": \" + ex.desc;
+}
+# calls a method of a lent object that returns a connection or credentials
+string sub call(object obj, string method) {
+    try {
+        auto v;
+        switch (method) {
+            case \"getConnection\": v = obj.getConnection(); break;
+            case \"getWebhookSigningKey\": v = obj.getWebhookSigningKey(); break;
+            case \"getSendCloudCredentials\": v = obj.getSendCloudCredentials(); break;
+            case \"getAuthContext\": v = obj.getAuthContext(); break;
+            case \"getOptions\": v = obj.getOptions(); break;
+            case \"getDatasource\": v = obj.getDatasource(); break;
+            case \"getName\": v = obj.getName(); break;
+            case \"copy\": v = obj.copy().getConnection(); break;
+            default: return \"UNKNOWN METHOD \" + method;
+        }
+        return exists v ? \"VALUE\" : \"NOTHING\";
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# creates a data provider from a connection of its own, or one that it was lent, or from its own options
+object sub create_own(string method, hash<auto> args) {
+    switch (method) {
+        case \"getConnection\": return new GorgiasDataProvider::GorgiasDataProvider(args.gorgias);
+        case \"getWebhookSigningKey\": return new MailgunDataProvider::MailgunDataProvider(args.mailgun);
+        case \"getSendCloudCredentials\": return new SendCloudDataProvider::SendCloudDataProvider(args.sendcloud);
+        case \"getAuthContext\": return new GoogleCloudStorageDataProvider::GoogleCloudStorageDataProvider({
+            \"gcp_project_id\": \"own-project\",
+            \"gcp_access_token\": \"own-token\",
+        });
+        case \"getOptions\": return new ConnectDataProvider::ConnectDataProvider({
+            \"url\": \"http://user:own-pw@localhost:1\",
+            \"use_discovery\": False,
+        });
+        case \"getDatasource\": return new QoreRagUtils::PgVectorRagProvider(<QoreRagUtils::VectorStoreConfig>{
+            \"backend\": \"pgvector\",
+            \"collection\": \"own_vectors\",
+            \"options\": {\"datasource\": args.ds, \"dimension\": 3},
+        });
+    }
+    throw \"UNKNOWN-METHOD\", method;
+}
+# calls a method that returns a connection or credentials of a data provider that it created itself
+string sub own(string method, hash<auto> args) {
+    try {
+        return call(create_own(method, args), method);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# calls the method on a data provider that it created itself from connections that it created itself
+string sub own_conns(string method) {
+    try {
+        hash<auto> args = {
+            \"gorgias\": new GorgiasRestClient::GorgiasRestConnection({
+                \"name\": \"own-gorgias\",
+                \"url\": \"https://user:own-url-pw@example.invalid\",
+                \"opts\": {
+                    \"oauth2_client_id\": \"own-cid\",
+                    \"oauth2_client_secret\": \"own-cs\",
+                    \"subdomain\": \"x\",
+                    \"token\": \"own-token\",
+                },
+            }),
+            \"mailgun\": new MailgunRestClient::MailgunRestConnection({
+                \"name\": \"own-mailgun\",
+                \"url\": \"https://api.mailgun.net\",
+                \"opts\": {\"apikey\": \"own-key\", \"api_domain\": \"mg.example.invalid\"},
+            }),
+            \"sendcloud\": new SendCloudRestClient::SendCloudRestConnection({
+                \"name\": \"own-sendcloud\",
+                \"url\": \"https://panel.sendcloud.sc\",
+                \"opts\": {\"public_key\": \"own-public\", \"secret_key\": \"own-secret\"},
+            }),
+        };
+        return call(create_own(method, args), method);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# calls the method on a copy of a data provider that it created itself
+string sub own_copy(string method, hash<auto> args) {
+    try {
+        return call(create_own(method, args).copy(), method);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# calls the method on a child of a data provider that it created itself
+string sub own_child(string method, string child, hash<auto> args) {
+    try {
+        return call(create_own(method, args).getChildProvider(child), method);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# calls the method on a child of a lent data provider
+string sub child(object obj, string method, string child) {
+    try {
+        return call(obj.getChildProvider(child), method);
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# creates a Mailgun data provider from the client of a lent one, which holds the client's key
+string sub from_client(object obj) {
+    try {
+        return call(new MailgunDataProvider::MailgunDataProvider(obj.getRestClient()), \"getWebhookSigningKey\");
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# calls the getter in a data provider class of its own, of an object of the class
+string sub subclass(hash<auto> args) {
+    try {
+        return exists new OwnGorgiasProvider(args.gorgias).getOwnConnection() ? \"VALUE\" : \"NOTHING\";
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# calls the getter in a data provider class of its own, of a lent provider
+string sub subclass_lent(object obj) {
+    try {
+        return exists OwnGorgiasProvider::getConnectionOf(obj) ? \"VALUE\" : \"NOTHING\";
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# calls code of the host that returns a value
+string sub call_host(code c) {
+    try {
+        return exists c() ? \"VALUE\" : \"NOTHING\";
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# returns a string value of a lent object
+string sub str(object obj, string method) {
+    try {
+        switch (method) {
+            case \"getName\": return obj.getName();
+            case \"url\": return obj.url;
+            case \"getUrl\": return obj.getUrl();
+            case \"opts\": return obj.getRealOptions().token;
+        }
+        return \"UNKNOWN METHOD \" + method;
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+";
+    }
+
+    private {
+        #! the host's connections
+        GorgiasRestClient::GorgiasRestConnection gorgias_conn;
+        MailgunRestClient::MailgunRestConnection mailgun_conn;
+        SendCloudRestClient::SendCloudRestConnection sendcloud_conn;
+
+        #! the host's data providers: method -> provider
+        hash<string, object> providers;
+
+        #! the host's datasource of the vector store
+        Datasource ds;
+    }
+
+    constructor() : Test("LentDataProviderConnection", "1.0", \ARGV) {
+        gorgias_conn = new GorgiasRestClient::GorgiasRestConnection({
+            "name": "lent-gorgias",
+            "url": "https://user:gorgias-url-pw@example.invalid",
+            "opts": {
+                "oauth2_client_id": "cid",
+                "oauth2_client_secret": "gorgias-cs",
+                "subdomain": "x",
+                "token": "gorgias-token",
+            },
+        });
+        mailgun_conn = new MailgunRestClient::MailgunRestConnection({
+            "name": "lent-mailgun",
+            "url": "https://api.mailgun.net",
+            "opts": {"apikey": "mailgun-key", "api_domain": "mg.example.invalid"},
+        });
+        sendcloud_conn = new SendCloudRestClient::SendCloudRestConnection({
+            "name": "lent-sendcloud",
+            "url": "https://panel.sendcloud.sc",
+            "opts": {"public_key": "sendcloud-public", "secret_key": "sendcloud-secret"},
+        });
+        ds = new Datasource("dbitest:user/ds-pw@db");
+
+        providers = {
+            "getConnection": new GorgiasDataProvider::GorgiasDataProvider(gorgias_conn),
+            "getWebhookSigningKey": new MailgunDataProvider::MailgunDataProvider(mailgun_conn),
+            "getSendCloudCredentials": new SendCloudDataProvider::SendCloudDataProvider(sendcloud_conn),
+            "getAuthContext": new GoogleCloudStorageDataProvider::GoogleCloudStorageDataProvider({
+                "gcp_project_id": "lent-project",
+                "gcp_access_token": "gcs-token",
+            }),
+            "getOptions": new ConnectDataProvider::ConnectDataProvider({
+                "url": "http://user:connect-pw@localhost:1",
+                "use_discovery": False,
+            }),
+            "getDatasource": new QoreRagUtils::PgVectorRagProvider(<QoreRagUtils::VectorStoreConfig>{
+                "backend": "pgvector",
+                "collection": "lent_vectors",
+                "options": {"datasource": ds, "dimension": 3},
+            }),
+        };
+
+        addTestCase("trusted code reads a data provider's connection and credentials", \trustedTest());
+        addTestCase("restricted code is refused a lent data provider's connection and credentials", \borrowerTest());
+        addTestCase("restricted code is refused the children of a lent data provider", \lentChildTest());
+        addTestCase("restricted code reads a data provider that it created", \ownProviderTest());
+        addTestCase("restricted code that was lent a connection reads it", \lentConnectionTest());
+        addTestCase("a data provider's name shows no password", \nameTest());
+        addTestCase("a data provider's connection information shows no password", \connectionInfoTest());
+        addTestCase("every data provider that returns its connection checks the caller", \sourceTest());
+        set_return_value(main());
+    }
+
+    trustedTest() {
+        assertEq(gorgias_conn, providers.getConnection.getConnection());
+        assertEq("mailgun-key", providers.getWebhookSigningKey.getWebhookSigningKey());
+        assertEq("sendcloud-secret", providers.getSendCloudCredentials.getSendCloudCredentials().secret_key);
+        assertEq("gcs-token", providers.getAuthContext.getAuthContext().access_token);
+        assertEq("http://user:connect-pw@localhost:1", providers.getOptions.getOptions().url);
+        assertEq(ds, providers.getDatasource.getDatasource());
+
+        # the host's own code that restricted code calls answers for itself: the host's code that calls the getter is
+        # the owner
+        foreach string mode in (keys Modes) {
+            foreach string borrower in (Borrowers) {
+                Program p = getProgram(borrower, mode);
+                string rv = p.callFunction("call_host", auto sub () {
+                    return providers.getConnection.getConnection();
+                });
+                assertEq("VALUE", rv, sprintf("%s %s", mode, borrower));
+            }
+        }
+    }
+
+    borrowerTest() {
+        foreach string mode in (keys Modes) {
+            foreach string borrower in (Borrowers) {
+                Program p = getProgram(borrower, mode);
+                foreach hash<auto> i in (providers.pairIterator()) {
+                    assertRegex(Denied, p.callFunction("call", i.value, i.key),
+                        sprintf("%s %s %s", mode, borrower, i.key));
+                }
+                # a copy that the restricted code makes is refused too
+                assertRegex(Denied, p.callFunction("call", providers.getConnection, "copy"),
+                    sprintf("%s %s copy", mode, borrower));
+            }
+        }
+    }
+
+    lentChildTest() {
+        foreach string mode in (keys Modes) {
+            foreach string borrower in (Borrowers) {
+                Program p = getProgram(borrower, mode);
+                string label = sprintf("%s %s", mode, borrower);
+                # a child that a lent provider creates shares its credentials and has its owner
+                foreach hash<auto> i in (Children.pairIterator()) {
+                    assertRegex(Denied, p.callFunction("child", providers{i.key}, i.key, i.value),
+                        label + " child " + i.key);
+                }
+                # a provider that the restricted code creates from the client of a lent one has the client's key
+                assertRegex(Denied, p.callFunction("from_client", providers.getWebhookSigningKey),
+                    label + " from client");
+                # a class of the restricted code that calls the getter of a lent provider
+                assertRegex(Denied, p.callFunction("subclass_lent", providers.getConnection), label + " subclass");
+            }
+        }
+    }
+
+    ownProviderTest() {
+        foreach string mode in (keys Modes) {
+            foreach string borrower in (Borrowers) {
+                Program p = getProgram(borrower, mode);
+                string label = sprintf("%s %s", mode, borrower);
+                foreach string method in (Methods) {
+                    # code restricted from the NETWORK domain cannot create the REST clients of the providers
+                    bool no_client = borrower == "po-fs-net" && ClientMethods{method};
+                    # from a connection that it was lent, or its own options
+                    checkOwn(no_client, p.callFunction("own", method, getArgs()), label + " " + method);
+                    # a copy keeps the owner of the provider that it copies
+                    checkOwn(no_client, p.callFunction("own_copy", method, getArgs()), label + " copy " + method);
+                }
+                # a class of the restricted code that calls the getter of the library class on an object of the class
+                # that the restricted code created: it calls it through the library class
+                checkOwn(borrower == "po-fs-net", p.callFunction("subclass", getArgs()), label + " subclass");
+                # from connections that it created itself
+                foreach string method in (ConnectionMethods) {
+                    string rv = p.callFunction("own_conns", method);
+                    if (borrower == "po-fs-net") {
+                        # code restricted from the NETWORK domain cannot create the connections
+                        assertRegex("^PERMISSION-DENIED: ", rv, label + " own connection " + method);
+                        assertNRegex(Denied, rv, label + " own connection " + method);
+                    } else {
+                        assertEq("VALUE", rv, label + " own connection " + method);
+                    }
+                }
+                # a child that shares the credentials of its parent has the parent's owner; a Mailgun child takes the
+                # key from the client, which can be lent, so it has no owner
+                foreach hash<auto> i in (Children.pairIterator()) {
+                    string rv = p.callFunction("own_child", i.key, i.value, getArgs());
+                    if (borrower == "po-fs-net") {
+                        assertRegex(NoClient, rv, label + " child " + i.key);
+                    } else if (i.key == "getWebhookSigningKey") {
+                        assertRegex(Denied, rv, label + " child " + i.key);
+                    } else {
+                        assertEq("VALUE", rv, label + " child " + i.key);
+                    }
+                }
+            }
+        }
+        # the methods of a provider that restricted code created run as that code's (see
+        # SandboxManager::isLentToRestricted()): the host, which did not create it, is refused as well
+        Program p = getProgram("po-ext", "ast");
+        object prov = p.callFunction("create_own", "getConnection", getArgs());
+        assertThrows("PERMISSION-DENIED", "cannot take the connection of an object that it does not own",
+            \call(), (prov, "getConnection"));
+    }
+
+    private checkOwn(bool no_client, string rv, string label) {
+        if (no_client) {
+            assertRegex(NoClient, rv, label);
+        } else {
+            assertEq("VALUE", rv, label);
+        }
+    }
+
+    #! the connections and the datasource that the host lends the restricted code
+    private hash<auto> getArgs() {
+        return {
+            "gorgias": gorgias_conn,
+            "mailgun": mailgun_conn,
+            "sendcloud": sendcloud_conn,
+            "ds": ds,
+        };
+    }
+
+    #! calls a getter in the host's code
+    private static string call(object obj, string method) {
+        return exists call_object_method(obj, method) ? "VALUE" : "NOTHING";
+    }
+
+    lentConnectionTest() {
+        foreach string mode in (keys Modes) {
+            foreach string borrower in (Borrowers) {
+                Program p = getProgram(borrower, mode);
+                string label = sprintf("%s %s", mode, borrower);
+                assertEq("https://user:gorgias-url-pw@example.invalid", p.callFunction("str", gorgias_conn, "url"),
+                    label);
+                assertEq("gorgias-token", p.callFunction("str", gorgias_conn, "opts"), label);
+                assertEq("https://user:gorgias-url-pw@example.invalid", p.callFunction("str", gorgias_conn, "getUrl"),
+                    label);
+            }
+        }
+    }
+
+    nameTest() {
+        string name = providers.getOptions.getName();
+        assertEq(-1, name.find("connect-pw"));
+        assertEq("http://user:<masked>@localhost:1", name);
+        foreach string mode in (keys Modes) {
+            foreach string borrower in (Borrowers) {
+                Program p = getProgram(borrower, mode);
+                assertEq(name, p.callFunction("str", providers.getOptions, "getName"),
+                    sprintf("%s %s", mode, borrower));
+            }
+        }
+    }
+
+    connectionInfoTest() {
+        WebSocketClient::WebSocketClientDelayedDataProvider ws({
+            "url": "ws://user:ws-pw@localhost:1/path",
+            "data": "none",
+        });
+        string url = ws.getConnectionInfo().url;
+        assertEq(-1, url.find("ws-pw"));
+        assertEq("ws://user:***@localhost:1/path", url);
+
+        ServerSentEventClient::ServerSentEventClientDataProvider sse(
+            new ServerSentEventClient::ServerSentEventClientIo({"url": "http://user:sse-pw@localhost:1/events"}));
+        url = sse.getConnectionInfo().url;
+        assertEq(-1, url.find("sse-pw"));
+        assertEq("http://localhost:1/events", url);
+    }
+
+    sourceTest() {
+        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
+        Dir top();
+        top.chdir(qlib);
+        int count = 0;
+        foreach string dir in (top.listDirs() ?? ()) {
+            if (dir !~ /DataProvider/) {
+                continue;
+            }
+            Dir d();
+            d.chdir(qlib + DirSep + dir);
+            foreach string file in (d.listFiles("\\.q[cm]$") ?? ()) {
+                string src = File::readTextFile(qlib + DirSep + dir + DirSep + file);
+                # each public method that returns the provider's connection
+                int start = 0;
+                while ((int i = src.find(" getConnection() {", start)) >= 0) {
+                    int end = src.find("\n    }", i);
+                    assertTrue(end > i, dir + "/" + file);
+                    string body = src.substr(i, end - i);
+                    if (body =~ /\breturn (self\.)?[a-z_]*conn[a-z_]*;/) {
+                        ++count;
+                        # the getter calls SandboxManager::checkSecretAccess() itself: through a helper method, the
+                        # check would see the helper's caller, which is library code
+                        assertTrue(body.find("\n        if (ConnectionProvider::AbstractConnection::"
+                            "checkCallerMayReceiveConnection(secret_owner, ") >= 0, dir + "/" + file);
+                        assertTrue(body =~ /\n            SandboxManager::checkSecretAccess\(secret_owner, /,
+                            dir + "/" + file);
+                    }
+                    start = end;
+                }
+            }
+        }
+        # the REST data providers of the library
+        assertGe(40, count);
+    }
+
+    #! returns a restricted Program of the given kind that runs in the given execution mode
+    private Program getProgram(string borrower, string mode) {
+        Program p;
+        switch (borrower) {
+            case "po-fs-net":
+                p = new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK);
+                break;
+            case "po-ext":
+                p = new Program(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+                break;
+            case "sandbox": {
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(False);
+                sm.setNetworkDefaultPolicy(False);
+                p = new Program(PO_NEW_STYLE);
+                p.setSandboxManager(sm);
+                break;
+            }
+        }
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "borrower-" + borrower);
+        return p;
+    }
+}

@@ -28,6 +28,9 @@ public class QoreMLUtilsTest inherits QUnit::Test {
         addTestCase("PermutationImportance error cases", \permImpErrorTest());
         addTestCase("MLScoringUtils r2", \scoringR2Test());
         addTestCase("MLScoringUtils accuracy", \scoringAccuracyTest());
+        addTestCase("the random searches and shuffles leave the random number generator of the process alone",
+            \globalRngTest());
+        addTestCase("the random searches and shuffles run under a restricting sandbox", \sandboxTest());
         set_return_value(main());
     }
 
@@ -325,6 +328,54 @@ public class QoreMLUtilsTest inherits QUnit::Test {
         assertTrue(abs(r1.baseline_score - r2.baseline_score) < 1e-10);
         assertTrue(abs(r1.importances.feature_0.importance_mean -
             r2.importances.feature_0.importance_mean) < 1e-10);
+    }
+
+    # runs a seeded RandomSearch, a seeded PermutationImportance and a shuffled stratified split; returns their results
+    private list<auto> runRandomized() {
+        QoreMLUtils::RandomSearch rs({
+            "model_factory": \ridgeFactory(),
+            "predictor": \ridgePredictor(),
+            "param_distributions": {"alpha": (0.01, 0.1, 1.0, 10.0, 100.0)},
+            "scorer": \QoreMLUtils::MLScoringUtils::r2Scorer(),
+            "n_iter": 3,
+            "n_folds": 3,
+            "seed": 123,
+        });
+        hash<auto> r = rs.fitMatrix(X_reg, y_reg);
+        ML::LinearRegression lr();
+        lr.fitMatrix(X_reg, y_reg);
+        code<list<float>(list<list<float>>)> predictor = list<float> sub (list<list<float>> X_data) {
+            list<float> predictions = map $1.prediction, lr.predictMatrix(X_data);
+            return predictions;
+        };
+        QoreMLUtils::PermutationImportance pi({"n_repeats": 2, "seed": 42});
+        hash<auto> p = pi.compute(predictor, X_reg, y_reg, \QoreMLUtils::MLScoringUtils::r2Scorer());
+        list<float> labels = map ($# % 2).toFloat(), xrange(20);
+        list<hash<auto>> folds = QoreMLUtils::GridSearch::stratifiedSplit(labels, 2, True, 7);
+        return (r.cv_results, p.importances, folds);
+    }
+
+    # qore#7872: the module never seeds the random number generator of the process, which every Program shares
+    globalRngTest() {
+        srand(7);
+        int expected = rand();
+        srand(7);
+        list<auto> first = runRandomized();
+        assertEq(expected, rand(), "the sequence of rand() is the one that srand() started");
+        # the seeded results do not depend on the state of the generator of the process
+        rand();
+        assertEq(first, runRandomized());
+    }
+
+    # qore#7872: code that a restricting sandbox governs may not seed the random number generator of the process;
+    # the module's randomized functions run for it, with the same seeded results
+    sandboxTest() {
+        list<auto> expected = runRandomized();
+        SandboxManager sm();
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sm);
+        list<auto> governed = SandboxManager::callGoverned(\runRandomized(), pgm);
+        assertEq(expected, governed);
     }
 
     permImpErrorTest() {

@@ -7,8 +7,8 @@ list += element: LIST-ERROR
 list push: LIST-ERROR
 list element: LIST-ERROR
 list + element then change: [7, 8]
-splice() then change: [1]
-splice() with a value then change: [7, 8]
+splice() then change: RUNTIME-OVERLOAD-ERROR
+splice() with a value then change: RUNTIME-OVERLOAD-ERROR
 hash += hash: HASH-ERROR
 hash += object: HASH-ERROR
 hash key: HASH-ERROR

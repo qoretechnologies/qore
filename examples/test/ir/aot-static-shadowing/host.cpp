@@ -44,6 +44,8 @@ extern "C" void qore_ShadowLib_register(QoreProgram*);
 extern "C" void qore_TenantMod_register(QoreProgram*);
 extern "C" void qore_ProbeMod_register(QoreProgram*);
 extern "C" void qore_LiftMod_register(QoreProgram*);
+extern "C" void qore_DirOuterB_register(QoreProgram*);
+extern "C" void qore_DirOuterA_register(QoreProgram*);
 
 namespace {
 //! true to register the statically linked modules, false to load their .qmod files
@@ -84,6 +86,10 @@ bool register_module(const char* name, QoreProgram* pgm) {
             qore_TenantMod_register(pgm);
         } else if (!strcmp(name, "ProbeMod")) {
             qore_ProbeMod_register(pgm);
+        } else if (!strcmp(name, "DirOuterB")) {
+            qore_DirOuterB_register(pgm);
+        } else if (!strcmp(name, "DirOuterA")) {
+            qore_DirOuterA_register(pgm);
         } else {
             assert(!strcmp(name, "LiftMod"));
             qore_LiftMod_register(pgm);
@@ -362,6 +368,23 @@ int main(int argc, char** argv) {
             if (load("register", "TenantMod", sb3)) {
                 use("use", "TenantMod", sb3);
             }
+        } else if (scenario == "dir-shadow-restricted" || scenario == "dir-shadow-sandboxed") {
+            // the module's compiled directive prepends a directory of the module path that is not the first with the
+            // name of its dependency: the directory is the choice of the code that registers the module before the
+            // module is mapped too, so the dependency cannot take the library module's name there (qore#7908)
+            QoreProgram* pgm = scenario == "dir-shadow-restricted" ? restricted : sb1;
+            if (load("register", "DirOuterB", pgm)) {
+                use("use", "DirOuterB", pgm);
+            }
+            // the library module of the name is still the one that other code gets
+            require("library", "DirDep");
+        } else if (scenario == "dir-library-restricted") {
+            // the module's compiled directive prepends the same-spelled first directory of the module path with the
+            // name of its dependency: the dependency is the library module (qore#7908)
+            if (load("register", "DirOuterA", restricted)) {
+                use("use", "DirOuterA", restricted);
+            }
+            require("library", "DirDepA");
         } else {
             fprintf(stderr, "unknown scenario '%s'\n", scenario.c_str());
             rc = 2;

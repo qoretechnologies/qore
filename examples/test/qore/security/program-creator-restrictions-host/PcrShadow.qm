@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of the host in program-creator-restrictions-directive.qtest (PcrDirectiveChild.q), named after the library
+# module PcrShadow, in a directory that trusted code adds to its own module path: the restricted Programs that the
+# trusted code creates inherit the directory, which stays the host's choice
+
+%modern
+
+module PcrShadow {
+    version = "1.0";
+    desc = "a module of the host named PcrShadow";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrShadow {
+public string sub who() {
+    return "host";
+}
+}

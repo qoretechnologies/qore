@@ -1,0 +1,290 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+# test-platform: macos - AOT code generation and loading of closure call-reference entries (image constructor functions), threads, module loading and Program entry
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class CallRefClosureEntryTest
+
+#! Calls of closures and of references across Programs through call-reference entries give the generic path's results
+/** A program compiled with qcc emits a call-reference entry for each plain closure whose body has a
+    context-independent native fast entry (<tt>\<closure\>_direct_fast(params..., captures..., ctx, xsink)</tt>) with
+    parameters and a return of native or NaN-boxed kinds and read-only captured variables of the exact types int, float
+    or bool, the latter only for a body without calls; its image registers the entries with those of its functions
+    (qore_aot_register_callref_entries_v2()).  A call of a closure whose target is not known at the call calls the
+    entry through the runtime helpers of the calls through references (qore_rt_call_ref_<r>_<a>_v1(),
+    qore_rt_call_ref_boxed_v1()) when the closure and the call allow it, which read the captured values when the call is
+    made, and the generic call path otherwise; a closure or a function of a module's Program is called through its
+    entry after the helper entered the module's Program, as for a direct call of another module's function (qore#5578
+    A2).
+
+    CallRefClosureEntry.q and CallRefClosureEntrySignatures.q call closures of many kinds and signatures (see the
+    fixtures); their output must be the AST interpreter's in every execution mode, on the IR tier and in programs
+    compiled with qcc -O0 and -O3, also with the closure entries disabled at run time or not emitted, and with C++
+    exception handling; in a debug build, the cases whose calls take the entries must be the ones that
+    CallRefClosureEntry.report-aot.expected lists.  The generated code must have the entries of the closures that
+    qualify, and none of a closure whose body makes a call and captures a variable.
+
+    CallRefClosureEntryHost.q, compiled with qcc, calls the closures and function references of
+    CallRefClosureEntryModule compiled with qcc into a .qmod, and the module's code calls the script's: the output must
+    be the one with the module's source and the AST interpreter, and the paths those of
+    CallRefClosureEntryHost.report.expected.
+
+    CallRefClosureEntrySplitHost.q calls the closures of the separated module in split/, which qcc compiles in parts.
+
+    CallRefClosureEntryConcurrent.q, compiled with qcc, makes the first calls of many closures in 8 threads at once while
+    a thread writes a captured variable and another reads the call stacks of all threads; every result must be one that
+    the closure's code can give.
+
+    CallRefClosureEntryDebugger.q, compiled with qcc -g (code that a debugger attaches to is compiled with debugging,
+    qore#7676), attaches a debugger while a loop calls closures: every call made
+    after it attached must give the debugger the closure's entry, and none may take an entry.
+*/
+class CallRefClosureEntryTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string dir = realpath(get_script_dir());
+        string fixture = dir + "/CallRefClosureEntry.q";
+        string signatures_fixture = dir + "/CallRefClosureEntrySignatures.q";
+        string host_fixture = dir + "/CallRefClosureEntryHost.q";
+        string module_source = dir + "/CallRefClosureEntryModule.qm";
+        string concurrent_fixture = dir + "/CallRefClosureEntryConcurrent.q";
+        string debugger_fixture = dir + "/CallRefClosureEntryDebugger.q";
+        string split_fixture = dir + "/CallRefClosureEntrySplitHost.q";
+        string split_module_dir = dir + "/split/CallRefClosureEntrySplit";
+        string expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntry.expected");
+        string signatures_expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntrySignatures.expected");
+        string report_aot_expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntry.report-aot.expected");
+        string host_expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntryHost.expected");
+        string host_report_expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntryHost.report.expected");
+        string concurrent_expected = ReadOnlyFile::readTextFile(dir + "/CallRefClosureEntryConcurrent.expected");
+        #! True if the library has the debug functions of the report
+        bool can_report;
+
+        #! the output of CallRefClosureEntrySplitHost.q
+        const SplitExpected = "61700 101900 98.5\n";
+
+        #! the output of CallRefClosureEntryDebugger.q
+        const DebuggerExpected = "warm 251000 result 10300 entries after attach 122\n";
+    }
+
+    constructor() : QUnit::Test("closure call-reference entries", "1.0", \ARGV) {
+        can_report = backquote(sprintf("%s --enable-debug -e 'printf(\"%%y\", "
+            "exists_function(\"dbg_function_reference_native_calls\"));' 2>/dev/null", shellQuote(qore_bin)))
+            == "True";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected, ExecModeHarness::run(command(execution_mode, fixture)));
+                assertEq(signatures_expected, ExecModeHarness::run(command(execution_mode, signatures_fixture)),
+                    "signatures");
+            });
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered", fixture)));
+        });
+        addTestCase("qcc -O0", sub () { checkQcc(0); });
+        addTestCase("qcc -O3", sub () { checkQcc(3); });
+        addTestCase("generated code", \checkGeneratedCode());
+        addTestCase("module compiled with qcc", \checkModule());
+        addTestCase("separated module compiled in parts", \checkSplitModule());
+        addTestCase("concurrent calls and captured writes", \checkConcurrent());
+        addTestCase("debugger attached after warm-up", \checkDebugger());
+
+        set_return_value(main());
+    }
+
+    private string command(string mode, string script, *string arg) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s%s", shellQuote(qore_bin), mode, shellQuote(script),
+            arg ? " " + arg : "");
+    }
+
+    #! returns the qcc compiler, or skips the test
+    private string qccBin() {
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        return qcc_bin;
+    }
+
+    #! compiles a script with qcc and returns the path of the program
+    private string compile(string tmp, string script, int opt, *string env, *string opts) {
+        string program = tmp + "/" + basename(script) + ".O" + opt;
+        string output = backquote(sprintf("cd %s && %s%s -O%d %s-o %s %s 2>&1", shellQuote(dir), env ? env + " " : "",
+            shellQuote(qccBin()), opt, opts ? opts + " " : "", shellQuote(program), shellQuote(script)));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        return program;
+    }
+
+    #! runs a compiled program in the fixtures' directory and returns its output
+    /** The program must end normally and write nothing on stderr; the module loader's warnings are not output of the
+        program (qore#7805)
+    */
+    private string runProgram(string program, *string args, *string env) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("cd %s && %s%s%s",
+            shellQuote(dir), env ? env + " " : "", shellQuote(program), args ? " " + args : ""), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", program, r.out));
+        assertEq("", r.stderr, program + ": stderr");
+        return r.stdout;
+    }
+
+    #! the report with every call taking the generic path
+    private static string genericReport(string report) {
+        return (map regex_subst($1, ": native$", ": generic"), report.split("\n"), $1 != "").join("\n") + "\n";
+    }
+
+    private checkQcc(int opt) {
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        string program = compile(tmp, fixture, opt);
+        assertEq(expected, runProgram(program), "entries");
+        assertEq(expected, runProgram(program, NOTHING, "QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRIES=1"),
+            "closure entries disabled");
+        if (can_report) {
+            assertEq(report_aot_expected, runProgram(program, "--enable-debug report"), "entries taken");
+            assertEq(genericReport(report_aot_expected), runProgram(program, "--enable-debug report",
+                "QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRIES=1"), "no entry taken with the closure entries disabled");
+        }
+        string signatures = compile(tmp, signatures_fixture, opt);
+        assertEq(signatures_expected, runProgram(signatures), "signatures");
+        assertEq(signatures_expected, runProgram(signatures, NOTHING, "QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRIES=1"),
+            "signatures with the closure entries disabled");
+        # code compiled without the closures' entries, without the calls of the entries, and with C++ exception
+        # handling
+        foreach string env in (("QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRY_EMISSION=1",
+                "QORE_DISABLE_AOT_CALLREF_ENTRY_CALLS=1", "QORE_AOT_EH=1")) {
+            program = compile(tmp, fixture, opt, env);
+            assertEq(expected, runProgram(program), env);
+            if (can_report) {
+                assertEq(env == "QORE_AOT_EH=1" ? report_aot_expected : genericReport(report_aot_expected),
+                    runProgram(program, "--enable-debug report"), env + ": entries taken");
+            }
+            signatures = compile(tmp, signatures_fixture, opt, env);
+            assertEq(signatures_expected, runProgram(signatures), env + ": signatures");
+        }
+    }
+
+    #! the code that qcc generates (before optimization) has the closures' entries that qualify
+    private checkGeneratedCode() {
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        string ir = backquote(sprintf("cd %s && QORE_DUMP_LLVM_IR=1 %s -O0 -o %s %s 2>&1", shellQuote(dir),
+            shellQuote(qccBin()), shellQuote(tmp + "/program"), shellQuote(fixture)));
+        # the closures of these functions have entries
+        foreach string maker in (("make_plain", "make_captured", "make_fcaptured", "make_bcaptured", "make_multi",
+                "make_zero", "make_wide", "make_tagged", "make_calling", "make_divider", "make_twice",
+                "make_boxed_param", "make_order", "make_mixed_order", "make_optional")) {
+            assertTrue(regex(ir, "define internal i64 @__aot_closure__" + maker + "_[^ ]*_direct_fast_cref\\(ptr"),
+                "entry of the closure of " + maker);
+        }
+        # a body with a call and a captured variable, and a closure created in a method, have none
+        assertFalse(regex(ir, "define internal i64 @__aot_closure__make_calling_captured_[^ ]*_cref\\("),
+            "no entry of the closure of make_calling_captured");
+        # a body with a loop and a captured variable has none (a loop is not context-independent today, see
+        # make_counter, so this checks the rule of qore_aot_closure_body_admits_entry_captures() only if that changes)
+        assertFalse(regex(ir, "define internal i64 @__aot_closure__make_poller_[^ ]*_cref\\("),
+            "no entry of the closure of make_poller");
+        assertFalse(regex(ir, "define internal i64 @__aot_closure__Holder__getMember_[^ ]*_cref\\("),
+            "no entry of the closure of Holder::getMember");
+        assertTrue(ir =~ /@llvm.global_ctors = [^\n]*qore_aot_callref_register/, "registration");
+
+        ir = backquote(sprintf("cd %s && QORE_DUMP_LLVM_IR=1 QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRY_EMISSION=1 %s -O0 "
+            "-o %s %s 2>&1", shellQuote(dir), shellQuote(qccBin()), shellQuote(tmp + "/program"), shellQuote(fixture)));
+        assertFalse(regex(ir, "@__aot_closure__[^ ]*_direct_fast_cref\\(ptr"), "no closure entries");
+    }
+
+    private checkModule() {
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        # the module from its source
+        assertEq(host_expected, backquote(sprintf("QORE_MODULE_DIR=%s %s --exec-mode=ast %s 2>&1", shellQuote(dir),
+            shellQuote(qore_bin), shellQuote(host_fixture))), "source module");
+        foreach int opt in ((0, 3)) {
+            string output = backquote(sprintf("cd %s && %s -O%d -m -o %s %s 2>&1", shellQuote(tmp),
+                shellQuote(qccBin()), opt, shellQuote(tmp + "/CallRefClosureEntryModule.qmod"),
+                shellQuote(module_source)));
+            assertTrue(is_file(tmp + "/CallRefClosureEntryModule.qmod"), "the module compiled: " + output);
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                assertEq(host_expected, backquote(sprintf("QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1",
+                    shellQuote(tmp), shellQuote(qore_bin), mode, shellQuote(host_fixture))), mode + " -O" + opt);
+            }
+            string program = compile(tmp, host_fixture, opt, "QORE_MODULE_DIR=" + shellQuote(tmp));
+            string env = "QORE_MODULE_DIR=" + shellQuote(tmp);
+            assertEq(host_expected, runProgram(program, NOTHING, env), "compiled host -O" + opt);
+            assertEq(host_expected, runProgram(program, NOTHING, env + " QORE_DISABLE_AOT_CALLREF_ENTRIES=1"),
+                "compiled host with the helpers disabled -O" + opt);
+            if (can_report) {
+                assertEq(host_report_expected, runProgram(program, "--enable-debug report", env),
+                    "entries taken -O" + opt);
+            }
+            unlink(program);
+            unlink(tmp + "/CallRefClosureEntryModule.qmod");
+        }
+    }
+
+    #! a separated module, which qcc compiles in parts (its metadata-only part decides the closures' native bodies as
+    #! the parts that lower them do)
+    private checkSplitModule() {
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        assertEq(SplitExpected, backquote(sprintf("QORE_MODULE_DIR=%s %s --exec-mode=ast %s 2>&1",
+            shellQuote(dir + "/split"), shellQuote(qore_bin), shellQuote(split_fixture))), "source module");
+        foreach int opt in ((0, 3)) {
+            string output = backquote(sprintf("cd %s && %s -O%d -m %s -o %s 2>&1", shellQuote(tmp),
+                shellQuote(qccBin()), opt, shellQuote(split_module_dir),
+                shellQuote(tmp + "/CallRefClosureEntrySplit.qmod")));
+            assertTrue(is_file(tmp + "/CallRefClosureEntrySplit.qmod"), "the module compiled: " + output);
+            assertRegex("split module compilation", output, "compiled in parts -O" + opt);
+            string env = "QORE_MODULE_DIR=" + shellQuote(tmp);
+            assertEq(SplitExpected, backquote(sprintf("%s %s --exec-mode=ast %s 2>&1", env, shellQuote(qore_bin),
+                shellQuote(split_fixture))), "AST -O" + opt);
+            string program = compile(tmp, split_fixture, opt, env);
+            assertEq(SplitExpected, runProgram(program, NOTHING, env), "compiled host -O" + opt);
+            unlink(program);
+            unlink(tmp + "/CallRefClosureEntrySplit.qmod");
+        }
+    }
+
+    private checkConcurrent() {
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        assertEq(concurrent_expected, backquote(sprintf("%s --exec-mode=ast %s 2>&1", shellQuote(qore_bin),
+            shellQuote(concurrent_fixture))), "AST");
+        string program = compile(tmp, concurrent_fixture, 3);
+        # several runs: the threads race differently each time
+        for (int i = 0; i < 5; ++i) {
+            assertEq(concurrent_expected, runProgram(program), "run " + i);
+        }
+    }
+
+    private checkDebugger() {
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        assertEq(DebuggerExpected, backquote(sprintf("%s --exec-mode=ast %s 2>&1", shellQuote(qore_bin),
+            shellQuote(debugger_fixture))), "AST");
+        # compiled with debugging (qcc -g), as code that a debugger attaches to must be (qore#7676)
+        string program = compile(tmp, debugger_fixture, 3, NOTHING, "-g");
+        assertEq(DebuggerExpected, runProgram(program));
+        if (can_report) {
+            # the warm-up takes the entries, so the test of the calls after the attach is not vacuous
+            assertEq(DebuggerExpected + "entries before attach: yes\nentries after attach: 0\n",
+                runProgram(program, "--enable-debug report"));
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

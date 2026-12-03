@@ -214,6 +214,24 @@ list<int> l1(1);
 
     Unlike local variables, global variables are members of @ref qore_namespaces "namespaces"; if a namespace path is not given, then the global variable will be assumed to be in the root namespace.  Global variables declared in @ref qore_namespaces "namespaces" cannot be initialized at the same time as the declaration, but instead have to be initialized elsewhere.
 
+    @anchor global_variable_type_resolution
+    The names in the declared type of a global variable, such as the name of a class, refer to what they refer to in
+    the namespace of the variable (\c P for <tt>our *C P::v;</tt>), wherever the variable is used, and are resolved
+    before any code that uses the variable:
+    @code{.py}
+class C {
+}
+
+namespace P {
+    class C {
+    }
+    # the type is P::C, also where the variable is used outside namespace P
+    our *C v;
+}
+
+P::v = new P::C();
+    @endcode
+
     When defining a @ref user_modules "user module", the \b our keyword can be preceded by @ref mod_public "public", which means that the global variable will be available (imported) in the @ref Qore::Program "Program" object importing the module.  See @ref mod_public "public" for more information.
 
     @subsection module_public_variables Restricted Code Cannot Change a Module's State

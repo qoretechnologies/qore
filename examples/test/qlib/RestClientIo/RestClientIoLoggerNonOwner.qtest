@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpClientIo
+%requires RestClientIo
+
+%exec-class RestClientIoLoggerNonOwnerTest
+
+#! Tests that a refused change of the logger of a REST client leaves the client as it was (qore#6842, qore#7830)
+/** The logger of a REST client is passed on to its connection manager: a sandboxed caller whose sandbox did not create
+    the client is refused by the client's owner check (\c SANDBOX-OBJECT-ACCESS-ERROR), and code that a sandbox
+    restricts and that does not own the manager is refused by the manager (\c PERMISSION-DENIED: the manager checks
+    the restricted caller before its owner, qore#7830).  The manager is asked first, so its refusal leaves the
+    client's logger as it was.
+*/
+class RestClientIoLoggerNonOwnerTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const BorrowerCode = "%modern
+%requires Logger
+string sub set_logger(object o) {
+    try {
+        o.setLogger(new Logger::Logger(\"borrower\"));
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("RestClientIoLoggerNonOwner", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("a code-safety sandbox, " + m, sub () { testCodeSafety(m); });
+            addTestCase("a tenant sandbox, " + m, sub () { testTenant(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! code that a sandbox restricts without the owner rules is refused by the manager; the client is unchanged
+    private testCodeSafety(string mode) {
+        HttpClientConnectionManager mgr();
+        RestClientIo rest({"url": "http://localhost:1"}, mgr);
+        Logger host_logger("host");
+        rest.setLogger(host_logger);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        sm.setNetworkDefaultPolicy(False);
+        Program p = borrower(mode, sm);
+        assertEq("PERMISSION-DENIED", p.callFunction("set_logger", rest), "the host's client, " + mode);
+        assertTrue(rest.getLogger() === host_logger, "the client's logger after the refusal, " + mode);
+        assertEq("PERMISSION-DENIED", p.callFunction("set_logger", mgr), "the host's manager, " + mode);
+        # the host still sets it
+        Logger other("other");
+        rest.setLogger(other);
+        assertTrue(rest.getLogger() === other, "the host's change, " + mode);
+    }
+
+    #! a tenant whose sandbox did not create the client is refused by the client's owner check, and by the manager's
+    #! check of restricted code that does not own it
+    private testTenant(string mode) {
+        HttpClientConnectionManager mgr();
+        RestClientIo rest({"url": "http://localhost:1"}, mgr);
+        Logger host_logger("host");
+        rest.setLogger(host_logger);
+        Program p = borrower(mode, new SandboxManager());
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("set_logger", rest), "the host's client, " + mode);
+        assertTrue(rest.getLogger() === host_logger, "the client's logger after the refusal, " + mode);
+        assertEq("PERMISSION-DENIED", p.callFunction("set_logger", mgr), "the host's manager, " + mode);
+        assertTrue(rest.getLogger() === host_logger, "the client's logger after the manager's refusal, " + mode);
+    }
+
+    private Program borrower(string mode, SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setExecMode(Modes{mode});
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+}

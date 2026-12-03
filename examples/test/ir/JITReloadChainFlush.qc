@@ -132,9 +132,10 @@ for (int c = 0; c < 3; ++c) {
         TmpFile tmp(NOTHING, ".qr");
         tmp.file.write(code);
         tmp.file.close();
+        # the code of one function: not split into bounded functions (qore#6379)
         return ExecModeHarness::run(sprintf("%s QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
-            "QORE_JIT_MAX_IR_INSTRUCTIONS=0 QORE_JIT_MAX_HANDLER_COST=0 %s --enable-debug --exec-mode=%s %s", env,
-            qore_bin, exec_mode, tmp.path));
+            "QORE_JIT_MAX_IR_INSTRUCTIONS=0 QORE_JIT_MAX_HANDLER_COST=0 QORE_JIT_SPLIT_MIN_INSTS=0 %s --enable-debug "
+            "--exec-mode=%s %s", env, qore_bin, exec_mode, tmp.path));
     }
 
     #! Returns the result lines of the output

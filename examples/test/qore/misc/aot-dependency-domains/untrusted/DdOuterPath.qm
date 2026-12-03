@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of aot-dependency-domains.qtest: DdOuter under a name of its own, which no module in the module path has; the
+# test loads it by its path from outside the module path, so it is not library code: it declares the locale control
+# domain in its header and requires a module that uses it (qore#6351); a copy of DdOuter itself would not get as far
+# as its dependency, as restricted code cannot load a module by its path under the name of a module in the module path
+# (qore#7908)
+
+%modern
+
+module DdOuterPath {
+    version = "1.0";
+    desc = "a module outside the module path that declares the locale control domain";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "LOCALE_CONTROL";
+}
+
+%requires DdInner
+
+public namespace DdOuterPath {
+    public string sub run() {
+        return DdInner::run();
+    }
+}

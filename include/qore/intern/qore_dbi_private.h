@@ -41,7 +41,7 @@ typedef std::map<int, void*> dbi_method_list_t;
 struct DbiOptInfo {
     const char* desc = nullptr;
     const QoreTypeInfo *typeInfo = nullptr;
-    //! the option flags (QDBI_OPT_SENSITIVE)
+    //! the option flags (QDBI_OPT_SENSITIVE, QDBI_OPT_DESTINATION)
     int flags = 0;
     //! true if the driver registered the option with the variant of registerOption() with option flags, which
     //! decides whether the option is sensitive; an option registered without flags counts as undeclared (qore#7070)
@@ -57,6 +57,11 @@ struct DbiOptInfo {
     //! returns true if the value of the option is sensitive (qore#7070)
     DLLLOCAL bool isSensitive() const {
         return flags & QDBI_OPT_SENSITIVE;
+    }
+
+    //! returns true if the option chooses the connection target (qore#8343)
+    DLLLOCAL bool isDestination() const {
+        return flags & QDBI_OPT_DESTINATION;
     }
 };
 typedef std::map<const char*, DbiOptInfo, ltcstrcase> dbi_opt_map_t;
@@ -329,7 +334,7 @@ struct qore_dbi_private {
             return n.get<QoreHashNode>();
         }
 
-        return res.release().get<QoreHashNode>();
+        return res.releaseAs<QoreHashNode>();
     }
 
     DLLLOCAL QoreValue execSQL(Datasource* ds, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) const {
@@ -563,11 +568,26 @@ struct qore_dbi_private {
         return rv;
     }
 
+    //! returns true if the setter of an option counts as code that chose the connection target (qore#8343)
+    /** Fail-closed: for a driver that does not declare @ref DBI_CAP_DESTINATION_OPTIONS, every option counts, as does
+        an option that the driver does not register (a defensive backstop: the library refuses to set such an option);
+        otherwise the options that it registers with @ref QDBI_OPT_DESTINATION count, as do the options that it
+        registers without option flags (the variant of registerOption() without flags makes no decision about them,
+        as for their sensitivity)
+    */
+    DLLLOCAL bool isDestinationOption(const char* opt) const {
+        if (!(getCaps() & DBI_CAP_DESTINATION_OPTIONS)) {
+            return true;
+        }
+        dbi_opt_map_t::const_iterator i = omap.find(opt);
+        return i == omap.end() || !i->second.declared || i->second.isDestination();
+    }
+
     //! returns true if the value of the option can be shown in a masked description of a datasource
     /** Fail-closed: only an option that the driver registers with option flags (the variant of
         qore_dbi_method_list::registerOption() with flags, which decides whether the option is sensitive) without
         @ref QDBI_OPT_SENSITIVE can be shown; an option registered without flags, and an option that the driver does
-        not register (such as an option of a driver with @ref DBI_CAP_OPTION_PASSTHRU), is treated as sensitive
+        not register (a defensive backstop: the library refuses to set such an option), is treated as sensitive
         (qore#7070)
     */
     DLLLOCAL bool isOptionShowable(const char* opt) const {

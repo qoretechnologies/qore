@@ -24,7 +24,7 @@
           "message": "認証に使用される Aftership API キー。`as-api-key` ヘッダーとして送信されます。\n\n[Aftership ダッシュボード](https://admin.aftership.com/) から API キーを取得"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

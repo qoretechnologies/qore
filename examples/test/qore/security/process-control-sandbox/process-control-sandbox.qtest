@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+# test-platform: macos - signals, fork(), process credentials and sessions under a sandbox
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class ProcessControlSandboxTest
+
+#! Tests that the external-process and process-control builtins refuse restricted code at run time (qore#7871)
+/** kill() and the builtins that act on the whole process (exit(), abort(), fork(), setuid(), seteuid(), setgid(),
+    setegid(), setgroups(), setsid(), close_all_fd()) are refused with PROCESS-ACCESS-DENIED to code that a restricting sandbox
+    governs, also when its Program was parsed with trusted parse options and for host code run with
+    SandboxManager::callGoverned() for it; trusted code that a trusting sandbox governs keeps them.  Each call runs in
+    a worker, so that a builtin that is not refused (exit(), abort(), fork()) cannot affect the test.
+*/
+class ProcessControlSandboxTest inherits QUnit::Test {
+    public {
+        const Builtins = ("kill", "exit", "abort", "fork", "setuid", "seteuid", "setgid", "setegid", "setgroups",
+            "setsid", "close_all_fd");
+        #! the contexts of code that restricted code created, or of host code acting for it, that call kill(): a
+        #! closure called later by host code, a thread, a Program that it created, and host code that calls
+        #! SandboxManager::callWithSystemPolicy() in SandboxManager::callGoverned() (which does not lift the
+        #! filesystem policy either)
+        const RestrictedKillContexts = ("closure", "thread", "child", "barrier");
+        #! the builtins that trusted code calls in the pin cases (abort() would leave a core dump)
+        const TrustedBuiltins = ("kill", "exit", "fork", "setuid", "seteuid", "setgid", "setegid", "setgroups",
+            "setsid");
+        const RestrictedContexts = ("governed", "call-governed");
+        const TrustedContexts = ("trusted", "trusted-call-governed");
+    }
+
+    private {
+        string worker = get_script_dir() + "/process-control-sandbox-worker.q";
+    }
+
+    constructor() : QUnit::Test("process control under a sandbox", "1.0") {
+        addTestCase("restricted code is refused the process-control builtins", \restricted());
+        addTestCase("trusted code that a trusting sandbox governs keeps them", \trusted());
+        addTestCase("code that restricted code created is refused kill()", \createdByRestricted());
+        addTestCase("a system-policy capability of trusted code keeps kill()", \capability());
+        addTestCase("GetOpt does not end the process for restricted code", \getOpt());
+        addTestCase("the code of a Program restricted by its flag alone is refused kill()", \flagOnly());
+        set_return_value(main());
+    }
+
+    private hash<ModeRunResult> runWorker(string mode, string ctx, string builtin) {
+        return ExecModeHarness::run_command(sprintf("%s -b --enable-debug --exec-mode=%s %s %s %s",
+            quote(TestInterpreter::qore_interpreter()), mode, quote(worker), ctx, builtin), True);
+    }
+
+    restricted() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string ctx in (RestrictedContexts) {
+                foreach string builtin in (Builtins) {
+                    hash<ModeRunResult> r = runWorker(mode, ctx, builtin);
+                    string label = sprintf("%s %s %s", mode, ctx, builtin);
+                    assertEq(0, r.rc, label + ": the worker ends normally: " + r.stderr);
+                    assertEq("REFUSED PROCESS-ACCESS-DENIED\n", r.stdout, label);
+                }
+            }
+        }
+    }
+
+    trusted() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string ctx in (TrustedContexts) {
+                foreach string builtin in (TrustedBuiltins) {
+                    hash<ModeRunResult> r = runWorker(mode, ctx, builtin);
+                    string label = sprintf("%s %s %s", mode, ctx, builtin);
+                    if (builtin == "exit") {
+                        # exit() ends the worker with its status
+                        assertEq(42, r.rc, label + ": " + r.stdout + r.stderr);
+                        assertEq("", r.stdout, label);
+                        continue;
+                    }
+                    assertEq(0, r.rc, label + ": the worker ends normally: " + r.stderr);
+                    assertRegex("^ALLOWED ", r.stdout, label);
+                }
+            }
+        }
+    }
+
+    createdByRestricted() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string ctx in (RestrictedKillContexts) {
+                hash<ModeRunResult> r = runWorker(mode, ctx, "kill");
+                string label = sprintf("%s %s kill", mode, ctx);
+                assertEq(0, r.rc, label + ": the worker ends normally: " + r.stderr);
+                assertEq("REFUSED PROCESS-ACCESS-DENIED\n", r.stdout, label);
+            }
+        }
+    }
+
+    capability() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ModeRunResult> r = runWorker(mode, "capability", "kill");
+            assertEq(0, r.rc, mode + ": the worker ends normally: " + r.stderr);
+            assertEq("ALLOWED 0\n", r.stdout, mode);
+        }
+    }
+
+    getOpt() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string ctx in (RestrictedContexts) {
+                hash<ModeRunResult> r = runWorker(mode, ctx, "getopt");
+                string label = sprintf("%s %s getopt", mode, ctx);
+                # the error is raised instead of being printed before the process ends
+                assertEq(0, r.rc, label + ": the worker ends normally: " + r.stderr);
+                assertEq("REFUSED GETOPT-ERROR\n", r.stdout, label);
+            }
+        }
+    }
+
+    flagOnly() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program is made flag-only with a test hook of a debug build of the library");
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ModeRunResult> r = runWorker(mode, "flag-only", "kill");
+            assertEq(0, r.rc, mode + ": the worker ends normally: " + r.stderr);
+            assertEq("REFUSED PROCESS-ACCESS-DENIED\n", r.stdout, mode);
+        }
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

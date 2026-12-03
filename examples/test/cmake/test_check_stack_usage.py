@@ -130,6 +130,14 @@ ARM64_RELEASE_FRAMES = {
 }
 ARM64_RELEASE_FRAMES["aarch64-alpine-linux-musl"] = dict(ARM64_RELEASE_FRAMES["aarch64-linux-gnu"],
     **{"QoreIRInterpreter::execute": 3504})
+# the functions budgeted after that measurement, not yet measured in the arm64 images: the frame measured on x86_64
+# (replace it with the arm64 frame when the arm64 budgets are measured again)
+ARM64_UNMEASURED_FRAMES = {
+    # qore#8207's out-of-line dispatch of a call with pre-evaluated arguments (its Lexical instance on x86_64)
+    "AbstractMethodCallNode::execByNameTmpArgsDispatchEntry": 224,
+}
+for _frames in ARM64_RELEASE_FRAMES.values():
+    _frames.update(ARM64_UNMEASURED_FRAMES)
 ARM64_HARDENING = {
     "aarch64-linux-gnu": "_FORTIFY_SOURCE=3 __SSP_STRONG__=3",
     "aarch64-alpine-linux-musl": "_FORTIFY_SOURCE=2 __SSP_STRONG__=3",
@@ -181,7 +189,8 @@ class RepositoryBudgetsTest(unittest.TestCase):
 
     def test_arm64_calibration(self):
         # the release frames measured in CI's arm64 images pass their target's budgets (chosen by the target of the
-        # build), by the margin of the budgets, and the x86_64 budgets do not fit them (StatementBlock::execImpl)
+        # build), by the margin of the budgets, and the x86_64 budgets do not fit them (StatementBlock::execImpl); the
+        # frames of ARM64_UNMEASURED_FRAMES are x86_64 frames that only keep their functions from being MISSING here
         for target, frames in ARM64_RELEASE_FRAMES.items():
             su = "".join("/src/lib/x.cpp:%d:1:int %s(int)\t%d\tstatic\n" % (i, f, size)
                 for i, (f, size) in enumerate(sorted(frames.items()), 1))
@@ -189,7 +198,7 @@ class RepositoryBudgetsTest(unittest.TestCase):
                 rc, out, _ = run([str(d)])
                 self.assertEqual(0, rc, out)
                 self.assertIn("for %s; budgets calibrated for GNU, Release build for %s" % (target, target), out)
-                self.assertIn("OK: 23 function(s) within budget", out)
+                self.assertIn("OK: 24 function(s) within budget", out)
                 rc, out, _ = run(["--budgets", str(csu.DEFAULT_BUDGETS), "--force", str(d)])
                 self.assertEqual(1, rc, out)
                 self.assertRegex(out, r"OVER\s+StatementBlock::execImpl")

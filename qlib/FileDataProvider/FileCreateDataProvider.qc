@@ -70,21 +70,52 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
-        if (root.val() && lock) {
+        if (isConfined()) {
             checkPath(\req.path);
         }
         checkReadOnly("create");
 
         # the file created must be under the root directory, also if the path changes after it was checked
         # (qore#7821)
+        bool exclusive = req.exclusive ?? False;
         runConfined(sub () {
-            File f();
-            f.open2(req.path, O_CREAT | O_TRUNC | O_WRONLY, req.mode);
-            f.write(req."data");
+            FileCreateDataProvider::createFile(req.path, req."data", req.mode, exclusive);
         });
         return {
-            "path": req.path,
+            # relative to the root directory for code restricted from external information (qore#7954)
+            "path": getResponsePath(req.path),
         };
+    }
+
+    #! Creates the file of a request
+    /** @param path the path of the file
+        @param data the data of the file
+        @param mode the mode of a new file
+        @param exclusive if True, the file is created with @ref FsUtil::create_file_no_replace()
+        "create_file_no_replace()": it appears at the path only complete, and an existing file is never replaced,
+        also one created concurrently (qore#8069)
+
+        @throw PATH-EXISTS-ERROR \a exclusive is True and the file exists
+    */
+    private:internal static createFile(string path, data data, int mode, bool exclusive) {
+        if (!exclusive) {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, mode);
+            f.write(data);
+            return;
+        }
+        # the file is written to a temporary file that is renamed to the path without replacing a file when it is
+        # complete: if it cannot be written, only the temporary file is removed, never a file that another process
+        # created at the path in the meantime; in a directory where the caller's policy allows creating but not
+        # deleting files, it is written to an unnamed file that is linked to the path (qore#8259)
+        try {
+            create_file_no_replace(path, sub (File nf) { nf.write(data); }, mode);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PATH-EXISTS-ERROR") {
+                throw "PATH-EXISTS-ERROR", sprintf("file %y already exists", path);
+            }
+            rethrow;
+        }
     }
 
     #! Returns the description of a successful request message, if any

@@ -36,16 +36,26 @@ object belongs to, by the same rule the parser applies to a builtin named in sou
 `DEBUGGER`/`PO_ALLOW_DEBUGGER`).
 
 - When the variant is already fixed (a `FunctionVariant`/`MethodVariant`/`ConstructorMethodVariant` handle, or a
-  class for a constructor/copy/destructor), the check is made directly against the variant's or class's domain.
+  class for a constructor/copy/destructor), the check is made directly against the variant's or class's domain.  The
+  variant of a method is also checked against the Program that owns its class
+  (`QoreReflectionCaller::allowsClassDomain()`: the class's source Program, or the Program whose namespace a builtin
+  class without one was added to), which runs its code as for a direct call: that Program need not be the reflection
+  object's, as for the class of an object that has no Program (`Class::getClass()` of an object of a language bridge
+  class).
 - When the variant is selected at run time for the arguments (`Function::call`, `Method::call`, `newObject`, …), the
   domain check inside libqore's variant resolution must run against the caller + target rather than the module
   Program. `QoreReflectionCallCheckHelper` (and the `QoreExternalFunction::evalFunction()` overload that takes a
   `QoreReflectionCaller`) set the thread's runtime parse options to `QoreReflectionCaller::getCallRestrictionOverride()` for
   the duration of call checking: the target Program's options, with every domain the caller restricts also restricted and
-  every explicitly-allowed domain the caller lacks removed. The body then runs under the target Program's own
-  options (as a cross-Program `callFunction()` does), so a call the caller is allowed to make still executes with the
-  target's privileges. Calls therefore also require Program access before dispatch, with the class-specific
-  permission for imported public module classes described below.
+  every explicitly-allowed domain the caller lacks removed. The reflection API enters the target Program before the
+  call, so a method of a class that the target Program owns without a source Program (a builtin class added to its
+  namespace at run time) makes no switch to that Program's options itself (`qore_get_method_pgm_context()` switches
+  only into a Program other than the current one): for such a class, `QoreReflectionCallCheckHelper` (with the class)
+  switches to the target Program's options when the caller runs in another Program, as a direct call of the method
+  does; a call that enters the Program of the class's code switches to that Program's options itself. The body then
+  runs under the target Program's own options (as a cross-Program `callFunction()` does), so a call the caller is
+  allowed to make still executes with the target's privileges. Calls therefore also require Program access before
+  dispatch, with the class-specific permission for imported public module classes described below.
 
 This is stricter than a pure "caller only" rule (it also enforces the target Program's restrictions), which was
 chosen (D1, David 2026-10-21) so that a call through reflection can never exceed either Program's restrictions while
@@ -249,7 +259,8 @@ constructors, nor to an unrelated application Program merely because it contains
 
 #### Modules act for their application
 
-A user module's Program inherits the parse options of the Program that loads it first
+A user module's Program inherited the parse options of the Program that loads it first (since qore#6874, only a module
+that is not library code does)
 (`QoreModuleManager::loadSeparatedModule()`, and for an AOT module `qore_aot_module_init`), including explicitly-allowed
 options such as `PO_ALLOW_INJECTION`, so whether one module had full access to another depended on load order: Qorus
 loads `DataProvider` before its core Program enables injection and a provider module afterwards, so

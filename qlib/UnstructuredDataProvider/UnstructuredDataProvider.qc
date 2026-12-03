@@ -392,6 +392,8 @@ public class UnstructuredDataProvider inherits UnstructuredDataProviderCommon {
                 Class::forName("UnstructuredDataProvider::UnstructuredPartitionTextDataProvider"),
             "partition-file":
                 Class::forName("UnstructuredDataProvider::UnstructuredPartitionFileDataProvider"),
+            "extract":
+                Class::forName("UnstructuredDataProvider::UnstructuredExtractDataProvider"),
         };
     }
 
@@ -785,6 +787,390 @@ public class UnstructuredPartitionFileDataProvider inherits UnstructuredDataProv
         hash<auto> opts = req - ("file_data", "file_path", "filename");
         list<hash<auto>> elt_list = rest.partition(filename, content_type, body, opts);
         return {"elt_list": elt_list};
+    }
+}
+
+#! The request type of the extract action
+/** @since %UnstructuredDataProvider 1.0
+*/
+public class UnstructuredExtractRequestDataType inherits HashDataType {
+    public {
+        const Fields = {
+            "schema": {
+                "display_name": "Schema",
+                "short_desc": "JSON Schema of the data to extract",
+                "desc": "The JSON Schema that describes the data to extract, given as an object or as a JSON "
+                    "string.\n\n"
+                    "Its root is an object whose `properties` name the fields to extract, for example:\n"
+                    "```json\n"
+                    "{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, "
+                    "\"total\": {\"type\": \"number\"}}}\n"
+                    "```\n\n"
+                    "Unstructured requires every property of every object and allows no others, so a value "
+                    "that the document does not hold should be allowed to be `null`.",
+                "type": AbstractDataProviderTypeMap."auto",
+                "required": True,
+                "example_value": {
+                    "type": "object",
+                    "properties": {
+                        "invoice_number": {"type": "string"},
+                        "total": {"type": "number"},
+                    },
+                },
+            },
+            "file_data": {
+                "display_name": "File data",
+                "short_desc": "Content of the document to extract data from",
+                "desc": "Content of the document to extract data from: a PDF, DOCX or PPTX document, or a BMP, "
+                    "HEIC, JPEG, PNG or TIFF image of up to 100 MB.\n\n"
+                    "Give exactly one of `file_data`, `file_path` and `parse_id`.",
+                "type": AbstractDataProviderTypeMap."*binary",
+            },
+            "file_path": {
+                "display_name": "File path",
+                "short_desc": "Local path of the document to extract data from",
+                "desc": "Local path of the document to read and extract data from.\n\n"
+                    "Give exactly one of `file_data`, `file_path` and `parse_id`.  Code that may not use the "
+                    "file system cannot give a path.",
+                "type": AbstractDataProviderTypeMap."*string",
+                "example_value": "/tmp/invoice.pdf",
+            },
+            "filename": {
+                "display_name": "File name",
+                "short_desc": "Name of the document, whose extension gives its type",
+                "desc": "Name of the document; Unstructured tells the document's type from its extension.  "
+                    "Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP "
+                    "and TIFF content is recognized.",
+                "type": AbstractDataProviderTypeMap."*string",
+                "example_value": "invoice.pdf",
+            },
+            "parse_id": {
+                "display_name": "Parse ID",
+                "short_desc": "ID of a completed parse to extract data from",
+                "desc": "ID of a completed Unstructured parse to extract data from, instead of a document.\n\n"
+                    "Give exactly one of `file_data`, `file_path` and `parse_id`.",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "prompt": {
+                "display_name": "Prompt",
+                "short_desc": "Instructions for the extraction",
+                "desc": "Instructions that guide the extraction, for example how to treat values that the "
+                    "document gives in more than one place.",
+                "type": AbstractDataProviderTypeMap."*string",
+                "example_value": "Use the total that includes tax.",
+            },
+            "profile": {
+                "display_name": "Profile",
+                "short_desc": "Extraction profile",
+                "desc": "The extraction profile; `balanced` is the default.  Not used with `parse_id`.",
+                "type": AbstractDataProviderTypeMap."*string",
+                "allowed_values": (
+                    <AllowedValueInfo>{
+                        "value": "balanced",
+                        "display_name": "Balanced",
+                        "short_desc": "Balance speed, cost and accuracy",
+                    },
+                    <AllowedValueInfo>{
+                        "value": "best",
+                        "display_name": "Best",
+                        "short_desc": "Favor accuracy",
+                    },
+                ),
+            },
+            "max_wait": {
+                "display_name": "Maximum wait",
+                "short_desc": "Maximum time to wait for the result, in seconds",
+                "desc": "The maximum time to wait for the result, in seconds.\n\n"
+                    "An extraction that takes longer continues on Unstructured's side, and the action fails "
+                    "with an error that gives the job's ID and location.",
+                "type": AbstractDataProviderTypeMap."*softfloat",
+                "default_value": 900.0,
+            },
+            "poll_interval": {
+                "display_name": "Poll interval",
+                "short_desc": "Time between checks of a running extraction, in seconds",
+                "desc": "The time between checks of an extraction that Unstructured continues in the "
+                    "background, in seconds.",
+                "type": AbstractDataProviderTypeMap."*softfloat",
+                "default_value": 5.0,
+            },
+        };
+    }
+
+    constructor() : HashDataType("UnstructuredExtractRequest") {
+        addQoreFields(Fields);
+    }
+}
+
+#! The type of one document's extracted data
+/** @since %UnstructuredDataProvider 1.0
+*/
+public class UnstructuredExtractedDocumentDataType inherits HashDataType {
+    public {
+        const Fields = {
+            "data": {
+                "display_name": "Data",
+                "short_desc": "The data extracted from the document",
+                "desc": "The data extracted from the document, matching the schema.",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
+            "field_metadata": {
+                "display_name": "Field metadata",
+                "short_desc": "Where in the document each value was found",
+                "desc": "The citations of the extracted values, keyed by the JSON Pointer of each value (for "
+                    "example `/total`); each gives the document elements that the value was found in.",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
+        };
+    }
+
+    constructor() : HashDataType("UnstructuredExtractedDocument") {
+        addQoreFields(Fields);
+    }
+}
+
+#! The type of a warning of an extraction
+/** @since %UnstructuredDataProvider 1.0
+*/
+public class UnstructuredExtractWarningDataType inherits HashDataType {
+    public {
+        const Fields = {
+            "code": {
+                "display_name": "Code",
+                "short_desc": "Warning code",
+                "desc": "The code of the warning.",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "message": {
+                "display_name": "Message",
+                "short_desc": "Warning message",
+                "desc": "The text of the warning.",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+        };
+    }
+
+    constructor() : HashDataType("UnstructuredExtractWarning") {
+        addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
+    }
+}
+
+#! The type of a page that could not be processed in an extraction
+/** @since %UnstructuredDataProvider 1.0
+*/
+public class UnstructuredExtractFailedPageDataType inherits HashDataType {
+    public {
+        const Fields = {
+            "page": {
+                "display_name": "Page",
+                "short_desc": "Number of the page",
+                "desc": "The number of the page that could not be processed.",
+                "type": AbstractDataProviderTypeMap."*int",
+            },
+            "code": {
+                "display_name": "Code",
+                "short_desc": "Error code",
+                "desc": "The code of the error that the page failed with.",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "message": {
+                "display_name": "Message",
+                "short_desc": "Error message",
+                "desc": "The text of the error that the page failed with.",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+        };
+    }
+
+    constructor() : HashDataType("UnstructuredExtractFailedPage") {
+        addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."any");
+    }
+}
+
+#! The response type of the extract action
+/** @since %UnstructuredDataProvider 1.0
+*/
+public class UnstructuredExtractResponseDataType inherits HashDataType {
+    public {
+        const Fields = {
+            "data": {
+                "display_name": "Data",
+                "short_desc": "The data extracted from the document",
+                "desc": "The data extracted from the document, matching the schema.  When Unstructured returns "
+                    "more than one document, this is the first one's; see `documents`.",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
+            "field_metadata": {
+                "display_name": "Field metadata",
+                "short_desc": "Where in the document each value was found",
+                "desc": "The citations of the values in `data`, keyed by the JSON Pointer of each value (for "
+                    "example `/total`); each gives the document elements that the value was found in.",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
+            "documents": {
+                "display_name": "Documents",
+                "short_desc": "The data extracted for each document",
+                "desc": "The data and field metadata of every document that Unstructured returned, in order; "
+                    "the first one is also in `data` and `field_metadata`.",
+                "type": new ListDataType("UnstructuredExtractedDocumentList",
+                    new UnstructuredExtractedDocumentDataType(), True),
+            },
+            "status": {
+                "display_name": "Status",
+                "short_desc": "Status of the extraction",
+                "desc": "The status of the extraction: `completed`, or `completed_with_warnings` when "
+                    "`warnings` or `failed_pages` say what was not processed.",
+                "type": AbstractDataProviderTypeMap."string",
+            },
+            "warnings": {
+                "display_name": "Warnings",
+                "short_desc": "Warnings about the extraction",
+                "desc": "The warnings that Unstructured returned about the extraction, if any.",
+                "type": new ListDataType("UnstructuredExtractWarningList",
+                    new UnstructuredExtractWarningDataType(), True),
+            },
+            "failed_pages": {
+                "display_name": "Failed pages",
+                "short_desc": "Pages that could not be processed",
+                "desc": "The pages of the document that could not be processed, if any.",
+                "type": new ListDataType("UnstructuredExtractFailedPageList",
+                    new UnstructuredExtractFailedPageDataType(), True),
+            },
+            "id": {
+                "display_name": "Job ID",
+                "short_desc": "ID of the extraction job",
+                "desc": "The ID of the extraction job at Unstructured.",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "page_count": {
+                "display_name": "Page count",
+                "short_desc": "Number of pages in the document",
+                "desc": "The number of pages in the document, when Unstructured reports it.",
+                "type": AbstractDataProviderTypeMap."*int",
+            },
+        };
+    }
+
+    constructor() : HashDataType("UnstructuredExtractResponse") {
+        addQoreFields(Fields);
+    }
+}
+
+#! Extracts structured data that matches a JSON Schema from a document
+/** Uses the extract API of Unstructured's Transform API; see
+    @ref UnstructuredRestClient::UnstructuredRestClientIo::extractData() "UnstructuredRestClientIo::extractData()".
+
+    @since %UnstructuredDataProvider 1.0
+*/
+public class UnstructuredExtractDataProvider inherits UnstructuredDataProviderCommon {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "extract",
+            "type": "UnstructuredExtractDataProvider",
+            "constructor_options": ConstructorOptions,
+            "supports_request": True,
+        };
+        const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
+            AbstractDataProvider::DataProviderSummaryInfoKeys
+        });
+        static UnstructuredExtractRequestDataType RequestType = new UnstructuredExtractRequestDataType();
+        static UnstructuredExtractResponseDataType ResponseType = new UnstructuredExtractResponseDataType();
+    }
+
+    constructor(UnstructuredRestClient::UnstructuredRestClientIo rest)
+            : UnstructuredDataProviderCommon(rest) {}
+    constructor(*hash<auto> options) : UnstructuredDataProviderCommon(options) {}
+
+    string getName() { return ProviderInfo.name; }
+    private *DataProvider::AbstractDataProviderType getRequestTypeImpl() { return RequestType; }
+    private *DataProvider::AbstractDataProviderType getResponseTypeImpl() { return ResponseType; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
+
+    #! Extracts the data and returns it
+    /** @throw UNSTRUCTURED-EXTRACT-ERROR not exactly one of \c file_data, \c file_path and \c parse_id was given,
+        \c file_path is not a regular file, or the request is otherwise invalid; see
+        @ref UnstructuredRestClient::UnstructuredRestClientIo::extractData() "UnstructuredRestClientIo::extractData()"
+        for this and the other errors
+        @throw PERMISSION-DENIED \c file_path was given by code restricted from the file system (see
+        @ref Util::check_caller_file_access() "check_caller_file_access()")
+    */
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        int sources = (exists req.file_data ? 1 : 0) + (req.file_path.val() ? 1 : 0) + (req.parse_id.val() ? 1 : 0);
+        if (sources != 1) {
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("give exactly one of 'file_data', 'file_path' and "
+                "'parse_id'; %d given", sources);
+        }
+        # values of other types are added below, so the hash is not narrowed to the types of its first values
+        hash<auto!> request = req{"schema", "file_data", "filename", "parse_id", "prompt", "profile"};
+        if (req.file_path.val()) {
+            # the path is the caller's input: refused before it is read or anything is sent (qore#7806)
+            check_caller_file_access("the 'file_path' field of the extract request");
+            *hash<StatInfo> info = hstat(req.file_path);
+            # only a regular file is read: a FIFO or a device could block or never end
+            if (info && info.type != "REGULAR") {
+                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("%y is not a regular file (type: %s); give the path of "
+                    "a document file", req.file_path, info.type);
+            }
+            if (info && info.size > UnstructuredRestClient::UnstructuredRestClientIo::ExtractMaxFileSize) {
+                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("%y is %d bytes long; the extract API accepts at most %d",
+                    req.file_path, info.size, UnstructuredRestClient::UnstructuredRestClientIo::ExtractMaxFileSize);
+            }
+            request.file_data = ReadOnlyFile::readBinaryFile(req.file_path);
+            if (!request.filename.val()) {
+                request.filename = basename(req.file_path);
+            }
+        }
+        hash<auto!> options;
+        if (exists req.max_wait) {
+            options.max_wait = UnstructuredExtractDataProvider::getTimeout("max_wait", req.max_wait);
+        }
+        if (exists req.poll_interval) {
+            options.poll_interval = UnstructuredExtractDataProvider::getTimeout("poll_interval", req.poll_interval);
+        }
+        return UnstructuredExtractDataProvider::getResponse(rest.extractData(request, options));
+    }
+
+    #! Returns the response of the action from the result envelope of an extraction
+    /** @param result the result envelope returned by
+        @ref UnstructuredRestClient::UnstructuredRestClientIo::extractData() "UnstructuredRestClientIo::extractData()"
+
+        @return the response, as @ref UnstructuredExtractResponseDataType describes it
+    */
+    static hash<auto> getResponse(hash<auto> result) {
+        list<hash<auto>> documents = map ("data": $1.data, "field_metadata": $1.field_metadata),
+            result.extracted_data ?? (), $1.typeCode() == NT_HASH;
+        hash<auto!> rv = {
+            "status": result.status ?? "completed",
+            "documents": documents,
+        };
+        if (documents) {
+            rv += documents[0];
+        }
+        if (result.warnings) {
+            rv.warnings = result.warnings;
+        }
+        if (result.failed_pages) {
+            rv.failed_pages = result.failed_pages;
+        }
+        if (result.id.val()) {
+            rv.id = result.id;
+        }
+        if (result.metadata.typeCode() == NT_HASH && result.metadata.page_count.typeCode() == NT_INT) {
+            rv.page_count = result.metadata.page_count;
+        }
+        return rv;
+    }
+
+    #! Returns a time in seconds given as an option as a timeout
+    private static int getTimeout(string option, softfloat seconds) {
+        int ms = int(seconds * 1000);
+        if (ms <= 0) {
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("'%s' must be a positive number of seconds; got %y", option,
+                seconds);
+        }
+        return ms;
     }
 }
 }

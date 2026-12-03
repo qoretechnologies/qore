@@ -1,0 +1,104 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q6954UtilHelper.qm - test module: library code that calls the members of Util that check or declare a functional
+# domain for its own callers, and a capability that it creates in its initialization (qore#6954)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires Util
+
+module Q6954UtilHelper {
+    version = "1.0";
+    desc = "test module calling Util for its callers";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    # the domains of its own code, as Util declares them: a restricted Program can load it first
+    domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,EMBEDDED_LOGIC,REFLECTION";
+}
+
+#! The public definitions of the test module
+public namespace Q6954UtilHelper {
+    #! returns a free port: other module code that calls a member that declares NETWORK for its caller
+    public int sub port() {
+        return Util::get_free_port();
+    }
+
+    #! returns a call reference to Util::get_free_port() that the module creates for its caller
+    public code sub port_ref() {
+        return \Util::get_free_port();
+    }
+
+    #! reads a local file for the caller
+    public data sub local(string path) {
+        return Util::get_local_file(path);
+    }
+
+    #! returns the temporary directory for the caller
+    public string sub tmp() {
+        return Util::tmp_location();
+    }
+
+    #! returns the temporary directory through the module's capability (see Capability)
+    public string sub tmp_capability() {
+        return Capability::callTmp();
+    }
+
+    #! parses a value for the caller
+    public auto sub parse(string str) {
+        return Util::parse_to_qore_value(str);
+    }
+
+    #! holds the capability that the module creates in its initialization
+    public class Capability {
+        private:internal {
+            #! returns Util::tmp_location() as trusted code (SandboxManager::createSystemPolicyCall())
+            static *code tmp = Capability::init();
+        }
+
+        #! calls the capability
+        static string callTmp() {
+            *code c = tmp;
+            if (!c) {
+                throw "Q6954-ERROR", "no capability";
+            }
+            return c();
+        }
+
+        #! called by name, so that a restricted Program can load the module
+        private:internal static *code init() {
+            try {
+                return call_static_method("SandboxManager", "createSystemPolicyCall", \Capability::tmpIntern());
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+
+        #! the fixed operation of the capability
+        private:internal static string tmpIntern() {
+            return Util::tmp_location();
+        }
+    }
+
+    #! an object that the host creates and lends to restricted code
+    public class Reader {
+        #! reads a local file that the borrower names
+        data local(string path) {
+            return Util::get_local_file(path);
+        }
+
+        #! returns the temporary directory
+        string tmp() {
+            return Util::tmp_location();
+        }
+
+        #! returns a free port
+        int port() {
+            return Util::get_free_port();
+        }
+
+        #! parses a value that the borrower gives
+        auto parse(string str) {
+            return Util::parse_to_qore_value(str);
+        }
+    }
+}

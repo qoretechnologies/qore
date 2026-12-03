@@ -36,6 +36,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/BreakStatement.h"
 #include "qore/intern/ContinueStatement.h"
@@ -2299,7 +2300,8 @@ static int check_strong_encapsulation(const QoreProgramLocation* loc, const char
 }
 
 static int check_case(const QoreProgramLocation* loc, const char* op, QoreValue exp) {
-    // ignore if NULL (= NOTHING)
+    // ignore if NULL (= NOTHING); a date literal without a zone that qcc keeps for the zone of the run has no effect
+    // (node_has_effect()), nor has an expression of such literals: it is a constant case value (qore#8045)
     if (exp.hasEffect()) {
         if (op)
             parse_error(*loc, "case expression with '%s' needs run-time evaluation", op);
@@ -2363,7 +2365,7 @@ static void check_classmod(const QoreProgramLocation* loc, int mod, QoreClass& q
    if (mod & OFM_PUBLIC)
       qore_class_private::setPublic(qc);
    if (mod & OFM_DEPRECATED)
-      parse_error(*loc, "illegal 'deprecated' modifier in class declaration");
+      qore_class_private::setDeprecated(qc);
    if (mod & OFM_FINAL)
       qore_class_private::setFinal(qc);
    if (mod & OFM_ABSTRACT)
@@ -2431,6 +2433,13 @@ static void check_nsmod(const QoreProgramLocation* loc, int mod, qore_ns_private
 bool node_has_effect(const AbstractQoreNode* n) {
     if (!n || n->is_value())
         return false;
+
+    // a date literal without a zone that qcc keeps for the zone of the process that runs the code is not a value, so
+    // that no expression with it is folded with the compiler's zone, but it is a constant with no effect, as is an
+    // operator expression of such literals and values (qore#8045)
+    if (dynamic_cast<const QoreAmbientDateLiteral*>(n)) {
+        return false;
+    }
 
     if (n->getType() == NT_OPERATOR)
         return reinterpret_cast<const QoreOperatorNode*>(n)->hasEffect();
@@ -6513,11 +6522,12 @@ exp_c:
         check_funcmod(loc, $1);
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1 & OFM_DEPRECATED) {
             flags |= QCF_DEPRECATED;
+        }
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, $1 | OFM_SYNCED, flags)));
+        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, $1 & OFM_SYNCED, flags)));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | method_modifiers uncqtypedef TOK_SUB '(' myexp ')' block {
@@ -6529,11 +6539,12 @@ exp_c:
 
         int ar = get_pop_argv_ref();
         int64 flags = ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS;
-        if ($1 & OFM_DEPRECATED)
+        if ($1 & OFM_DEPRECATED) {
             flags |= QCF_DEPRECATED;
+        }
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, $1 | OFM_SYNCED, flags)));
+        $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, $1 & OFM_SYNCED, flags)));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | IMPLICIT_ARG_REF {

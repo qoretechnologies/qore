@@ -46,7 +46,8 @@ qclass LoggerAppenderFile [
     ns=Qore::Logger;
     arg=QoreLoggerAppenderFile* a;
     vparent=LoggerAppenderWithLayout;
-    internal_members=File file,string fileName,*string encoding
+    internal_members=File file,string fileName,*string encoding;
+    values_visitor=qore_logger_appender_check_values
 ];
 
 //! Destroys the appender
@@ -63,8 +64,14 @@ LoggerAppenderFile::destructor() {
     @param layout the layout for the appender
     @param filename the output filename
     @param encoding the file's output encoding
+
+    @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+        from the file system cannot create the object; an object that unrestricted code created works for the
+        code that it is lent to (see @ref sandbox_caller_domains,
+        <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
 */
-LoggerAppenderFile::constructor(*string name, LoggerLayout layout, string filename, *string encoding) {
+LoggerAppenderFile::constructor(*string name, LoggerLayout layout, string filename, *string encoding)
+        [dom=FILESYSTEM] {
     const QoreEncoding* qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
     if (name) {
         self->setPrivate(CID_LOGGERAPPENDERFILE, new QoreLoggerAppenderFile(self, name, layout, filename, qe,
@@ -82,8 +89,13 @@ LoggerAppenderFile::constructor(*string name, LoggerLayout layout, string filena
     @param layout the layout for the appender
     @param filename the output filename
     @param encoding the file's output encoding
+
+    @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+        from the file system cannot create the object; an object that unrestricted code created works for the
+        code that it is lent to (see @ref sandbox_caller_domains,
+        <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
 */
-LoggerAppenderFile::constructor(LoggerLayout layout, string filename, *string encoding) {
+LoggerAppenderFile::constructor(LoggerLayout layout, string filename, *string encoding) [dom=FILESYSTEM] {
     const QoreEncoding* qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
     self->setPrivate(CID_LOGGERAPPENDERFILE, new QoreLoggerAppenderFile(self, layout, filename, qe, xsink));
     if (!*xsink && encoding) {
@@ -112,8 +124,12 @@ string LoggerAppenderFile::getFileName() {
     @param filename the name of the file
 
     @since %Qore 3.0 (qore#6839: the file name is a private:internal member of this class)
+
+    @note The method is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+        from the file system cannot call it (see @ref sandbox_caller_domains,
+        <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
 */
-private LoggerAppenderFile::setFileName(string filename) {
+private LoggerAppenderFile::setFileName(string filename) [dom=FILESYSTEM] {
     a->setFileName(filename, xsink);
 }
 

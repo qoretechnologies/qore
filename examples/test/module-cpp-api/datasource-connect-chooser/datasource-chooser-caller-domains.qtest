@@ -1,0 +1,473 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dsoptprobe" test module (datasource-option-setter/dsoptprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/lib7910"
+%requires dsoptprobe
+%requires QUnit
+%requires DbDataProvider
+%requires ChooserLib7910
+
+%exec-class DatasourceChooserCallerDomainsTest
+
+#! a subclass that changes the datasource URL hash in its own setup, as Qorus does
+class UrlChangingConnection inherits DbDataProvider::DatasourceConnection {
+    constructor(string name, string url, bool retake) : DbDataProvider::DatasourceConnection(name, "test", url) {
+        ds_urlh.db = "changed7910";
+        if (retake) {
+            takeCreatorSnapshot();
+        }
+    }
+}
+
+#! Tests the functional domains of the code that library code acts for in the record of the code that chose the
+#! connection of a datasource (qore#7910)
+/** The record of each creator and setter (QoreDatasourceConnectChoosers::getRestrictions()) gives the code of a
+    library module no parse options, so a datasource that a library module creates from a connection string that a
+    restricted caller gives looked unrestricted to a driver.  QoreDatasourceConnectChoosers::getCallerDomainRestrictions()
+    gives the domains of the code that the library code acts for, as SandboxManager::isCallerRestricted() sees them
+    when the entry chose: a driver whose connections reach domains that the database domain does not cover (the jni
+    module's jdbc driver) limits the connections that such code chose.  The code that opens or uses a connection never
+    counts, and a trusted build that trusted code made stops at its caller, so a datasource that trusted code lends
+    stays unrestricted.
+
+    The "dsoptprobe" driver reports the record (see dsoptprobe-module.cpp): <tt>select("choosers")</tt> as read when the
+    connection was opened, with the \c caller_* keys of each entry.
+*/
+public class DatasourceChooserCallerDomainsTest inherits QUnit::Test {
+    public {
+        #! the connection string of the datasources of the test
+        const Conn = "dsoptprobe:u/p@x";
+
+        #! the restrictions of a Qorus mapper that is not sandboxed: PO_LOCKDOWN keeps these three domains
+        const MapperOptions = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS;
+
+        #! the code of the caller Programs
+        const Source = "
+Datasource sub lib_make(string str) {
+    return ChooserLib7910::make_ds(str);
+}
+
+DatasourcePool sub lib_make_pool(string str) {
+    return ChooserLib7910::make_pool(str);
+}
+
+nothing sub lib_set_db(Datasource ds, string db) {
+    ChooserLib7910::set_db(ds, db);
+}
+
+Datasource sub lib_copy(Datasource ds) {
+    return ChooserLib7910::copy_ds(ds);
+}
+
+hash<auto> sub lib_make_barrier(string str) {
+    return ChooserLib7910::make_ds_barrier(str);
+}
+
+Datasource sub lib_make_trusted_build(string str) {
+    return ChooserLib7910::make_ds_trusted_build(str);
+}
+
+AbstractDatasource sub dbdp_get(string str) {
+    return DbDataProvider::getDatasource(str);
+}
+
+# gets the datasource of a connection object and selects the record of its connection
+auto sub conn_get(object c) {
+    Datasource ds = c.get(True);
+    on_exit ds.close();
+    return ds.select(\"choosers\");
+}
+
+# passes a connection object to a Program that is also restricted from the database domain, whose code gets its
+# datasource there; selects the record of its connection
+auto sub conn_get_child(object c) {
+    Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS | PO_NO_DATABASE);
+    p.parse(\"Datasource sub g(object c) { return c.get(False); }\", \"child\");
+    Datasource ds = p.callFunction(\"g\", c);
+    ds.open();
+    on_exit ds.close();
+    return ds.select(\"choosers\");
+}
+
+# gets the datasource of a connection object and returns it, not connected
+Datasource sub conn_get_obs(object c) {
+    return c.get(False);
+}
+
+# gets the datasource of a connection object and returns its database name and the record of its connection
+hash<auto> sub conn_get_db(object c) {
+    Datasource ds = c.get(True);
+    on_exit ds.close();
+    return {\"db\": ds.getDBName(), \"obs\": ds.select(\"choosers\")};
+}
+
+# creates a connection object of its own
+object sub own_conn(string url) {
+    return new DatasourceConnection(\"own7910\", \"test\", url);
+}
+
+# uses a lent object of the fixture module with values of this code
+Datasource sub maker_make(object m, string str) {
+    return m.make(str);
+}
+
+Datasource sub maker_callback(object m, string str) {
+    return m.viaCallback(string sub () { return str; });
+}
+
+Datasource sub maker_holder(object m, string str) {
+    object h = m.makeHolder(str);
+    return h.get();
+}
+
+# creates a snapshot of this code
+DatasourceCreatorSnapshot sub make_snapshot(string str) {
+    return new DatasourceCreatorSnapshot(str);
+}
+
+# creates a datasource from a snapshot
+Datasource sub snapshot_new(DatasourceCreatorSnapshot s) {
+    return s.newDatasource();
+}
+
+# creates a datasource from a snapshot and sets its database name
+Datasource sub snapshot_new_set_db(DatasourceCreatorSnapshot s, string db) {
+    Datasource ds = s.newDatasource();
+    ds.setDBName(db);
+    return ds;
+}
+
+Datasource sub own_make(string str) {
+    return new Datasource(str);
+}
+
+# uses a datasource that other code chose: selects the record of its connection
+auto sub use(AbstractDatasource ds) {
+    return ds.select(\"choosers\");
+}
+
+# uses a pool that other code chose in a thread of this code, while this thread holds a connection, so that the pool
+# grows for it
+auto sub grow(DatasourcePool pool) {
+    pool.beginTransaction();
+    on_exit pool.rollback();
+    Queue q();
+    background sub () {
+        try {
+            q.push(pool.select(\"choosers\"));
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex);
+        }
+    }();
+    return q.get();
+}
+";
+    }
+
+    private {
+        #! the caller Programs: a mapper-like Program, and one with no restriction
+        hash<string, Program> pgms;
+    }
+
+    constructor() : Test("Datasource chooser caller domains", "1.0") {
+        addTestCase("a datasource that a library module creates for a restricted caller", \libraryCreatorTest());
+        addTestCase("a value that a library module sets or copies for a restricted caller", \librarySetterTest());
+        addTestCase("DbDataProvider::getDatasource() for a restricted caller", \dbDataProviderTest());
+        addTestCase("restricted code that creates a datasource itself", \ownTest());
+        addTestCase("trusted code lends what it chose", \lendTest());
+        addTestCase("trusted code lends a connection object", \lentConnectionTest());
+        addTestCase("values that a borrower gives a lent object", \lentObjectValuesTest());
+        addTestCase("creator snapshots", \snapshotTest());
+        addTestCase("barriers and trusted builds", \barrierTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        pgms = {
+            "mapper": getProgram(MapperOptions),
+            "unrestricted": getProgram(),
+            # a Program that a sandbox governs, with the default policy, which does not allow uncontrolled APIs
+            "sandboxed": getProgram(NOTHING, new SandboxManager()),
+            # restricted from uncontrolled APIs only, which creates capability objects of module code
+            "no-uncontrolled": getProgram(PO_NO_UNCONTROLLED_APIS),
+        };
+    }
+
+    #! returns a caller Program with the given extra parse options
+    private static Program getProgram(*int po, *SandboxManager sm) {
+        Program p(PO_NEW_STYLE | (po ?? 0));
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        # the modules are found in the module path: they are library modules
+        p.loadModule("ChooserLib7910");
+        p.loadModule("DbDataProvider");
+        p.parse(Source, "datasource-chooser-caller-domains");
+        return p;
+    }
+
+    #! returns the record of the code that chose a connection that this trusted code opens
+    private static hash<auto> observe(AbstractDatasource ds) {
+        if (ds instanceof Datasource) {
+            Datasource d = cast<Datasource>(ds);
+            d.open();
+            on_exit d.close();
+            return d.select("choosers");
+        }
+        return ds.select("choosers");
+    }
+
+    #! asserts the domains of an entry of the record
+    private assertDomains(bool restricted, hash<auto> e, string msg) {
+        assertEq(restricted, e.caller_no_filesystem, msg + ": filesystem");
+        assertEq(restricted, e.caller_no_network, msg + ": network");
+        assertEq(restricted, e.caller_no_external_process, msg + ": external process");
+        # the caller Programs may use uncontrolled APIs and databases
+        assertFalse(e.caller_no_uncontrolled, msg + ": uncontrolled APIs");
+        assertFalse(e.caller_no_database, msg + ": database");
+        assertTrue(e.caller_only_restricting, msg + ": only restricting options");
+    }
+
+    #! asserts that the record is known and has the caller's domains
+    private assertRecord(hash<auto> obs, string msg) {
+        assertTrue(obs.known, msg + ": the record is known");
+        assertTrue(obs.n >= 1, msg + ": a datasource always has a creator");
+        assertTrue(exists obs.entries[0].caller_no_filesystem, msg + ": the record has the caller's domains");
+    }
+
+    #! asserts the domains of every entry of the record: the creator and the setters of the connection values, which
+    #! are the same code
+    private assertAllDomains(bool restricted, hash<auto> obs, string msg) {
+        assertRecord(obs, msg);
+        foreach hash<auto> e in (obs.entries) {
+            assertDomains(restricted, e, sprintf("%s: entry %d", msg, $#));
+        }
+    }
+
+    #! returns the number of entries of the record that the code with MapperOptions chose
+    private static int countRestricted(hash<auto> obs) {
+        return (select obs.entries, $1.caller_no_filesystem).size();
+    }
+
+    libraryCreatorTest() {
+        # the library module creates the datasource: its code has no parse options of its own, so the entry is not
+        # restricted by getRestrictions(), but its caller's domains are recorded
+        hash<auto> obs = observe(pgms.mapper.callFunction("lib_make", Conn));
+        assertFalse(obs.entries[0].restricted, "library creator: library code has no parse options");
+        assertAllDomains(True, obs, "library creator");
+
+        # the same for a caller without restrictions
+        obs = observe(pgms.unrestricted.callFunction("lib_make", Conn));
+        assertAllDomains(False, obs, "library creator, unrestricted caller");
+
+        # a pool that the library module creates: its connections keep the creator's record, also one that it creates
+        # when it grows on a thread of this trusted code
+        DatasourcePool pool = pgms.mapper.callFunction("lib_make_pool", Conn + "{min=1,max=2}");
+        pool.beginTransaction();
+        on_exit pool.rollback();
+        Queue q();
+        background sub () {
+            try {
+                q.push(pool.select("choosers"));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex);
+            }
+        }();
+        auto rv = q.get();
+        assertEq(NT_HASH, rv.typeCode());
+        assertNothing(rv.err, "pool growth: no exception");
+        assertAllDomains(True, rv, "pool growth");
+    }
+
+    librarySetterTest() {
+        # trusted code creates the datasource, the library module sets its database name for the restricted caller
+        Datasource ds(Conn);
+        pgms.mapper.callFunction("lib_set_db", ds, "y");
+        hash<auto> obs = observe(ds);
+        assertRecord(obs, "library setter");
+        # the trusted creator and the setters of the user and password; the library setter of the database name
+        assertEq(1, countRestricted(obs), "library setter: one entry has the caller's domains");
+        assertDomains(False, obs.entries[0], "library setter: the trusted creator");
+        assertDomains(True, (select obs.entries, $1.caller_no_filesystem)[0], "library setter: the setter");
+
+        # the library module copies a trusted datasource for the restricted caller: the copier is a creator
+        obs = observe(pgms.mapper.callFunction("lib_copy", new Datasource(Conn)));
+        assertRecord(obs, "library copy");
+        assertEq(1, countRestricted(obs), "library copy: the copier has the caller's domains");
+        assertTrue(obs.n > 1, "library copy: the creators of the original are kept");
+    }
+
+    dbDataProviderTest() {
+        hash<auto> obs = observe(pgms.mapper.callFunction("dbdp_get", Conn));
+        assertAllDomains(True, obs, "DbDataProvider");
+
+        obs = observe(pgms.unrestricted.callFunction("dbdp_get", Conn));
+        assertAllDomains(False, obs, "DbDataProvider, unrestricted caller");
+    }
+
+    ownTest() {
+        # restricted code that creates a datasource itself: both records restrict it
+        hash<auto> obs = observe(pgms.mapper.callFunction("own_make", Conn));
+        assertTrue(obs.entries[0].restricted, "own: restricted by parse options");
+        assertAllDomains(True, obs, "own");
+    }
+
+    lendTest() {
+        # trusted code creates a datasource, also through the library module, and lends it to restricted code, which
+        # opens and uses it: using is not choosing
+        foreach Datasource ds in ((new Datasource(Conn), ChooserLib7910::make_ds(Conn))) {
+            hash<auto> obs = pgms.mapper.callFunction("use", ds);
+            assertAllDomains(False, obs, "lent datasource " + $#);
+            ds.close();
+        }
+
+        # a pool that trusted code created, which grows on a thread of the restricted code (a Qorus mapper that uses a
+        # pool of the host)
+        DatasourcePool pool(Conn + "{min=1,max=2}");
+        auto rv = pgms.mapper.callFunction("grow", pool);
+        assertEq(NT_HASH, rv.typeCode());
+        assertNothing(rv.err, "lent pool: no exception");
+        assertAllDomains(False, rv, "lent pool");
+    }
+
+    lentConnectionTest() {
+        # a connection object that trusted code created and lends to restricted code: a lent object, whose methods run
+        # for its creator, so the restricted code that only uses it is not recorded as the code that chose its
+        # connection
+        DatasourceConnection conn("lent7910", "test", "db://" + Conn);
+        hash<auto> obs = pgms.mapper.callFunction("conn_get", conn);
+        assertAllDomains(False, obs, "lent connection");
+
+        # a connection object that the restricted code created itself: its datasource is the restricted code's choice
+        obs = pgms.mapper.callFunction("conn_get", pgms.mapper.callFunction("own_conn", "db://" + Conn));
+        assertAllDomains(True, obs, "own connection");
+
+        # trusted code that uses its own connection
+        obs = pgms.unrestricted.callFunction("conn_get", conn);
+        assertAllDomains(False, obs, "connection, unrestricted user");
+
+        # the restricted code's own connection, that it passes to code that is restricted from the database domain too:
+        # it is not a lent object of the host's, so it stays the restricted code's choice
+        obs = pgms.mapper.callFunction("conn_get_child", pgms.mapper.callFunction("own_conn", "db://" + Conn));
+        assertRecord(obs, "own connection used by another restricted Program");
+        foreach hash<auto> e in (obs.entries) {
+            string msg = sprintf("own connection used by another restricted Program: entry %d", $#);
+            assertTrue(e.caller_no_filesystem, msg + ": filesystem");
+            assertTrue(e.caller_no_network, msg + ": network");
+            assertTrue(e.caller_no_external_process, msg + ": external process");
+        }
+
+        # a sandboxed borrower of a lent connection: its sandbox still governs the connection, only its domains are
+        # not recorded
+        obs = pgms.sandboxed.callFunction("conn_get", conn);
+        assertAllDomains(False, obs, "lent connection, sandboxed borrower");
+        # the borrower creates the datasource from the creator's snapshot: every record has its sandbox's policy, and
+        # the connection is restricted by it
+        foreach hash<auto> e in (obs.entries) {
+            assertTrue(e.policy, sprintf("lent connection, sandboxed borrower: entry %d has the sandbox's policy", $#));
+            assertFalse(e.allows_uncontrolled,
+                sprintf("lent connection, sandboxed borrower: entry %d does not allow uncontrolled APIs", $#));
+        }
+        assertFalse(obs.allows_uncontrolled, "lent connection, sandboxed borrower: the connection is restricted");
+    }
+
+    lentObjectValuesTest() {
+        # an object that the host created and lends: the values that the borrower gives its methods are the
+        # borrower's choice, so the borrower's domains that a lent object does not lend are recorded
+        ChooserLib7910::Maker m();
+        foreach string f in (("maker_make", "maker_callback", "maker_holder")) {
+            hash<auto> obs = observe(pgms.mapper.callFunction(f, m, Conn));
+            assertRecord(obs, f);
+            foreach hash<auto> e in (obs.entries) {
+                assertTrue(e.caller_no_external_process, sprintf("%s: entry %d: external process", f, $#));
+            }
+        }
+
+        # an object of module code that code restricted only from uncontrolled APIs creates itself (a capability of
+        # its own): its datasources keep that restriction
+        hash<auto> obs = observe(pgms."no-uncontrolled".callFunction("conn_get_obs",
+            pgms."no-uncontrolled".callFunction("own_conn", "db://" + Conn)));
+        assertRecord(obs, "no-uncontrolled own connection");
+        foreach hash<auto> e in (obs.entries) {
+            assertTrue(e.caller_no_uncontrolled, sprintf("no-uncontrolled own connection: entry %d", $#));
+        }
+    }
+
+    snapshotTest() {
+        # a snapshot that trusted code created: a datasource that restricted code creates from it has the domains of
+        # the trusted code, and the restricted code's own restrictions
+        DatasourceCreatorSnapshot snapshot(Conn);
+        hash<auto> obs = observe(pgms.mapper.callFunction("snapshot_new", snapshot));
+        assertAllDomains(False, obs, "trusted snapshot");
+        foreach hash<auto> e in (obs.entries) {
+            assertTrue(e.restricted, sprintf("trusted snapshot: entry %d: the restricted creator's restrictions", $#));
+        }
+
+        # a snapshot that restricted code created keeps its domains, also when trusted code creates a datasource
+        # from it, or a copy of it
+        DatasourceCreatorSnapshot restricted = pgms.mapper.callFunction("make_snapshot", Conn);
+        assertAllDomains(True, observe(restricted.newDatasource()), "restricted snapshot");
+        assertAllDomains(True, observe(restricted.copy().newDatasource()), "copy of a restricted snapshot");
+
+        # a value that restricted code sets on a datasource from a trusted snapshot is recorded with its domains
+        obs = observe(pgms.mapper.callFunction("snapshot_new_set_db", snapshot, "y"));
+        assertEq(1, (select obs.entries, $1.caller_no_external_process).size(),
+            "trusted snapshot: the restricted setter of the database name is recorded");
+
+        # the snapshot ends with the creation: a datasource that restricted code creates itself is its own choice
+        assertAllDomains(True, observe(pgms.mapper.callFunction("own_make", Conn)), "after a snapshot");
+
+        # a subclass that changes the datasource URL hash after the base class took the snapshot: its datasources
+        # have its changed target; without a snapshot of it, they record the code that uses them (never less
+        # restricted), and with one that the subclass takes again, the code that created the connection
+        foreach bool retake in ((False, True)) {
+            UrlChangingConnection uc("sub7910", "db://" + Conn, retake);
+            hash<auto> h = pgms.mapper.callFunction("conn_get_db", uc);
+            assertEq("changed7910", h.db, sprintf("subclass (retake: %y): the changed target", retake));
+            assertTrue(h.obs.n > 0, sprintf("subclass (retake: %y): a record", retake));
+            foreach hash<auto> e in (h.obs.entries) {
+                assertEq(!retake, e.caller_no_external_process,
+                    sprintf("subclass (retake: %y): entry %d: external process", retake, $#));
+            }
+        }
+
+        # a snapshot cannot be serialized
+        assertThrows("SERIALIZATION-ERROR", \Serializable::serialize(), snapshot);
+
+        # creating a connection loads no driver: its snapshot keeps the configuration only (a driver that this
+        # process has not loaded; the module need not be installed)
+        assertFalse(exists get_module_hash().sqlite3, "the sqlite3 driver is not loaded before");
+        DatasourceConnection conn("snap7910", "test", "db://sqlite3:u/p@/nonexistent-qore-7910.db");
+        assertFalse(exists get_module_hash().sqlite3, "creating a connection does not load its driver");
+    }
+
+    barrierTest() {
+        # a trusted build that the library module created at its initialization stops at its caller: a datasource or
+        # pool that trusted code builds for others in one has none of the caller's domains
+        hash<auto> obs = observe(pgms.mapper.callFunction("lib_make_trusted_build", Conn));
+        assertAllDomains(False, obs, "trusted build");
+
+        # a system-policy barrier: the record has the domains that SandboxManager::isCallerRestricted() answers at the
+        # same point, where a host grant lends the filesystem and network domains to the code inside it, never the
+        # others
+        hash<auto> h = pgms.mapper.callFunction("lib_make_barrier", Conn);
+        obs = observe(h.ds);
+        assertRecord(obs, "system-policy barrier");
+        assertTrue(h.no_external_process, "system-policy barrier: external process is not lent");
+        foreach hash<auto> e in (obs.entries) {
+            assertEq(h.no_filesystem, e.caller_no_filesystem, "system-policy barrier: filesystem as the check answers");
+            assertEq(h.no_network, e.caller_no_network, "system-policy barrier: network as the check answers");
+            assertEq(h.no_external_process, e.caller_no_external_process,
+                "system-policy barrier: external process as the check answers");
+        }
+    }
+}

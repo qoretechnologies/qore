@@ -123,6 +123,10 @@ enum QoreForkLockRank : int {
     //! leaf locks: caches and registries whose critical sections take no other registered lock (but the ones below),
     //! also the leaf locks of modules (QFR_MODULE_LEAF)
     QFLR_LEAF = 1000,
+    //! the queue of the JIT's background compiler (bg_queue_mutex): taken with the program registry's lock (a leaf lock)
+    //! held, as a compile is queued for Programs that are still registered (runWithRegisteredPrograms()); its holders
+    //! take the type epoch holds (qore#7814)
+    QFLR_JIT_BG_QUEUE = 1005,
     //! the class data locks (qore_class_data_locks): taken with the complex types lock (a leaf lock) held, when a
     //! class is referenced under it (QoreTypeDeclRefs::addMortalDecls() -> qore_class_private::refClass()); their
     //! holders take no other registered lock (qore#7812: at the leaf rank, a fork() took them before the complex
@@ -153,6 +157,11 @@ enum QoreForkLockRank : int {
     //! the registry of the keyed hash sites of debug builds (qore#7750): taken when a container with a keyed hash is
     //! constructed, also with the locks above held; its holder only records the site
     QFLR_KEYED_HASH_SITES = 1610,
+    //! the table of the sites of the smart locks that are held exclusively, of debug builds (qore#8166): taken at each
+    //! exclusive grab and release of a smart lock, also with the locks above held; its holder only records or removes
+    //! a site.  Not acquired before fork() (QFLM_RESET), as it is taken with the smart lock's own lock held: the child
+    //! keeps the table if the lock is free, else creates the lock again and abandons the table
+    QFLR_SMART_LOCK_SITES = 1620,
     //! the debug output lock (printd())
     QFLR_DEBUG_OUTPUT = 1900,
     //! the allocation tracking locks (only with ENABLE_ALLOC_TRACKING), which malloc() and free() take

@@ -145,7 +145,14 @@ subscription waiting for an event and end it cleanly.
 - supports Automatic Persisted Queries (`extensions.persistedQuery.sha256Hash`);
 - executes a JSON-array request body as a batch (one envelope per operation, bounded);
 - restricts `GET` to query operations (mutations rejected) to avoid CSRF;
-- converts any unexpected exception into an error envelope rather than leaking an HTTP 500.
+- converts any unexpected exception into an error envelope rather than leaking an HTTP 500;
+- gives the resolvers the request context without its credentials when the executor runs restricted code, decided for
+  every operation and subscription event by `getExecutionContext()`, which checks the executor itself and keeps a
+  trusted answer with the restriction epoch (qore#7303); it is `private:internal`, so a subclass can neither override
+  nor call it (intended: the decision is the handler's alone, and the method gets a fast entry, qore#7856). The
+  operation of an HTTP request checks the kept answer inline, before its `try` block (compiled code compares the
+  values in a `try` block through the generic operator call), and calls `getExecutionContext()` only without one
+  (qore#7856).
 
 ### Server-Sent Events (SSE)
 

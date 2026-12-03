@@ -104,7 +104,7 @@ public class PerplexityDataProviderCommon inherits DataProvider::AbstractDataPro
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y (%y) body: %y", method, rest.getUrl(), path, body);
+                debug("REST %y %y (%y) body: %y", method, rest.getSafeUrl(), path, body);
                 return rest.restDoRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {

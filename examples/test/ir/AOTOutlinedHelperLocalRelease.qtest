@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in children that set their own execution modes, qcc executables and modules
-# test-platform: macos - the AOT code generation of the calls of outlined function-body helpers
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -453,6 +452,9 @@ for (int c = 0; c < 3; ++c) {
             assertEq(expected, runMode(src, mode), "exception: " + mode);
         }
         checkExecutables(src, expected, "prop", True, ForceEnv, "exception");
+        # with C++ unwinding, the helpers are check-based, so that the exception leaves the helper through the
+        # coordinator's exception check, which runs the handler and releases the locals (qore#8077)
+        checkExecutables(src, expected, "prop", True, ForceEnv + " QORE_AOT_EH=1", "exception, C++ unwinding");
         checkExecutables(src, expected, "prop", False, "QORE_AOT_OUTLINE_FN=0", "exception, not outlined");
     }
 

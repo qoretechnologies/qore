@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerListenerIdZeroTest
+
+#! The first listener of a server has the ID 0, which a lookup by name or bind address finds (qore#8055)
+/** An ID of 0 is a valid ID but is false: the lookups of a listener by its name or bind address that tested the ID for
+    truth did not find the first listener of a server.
+*/
+class HttpServerListenerIdZeroTest inherits QUnit::Test {
+    constructor() : Test("HttpServerListenerIdZeroTest", "1.0") {
+        addTestCase("stopListener() finds the listener with ID 0 by name", \stopByNameTest());
+        addTestCase("stopListener() finds the listener with ID 0 by bind address", \stopByAddressTest());
+        addTestCase("the listener with ID 0 is the last listener: it is not stopped", \lastListenerTest());
+        addTestCase("the other lookups by name find the listener with ID 0", \otherLookupsTest());
+        addTestCase("an unknown name or address is refused", \unknownTest());
+        addTestCase("a listener on the bind address of the listener with ID 0 is refused", \duplicateBindTest());
+        addTestCase("the port of a stopped listener that was added on a random port can be bound again",
+            \rebindAfterStopTest());
+        set_return_value(main());
+    }
+
+    #! returns a server with two listeners: the first has the ID 0
+    private list<auto> twoListeners() {
+        HttpServer srv(<HttpServerOptionInfo>{});
+        hash<auto> first = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        hash<auto> second = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        return (srv, first, second);
+    }
+
+    stopByNameTest() {
+        (HttpServer srv, hash<auto> first, hash<auto> second) = twoListeners();
+        on_exit srv.stop();
+        assertEq(0, first.id, "the first listener has the ID 0");
+        assertEq(1, second.id);
+
+        srv.stopListener(first.name);
+        hash<auto> left = srv.getListeners();
+        assertEq(1, left.size(), "one listener is left");
+        assertEq(second.name, left.firstValue().name, "the second one");
+    }
+
+    stopByAddressTest() {
+        (HttpServer srv, hash<auto> first, hash<auto> second) = twoListeners();
+        on_exit srv.stop();
+        # the bind address of a listener added on a random port is the node as given and the port that it was given
+        srv.stopListener(sprintf("localhost:%d", first.port));
+        hash<auto> left = srv.getListeners();
+        assertEq(1, left.size(), "one listener is left");
+        assertEq(second.name, left.firstValue().name, "the second one");
+    }
+
+    lastListenerTest() {
+        HttpServer srv(<HttpServerOptionInfo>{"protect_last_listener": True});
+        on_exit srv.stop();
+        hash<auto> first = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        assertEq(0, first.id);
+        # the listener is found, and refused as the last one: not reported as unknown
+        assertThrows("HTTP-SERVER-ERROR", "cannot stop last listener", \srv.stopListener(), first.name);
+        assertEq(1, srv.getListeners().size(), "the listener is still there");
+    }
+
+    otherLookupsTest() {
+        (HttpServer srv, hash<auto> first, hash<auto> second) = twoListeners();
+        on_exit srv.stop();
+        # the log options of the listener, by name and by ID
+        int code = srv.getListenerLogOptions(first.name);
+        assertEq(srv.getListenerLogOptionsID(first.id), code, "the log options by name are those by ID");
+        srv.setListenerLogOptions(first.name, code);
+        assertEq(code, srv.getListenerLogOptions(first.name));
+        assertEq(first.id, srv.getListenerInfoName(first.name).id, "the listener info by name");
+    }
+
+    unknownTest() {
+        (HttpServer srv, hash<auto> first, hash<auto> second) = twoListeners();
+        on_exit srv.stop();
+        assertThrows("INVALID-LISTENER-ERROR", "there is no listener with name or bind address", \srv.stopListener(),
+            "no-such-listener");
+        assertThrows("INVALID-LISTENER-ERROR", "there is no listener with name or bind address", \srv.stopListener(),
+            "127.0.0.1:1");
+        assertThrows("INVALID-LISTENER-ERROR", "there is no listener with name or bind address",
+            \srv.getListenerLogOptions(), "no-such-listener");
+        assertEq(2, srv.getListeners().size(), "no listener was stopped");
+        # a stopped listener is unknown afterwards
+        srv.stopListener(first.name);
+        assertThrows("INVALID-LISTENER-ERROR", "there is no listener with name or bind address", \srv.stopListener(),
+            first.name);
+    }
+
+    duplicateBindTest() {
+        HttpServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> first = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        assertEq(0, first.id);
+        assertThrows("HTTPSERVER-ADDLISTENER-ERROR", "there is already an existing listener with this bind address",
+            \srv.addListener(), <HttpListenerOptionInfo>{"node": "localhost", "service": first.port});
+        assertEq(1, srv.getListeners().size(), "no listener was added");
+    }
+
+    #! a listener added on a random port is renamed to the port that it was given: the stop removes its entry in the
+    #! server's map of bind addresses, so that the port can be bound again
+    rebindAfterStopTest() {
+        # the listener with ID 0, and the listener with ID 1, whose entry stayed in the map after its stop (that of ID 0
+        # was not found, as 0 is false: it was never refused)
+        (HttpServer srv, hash<auto> first, hash<auto> second) = twoListeners();
+        on_exit srv.stop();
+        foreach hash<auto> l in (first, second) {
+            srv.stopListener(l.name);
+            hash<auto> again = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": l.port});
+            assertEq(l.port, again.port, "listener " + l.id.toString() + ": the port is bound again");
+            # a listener is left for the next one: the one that was added
+        }
+    }
+}

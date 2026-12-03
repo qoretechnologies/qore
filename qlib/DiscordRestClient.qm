@@ -89,6 +89,12 @@ printf("%Y\n", ans.body);
     @section discordrestclientrelnotes Release Notes
 
     @subsection discordrestclientv1_1 DiscordRestClient v1.1
+    - the \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection" can
+      be created (it raised \c RUNTIME-OVERLOAD-ERROR): it connects to the connection's gateway with the connection's
+      token, and a \c token constructor option that is not the connection's, a \c wsclient constructor option, or a
+      \c wsclient_options constructor option that names another gateway or sets more than the client's timeouts and
+      retries raises \c DATA-PROVIDER-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>)
     - @ref DiscordRestClient::DiscordRestClient "DiscordRestClient" now honors an explicit \c url option instead of
       always replacing it with the default URL; the API version is appended to the URL if its path has no version
       component, and the default API path is appended to a URL without a path
@@ -476,6 +482,16 @@ DiscordRestClient rest(opts);
     - \c oauth2_grant_type: \c authorization_code
     - \c oauth2_token_url: \c https://oauth2.Discordapis.com/token
 
+    The \c "discordws" data provider subtype connects to the connection's gateway (Discord's gateway, discovered from
+    Discord, unless getGatewayUrl() gives another) with the connection's \c token: a \c "token" constructor option
+    is accepted only if it is the connection's, a \c "wsclient" constructor option (a websocket client of the
+    caller's) is always refused, as an object cannot be shown to be the connection's, and a \c "wsclient_options"
+    constructor option may only hold the options in @ref GatewayClientOptions and a \c "url" that names the
+    connection's gateway (the scheme and host name without regard to case, the default port of the scheme, the
+    gateway's path with or without a trailing \c "/", any query, and no user name or password); any other value
+    raises \c DATA-PROVIDER-ERROR, and a caller that needs another gateway or token uses a connection with them
+    (qore#7887)
+
     @see @ref DiscordRestClient::DiscordRestClient::constructor() for more information on the above options
 */
 public class DiscordRestConnection inherits RestClient::RestConnection {
@@ -499,7 +515,7 @@ public class DiscordRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "type": "int",
                     "desc": "The default API version to use",
@@ -549,6 +565,18 @@ public class DiscordRestConnection inherits RestClient::RestConnection {
                 "options": "ConstructorOptions",
             },
         };
+
+        #! The URL of Discord's gateway, which the \c "discordws" data provider subtype connects to by default
+        /** The subtype discovers the gateway's URL from Discord when it is created; see getGatewayUrl()
+        */
+        const GatewayUrl = "wss://gateway.discord.gg";
+
+        #! The websocket client options that a caller may give the \c "discordws" data provider subtype (qore#7887)
+        /** They set the client's timeouts and connection retries only; any other option in the \c "wsclient_options"
+            constructor option of the subtype, other than a \c "url" that names the connection's gateway, raises
+            \c DATA-PROVIDER-ERROR
+        */
+        const GatewayClientOptions = ("connect_timeout", "timeout", "max_request_retries");
     }
 
     private {
@@ -559,6 +587,12 @@ public class DiscordRestConnection inherits RestClient::RestConnection {
     private:internal {
         #! Data provider subtype lock
         static Mutex subtype_lck();
+
+        #! The default ports of the gateway's URL schemes
+        const GatewayPorts = {
+            "wss": 443,
+            "ws": 80,
+        };
     }
 
     #! creates the DiscordRestConnection object
@@ -652,10 +686,13 @@ public class DiscordRestConnection inherits RestClient::RestConnection {
         providers
         @param constructor_options any additional constructor options required by the data provider
 
-        @return a data provider object for the connection and subtype passed as an argument
+        @return a data provider object for the connection and subtype passed as an argument; the \c "discordws" data
+        provider connects to the connection's gateway (see getGatewayUrl()) with the connection's \c token
 
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not
-        valid
+        valid; the \c "token" constructor option is not the connection's, the \c "wsclient" constructor option is
+        given, or the \c "wsclient_options" constructor option is not a hash, or holds an option that is not in
+        @ref GatewayClientOptions or a \c "url" that names another gateway
     */
     private AbstractDataProvider getDataProviderImpl(string subtype, *hash<auto> constructor_options) {
         *hash<auto> conf = DataProviderSubtypeMap{subtype};
@@ -664,8 +701,122 @@ public class DiscordRestConnection inherits RestClient::RestConnection {
                 "supported subtypes: %y", subtype, keys getDataProviderSubtypes());
         }
         checkSubtypeInfo();
-        hash<auto> opts = getSubtypeOptions(subtype_info{subtype}, constructor_options);
-        return create_object(conf."class", self, opts);
+        # the subtype connects to the connection's gateway with the connection's token: a caller cannot send the token
+        # to another server or replace it, and is told so rather than having its option replaced (qore#7887)
+        *hash<auto> ropts = getRealOptions();
+        *string gateway_url = getGatewayUrl();
+        checkGatewayTarget(subtype, constructor_options, ropts, gateway_url);
+        # the token is the connection's, and the websocket client is always created from the connection's target
+        hash<auto> opts = getSubtypeOptions(subtype_info{subtype},
+            constructor_options - ("token", "wsclient", "wsclient_options")) - ("wsclient", "wsclient_options");
+        # an untyped hash, as the caller's hash can be typed for its values
+        hash<auto> wsopts = {};
+        foreach string key in (GatewayClientOptions) {
+            if (exists constructor_options.wsclient_options{key}) {
+                wsopts{key} = constructor_options.wsclient_options{key};
+            }
+        }
+        if (gateway_url) {
+            wsopts.url = gateway_url;
+        }
+        if (wsopts) {
+            opts.wsclient_options = wsopts;
+        }
+        return create_object(conf."class", opts);
+    }
+
+    #! Returns the URL of the gateway that the \c "discordws" data provider subtype connects to
+    /** @return the URL of the gateway that the \c "discordws" data provider subtype connects to with the
+        connection's token; this base class method returns no value: the subtype then discovers the URL of Discord's
+        gateway (@ref GatewayUrl) from Discord when it is created
+
+        A connection class that connects to another gateway (such as a test server) overrides this method; a caller
+        of the subtype cannot change the gateway (qore#7887)
+    */
+    private *string getGatewayUrl() {
+    }
+
+    #! Refuses data provider subtype options that name another gateway or token (qore#7887)
+    private:internal checkGatewayTarget(string subtype, *hash<auto> constructor_options, *hash<auto> ropts,
+            *string gateway_url) {
+        # the token must be the connection's: a connection without one does not take the caller's
+        auto v = constructor_options.token;
+        if (exists v && v !== "" && (v.typeCode() != NT_STRING || !exists ropts.token || v !== ropts.token)) {
+            throwGatewayTargetError(subtype, "token");
+        }
+        # a websocket client object cannot be shown to connect to the connection's gateway with its token
+        if (exists constructor_options.wsclient) {
+            throwGatewayTargetError(subtype, "wsclient");
+        }
+        v = constructor_options.wsclient_options;
+        if (!exists v) {
+            return;
+        }
+        if (v.typeCode() != NT_HASH) {
+            throwGatewayTargetError(subtype, "wsclient_options");
+        }
+        hash<auto> wsopts = v;
+        if (*list<string> other = keys (wsopts - GatewayClientOptions - "url")) {
+            throwGatewayTargetError(subtype, sprintf("wsclient_options.%s", other[0]));
+        }
+        v = wsopts.url;
+        if (exists v && v !== "" && !isGatewayUrl(v, gateway_url ?? GatewayUrl)) {
+            throwGatewayTargetError(subtype, "wsclient_options.url");
+        }
+    }
+
+    #! Returns @ref True if the given value is a URL that names the given gateway
+    /** The scheme and host names are compared without regard to case, a missing port is the default port of the
+        scheme, a trailing \c "/" of the path and a query are ignored, and a URL with a user name or password is not the
+        gateway's
+    */
+    private:internal static bool isGatewayUrl(auto v, string gateway) {
+        if (v.typeCode() != NT_STRING) {
+            return False;
+        }
+        hash<UrlInfo> u;
+        hash<UrlInfo> g;
+        try {
+            u = parse_url(cast<string>(v));
+            g = parse_url(gateway);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+        if (exists u.username || exists u.password) {
+            return False;
+        }
+        *string scheme = u.protocol ? u.protocol.lwr() : NOTHING;
+        *string gscheme = g.protocol ? g.protocol.lwr() : NOTHING;
+        if (!scheme || scheme != gscheme || !exists GatewayPorts{scheme}) {
+            return False;
+        }
+        return (u.host ?? "").lwr() == (g.host ?? "").lwr()
+            && (u.port ?? GatewayPorts{scheme}) == (g.port ?? GatewayPorts{scheme})
+            && getGatewayPath(u.path) == getGatewayPath(g.path);
+    }
+
+    #! Returns the path of a gateway URL without its query and any trailing \c "/"
+    private:internal static string getGatewayPath(*string path) {
+        if (!path.val()) {
+            return "";
+        }
+        int i = path.find("?");
+        if (i >= 0) {
+            path = path.substr(0, i);
+        }
+        # a trailing "/" names the same resource
+        while (path.val() && path[path.size() - 1] == "/") {
+            path = path.substr(0, path.size() - 1);
+        }
+        return path ?? "";
+    }
+
+    #! Throws the exception for a data provider subtype option that names another gateway or token (qore#7887)
+    private:internal throwGatewayTargetError(string subtype, string option) {
+        # the value of the option is not given, as it can hold the token
+        throw "DATA-PROVIDER-ERROR", sprintf("discord connection %y: the %y data provider connects to the "
+            "connection's gateway with the connection's token; the %y option names another target or token or is not "
+            "supported; use a connection with that target instead", name, subtype, option);
     }
 
     #! Returns a hash of supported data provider subtypes

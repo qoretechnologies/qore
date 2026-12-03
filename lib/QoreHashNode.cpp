@@ -1627,6 +1627,23 @@ int qore_hash_private::setKeyValueLexical(QoreHashNode& hash, const char* key, Q
     return ha.assign(value, sdh, xsink, policy);
 }
 
+int qore_hash_private::setKeyValueAsStored(QoreHashNode& hash, const char* key, QoreValue value,
+        ExceptionSink* xsink) {
+    // a deleted object is no value for the member's type, which would refuse it (qore#7760, qore#7779): it is kept
+    // as the object that the runtime API was given; any object is stored without the member's type check, as its
+    // state can change between a check of it and the assignment, which checks it again (another thread can delete
+    // it); any other value is assigned as usual
+    if (value.getType() == NT_OBJECT) {
+        bool created;
+        HashMember* om = hash.priv->findCreateMemberFor(key, value, xsink, created);
+        hash_assignment_priv ha(*hash.priv, om, created);
+        // a value that the member had is released as an assignment releases it
+        ValueHolder old(ha.swap(value), xsink);
+        return 0;
+    }
+    return hash.setKeyValue(key, value, xsink);
+}
+
 void qore_hash_private::discardUnstoredValue(QoreValue value, ExceptionSink* xsink) {
     if (xsink) {
         value.discard(xsink);
@@ -1868,7 +1885,8 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
             if (fbh.elideElements(str, count, size())) {
                 break;
             }
-            str.sprintf("%s: ", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(": ");
             if (hi.get().getAsString(str, foff, xsink))
                 return -1;
             if (!hi.last())
@@ -1897,7 +1915,8 @@ int QoreHashNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink) c
             ++count;
             if (indent > 0)
                 str.addch(' ', indent);
-            str.sprintf("%s:", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(':');
             if (q_yaml_block_entry_value(str, hi.get(), foff - 2, xsink)) {
                 return -1;
             }

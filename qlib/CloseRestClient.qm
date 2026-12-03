@@ -255,7 +255,7 @@ public class CloseRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Close API key for authentication",
                     "type": "string",
                     "desc": "The Close API key for HTTP Basic authentication "

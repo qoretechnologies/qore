@@ -31,6 +31,23 @@
 // Extern declaration for hashdecl (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclIsolationForestResult;
 
+// reads the integer option @p key into @p out when it is set; returns -1 after raising @p err if the value is outside
+// @p lo to @p hi (qore#7853), else 0
+static int ifIntOption(const QoreHashNode* options, const char* key, int64 lo, int64 hi, int64& out,
+        const char* err, ExceptionSink* xsink) {
+    QoreValue v = options->getKeyValue(key);
+    if (v.isNullOrNothing()) {
+        return 0;
+    }
+    int64 val = v.getAsBigInt();
+    if (val < lo || val > hi) {
+        xsink->raiseException(err, "%s must be in " QLLD " to " QLLD "; got " QLLD, key, lo, hi, val);
+        return -1;
+    }
+    out = val;
+    return 0;
+}
+
 //! The IsolationForest class implements the Isolation Forest anomaly detection algorithm
 /** Isolation Forest detects anomalies by randomly partitioning data. Anomalous points
     are isolated in fewer partitions (shorter path lengths) than normal points.
@@ -59,16 +76,22 @@ hash<IsolationForestResult> result = iforest.score({"temperature": 85.0, "pressu
 printf("Anomaly score: %f, is anomaly: %y\n", result.anomaly_score, result.is_anomaly);
     @endcode
 
+    @par Values that are not numbers
+    A feature value that is not a number (\c NaN, also a null or missing value) is not used to choose the split
+    point of a node and goes to the right branch of every split, both in training and in scoring.  The split point
+    of a feature whose values include an infinite value is drawn from the finite part of its range.
+
 */
 qclass IsolationForest [arg=QoreIsolationForest* iforest; ns=Qore::ML; vparent=AbstractMLAnomalyDetector];
 
 //! Creates an IsolationForest with the given options
 /** @param options a hash with the following optional keys:
-    - \c n_trees (int): number of isolation trees to build (default: 100)
-    - \c sample_size (int): number of samples to use for each tree (default: 256)
-    - \c max_depth (int): maximum tree depth; 0 = auto (ceil(log2(sample_size))) (default: 0)
+    - \c n_trees (int): number of isolation trees to build (default: 100); 1 to 2147483647
+    - \c sample_size (int): number of samples to use for each tree (default: 256); 2 to 2147483647
+    - \c max_depth (int): maximum tree depth; 0 or a negative value = auto (ceil(log2(sample_size))) (default: 0);
+      -2147483648 to 2147483647
     - \c threshold (float): anomaly score threshold for the is_anomaly flag (default: 0.5)
-    - \c seed (int): random seed for reproducibility; 0 = random (default: 0)
+    - \c seed (int): random seed for reproducibility; 0 = random (default: 0); 0 to 4294967295
 
     @par Example:
     @code{.py}
@@ -85,26 +108,17 @@ IsolationForest::constructor(*hash<auto> options) {
     int64 seed = 0;
 
     if (options) {
+        const char* err = "ML-ISOLATION-FOREST-ERROR";
+        if (ifIntOption(options, "n_trees", 1, 2147483647LL, n_trees, err, xsink)
+            || ifIntOption(options, "sample_size", 2, 2147483647LL, sample_size, err, xsink)
+            || ifIntOption(options, "max_depth", -2147483648LL, 2147483647LL, max_depth, err, xsink)
+            || ifIntOption(options, "seed", 0, 4294967295LL, seed, err, xsink)) {
+            return;
+        }
         QoreValue v;
-        v = options->getKeyValue("n_trees");
-        if (!v.isNullOrNothing()) {
-            n_trees = v.getAsBigInt();
-        }
-        v = options->getKeyValue("sample_size");
-        if (!v.isNullOrNothing()) {
-            sample_size = v.getAsBigInt();
-        }
-        v = options->getKeyValue("max_depth");
-        if (!v.isNullOrNothing()) {
-            max_depth = v.getAsBigInt();
-        }
         v = options->getKeyValue("threshold");
         if (!v.isNullOrNothing()) {
             threshold = v.getAsFloat();
-        }
-        v = options->getKeyValue("seed");
-        if (!v.isNullOrNothing()) {
-            seed = v.getAsBigInt();
         }
     }
 
@@ -156,8 +170,8 @@ nothing IsolationForest::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    iforest->setFieldNames(field_names);
-    iforest->fit(matrix, xsink);
+    // the field names are set only when the fit succeeds
+    iforest->fit(matrix, xsink, &field_names);
 }
 
 //! Trains the model on a numeric matrix
@@ -195,17 +209,14 @@ hash<IsolationForestResult> result = iforest.score({"temperature": 85.0, "pressu
     @throw ML-ISOLATION-FOREST-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<IsolationForestResult> IsolationForest::score(hash<auto> record) {
-    const std::vector<std::string>& field_names = iforest->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
-            "model was fitted with fitMatrix(); use scoreMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*iforest);
+    RowVectorXd point;
+    if (iforest->getRecordRow(lk, record, point, "ML-ISOLATION-FOREST-ERROR",
+            "model was fitted with fitMatrix(); use scoreMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return iforest->score(point, xsink);
+    return iforest->scoreLocked(lk, point, xsink);
 }
 
 //! Scores multiple rows in matrix form
@@ -287,10 +298,12 @@ list<list<hash<auto>>> IsolationForest::getTrees() {
     @throw ML-ISOLATION-FOREST-ERROR if the model has not been fitted
 */
 int IsolationForest::getActualSampleSize() {
-    if (!iforest->isFitted()) {
+    // the check and the value under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*iforest);
+    if (!iforest->isFitted(lk)) {
         xsink->raiseException("ML-ISOLATION-FOREST-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
         return QoreValue();
     }
-    return iforest->getActualSampleSize();
+    return iforest->getActualSampleSize(lk);
 }

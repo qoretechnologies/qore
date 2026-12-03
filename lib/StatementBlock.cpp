@@ -496,13 +496,21 @@ int StatementBlock::execIntern(RuntimeConfig& rc, QoreValue& return_value, Excep
                 }
             }
             stmt_rc = i->exec(rc, return_value, xsink);
-            if (*xsink && tlpd->runtimeCheck()) {
-                tlpd->dbgException(i, xsink);
+            if (*xsink) {
+                if (tlpd->runtimeCheck()) {
+                    tlpd->dbgException(i, xsink);
+                }
+                // the block ends with the exception, as the top-level block does (TopLevelStatementBlock::execImpl()):
+                // a statement entered with the exception pending does not run, but its entry checks the stack, which
+                // raised STACK-LIMIT-EXCEEDED again for each remaining statement of each block that the exception
+                // leaves when the stack limit was reached in a statement (qore#8171)
                 if (*xsink) {
                     break;
                 }
             }
-            if (stmt_rc) break;
+            if (stmt_rc) {
+                break;
+            }
         }
     }
     return obe ? execExitHandlers(rc, stmt_rc, return_value, xsink) : stmt_rc;
@@ -972,7 +980,12 @@ int TopLevelStatementBlock::parseInit() {
     //printd(5, "TopLevelStatementBlock::parseInit(rns=%p) first=%d\n", &rns, first);
 
     // resolve global variables before initializing the top-level statements
-    if (!qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchies()) {
+    bool resolved = qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchies();
+
+    // then the typedefs and the types of the global variables, which code reads when it is parse-initialized; also
+    // after a failure, as the parse commit initializes the code of the namespaces then too
+    int decl_err = qore_root_ns_private::get(*getRootNS())->parseInitDeclarationTypes();
+    if (!resolved) {
         return -1;
     }
 
@@ -986,6 +999,9 @@ int TopLevelStatementBlock::parseInit() {
     QoreParseContext parse_context;
     parse_context.setFlags(PF_TOP_LEVEL);
     int err = parseInitIntern(parse_context, hwm);
+    if (decl_err && !err) {
+        err = -1;
+    }
 
     //printd(5, "TopLevelStatementBlock::parseInit(rns=%p) first=%d, lvids=%d\n", &rns, first, parse_context.lvids);
 
@@ -1155,6 +1171,57 @@ private:
     RuntimeConfig* rc = nullptr;
     QoreParseOptions old_rc_po;
 };
+
+//! The nested local variables of top-level code that its compiled code runs with (qore#8324)
+/** They are uninstantiated in reverse order when they are released.  An instantiation that fails (std::bad_alloc)
+    leaves none of the variables instantiated before it on the thread's stack: until all of them are instantiated
+    (instantiated()), they are uninstantiated when the instantiation is left with an exception; afterwards only
+    release() uninstantiates them, as the compiled code that runs with them leaves the stack as it found it only when
+    it returns
+*/
+class ToplevelNestedLocals {
+public:
+    ToplevelNestedLocals(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    ~ToplevelNestedLocals() {
+        if (!complete) {
+            release();
+        }
+    }
+
+    //! instantiates the variable, which is uninstantiated with the others
+    /** @throw std::bad_alloc if the variable cannot be instantiated
+    */
+    void instantiate(LocalVar* lv, const QoreParseOptions& po) {
+        // recorded first, so that a vector that cannot grow leaves the variable uninstantiated
+        locals.push_back(lv);
+        try {
+            lv->instantiate(po);
+        } catch (...) {
+            locals.pop_back();
+            throw;
+        }
+    }
+
+    //! called when all of the variables are instantiated
+    void instantiated() {
+        complete = true;
+    }
+
+    //! uninstantiates the variables in reverse order
+    void release() {
+        for (size_t i = locals.size(); i; --i) {
+            locals[i - 1]->uninstantiate(xsink);
+        }
+        locals.clear();
+    }
+
+private:
+    std::vector<LocalVar*> locals;
+    ExceptionSink* xsink;
+    bool complete = false;
+};
 }
 
 int TopLevelStatementBlock::execImpl(QoreValue& return_value, ExceptionSink* xsink) {
@@ -1222,13 +1289,13 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                     toplevel_set.insert(toplevel_lvars->lv[i]);
                 }
             }
-            std::vector<LocalVar*> nested_locals;
+            ToplevelNestedLocals nested_locals(xsink);
             for (LocalVar* lv : cached_toplevel_aot_ctx->runtime_body_locals) {
                 if (toplevel_set.count(lv) == 0 && !lv->closureUse()) {
-                    lv->instantiate(runtime_parse_options);
-                    nested_locals.push_back(lv);
+                    nested_locals.instantiate(lv, runtime_parse_options);
                 }
             }
+            nested_locals.instantiated();
 
             uint64_t result_bits = 0;
             {
@@ -1247,9 +1314,7 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
             }
 
             // Uninstantiate nested locals after AOT execution (reverse order)
-            for (auto it = nested_locals.rbegin(); it != nested_locals.rend(); ++it) {
-                (*it)->uninstantiate(xsink);
-            }
+            nested_locals.release();
 
             QoreValue result;
             std::memcpy(&result, &result_bits, sizeof(result));
@@ -1307,105 +1372,113 @@ int TopLevelStatementBlock::execImpl(RuntimeConfig& rc, QoreValue& return_value,
                     std::string unique_name = std::string("_toplevel@")
                         + std::to_string((uintptr_t)this) + "_"
                         + std::to_string(toplevel_counter.fetch_add(1));
-                    QoreIRFunction* func = new QoreIRFunction(unique_name.c_str());
-                    // Owning program for the per-Program background-compile drain (always).
-                    func->pgm = pgm;
-                    func->pgm_id = pgm->getProgramId();
-                    // top-level code runs without a class context in its Program (issue #5824)
-                    func->static_call_context = true;
-                    // Debug-step hook context (issue #5352): the top-level block can run as
-                    // JIT-compiled native code (executeWithFallback), so record its own
-                    // StatementBlock and the program's attached-debugger slot to enable the
-                    // per-statement dbgStep hook for top-level code too.  Skip entirely when
-                    // the program forbids debugging (PO_NO_DEBUGGING) so non-debuggable code
-                    // pays zero per-statement overhead (leaving these null no-ops the hook).
-                    if (qore_program_private::get(*pgm)->checkAllowDebugging(nullptr)) {
-                        func->source_statement_block = this;
-                        func->source_dpgm_addr = const_cast<void*>(static_cast<const void*>(
-                                qore_program_private::get(*pgm)->getAttachedDebugProgramAddr()));
-                    }
-
-                    // Collect nested body locals from the statement tree.  Root
-                    // top-level locals remain owned by QoreProgram and must not
-                    // be managed as lexical block locals by the compiled body.
-                    collectAllStatementLocals(this, func->all_body_locals);
-                    removeBlockLocalsFromBodyLocals(this, func->all_body_locals);
-                    for (LocalVar* lv : func->all_body_locals) {
-                        // Match the runtime wrapper below: nested captured locals are
-                        // instantiated at their lexical scope, not at native entry.
-                        // An entry load can create an inner CVV below its loop counter
-                        // and make the body's cleanup pop the counter on every iteration.
-                        if (!lv->closureUse()) {
-                            func->pre_instantiated_locals.insert(reinterpret_cast<const void*>(lv));
+                    auto lower = [&](bool native) -> QoreIRFunction* {
+                        QoreIRFunction* func = new QoreIRFunction(unique_name.c_str());
+                        func->native_throw_terminates = native;
+                        // Owning program for the per-Program background-compile drain (always).
+                        func->pgm = pgm;
+                        func->pgm_id = pgm->getProgramId();
+                        // top-level code runs without a class context in its Program (issue #5824)
+                        func->static_call_context = true;
+                        // Debug-step hook context (issue #5352): the top-level block can run as
+                        // JIT-compiled native code (executeWithFallback), so record its own
+                        // StatementBlock and the program's attached-debugger slot to enable the
+                        // per-statement dbgStep hook for top-level code too.  Skip entirely when
+                        // the program forbids debugging (PO_NO_DEBUGGING) so non-debuggable code
+                        // pays zero per-statement overhead (leaving these null no-ops the hook).
+                        if (qore_program_private::get(*pgm)->checkAllowDebugging(nullptr)) {
+                            func->source_statement_block = this;
+                            func->source_dpgm_addr = const_cast<void*>(static_cast<const void*>(
+                                    qore_program_private::get(*pgm)->getAttachedDebugProgramAddr()));
                         }
-                        func->reserveLocalSlot(lv);
-                    }
-                    if (const LVList* top_lvars = getLVList()) {
-                        for (unsigned i = 0; i < top_lvars->size(); ++i) {
-                            func->pre_instantiated_locals.insert(reinterpret_cast<const void*>(top_lvars->lv[i]));
-                            func->reserveLocalSlot(top_lvars->lv[i]);
+
+                        // Collect nested body locals from the statement tree.  Root
+                        // top-level locals remain owned by QoreProgram and must not
+                        // be managed as lexical block locals by the compiled body.
+                        collectAllStatementLocals(this, func->all_body_locals);
+                        removeBlockLocalsFromBodyLocals(this, func->all_body_locals);
+                        for (LocalVar* lv : func->all_body_locals) {
+                            // Match the runtime wrapper below: nested captured locals are
+                            // instantiated at their lexical scope, not at native entry.
+                            // An entry load can create an inner CVV below its loop counter
+                            // and make the body's cleanup pop the counter on every iteration.
+                            if (!lv->closureUse()) {
+                                func->pre_instantiated_locals.insert(reinterpret_cast<const void*>(lv));
+                            }
+                            func->reserveLocalSlot(lv);
                         }
-                    }
+                        if (const LVList* top_lvars = getLVList()) {
+                            for (unsigned i = 0; i < top_lvars->size(); ++i) {
+                                func->pre_instantiated_locals.insert(reinterpret_cast<const void*>(top_lvars->lv[i]));
+                                func->reserveLocalSlot(top_lvars->lv[i]);
+                            }
+                        }
 
-                    QoreIRBuilder builder(func);
-                    auto* entry = func->createBlock("entry");
-                    builder.setBlock(entry);
+                        QoreIRBuilder builder(func);
+                        auto* entry = func->createBlock("entry");
+                        builder.setBlock(entry);
 
-                    QoreParseContext parse_context(pgm);
-                    QoreIRLowering lowering(builder, &parse_context);
-                    std::string error;
-                    if (!lowering.lowerStatementBlock(this, error)) {
-                        toplevel_ir_failed = true;
-                        toplevel_ir_fail_reason = std::string("lowering: ") + error;
-                        delete func;
-                        printd(1, "IR lowering failed: %s\n", error.c_str());
-                        qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
-                        return;
-                    }
-                    if (!irBlockHasTerminator(builder.getBlock())) {
-                        builder.createReturnNothing();
-                    }
-                    if (!QoreIRVerifier::verify(*func, error)) {
-                        toplevel_ir_failed = true;
-                        toplevel_ir_fail_reason = std::string("verification: ") + error;
-                        delete func;
-                        printd(1, "IR verification failed: %s\n", error.c_str());
-                        qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
-                        return;
-                    }
+                        QoreParseContext parse_context(pgm);
+                        QoreIRLowering lowering(builder, &parse_context);
+                        std::string error;
+                        if (!lowering.lowerStatementBlock(this, error)) {
+                            toplevel_ir_failed = true;
+                            toplevel_ir_fail_reason = std::string("lowering: ") + error;
+                            delete func;
+                            printd(1, "IR lowering failed: %s\n", error.c_str());
+                            qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
+                            return nullptr;
+                        }
+                        if (!irBlockHasTerminator(builder.getBlock())) {
+                            builder.createReturnNothing();
+                        }
+                        if (!QoreIRVerifier::verify(*func, error)) {
+                            toplevel_ir_failed = true;
+                            toplevel_ir_fail_reason = std::string("verification: ") + error;
+                            delete func;
+                            printd(1, "IR verification failed: %s\n", error.c_str());
+                            qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
+                            return nullptr;
+                        }
 
-                    // Compute slot IDs and embed them into instructions for fast array access
-                    // This must happen BEFORE compileAllHandlerIRs() to ensure parent slots are populated
-                    func->computeSlotIdsAndEmbed();
+                        // Compute slot IDs and embed them into instructions for fast array access
+                        // This must happen BEFORE compileAllHandlerIRs() to ensure parent slots are populated
+                        func->computeSlotIdsAndEmbed();
 
-                    // Phase A4: Compile all handler bodies to separate IR functions and attach to OnBlockExit instructions
-                    // This must happen AFTER computeSlotIdsAndEmbed() so handlers can be compiled with correct parent context.
-                    std::string handler_compile_error;
-                    int handlers_compiled = lowering.compileAllHandlerIRs(handler_compile_error);
-                    if (handlers_compiled < 0) {
-                        toplevel_ir_failed = true;
-                        toplevel_ir_fail_reason = std::string("handler lowering: ") + handler_compile_error;
-                        delete func;
-                        printd(1, "Top-level handler compilation failed: %s\n", handler_compile_error.c_str());
-                        qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
-                        return;
+                        // Phase A4: Compile all handler bodies to separate IR functions and attach to OnBlockExit instructions
+                        // This must happen AFTER computeSlotIdsAndEmbed() so handlers can be compiled with correct parent context.
+                        std::string handler_compile_error;
+                        int handlers_compiled = lowering.compileAllHandlerIRs(handler_compile_error);
+                        if (handlers_compiled < 0) {
+                            toplevel_ir_failed = true;
+                            toplevel_ir_fail_reason = std::string("handler lowering: ") + handler_compile_error;
+                            delete func;
+                            printd(1, "Top-level handler compilation failed: %s\n", handler_compile_error.c_str());
+                            qore_program_private::get(*pgm)->recordIRFallback(toplevel_ir_fail_reason);
+                            return nullptr;
+                        }
+                        // NOTE: do NOT call func->computeIROnlyLocals() for top-level code.
+                        // Top-level locals are accessible by any called function/sub through the
+                        // thread-local variable stack, but the IR-only analysis doesn't track
+                        // cross-function access.  Marking a top-level local as IR-only would cause
+                        // StoreLocal to only update the IR cache without syncing to the thread-local
+                        // stack, making the variable invisible to called functions.
+                        // the interpreter makes the check of a call's target in the load of the target, as for the code
+                        // of a function (UserVariantBase::lowerIRFunction(); issues #5784, #5824)
+                        qore_ir_fuse_call_target_checks(*func);
+                        qore_ir_compact_source_statement_ends(*func);
+                        // the options of the code, which the lowered code runs with, as the code of a function runs with
+                        // those of its declaration (see execIR())
+                        if (!statement_list.empty()) {
+                            cached_toplevel_ir_po = toplevelCodeParseOptions();
+                            cached_toplevel_ir_po_set = true;
+                        }
+                        return func;
+                    };
+                    cached_toplevel_ir = lower(false);
+                    if (cached_toplevel_ir && cached_toplevel_ir->has_throw_dismissal) {
+                        cached_toplevel_ir->native_throw_body.reset(lower(true));
                     }
-                    // NOTE: do NOT call func->computeIROnlyLocals() for top-level code.
-                    // Top-level locals are accessible by any called function/sub through the
-                    // thread-local variable stack, but the IR-only analysis doesn't track
-                    // cross-function access.  Marking a top-level local as IR-only would cause
-                    // StoreLocal to only update the IR cache without syncing to the thread-local
-                    // stack, making the variable invisible to called functions.
-                    // the interpreter makes the check of a call's target in the load of the target, as for the code
-                    // of a function (UserVariantBase::lowerIRFunction(); issues #5784, #5824)
-                    qore_ir_fuse_call_target_checks(*func);
-                    // the options of the code, which the lowered code runs with, as the code of a function runs with
-                    // those of its declaration (see execIR())
-                    if (!statement_list.empty()) {
-                        cached_toplevel_ir_po = toplevelCodeParseOptions();
-                        cached_toplevel_ir_po_set = true;
-                    }
-                    cached_toplevel_ir = func;
                 });
                 ir_func = cached_toplevel_ir;
             }
@@ -1560,13 +1633,13 @@ int TopLevelStatementBlock::execIR(QoreIRFunction* ir_func, bool use_jit, const 
             toplevel_set.insert(toplevel_lvars->lv[i]);
         }
     }
-    std::vector<LocalVar*> nested_locals;
+    ToplevelNestedLocals nested_locals(xsink);
     for (LocalVar* lv : ir_func->all_body_locals) {
         if (toplevel_set.count(lv) == 0 && !lv->closureUse()) {
-            lv->instantiate(runtime_parse_options);
-            nested_locals.push_back(lv);
+            nested_locals.instantiate(lv, runtime_parse_options);
         }
     }
+    nested_locals.instantiated();
 
     std::string error;
     if (use_jit) {
@@ -1587,9 +1660,7 @@ int TopLevelStatementBlock::execIR(QoreIRFunction* ir_func, bool use_jit, const 
     }
 
     // Uninstantiate nested locals after JIT execution (reverse order)
-    for (auto it = nested_locals.rbegin(); it != nested_locals.rend(); ++it) {
-        (*it)->uninstantiate(xsink);
-    }
+    nested_locals.release();
 
     if (ok && !*xsink) {
         return_value = ir_return_value;

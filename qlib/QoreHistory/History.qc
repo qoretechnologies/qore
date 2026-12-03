@@ -307,8 +307,13 @@ public class History {
         If the file does not exist or is empty, existing entries are cleared.
 
         @param path the file path to load from
+
+        @throw PERMISSION-DENIED the calling code (or the code that a lent object was lent to) is restricted from
+        the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see @ref Util::check_caller_file_access())
     */
     nothing load(string path) {
+        # the path is the caller's (qore#6980); refused before the entries are cleared
+        check_caller_file_access(sprintf("the history file %y", path));
         items = ();
         resetNavigation();
         binary data;
@@ -355,8 +360,13 @@ public class History {
         security.
 
         @param path the file path to save to
+
+        @throw PERMISSION-DENIED the calling code (or the code that a lent object was lent to) is restricted from
+        the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see @ref Util::check_caller_file_access())
     */
     nothing save(string path) {
+        # the path is the caller's (qore#6980)
+        check_caller_file_access(sprintf("the history file %y", path));
         string tmp_path = path + ".tmp." + string(getpid());
         try {
             {

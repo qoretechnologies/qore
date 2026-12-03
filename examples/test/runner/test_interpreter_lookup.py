@@ -56,6 +56,11 @@ ARGV_ALLOWED = {
     "examples/test/QoreBuildTree.qm": "checks whether there is a command line at all",
     # its worker is the test itself, run with its whole command line (the script's own arguments after the script)
     "examples/test/qlib/DataProvider/PipelineMemory.qtest": "runs itself as its worker with its own command line",
+    # library modules whose code reads the process-information variables of their own Program (qore#6954)
+    "examples/test/qore/functions/user-functional-domains/module-domains-process-info/Q6954ProcInfo.qm":
+        "a library module that reads its own Program's QORE_ARGV for its callers",
+    "examples/test/qore/functions/user-functional-domains/module-domains-process-info/Q6954NoInfo.qm":
+        "a library module that reads its own Program's QORE_ARGV for its callers",
 }
 
 

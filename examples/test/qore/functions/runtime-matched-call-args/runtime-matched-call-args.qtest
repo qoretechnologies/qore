@@ -1,0 +1,45 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class RuntimeMatchedCallArgsTest
+
+#! Calls whose variant is matched at run time give the same results and release their arguments in the same order in
+#! every mode
+/** A call whose argument's type is not known to be the type of the parameter when it is parsed (the element of a list
+    given to a parameter of the element's type, which the list can hold NOTHING for) is matched at run time; the IR
+    interpreter and native code take its argument list from the thread's spare implicit argument lists and give it back
+    when nothing kept it (qore#8056).  The worker makes such calls with objects, ints and strings, an overloaded
+    function, a callee that keeps the arguments of its call (argv, also in a closure), an argument whose destructor
+    makes such calls while it is released, a callee that raises an exception, arguments that the parameter does not
+    accept, a callee that changes its parameter, recursion, a call of more arguments than a spare list holds and calls
+    in threads; its output, which logs the destructions in order, must be the same in every execution mode and on the
+    IR tier
+*/
+class RuntimeMatchedCallArgsTest inherits QUnit::Test {
+    constructor() : Test("RuntimeMatchedCallArgsTest", "1.0") {
+        addTestCase("calls matched at run time", \runtimeMatchedCallsTest());
+        set_return_value(main());
+    }
+
+    runtimeMatchedCallsTest() {
+        string qore = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir();
+        string worker = dir + "/runtime-matched-call-args-worker.q";
+        string expected = ReadOnlyFile::readTextFile(dir + "/runtime-matched-call-args.expected");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("'%s' --exec-mode=%s '%s'", qore, mode, worker));
+            assertEq(expected, out, mode);
+        }
+        string out = ExecModeHarness::run_ir_tier(sprintf("'%s' --exec-mode=tiered '%s'", qore, worker));
+        assertEq(expected, out, "ir tier");
+    }
+}

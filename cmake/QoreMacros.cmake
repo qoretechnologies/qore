@@ -498,10 +498,23 @@ function(QORE_QCC_SIDECAR_FLAGS _out_var _output)
     set(${_out_var} ${_flags} PARENT_SCOPE)
 endfunction()
 
+# The identity that names a source's objects and sidecars: the same rule as qore_aot_script_source_id() in libqore,
+# which names the objects of a batch compile (qcc -c --output-dir).  It is the real path with every byte outside
+# [A-Za-z0-9_] replaced by "_"; when that is longer than 128 bytes (QORE_AOT_SOURCE_ID_MAX), it is "_h", the first 32
+# hex digits of the SHA-256 digest of the real path, "_" and the last 93 bytes of the replaced path, so that the file
+# names derived from it fit within the file-name limit (NAME_MAX) whatever the length of the path (qore#8136)
 function(QORE_QCC_SOURCE_ID _out_var _path)
     get_filename_component(_qore_qcc_source_id_abs "${_path}" ABSOLUTE)
     get_filename_component(_qore_qcc_source_id_real "${_qore_qcc_source_id_abs}" REALPATH)
     string(REGEX REPLACE "[^A-Za-z0-9_]" "_" _qore_qcc_source_id "${_qore_qcc_source_id_real}")
+    string(LENGTH "${_qore_qcc_source_id}" _qore_qcc_source_id_len)
+    if (_qore_qcc_source_id_len GREATER 128)
+        string(SHA256 _qore_qcc_source_id_hash "${_qore_qcc_source_id_real}")
+        string(SUBSTRING "${_qore_qcc_source_id_hash}" 0 32 _qore_qcc_source_id_hash)
+        math(EXPR _qore_qcc_source_id_tail "${_qore_qcc_source_id_len} - 93")
+        string(SUBSTRING "${_qore_qcc_source_id}" ${_qore_qcc_source_id_tail} -1 _qore_qcc_source_id)
+        set(_qore_qcc_source_id "_h${_qore_qcc_source_id_hash}_${_qore_qcc_source_id}")
+    endif ()
     set(${_out_var} "${_qore_qcc_source_id}" PARENT_SCOPE)
 endfunction()
 
@@ -1415,6 +1428,19 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                         ${_qore_qcc_direct_dep_source_content_digest})
                 endif ()
             endforeach()
+            # Ninja decides which edges are dirty when the build starts, so the aggregate contract, which the build
+            # rewrites (qcc writes it with the object, and the coordinator, which runs before this recipe, when it
+            # compiles a stale component), is this recipe's byproduct there: Ninja checks it again when the recipe
+            # has run (restat), and a script aggregate that depends on it runs when it changed and only then.  A
+            # Makefile generator checks a prerequisite when it reaches it, after this recipe, and gets the rule
+            # without a prerequisite below instead.  Only the script aggregates read this contract; the compile and
+            # declaration contracts, which the members of the group read, keep their rules with each generator: the
+            # coordinator compiles the consumers of a changed contract itself, and as byproducts they would make the
+            # recipes of a cyclic component depend on each other (qore#8175).
+            set(_qore_qcc_aggregate_contract_byproduct)
+            if (CMAKE_GENERATOR MATCHES "Ninja")
+                set(_qore_qcc_aggregate_contract_byproduct ${_qore_qcc_output}.aggregate-contract.stamp)
+            endif ()
             add_custom_command(OUTPUT ${_qore_qcc_stamp}
                 BYPRODUCTS
                     ${_qore_qcc_output}
@@ -1424,6 +1450,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                     ${_qore_qcc_output}.content.stamp
                     ${_qore_qcc_output}.source.manifest.json
                     ${_qore_qcc_output}.source-parse-defines
+                    ${_qore_qcc_aggregate_contract_byproduct}
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_QORE_QCO_OUTPUT_DIR}
                 COMMAND ${CMAKE_COMMAND} -E env
                     "QORE_QCC_BATCH_BOOTSTRAP_STAMP=${_qore_qcc_bootstrap_stamp}"
@@ -1475,10 +1502,12 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
             # This content-preserving contract is the aggregate's semantic
             # dependency. Like the compile contract above, it must not inherit
             # the always-touched object success stamp as a timestamp input.
-            add_custom_command(
-                OUTPUT ${_qore_qcc_output}.aggregate-contract.stamp
-                COMMAND ${CMAKE_COMMAND} -E true
-                VERBATIM)
+            if (NOT _qore_qcc_aggregate_contract_byproduct)
+                add_custom_command(
+                    OUTPUT ${_qore_qcc_output}.aggregate-contract.stamp
+                    COMMAND ${CMAKE_COMMAND} -E true
+                    VERBATIM)
+            endif ()
             # The declaration contract consumers depend on, the same way.
             add_custom_command(
                 OUTPUT ${_qore_qcc_output}.declaration-contract.stamp
@@ -2296,6 +2325,16 @@ function(QORE_INSTALL_MODULE_DOXYGEN_TAG _module _tagfile)
         OPTIONAL COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 endfunction()
 
+# Doxyfile lists are whitespace-delimited. Quote each path before joining the CMake list.
+function(_qore_doxygen_paths output)
+    set(_paths)
+    foreach(_path IN LISTS ARGN)
+        list(APPEND _paths "\"${_path}\"")
+    endforeach()
+    list(JOIN _paths " " _value)
+    set(${output} "${_value}" PARENT_SCOPE)
+endfunction()
+
 # Configure external-module documentation with the installed language index and
 # only existing image directories. Keep TAGFILES supplied by the module intact.
 function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
@@ -2332,6 +2371,16 @@ function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
                 " \"${_tag}=${QORE_DOXYGEN_MODULE_URL}/${_module}/html\"")
         endif()
     endforeach()
+    # Some external templates supply the outer quotes around the INPUT placeholder themselves.
+    # Preserve the individual path boundaries without doubling those quotes.
+    if(_dox_input MATCHES "^\"(.*)\"$")
+        set(_input_without_outer_quotes "${CMAKE_MATCH_1}")
+        file(STRINGS "${_template_absolute}" _quoted_input
+            REGEX "^[ \t]*INPUT[ \t]*=[ \t]*\"@_dox_input@\"")
+        if(_quoted_input)
+            set(_dox_input "${_input_without_outer_quotes}")
+        endif()
+    endif()
     configure_file("${_template}" "${_output}" @ONLY)
     foreach(_image IN LISTS QORE_DOXYGEN_IMAGES)
         file(APPEND "${_output}" "\nHTML_EXTRA_FILES += \"${_image}\"\n")
@@ -2378,10 +2427,9 @@ MACRO (QORE_BINARY_MODULE_INTERN2 _module_name _version _install_suffix _mod_suf
     endif()
 
     if (DEFINED MODULE_DOX_INPUT)
-        string(REPLACE ";" " " MODULE_DOX_INPUT_STR "${MODULE_DOX_INPUT}")
-        set(_dox_input ${MODULE_DOX_INPUT_STR})
+        _qore_doxygen_paths(_dox_input ${MODULE_DOX_INPUT})
     else ()
-        set(_dox_input ${CMAKE_BINARY_DIR})
+        _qore_doxygen_paths(_dox_input "${CMAKE_BINARY_DIR}")
     endif ()
 
     # standard repeating stuff for modules
@@ -2444,7 +2492,14 @@ MACRO (QORE_BINARY_MODULE_INTERN2 _module_name _version _install_suffix _mod_suf
 
     if (APPLE)
         # It should allow to use full path in the module reference itself. otool -L /path/to/module.qmod, 1st line.
-        set_target_properties(${_module_name} PROPERTIES INSTALL_NAME_DIR ${QORE_MODULES_DIR})
+        # the install name is a path of the installed library, which a relative install directory names below the
+        # configured prefix (qore#7849)
+        if (IS_ABSOLUTE "${QORE_MODULES_DIR}")
+            set_target_properties(${_module_name} PROPERTIES INSTALL_NAME_DIR ${QORE_MODULES_DIR})
+        else()
+            set_target_properties(${_module_name} PROPERTIES INSTALL_NAME_DIR
+                "${CMAKE_INSTALL_PREFIX}/${QORE_MODULES_DIR}")
+        endif()
     endif (APPLE)
     set_target_properties(${_module_name} PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
 
@@ -2971,9 +3026,13 @@ FUNCTION (_qore_qmod_source_check_target)
     foreach (_qmod IN LISTS _qmods)
         list(APPEND _stamps ${_qmod}.sources.stamp)
     endforeach()
+    # the target runs in every build, and touches a stamp after the script, from which run_tests.sh tells whether the
+    # build has a change of the script (qore#7902)
+    set(_ran ${CMAKE_BINARY_DIR}/CMakeFiles/qore-qmod-source-check.stamp)
     add_custom_target(qore-qmod-source-check
         COMMAND ${CMAKE_COMMAND} -DQCC=${_qcc} -DLIST=${_list} -DENV=${_env} -P ${_script}
-        BYPRODUCTS ${_stamps}
+        COMMAND ${CMAKE_COMMAND} -E touch ${_ran}
+        BYPRODUCTS ${_stamps} ${_ran}
         COMMENT "Checking the sources of the AOT modules"
         VERBATIM
     )
@@ -3196,10 +3255,16 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             COMMAND ${CMAKE_COMMAND} -E echo_append ""
             VERBATIM
         )
+        # the script runs in every build and rewrites the stamp only when its content changes, so that the qmod is not
+        # compiled again for nothing; it keeps the generation of the candidate list in <stamp>.list (qore#8161); the
+        # command touches the .optional.ran stamp after it, from which run_tests.sh tells whether the build has a
+        # change of the script (qore#7902)
         add_custom_command(
             OUTPUT ${_qmod_optional_stamp}
             COMMAND ${CMAKE_COMMAND} -DCANDIDATES=${_qmod_dep}.optional -DSTAMP=${_qmod_optional_stamp}
                 -P ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
+            COMMAND ${CMAKE_COMMAND} -E touch ${_qmod_out}.optional.ran
+            BYPRODUCTS ${_qmod_out}.optional.ran ${_qmod_optional_stamp}.list
             DEPENDS ${_qmod_optional_check} ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
             VERBATIM
         )
@@ -3566,6 +3631,88 @@ endif()"
         QORE_INSTALL_QMOD_ATOMIC("${_qmod_out}" "${_qmod_install_dir}"
             "${_name}.qmod" "${QORE_QMOD_INSTALL_COMPONENT}")
     endif()
+
+    # The optional-module variants of the module (qore#7005, design/aot-optional-module-variants.md): a module whose
+    # sources request one of QORE_QMOD_OPTIONAL_VARIANT_MODULES with %try-module is compiled once more for each set of
+    # them that it requests, without them (qcc --without-module), to <name>.without-<module>[-<module>].qmod beside
+    # its .qmod; when the module cannot be loaded because those modules are missing, the module loader loads the
+    # variant instead of parsing the module's source.  On by default; QORE_QMOD_OPTIONAL_VARIANTS=OFF turns it off.
+    if (NOT DEFINED QORE_QMOD_OPTIONAL_VARIANTS OR QORE_QMOD_OPTIONAL_VARIANTS)
+        if (NOT DEFINED QORE_QMOD_OPTIONAL_VARIANT_MODULES)
+            set(QORE_QMOD_OPTIONAL_VARIANT_MODULES xml msgpack)
+        endif()
+        set(_qmod_variant_mods "")
+        foreach (_qmod_variant_mod IN LISTS QORE_QMOD_OPTIONAL_VARIANT_MODULES)
+            foreach (_qmod_try_source IN LISTS _qmod_try_sources)
+                if (EXISTS "${_qmod_try_source}" AND NOT IS_DIRECTORY "${_qmod_try_source}")
+                    file(STRINGS "${_qmod_try_source}" _qmod_variant_lines LIMIT_COUNT 1
+                        REGEX "^[ \t]*%try-(reexport-)?module[ \t]+${_qmod_variant_mod}([ \t<>=!].*)?$")
+                    if (_qmod_variant_lines)
+                        list(APPEND _qmod_variant_mods ${_qmod_variant_mod})
+                        break()
+                    endif()
+                endif()
+            endforeach()
+        endforeach()
+        list(SORT _qmod_variant_mods)
+        list(LENGTH _qmod_variant_mods _qmod_variant_count)
+        set(_qmod_variant_outs "")
+        if (_qmod_variant_count GREATER 0)
+            # each non-empty set of the modules, as a bit mask over the sorted list
+            math(EXPR _qmod_variant_sets "(1 << ${_qmod_variant_count}) - 1")
+            foreach (_qmod_variant_set RANGE 1 ${_qmod_variant_sets})
+                set(_qmod_variant_suffix "")
+                set(_qmod_variant_flags "")
+                math(EXPR _qmod_variant_last "${_qmod_variant_count} - 1")
+                foreach (_qmod_variant_i RANGE 0 ${_qmod_variant_last})
+                    math(EXPR _qmod_variant_bit "(${_qmod_variant_set} >> ${_qmod_variant_i}) & 1")
+                    if (_qmod_variant_bit)
+                        list(GET _qmod_variant_mods ${_qmod_variant_i} _qmod_variant_mod)
+                        string(APPEND _qmod_variant_suffix "-${_qmod_variant_mod}")
+                        list(APPEND _qmod_variant_flags --without-module=${_qmod_variant_mod})
+                    endif()
+                endforeach()
+                set(_qmod_variant_file ${_name}.without${_qmod_variant_suffix}.qmod)
+                set(_qmod_variant_out ${_qmod_out_dir}/${_qmod_variant_file})
+                # after the module's .qmod, which stages the files that the module needs beside it
+                add_custom_command(
+                    OUTPUT ${_qmod_variant_out}
+                    COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
+                    COMMAND ${CMAKE_COMMAND} -E env ${QORE_QM_METADATA_ENV}
+                        ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root} ${_qmod_variant_flags}
+                        --depfile=${_qmod_variant_out}.d --depfile-module-deps=source -o ${_qmod_variant_out}
+                    DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_out}
+                    DEPFILE ${_qmod_variant_out}.d
+                    WORKING_DIRECTORY ${_qmod_out_dir}
+                    COMMENT "AOT compile ${_qmod_variant_file}"
+                    COMMAND_EXPAND_LISTS
+                    VERBATIM
+                )
+                list(APPEND _qmod_variant_outs ${_qmod_variant_out})
+                if (QORE_AOT_LINK_SOURCE_MODULES)
+                    get_filename_component(_qmod_variant_link_dir ${_qmod_source_link} DIRECTORY)
+                    set(_qmod_variant_link ${_qmod_variant_link_dir}/${_qmod_variant_file})
+                    add_custom_command(
+                        OUTPUT ${_qmod_variant_link}
+                        COMMAND ${CMAKE_COMMAND} -E create_symlink ${_qmod_variant_out} ${_qmod_variant_link}
+                        DEPENDS ${_qmod_variant_out}
+                        COMMENT "Link ${_qmod_variant_file} into source qlib"
+                        VERBATIM
+                    )
+                    list(APPEND _qmod_variant_outs ${_qmod_variant_link})
+                endif()
+                if (${_is_dir})
+                    QORE_INSTALL_QMOD_ATOMIC("${_qmod_variant_out}" "${_qmod_install_dir}/${_name}"
+                        "${_qmod_variant_file}" "${QORE_QMOD_INSTALL_COMPONENT}")
+                else()
+                    QORE_INSTALL_QMOD_ATOMIC("${_qmod_variant_out}" "${_qmod_install_dir}"
+                        "${_qmod_variant_file}" "${QORE_QMOD_INSTALL_COMPONENT}")
+                endif()
+            endforeach()
+            add_custom_target(${_name}-qmod-variants ALL DEPENDS ${_qmod_variant_outs})
+            add_dependencies(${_name}-qmod-variants ${_name}-qmod)
+        endif()
+    endif()
 ENDMACRO (QORE_USER_MODULE_AOT_RULES)
 
 # Install qore native/user module (.qm file) into the proper location.
@@ -3677,7 +3824,13 @@ FUNCTION (QORE_INSTALL_USER_MODULE_CATALOGS _module_name)
     if (ARGC GREATER 2)
         set(_qore_catalog_install_component "${ARGV2}")
     endif()
-    set(_qore_catalog_install_dir "${QORE_CATALOG_DIR}")
+    # the source tree's catalogs are installed relative to the install prefix (qore#7849); an external module's in the
+    # absolute catalog directory of QoreConfig.cmake
+    if (DEFINED QORE_CATALOG_INSTALL_DIR AND NOT "${QORE_CATALOG_INSTALL_DIR}" STREQUAL "")
+        set(_qore_catalog_install_dir "${QORE_CATALOG_INSTALL_DIR}")
+    else()
+        set(_qore_catalog_install_dir "${QORE_CATALOG_DIR}")
+    endif()
     if (ARGC GREATER 3)
         set(_qore_catalog_install_dir "${ARGV3}")
     endif()
@@ -3833,6 +3986,10 @@ FUNCTION (QORE_FINALIZE_CATALOG_INSTALL)
         set(_qore_catalog_sweep_flat FALSE)
         if (DEFINED QORE_CATALOG_DIR AND NOT "${QORE_CATALOG_DIR}" STREQUAL ""
                 AND "${_qore_catalog_root}" STREQUAL "${QORE_CATALOG_DIR}")
+            set(_qore_catalog_sweep_flat TRUE)
+        endif()
+        if (DEFINED QORE_CATALOG_INSTALL_DIR AND NOT "${QORE_CATALOG_INSTALL_DIR}" STREQUAL ""
+                AND "${_qore_catalog_root}" STREQUAL "${QORE_CATALOG_INSTALL_DIR}")
             set(_qore_catalog_sweep_flat TRUE)
         endif()
 
@@ -4344,7 +4501,6 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
         string (REPLACE ";" " " TAGFILES "${TAGFILES}")
 
         set(_dox_output ${CMAKE_BINARY_DIR}/docs/${f})
-        #set(_dox_input ${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${f}.qm.dox.h)
         set(_dox_input "")
         foreach(fn0 ${_mod_targets})
             get_filename_component(fn1 ${fn0} NAME)
@@ -4352,10 +4508,10 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
             # Resources are installed with the module, but qdx only generates
             # documentation headers for Qore source files.
             if("${fn_ext}" STREQUAL ".qm" OR "${fn_ext}" STREQUAL ".qc")
-                set(_dox_input ${_dox_input} ${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${fn1}.dox.h)
+                list(APPEND _dox_input "${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${fn1}.dox.h")
             endif()
         endforeach(fn0)
-        string(REPLACE ";" " " _dox_input "${_dox_input}")
+        _qore_doxygen_paths(_dox_input ${_dox_input})
 
         # prepare QDX arguments - process .qm file
         qore_configure_module_doxygen("${QORE_USERMODULE_DOXYGEN_TEMPLATE}" "${CMAKE_BINARY_DIR}/doxygen/Doxyfile.${f}")

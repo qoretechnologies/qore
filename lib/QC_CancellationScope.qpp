@@ -1,0 +1,335 @@
+/* -*- mode: c++; indent-tabs-mode: nil -*- */
+/*
+    QC_CancellationScope.qpp
+
+    Qore Programming Language
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Note that the Qore library is released under a choice of three open-source
+    licenses: MIT (as above), LGPL 2+, or GPL 2+; see README-LICENSE for more
+    information.
+*/
+
+#include <qore/Qore.h>
+#include "qore/intern/QC_CancellationScope.h"
+#include "qore/intern/qore_program_private.h"
+
+// returns the timeout of a CancellationScope in milliseconds: -1 for none (NOTHING), 0 for at once (<= 0)
+static int64 cancel_scope_timeout_ms(const QoreListNode* args, int64 timeout_ms) {
+    if (get_param_value(args, 0).isNothing()) {
+        return -1;
+    }
+    return timeout_ms > 0 ? timeout_ms : 0;
+}
+
+// creates a scope for the current thread and the object that holds it, or returns nullptr with an exception raised
+static qore_cancel_scope* cancel_scope_create(const QoreListNode* args, int64 timeout_ms,
+        const QoreStringNode* reason, ExceptionSink* xsink) {
+    TempEncodingHelper r;
+    if (reason && !r.set(reason, QCS_UTF8, xsink)) {
+        return nullptr;
+    }
+    return qore_cancel_scope_enter(cancel_scope_timeout_ms(args, timeout_ms), reason ? r->c_str() : nullptr, xsink);
+}
+
+//! Bounds the code that the current thread runs with a cancellation request of its own: a deadline or cancel()
+/** A scope adds a request against the code that its thread runs while the scope is active: when its deadline passes,
+    or when @ref Qore::Thread::CancellationScope::cancel() "cancel()" is called, \c THREAD-CANCELLED is raised at
+    every cancellation point of the thread until the scope is released.  Releasing it withdraws only its own request;
+    every other request (an external request made with @ref Qore::cancel_thread() "cancel_thread()", the request of
+    another scope, a sandbox limit, a %Program interrupt) stays pending and is raised at the next cancellation point.
+
+    The exception's \c arg is a hash with the keys of a @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash (an
+    untyped hash; see @ref cancel_scopes) whose \c source is \c "scope"
+    and whose \c scope_id is the scope's ID; @ref Qore::Thread::CancellationScope::isOwn() "isOwn()" tells the code
+    that owns the scope its own request from any other.
+
+    @par Example: a step with a deadline of its own
+    @code{.py}
+CancellationScope scope(budget_ms, "mount budget");
+try {
+    return step();
+} catch (hash<ExceptionInfo> ex) {
+    if (!scope.isOwn(ex)) {
+        # someone else's request: still pending, delivered outside
+        rethrow;
+    }
+    # withdraw our own request first: inside an active requested scope every cancellation point raises it again
+    scope.release();
+    throw "MOUNT-BUDGET-EXCEEDED", ex.desc;
+}
+    @endcode
+
+    @note
+    - a scope belongs to the thread that creates it and covers only the code that the thread runs while it is active;
+      threads started inside it (with @ref background, @ref Qore::call_async() "call_async()", a
+      @ref Qore::Thread::ThreadPool "ThreadPool") are not covered
+    - scopes nest and may be released in any order; when several requests are pending, the broadest is raised first:
+      a sandbox limit, an external request, a %Program interrupt, then the outermost requested scope
+    - the request of a scope is deferred like an external request by
+      @ref Qore::defer_thread_cancel() "defer_thread_cancel()" and in the destructor of a trusted class; a scope
+      released during the deferral delivers nothing
+    - @ref Qore::clear_thread_cancel() "clear_thread_cancel()" never withdraws the request of a scope
+    - a scope that outlives its thread, or the @ref Qore::Thread::ThreadPool "ThreadPool" task that created it, is
+      released when the thread or task ends; a scope that the code of a sandboxed %Program creates is released when
+      the call into that %Program returns, so it never bounds the code of its caller; this also applies to the code
+      of a sandboxed %Program that runs in another %Program, such as a method of its class imported there
+    - during the call into the sandboxed %Program that created it, a scope bounds all the code that the call runs,
+      including host and module code that the sandboxed code calls: its request can be raised there, as a
+      @ref Qore::cancel_thread() "cancel_thread()" request of the sandboxed %Program is raised in any call that
+      originated in it; the reason and the ID of the scope are not given there.  Such a request is bound to the
+      sandboxed %Program, while the request of a scope is bound to the call that created the scope and ends with it
+    - the reason and the ID of a scope are given (in the exception's \c arg, its description and
+      @ref Qore::thread_cancel_info() "thread_cancel_info()") only where the code of the %Program that created the
+      scope runs; other code sees only that a scope was requested and whether by its deadline
+    - no domain is needed to create or use a scope on the current thread, also in a sandbox: a scope only adds a
+      request against its own code; @ref Qore::Thread::CancellationScope::cancel() "cancel()" from another thread
+      needs thread control (as @ref Qore::cancel_thread() "cancel_thread()")
+    - the memory of a scope is charged to the memory limit of a sandbox call that creates it; a thread can have at
+      most 1024 active scopes
+    - see @ref cancel_scopes
+
+    @since %Qore 3.0
+*/
+qclass CancellationScope [arg=QoreCancellationScope* priv; ns=Qore::Thread; flags=final];
+
+//! Creates a cancellation scope for the current thread
+/** @param timeout the deadline from now (a @ref timeout_type "timeout" value): when it passes, the scope is
+    requested; @ref nothing for a scope without a deadline; a value of 0 or less creates a scope that is requested at
+    once
+    @param reason the reason given in the exception's description and in its \c arg, or @ref nothing
+
+    @par Example:
+    @code{.py}
+CancellationScope scope(5s, "broker exchange");
+    @endcode
+
+    @throw CANCELLATION-SCOPE-ERROR the current thread already has 1024 active scopes, the deadline cannot be
+    scheduled (the watchdog thread cannot be started), or the current thread is not registered with %Qore; no scope
+    exists then, so the bounded work must not start
+    @throw SANDBOX-MEMORY-LIMIT the memory of the scope exceeds the memory limit of the sandbox call that creates it
+*/
+CancellationScope::constructor(*timeout timeout, *string reason) {
+    qore_cancel_scope* scope = cancel_scope_create(args, timeout, reason, xsink);
+    if (!scope) {
+        return;
+    }
+    self->setPrivate(CID_CANCELLATIONSCOPE, new QoreCancellationScope(scope));
+}
+
+//! Releases the scope (see @ref Qore::Thread::CancellationScope::release() "release()") and destroys the object
+/** Called in any thread: the scope's request is never delivered after the object has gone
+*/
+CancellationScope::destructor() {
+    priv->deref(xsink);
+}
+
+//! Throws an exception; objects of this class cannot be copied
+/** @throw CANCELLATION-SCOPE-COPY-ERROR objects of this class cannot be copied
+*/
+CancellationScope::copy() {
+    xsink->raiseException("CANCELLATION-SCOPE-COPY-ERROR", "objects of this class cannot be copied");
+}
+
+//! Requests the scope; may be called from any thread
+/** The first request of a scope wins: a later call, or the deadline after this call, does nothing.  The request is
+    delivered at the next cancellation point of the scope's thread while the scope is active.
+
+    @param reason the reason of the request, or @ref nothing for the scope's own reason
+
+    @return @ref True if this call made the request; @ref False if the scope had already been requested or has
+    been released
+
+    @par Example:
+    @code{.py}
+scope.cancel("shutdown");
+    @endcode
+
+    @throw CANCELLATION-SCOPE-ERROR the calling code may not control threads (@ref Qore::PO_NO_THREAD_CONTROL
+    "PO_NO_THREAD_CONTROL") and the scope belongs to another thread
+*/
+bool CancellationScope::cancel(*string reason) {
+    qore_cancel_scope* scope = priv->get();
+    // a request of a scope of another thread cancels that thread's code, as cancel_thread() does
+    if (!scope->isOwner() && runtime_check_parse_option(PO_NO_THREAD_CONTROL)) {
+        xsink->raiseException("CANCELLATION-SCOPE-ERROR", "the calling code may not control threads "
+            "(PO_NO_THREAD_CONTROL), so it cannot request the cancellation scope of thread %d", scope->getTid());
+        return false;
+    }
+    TempEncodingHelper r;
+    if (reason && !r.set(reason, QCS_UTF8, xsink)) {
+        return false;
+    }
+    try {
+        return scope->request(reason ? r->c_str() : nullptr, false);
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return false;
+    }
+}
+
+//! Releases the scope: its request, if made, is withdrawn and never delivered again; idempotent
+/** Every other request stays pending.  Never a cancellation point, so it can be called in a @ref catch block,
+    @ref on_exit block or destructor.  Releasing a scope that is already released does nothing, in any thread.
+
+    @par Example:
+    @code{.py}
+scope.release();
+    @endcode
+
+    @throw CANCELLATION-SCOPE-ERROR the scope is active and belongs to another thread
+*/
+nothing CancellationScope::release() {
+    qore_cancel_scope* scope = priv->get();
+    if (!scope->isActive()) {
+        return QoreValue();
+    }
+    if (!scope->isOwner()) {
+        xsink->raiseException("CANCELLATION-SCOPE-ERROR", "the cancellation scope belongs to thread %d; only that "
+            "thread can release it", scope->getTid());
+        return QoreValue();
+    }
+    scope->release();
+}
+
+//! Returns @ref True if the exception is the \c THREAD-CANCELLED exception of this scope's own request
+/** The argument of every exception of the scope's request is a hash that the scope creates once; this method checks
+    that \a ex has that hash, so an exception that only names the scope (with its ID) is not taken for its own
+
+    @param ex the exception
+
+    @return @ref True if \a ex is \c THREAD-CANCELLED and its \c arg is that of an exception of this scope's request
+
+    @par Example:
+    @code{.py}
+if (!scope.isOwn(ex)) {
+    rethrow;
+}
+    @endcode
+*/
+bool CancellationScope::isOwn(hash<ExceptionInfo> ex) [flags=CONSTANT] {
+    return qore_cancel_scope_exception_is_own(priv->get(), ex->getKeyValue("err"), ex->getKeyValue("arg"));
+}
+
+//! Returns @ref True once the scope has been requested (by its deadline or cancel()), also after it was released
+/** @par Example:
+    @code{.py}
+bool requested = scope.isRequested();
+    @endcode
+*/
+bool CancellationScope::isRequested() [flags=CONSTANT] {
+    return priv->get()->isRequested();
+}
+
+//! Returns @ref True once the scope's deadline has made its request
+/** @par Example:
+    @code{.py}
+bool expired = scope.isExpired();
+    @endcode
+*/
+bool CancellationScope::isExpired() [flags=CONSTANT] {
+    return priv->get()->isExpired();
+}
+
+//! Returns @ref True until the scope is released (by release(), the object's destruction, or the end of its thread or task)
+/** @par Example:
+    @code{.py}
+bool active = scope.isActive();
+    @endcode
+*/
+bool CancellationScope::isActive() [flags=CONSTANT] {
+    return priv->get()->isActive();
+}
+
+//! Returns the process-unique ID of the scope, which is the \c scope_id of its \c THREAD-CANCELLED exceptions
+/** @par Example:
+    @code{.py}
+int id = scope.getId();
+    @endcode
+*/
+int CancellationScope::getId() [flags=CONSTANT] {
+    return priv->get()->getId();
+}
+
+//! Returns the TID of the thread that the scope belongs to
+/** @par Example:
+    @code{.py}
+int tid = scope.getThreadId();
+    @endcode
+*/
+int CancellationScope::getThreadId() [flags=CONSTANT] {
+    return priv->get()->getTid();
+}
+
+//! Returns the deadline of the scope, or @ref nothing if it has none
+/** @par Example:
+    @code{.py}
+*date deadline = scope.getDeadline();
+    @endcode
+*/
+*date CancellationScope::getDeadline() [flags=CONSTANT] {
+    int64 us = priv->get()->getWallDeadlineUs();
+    if (!us) {
+        return QoreValue();
+    }
+    return DateTimeNode::makeAbsolute(currentTZ(), us / 1000000, static_cast<int>(us % 1000000));
+}
+
+//! Runs code in a cancellation scope, which is released however the code ends
+/** @param timeout the deadline from now (a @ref timeout_type "timeout" value), as for the constructor;
+    @ref nothing for none
+    @param reason the reason of the scope, or @ref nothing
+    @param c the code to run
+    @param ... the arguments to pass to \a c
+
+    @return the return value of \a c
+
+    @par Example:
+    @code{.py}
+auto rv = CancellationScope::run(5s, "broker exchange", \exchange(), msg);
+    @endcode
+
+    @throw CANCELLATION-SCOPE-ERROR the scope cannot be created; see the constructor
+    @throw SANDBOX-MEMORY-LIMIT the memory of the scope exceeds the memory limit of the sandbox call that creates it
+
+    @note the scope's own request leaves the call as the \c THREAD-CANCELLED exception raised in it, whose
+    \c arg.scope_id is the ID of the scope; the scope is released before the exception leaves this method
+*/
+static auto CancellationScope::run(*timeout timeout, *string reason, code c, ...) {
+    qore_cancel_scope* scope = cancel_scope_create(args, timeout, reason, xsink);
+    if (!scope) {
+        return QoreValue();
+    }
+    // released however the call ends
+    class ScopeLeaver {
+    public:
+        ScopeLeaver(qore_cancel_scope* scope) : scope(scope) {
+        }
+        ~ScopeLeaver() {
+            qore_cancel_scope_leave(scope);
+        }
+    private:
+        qore_cancel_scope* scope;
+    } leaver(scope);
+    ReferenceHolder<QoreListNode> call_args(args->size() > 3 ? args->copyListFrom(3) : nullptr, xsink);
+    return c->execValue(*call_args, xsink);
+}

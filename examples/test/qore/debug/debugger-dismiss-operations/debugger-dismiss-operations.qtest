@@ -1,0 +1,82 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class DebuggerDismissOperationsTest
+
+#! A debugger dismisses the exception event of a comparison or a member read: the code continues after the statement
+/** In a try block, a comparison and a constant-key member read that can raise are plain instructions with the try
+    block's handler as their exception target, not invokes (qore#7904); the IR interpreter reported their exception
+    events at the handler, where a dismissal ends the function, while a dismissed call continues after its statement
+    as in the AST interpreter (qore#6626).  The events of these operations are now made where they raise, as for a
+    call, and a dismissal continues after the statement (QoreIRInterpreter::execute(), dbgDismissOperation()).
+
+    debugger-dismiss-operations-worker.q attaches a debugger while a function runs (called through a call reference,
+    so that its frame runs its IR in the ir, jit and tiered modes), which dismisses the exception events of
+    comparisons that raise encoding conversion errors, of a spaceship comparison of a NaN, of the read of an unknown
+    member of a hashdecl and of a member read through a memberGate() that throws, also in the condition of an if
+    statement, in try blocks; its output must be the one in debugger-dismiss-operations.expected (that of the AST
+    interpreter) in every execution mode, and the one in debugger-dismiss-operations-aot.expected in programs compiled
+    with qcc -O0 and -O3, whose native code does not dismiss these exceptions, so that their catch blocks run.
+*/
+class DebuggerDismissOperationsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/debugger-dismiss-operations-worker.q";
+        string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/debugger-dismiss-operations.expected");
+        #! the output of native code, which does not dismiss these exceptions (see the introduction)
+        string expected_aot = ReadOnlyFile::readTextFile(get_script_dir()
+            + "/debugger-dismiss-operations-aot.expected");
+    }
+
+    constructor() : QUnit::Test("dismissed exception events of operations", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected, ExecModeHarness::run(command(execution_mode)));
+            });
+        }
+        addTestCase("qcc -O0", sub () { checkQcc(0); });
+        addTestCase("qcc -O3", sub () { checkQcc(3); });
+
+        set_return_value(main());
+    }
+
+    private string command(string mode) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture));
+    }
+
+    #! compiles the fixture with qcc and compares the output of the program
+    private checkQcc(int opt) {
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        if (!is_file(qcc_bin)) {
+            qcc_bin = "qcc";
+        }
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string program = dir + "/debugger-dismiss-operations";
+        string output = backquote(sprintf("%s -O%d -g -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
+            shellQuote(fixture)));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        # the program runs in its default environment; a warning of the module loader on stderr is not its output
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq(expected_aot, r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

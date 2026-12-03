@@ -24,8 +24,8 @@
           "message": "Der Store Hash, der Ihren BigCommerce-Shop identifiziert. Sie finden ihn im BigCommerce-Admin unter Einstellungen > API-Accounts > API-Pfad (z. B. https://api.bigcommerce.com/stores/<store_hash>/v3)"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.display_name": {
-          "source": "Store Hash",
-          "message": "Store Hash"
+          "source": "Store hash",
+          "message": "Store hash"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.short_desc": {
           "source": "BigCommerce store hash",

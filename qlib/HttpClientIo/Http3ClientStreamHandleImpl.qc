@@ -254,10 +254,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (notifier) {
                 {
                     AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
                     streaming = False;
                     request_body_streaming = False;
                     delete data_channel;
@@ -270,10 +266,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
                 {
                     AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
                     streaming = False;
                     request_body_streaming = False;
                     delete data_channel;
@@ -290,7 +282,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                 streaming = False;
                 request_body_streaming = False;
                 delete data_channel;
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 throw "HTTPCLIENT-CANCELLED",
                     "stream was cancelled during connection setup";
             }
@@ -306,15 +298,9 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             cancelled = recordSubmittedStream(h3conn.submitRequestStreamingWithChannel(method, path, headers,
                 body, data_channel, body_streaming, notifier, sse_install_eligible));
             @assert(stream_id >= 0);
-            # Reservation converted to active stream; release connection reservation
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);
-                # a stream cancelled meanwhile stays cancelled
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
                 streaming = False;
                 request_body_streaming = False;
                 delete data_channel;
@@ -360,10 +346,6 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
                 {
                     AutoLock al(lock);
-                    # a stream cancelled meanwhile stays cancelled
-                    if (state == HttpClientStreamState::Open) {
-                        state = HttpClientStreamState::Pending;
-                    }
                     streaming = False;
                 }
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
@@ -376,7 +358,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
                 streaming = False;
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 throw "HTTPCLIENT-CANCELLED",
                     "stream was cancelled during connection setup";
             }
@@ -388,14 +370,9 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         try {
             cancelled = recordSubmittedStream(h3conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
-            releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);
-                # a stream cancelled meanwhile stays cancelled
-                if (state == HttpClientStreamState::Open) {
-                    state = HttpClientStreamState::Pending;
-                }
                 streaming = False;
             }
             releaseReservationIfHeld();
@@ -590,6 +567,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         - \c binary or \c string: body data chunk
         - \c hash with \c end_stream key: stream is complete
         - \c hash with \c error key: stream error
+        - any other \c hash: an item of the stream without data, such as the response headers or an empty body
+          chunk; it is not the end of the stream
         - \c NOTHING: timeout (no data within \a timeout_ms)
 
         Blocks deterministically until data arrives from the server via the
@@ -597,11 +576,12 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         @param timeout_ms timeout for waiting for data
 
-        @return data chunk, end_stream sentinel hash, error hash, or NOTHING on timeout
+        @return data chunk, end_stream sentinel hash, error hash, or NOTHING on timeout (never for a stream that has
+        ended)
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode
         @throw HTTPCLIENT-STREAM-CLOSED if the stream is in error/cancelled state
-        and no more data is available
+        and no more data is available, or its end was returned, also while the end is still arriving (qore#8145)
     */
     auto readData(*timeout timeout_ms) {
         # no timeout blocks until data is available, as documented for HttpClientStreamHandle::readData()
@@ -611,6 +591,11 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             AutoLock al(lock);
             if (!streaming) {
                 throw "HTTPCLIENT-STATE-ERROR", "not in streaming mode";
+            }
+            # the end of the stream was returned: no more is delivered, also while the I/O thread has not closed
+            # the channel after the end yet (qore#8145)
+            if (stream_end_returned) {
+                throw "HTTPCLIENT-STREAM-CLOSED", "stream is closed";
             }
             if ((state == HttpClientStreamState::Error
                     || state == HttpClientStreamState::Cancelled)
@@ -632,36 +617,27 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             # readers see a clean completion signal.
             if (pending_end_stream) {
                 pending_end_stream = False;
+                stream_end_returned = True;
                 return {"end_stream": True};
             }
             # NOTE: do NOT check Complete state here — the C++ ChannelAction
             # may have set Complete before all data is delivered to the channel.
-            # Completion is detected via CHANNEL-CLOSED from the recv() below.
+            # Completion is detected by takeStreamItem() below: the channel is
+            # closed after the end of the stream, and a closed and empty channel
+            # raises HTTPCLIENT-STREAM-CLOSED.
         }
 
         # Read from the channel — the ChannelAction pushes response chunks
         # directly from the I/O thread via trySend (pure C++).
         #
-        # @ref Qore::Thread::Channel::recv() treats timeout_ms <= 0 as infinite
-        # wait, which would turn a caller-intended non-blocking drain (e.g.
-        # DataStreamClientIo's sendDSv1Stream polling for early server errors)
-        # into a hang.  When the caller passes 0 explicitly, route through
-        # tryRecv() so the semantics match the other HTTP reader APIs where
-        # 0 means "return NOTHING if no data is pending".
-        try {
-            auto rv;
-            if (wait_timeout == 0ms) {
-                *hash<auto> tr = data_channel.tryRecv();
-                if (!exists tr) {
-                    return NOTHING;
-                }
-                if (!tr.has_value) {
-                    throw "HTTPCLIENT-STREAM-CLOSED", "stream is closed";
-                }
-                rv = tr.value;
-            } else {
-                rv = data_channel.recv(wait_timeout);
+        # an explicit 0 takes an item only if one is queued (a caller-intended non-blocking drain, e.g.
+        # DataStreamClientIo's sendDSv1Stream polling for early server errors), as with the other HTTP reader APIs
+        {
+            *hash<auto> item = takeStreamItem(data_channel, wait_timeout, "stream is closed");
+            if (!item) {
+                return NOTHING;
             }
+            auto rv = item.value;
             # ChannelAction pushes the full response hash from the I/O thread.
             # Extract body data for the streaming API, and detect end_stream.
             if (rv.typeCode() == NT_HASH) {
@@ -703,7 +679,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                 # For initial response headers (no body) — return the full hash
                 # so callers can inspect the response (CONNECT 200, etc.)
                 if ((rv.status_code || rv.headers) && !rv.body) {
-                    return rv;
+                    # a response without a body can end with its headers
+                    return rv.end_stream ? returnStreamEnd(rv) : rv;
                 }
                 # Coalesced response metadata + first body chunk WITHOUT
                 # end_stream (the WebSocket extended-CONNECT case): deliver the
@@ -718,21 +695,20 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                     }
                     return rv - "body";
                 }
-                # Return body data if present, otherwise the end_stream sentinel
+                # Return body data if present
                 if (rv.body) {
                     return rv.body;
                 }
-                return {"end_stream": True};
+                # only the real end of the stream is returned as the end_stream sentinel; any other item without
+                # data, status or headers is returned as it is, as with HTTP/1.1 and HTTP/2, and the stream goes on
+                # (qore#8179); the client poll operation sends no such item today (its items carry the status and
+                # the headers, and an empty body has no "body" key, see SocketQuicClientPollOperation::getOutput())
+                if (rv.end_stream) {
+                    return returnStreamEnd({"end_stream": True});
+                }
+                return rv;
             }
             return rv;
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "CHANNEL-TIMEOUT") {
-                return NOTHING;
-            }
-            if (ex.err == "CHANNEL-CLOSED") {
-                throw "HTTPCLIENT-STREAM-CLOSED", "stream is closed";
-            }
-            rethrow;
         }
     }
 
@@ -857,12 +833,13 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         @param msg_queue Queue that will receive typed frame hashes
         @param initial_body optional body bytes already consumed by the caller
+        @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
 
         @throw HTTPCLIENT-STATE-ERROR if the stream is not in streaming mode
         @throw HTTPCLIENT-STREAM-CLOSED if the stream is already closed
 
     */
-    installFrameState(Queue msg_queue, *data initial_body) {
+    installFrameState(Queue msg_queue, *data initial_body, int max_message_size = 0) {
         int sid;
         *data install_body = initial_body;
         bool restore_pending_body = False;
@@ -890,7 +867,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         }
 
         try {
-            h3conn.installFrameState(sid, msg_queue, install_body);
+            h3conn.installFrameState(sid, msg_queue, install_body, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             AutoLock al(lock);
             if (restore_pending_body && !exists pending_body) {

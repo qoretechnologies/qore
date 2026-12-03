@@ -83,6 +83,7 @@ void QoreDDM::reset() {
 // --- Serialization ---
 
 std::vector<uint8_t> QoreDDM::serializeState() const {
+    std::lock_guard<std::mutex> lk(mtx);
     std::vector<uint8_t> buf;
     MLSerialization::writeInt32(buf, min_instances);
     MLSerialization::writeScalar(buf, warning_threshold);

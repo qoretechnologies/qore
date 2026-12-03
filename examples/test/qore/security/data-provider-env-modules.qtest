@@ -1,0 +1,62 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in a child process that it starts in each execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class DataProviderEnvModulesTest
+
+#! Code that may not change what the host loads cannot name a module for the DataProvider module to load
+/** The DataProvider module loads the modules of QORE_DATA_PROVIDERS for a data provider lookup; for code that may not
+    receive the host's secrets or that a sandbox governs, they are the modules of the environment that the process
+    started with, which such code cannot change with setenv(); the code of the host reads the environment as it is
+    then (qore#7693).  The checks are in data-provider-env-modules/env-modules-worker.qr, which runs in each execution
+    mode in an environment without QORE_DATA_PROVIDERS, so that no module of the host's environment is loaded
+*/
+class DataProviderEnvModulesTest inherits QUnit::Test {
+    public {
+        const Expected = "start=unset\nnoext=not-loaded\nsandboxed=not-loaded\nhost=loaded\n";
+        #! the environment variables passed on to the worker
+        const PassedEnv = ("PATH", "HOME", "QORE_INCLUDE_DIR");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+    }
+
+    constructor() : QUnit::Test("DataProvider environment modules", "1.0", \ARGV) {
+        addTestCase("restricted callers cannot name a module to load", \testExecModes());
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        string dir = get_script_dir() + DirSep + "data-provider-env-modules";
+        string module_dir = ENV.QORE_MODULE_DIR ?? (get_script_dir() + "/../../../../qlib");
+        list<string> pass = (sprintf("QORE_MODULE_DIR=%s", quote(module_dir)),);
+        foreach string var in (PassedEnv) {
+            # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
+            if (exists ENV{var}) {
+                # live-provider-optin: PassedEnv names the search path and qore's own directories, no credentials
+                pass += sprintf("%s=%s", var, quote(ENV{var}));
+            }
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(Expected, ExecModeHarness::run(sprintf("env -i %s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b "
+                "--enable-debug --exec-mode=%s %s", pass.join(" "), quote(libqore_dir), quote(libqore_dir),
+                quote(qore_bin), mode, quote(dir + DirSep + "env-modules-worker.qr")),
+                ExecModeHarness::NativeCheck::None), mode);
+        }
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

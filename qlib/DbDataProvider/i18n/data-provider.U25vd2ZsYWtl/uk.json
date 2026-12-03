@@ -8,7 +8,7 @@
           "message": "Символьна множина, яку використовувати для підключення (наприклад, utf8)"
         },
         "app.U25vd2ZsYWtl.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "Символьна множина"
         },
         "app.U25vd2ZsYWtl.connection.option.Y2hhcnNldA.short_desc": {
@@ -20,8 +20,8 @@
           "message": "Шлях до файлу(ів) JAR драйвера JDBC"
         },
         "app.U25vd2ZsYWtl.connection.option.Y2xhc3NwYXRo.display_name": {
-          "source": "JDBC Classpath",
-          "message": "JDBC Classpath"
+          "source": "JDBC classpath",
+          "message": "JDBC classpath"
         },
         "app.U25vd2ZsYWtl.connection.option.Y2xhc3NwYXRo.short_desc": {
           "source": "JDBC driver classpath",
@@ -56,7 +56,7 @@
           "message": "Максимальна кількість з'єднань у пулі"
         },
         "app.U25vd2ZsYWtl.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "Макс. розмір пулу"
         },
         "app.U25vd2ZsYWtl.connection.option.bWF4.short_desc": {
@@ -68,7 +68,7 @@
           "message": "Мінімальна кількість з’єднань у пулі"
         },
         "app.U25vd2ZsYWtl.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "Мінімальний розмір пулу"
         },
         "app.U25vd2ZsYWtl.connection.option.bWlu.short_desc": {

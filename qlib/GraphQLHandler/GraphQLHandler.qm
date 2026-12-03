@@ -105,6 +105,31 @@ server.setHandler("graphql", "/graphql", MimeTypeJson, gh, NOTHING, False);
 int port = server.addListener(<HttpListenerOptionInfo>{"service": 0}).port;
     @endcode
 
+    @section graphqlhandler_credentials The Credentials of a Request
+    The resolvers get the request context of the HTTP request (or of the WebSocket connection) as their context
+    value.  When the executor runs the code of a restricted %Program
+    (@ref GraphQLHandler::GraphQLExecutor::runsRestrictedCode() "GraphQLExecutor::runsRestrictedCode()": one of its
+    resolvers is the code of a %Program that a sandbox that does not trust its code governs, or the executor is of
+    such a %Program, which the handler checks itself as well; the method is final), every resolver of the operation gets the request context without the credentials of the
+    request, also when a handler of trusted code calls them (see @ref httpserverutil_request_credentials): the keys of
+    the request that the request filter gives
+    (@ref HttpServer::AbstractStreamRequest::ContextKeys "AbstractStreamRequest::ContextKeys": the user, the address
+    of the client, the URL and the header fields other than the credentials), but not the \c Authorization,
+    \c Proxy-Authorization, \c Cookie and \c Set-Cookie fields, the raw \c Authorization value (\c auth), the objects
+    of the server, the handler's state and the closures of the WebSocket connection.  The whole context is filtered
+    for the operation rather than for each restricted resolver, as the decision for each call of a resolver would cost
+    each resolver of trusted code a check; a decision that the executor is trusted is kept with the restriction
+    epoch (see @ref sandbox_restriction_epoch), so an operation of a trusted executor costs a load of the epoch and a
+    sandbox policy tightened after the executor was created counts.  The \c Authorization field is given only when the handler has no
+    authenticator of the platform (or a @ref HttpServer::PermissiveAuthenticator "PermissiveAuthenticator") and
+    trusted code opts in to it with
+    @ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()".
+    A handler that restricted code creates gets the request without its credentials from the HTTP server as well.
+    The resolvers of each type are given as a hash (the executor refuses another value, such as an object whose
+    members hold code that it could not check), a WebSocket connection is checked for its own executor, and the
+    context of the resolvers of a subscription is decided again for each event, so a resolver whose %Program is
+    restricted while the subscription runs gets the request without its credentials from the next event on.
+
     @section graphqlhandlerrelnotes Release Notes
 
     @subsection graphqlhandlerv1_0 GraphQLHandler v1.0

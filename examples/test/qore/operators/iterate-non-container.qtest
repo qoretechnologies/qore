@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class IterateNonContainerTest
+
+#! the iterating operators given a value that is not a container compile and run in qcc executables (qore#7819)
+/** The iterating operators (any, all, first, count, map, select, foldl, foldr, take, drop, takewhile, takeuntil) take
+    a value that is not a container as a single element.  A bool that compiled code held as a native value, such as
+    the result of a comparison (<tt>any (1, 2) == 1</tt> is <tt>any ((1, 2) == 1)</tt>), could not be lowered as the
+    operand of the iterator: qcc failed with "unsupported iterable type for IteratorCreate", while the AST interpreter
+    and the JIT ran it.  Every mode must print the output of the AST; the JIT is also run with its functions compiled
+    synchronously, as otherwise they can run in the IR interpreter.
+
+    The program is in \c iterate-non-container/.
+*/
+class IterateNonContainerTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/iterate-non-container";
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+        const Programs = ("iterate-non-container",);
+    }
+
+    constructor() : QUnit::Test("IterateNonContainerTest", "1.0", \ARGV) {
+        addTestCase("the AST interpreter prints the expected output", \testAst());
+        addTestCase("IR, JIT and tiered execution print the output of the AST", \testModes());
+        addTestCase("qcc executables print the output of the AST", \testCompiled());
+        set_return_value(main());
+    }
+
+    private string expected(string name) {
+        return ReadOnlyFile::readTextFile(dir + "/" + name + ".expected");
+    }
+
+    private string run(string name, string mode, string env = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b --enable-debug "
+            "--exec-mode=%s %s/%s.q", env, qore_bin, mode, dir, name));
+        assertEq(0, r.rc, sprintf("%s %s: exit status (output: %y)", name, mode, r.out));
+        return r.stdout;
+    }
+
+    testAst() {
+        foreach string name in (Programs) {
+            assertEq(expected(name), run(name, "ast"), name + " ast");
+        }
+    }
+
+    testModes() {
+        foreach string name in (Programs) {
+            foreach string mode in (Modes) {
+                if (mode == "ast") {
+                    continue;
+                }
+                assertEq(expected(name), run(name, mode), name + " " + mode);
+            }
+            # the functions compiled before they run
+            assertEq(expected(name), run(name, "jit", "QORE_JIT_SYNC_COMPILE=1 "), name + " jit (synchronous)");
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        if (!is_file(qcc_bin)) {
+            *string path = backquote("command -v qcc 2>/dev/null");
+            trim path;
+            if (!path) {
+                testSkip("qcc is not available");
+            }
+            qcc_bin = path;
+        }
+        TmpDir tmp("qore-iterate-non-container-");
+        foreach string name in (Programs) {
+            foreach string opt in (("0", "3")) {
+                string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);
+                int rc;
+                string out = backquote(sprintf("%s -O%s -o %s %s/%s.q 2>&1", qcc_bin, opt, exe, dir, name), \rc);
+                assertEq(0, rc, sprintf("%s -O%s: qcc compiles the program: %s", name, opt, out));
+                if (rc || !is_file(exe)) {
+                    continue;
+                }
+                # -b must be the first argument of a compiled program; the module loader's warnings are not output of
+                # the program (qore#7805)
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b", exe), NOTHING,
+                    "QORE_JIT_TIMING=1");
+                assertEq(0, r.rc, sprintf("%s -O%s: exit status (output: %y)", name, opt, r.out));
+                assertEq("", r.stderr, sprintf("%s -O%s: stderr", name, opt));
+                assertEq(expected(name), r.stdout, sprintf("%s -O%s", name, opt));
+            }
+        }
+    }
+}

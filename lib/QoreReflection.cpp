@@ -512,6 +512,35 @@ unsigned QoreExternalFunction::numVariants() const {
 
 QoreValue QoreExternalFunction::evalFunction(const QoreExternalVariant* variant, const QoreListNode* args,
         QoreProgram* pgm, ExceptionSink* xsink) const {
+    // a variant fixed by the caller is decided as one that the call selects for the arguments (qore#8086): the call
+    // runs in the Program of the function (its defining Program for a user variant, else pgm), and is made from pgm if
+    // it enters pgm first, otherwise from the calling code (see QoreCallProgramEntryHelper)
+    if (variant) {
+        const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+        const AbstractQoreFunctionVariant* v = reinterpret_cast<const AbstractQoreFunctionVariant*>(variant);
+        if (v->getFunctionality()) {
+            QoreSourceProgramHolder exec_pgm_holder(xsink);
+            QoreProgram* exec_pgm = qore_get_function_pgm_context(f, v, exec_pgm_holder, pgm);
+            if (*xsink) {
+                return QoreValue();
+            }
+            QoreProgram* cur_pgm = ::getProgram();
+            QoreProgram* caller_pgm = (pgm && exec_pgm && pgm != exec_pgm && pgm != cur_pgm) ? pgm : cur_pgm;
+            QoreParseOptions caller_po = runtime_get_effective_parse_options_for(caller_pgm);
+            QoreParseOptions ppo = exec_pgm
+                ? qore_get_entered_call_parse_options(exec_pgm, caller_pgm)
+                : runtime_get_parse_options();
+            if (qore_check_fixed_call_variant_domains(f, v, ppo, caller_po, caller_pgm,
+                    exec_pgm ? exec_pgm : caller_pgm, xsink)) {
+                return QoreValue();
+            }
+        }
+    }
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, nullptr,
+            getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return reinterpret_cast<const QoreFunction*>(this)->evalFunction(
         reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, pgm, rc, xsink
@@ -609,6 +638,11 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
     // a caller that the boundary applies to can be given a public variant whose arguments only another variant
     // accepts: the variant is then selected among the public variants as well
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, nullptr,
+            external.getName(), xsink)) {
+        return QoreValue();
+    }
     if constexpr (Lexical) {
         return f->evalFunction(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, pgm, rc, xsink,
             nullptr, QCEF_DEFER_DOMAIN_PO | (limited ? QRFV_EXPORTED_ONLY : 0), policy);
@@ -634,12 +668,34 @@ const QoreExternalVariant* QoreExternalFunction::getFirstVariant() const {
     return reinterpret_cast<const QoreExternalVariant*>(reinterpret_cast<const QoreFunction*>(this)->first());
 }
 
+static QoreParseOptions get_reflection_parse_options(const QoreFunction& f) {
+    if (const UserVariantBase* uvb = f.getProgramVariant()) {
+        if (uvb->pgm) {
+            return uvb->pgm->getParseOptions();
+        }
+    }
+    if (is_valid_qore_thread()) {
+        if (QoreProgram* pgm = getProgram()) {
+            return pgm->getParseOptions();
+        }
+    }
+    return QoreParseOptions();
+}
+
 int64 QoreExternalFunction::getDomain() const {
-    return reinterpret_cast<const QoreFunction*>(this)->parseGetUniqueFunctionality();
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    return f->getUniqueFunctionality(get_reflection_parse_options(*f));
 }
 
 int64 QoreExternalFunction::getCodeFlags() const {
-    return reinterpret_cast<const QoreFunction*>(this)->parseGetUniqueFlags();
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    return f->getUniqueFlags(get_reflection_parse_options(*f));
+}
+
+int64 QoreExternalFunction::getCodeFlags(const QoreProgram* pgm, const QoreReflectionCaller& caller) const {
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    unsigned filter = (!f->getClass() && caller.appliesModuleExports(pgm)) ? QRFV_EXPORTED_ONLY : 0;
+    return f->getUniqueFlags(pgm ? pgm->getParseOptions() : get_reflection_parse_options(*f), filter);
 }
 
 class qore_external_function_iterator_private {
@@ -700,14 +756,35 @@ bool QoreExternalMethodFunction::isStatic() const {
     return reinterpret_cast<const MethodFunctionBase*>(this)->isStatic();
 }
 
+//! Enters the Program of a method call through the C++ API, unless the method call enters a Program itself
+/** If the method call enters a Program of its own (the source Program of the class, or the Program of its namespace;
+    see qore_method_call_has_pgm_context()) and the calling code runs in another Program than \a pgm, \a pgm is not
+    entered: the method call is made from the calling code, as a direct call of the method is, and is decided against
+    the options of the Program that it enters and, for a builtin method, those of the calling code.  If \a pgm were
+    entered here, the calling code would be taken to be code of \a pgm, and the method call would make no switch to
+    the options of a Program that owns the class through its namespace if that is \a pgm
+    (qore_get_method_pgm_context() switches only into a Program other than the current one).  A variant fixed by the
+    caller is checked by the call (QoreObject::evalMethodVariant(), QoreObject::evalStaticMethodVariant()).
+
+    @return 0 if the call can be made, -1 if not (exception raised)
+*/
+static int qore_external_method_call_enter(ProgramThreadCountContextHelper& tch, const QoreClass& cls,
+        QoreProgram* pgm, ExceptionSink* xsink) {
+    if (pgm && pgm != ::getProgram() && qore_method_call_has_pgm_context(cls)) {
+        return 0;
+    }
+    tch.set(xsink, pgm, true);
+    return *xsink ? -1 : 0;
+}
+
 QoreValue QoreExternalMethodFunction::evalNormalMethod(QoreObject* obj, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, QoreProgram* pgm, ExceptionSink* xsink) const {
-    ProgramThreadCountContextHelper tch(xsink, pgm, true);
-    if (*xsink) {
+    const QoreMethod* m = getMethod();
+    ProgramThreadCountContextHelper tch;
+    if (qore_external_method_call_enter(tch, *m->getClass(), pgm, xsink)) {
         return QoreValue();
     }
 
-    const QoreMethod* m = getMethod();
     if (variant) {
         return obj->evalMethodVariant(*m, variant, args, xsink);
     } else {
@@ -717,12 +794,12 @@ QoreValue QoreExternalMethodFunction::evalNormalMethod(QoreObject* obj, const Qo
 
 QoreValue QoreExternalMethodFunction::evalStaticMethod(const QoreExternalMethodVariant* variant,
         const QoreListNode* args, QoreProgram* pgm, ExceptionSink* xsink) const {
-    ProgramThreadCountContextHelper tch(xsink, pgm, true);
-    if (*xsink) {
+    const QoreMethod* m = getMethod();
+    ProgramThreadCountContextHelper tch;
+    if (qore_external_method_call_enter(tch, *m->getClass(), pgm, xsink)) {
         return QoreValue();
     }
 
-    const QoreMethod* m = getMethod();
     if (variant) {
         return QoreObject::evalStaticMethodVariant(*m, m->getClass(), variant, args, xsink);
     } else {
@@ -778,12 +855,31 @@ int QoreExternalGlobalVar::setValue(const QoreValue val, ExceptionSink* xsink) c
     return *xsink ? -1 : 0;
 }
 
+std::string qore_describe_functional_domains(int64 domain) {
+    return qore_describe_source_domains(domain);
+}
+
 bool qore_parse_options_allow_domain(const QoreParseOptions& po, int64 domain) {
     // as at parse time (qore_program_private::parseAddDomain()): a restricting domain must not be set in the parse
     // options, and a domain the code has to allow explicitly (e.g. DEBUGGER) must be set
     QoreParseOptions dom(domain);
     QoreParseOptions allow = dom & QoreParseOptions::POSITIVE_OPTIONS;
     return !(dom & ~QoreParseOptions::POSITIVE_OPTIONS & po) && ((allow & po) == allow);
+}
+
+int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, ExceptionSink* xsink) {
+    if (!domain) {
+        return 0;
+    }
+    const qore_class_private* qc = qore_class_private::get(cls);
+    // as qore_class_private::getMethodForEval(): no source Program, not released by one, and the namespace that
+    // declared the class destroyed with the namespace tree of the Program that owned it
+    if (qc->spgm.load() || qc->released_spgm_id.load() || qc->ns || !qc->namespaceIsDeleted()) {
+        return 0;
+    }
+    xsink->raiseException("PROGRAM-ERROR", "cannot call code of class '%s'; the Program object that owns the class "
+        "has already been deleted and therefore cannot be accessed at runtime", qc->name.c_str());
+    return -1;
 }
 
 const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const QoreNamespace& ns) {
@@ -854,6 +950,48 @@ bool QoreReflectionCaller::allowsDomain(int64 domain, const QoreProgram* target,
         return false;
     }
     return true;
+}
+
+bool QoreReflectionCaller::allowsClassDomain(int64 domain, const QoreClass* cls, const QoreProgram* target,
+        bool* caller_refused, ExceptionSink* xsink) const {
+    assert(xsink);
+    if (!allowsDomain(domain, target, caller_refused)) {
+        return false;
+    }
+    if (!cls || !domain) {
+        return true;
+    }
+    // the Program that owns the class, as for a call of its code (see qore_class_private::ownedByProgram() and
+    // qore_get_method_pgm_context()): the source Program, held for the check, or else the Program of the namespace
+    // of a class that is not the copy of a class of another namespace, unless the source Program has released it
+    const qore_class_private* qc = qore_class_private::get(*cls);
+    QoreSourceProgramHolder holder(qc, xsink);
+    const QoreProgram* owner = holder.get();
+    // the source Program is being deleted: its options cannot be read and the code of the class cannot run, so the
+    // check fails closed
+    if (!owner && holder.sourceDeleted()) {
+        if (caller_refused) {
+            *caller_refused = false;
+        }
+        return false;
+    }
+    // the Program that owned the class through its namespace has been deleted: the check fails closed as well
+    if (!owner && qore_class_check_deleted_owner(*cls, domain, xsink)) {
+        if (caller_refused) {
+            *caller_refused = false;
+        }
+        return false;
+    }
+    if (!owner && !qc->ns_copy && !qc->released_spgm_id.load() && qc->ns) {
+        owner = qc->ns->getProgram();
+    }
+    if (!owner || owner == target || qore_parse_options_allow_domain(owner->getParseOptions(), domain)) {
+        return true;
+    }
+    if (caller_refused) {
+        *caller_refused = false;
+    }
+    return false;
 }
 
 void QoreReflectionCaller::getCallRestrictionOverride(QoreParseOptions& mask, QoreParseOptions& value) const {
@@ -1095,17 +1233,72 @@ int QoreReflectionCaller::checkModuleExport(bool visible, const char* kind, cons
     return -1;
 }
 
+namespace {
+//! the state of a QoreReflectionCallCheckHelper
+struct QoreReflectionCallCheckPriv {
+    //! the caller's restrictions, as a runtime override; restores the thread's runtime parse options as well
+    RuntimeParseOptionsOverrideHelper override;
+    //! the parse options of the thread's RuntimeConfig to restore, if restore_rc is set
+    QoreParseOptions old_rc_po;
+    bool restore_rc = false;
+
+    QoreReflectionCallCheckPriv(const QoreParseOptions& mask, const QoreParseOptions& value)
+            : override(mask, value) {
+    }
+};
+
+//! returns true if a call of a method of \a cls through a reflection object of \a target, which the reflection API
+//! has entered, does not switch to the options of \a target, which owns the class and so runs its code
+/** The class is owned by \a target through its namespace, without a source Program: a method call switches to the
+    Program of the class only if it is not the current Program (see qore_get_method_pgm_context()), which \a target
+    is then.  A class with a source Program is called in it, which switches to its options.
+*/
+bool qore_reflection_call_stays_in_owner(const QoreClass* cls, const QoreProgram* target) {
+    if (!cls || !target) {
+        return false;
+    }
+    const qore_class_private* qc = qore_class_private::get(*cls);
+    return !qc->spgm.load() && qc->ownedByProgramForCall(target);
+}
+}
+
 QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectionCaller& caller,
-        const QoreProgram* target) {
-    (void)target;
+        const QoreProgram* target) : QoreReflectionCallCheckHelper(caller, target, nullptr) {
+}
+
+QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectionCaller& caller,
+        const QoreProgram* target, const QoreClass* cls) {
     // force the caller's restrictions as a runtime override: apply_runtime_po_override re-applies it after the
     // Program-context switch a method call makes, so the domain check and the call body see the caller's
     // restrictions on top of the target Program's options
     QoreParseOptions mask, value;
     caller.getCallRestrictionOverride(mask, value);
-    priv = new RuntimeParseOptionsOverrideHelper(mask, value);
+    std::unique_ptr<QoreReflectionCallCheckPriv> p(new QoreReflectionCallCheckPriv(mask, value));
+    // the reflection API has entered the target Program already, so a call of a method of a class that the target
+    // Program owns without a source Program makes no switch to its options, and a variant selected at run time would
+    // be decided against the caller's options only: the options are switched to those of the target Program here, as
+    // a direct call of the method from another Program switches them (CodeEvaluationHelper::initImpl()), with the
+    // caller's restrictions applied by the override.  A call from code of the target Program itself keeps the options
+    // in effect for it, as a direct call there does.
+    if (target != caller.getProgram() && qore_reflection_call_stays_in_owner(cls, target)) {
+        QoreParseOptions tpo = qore_program_private::getParseOptions(*target);
+        RuntimeConfig& rc = rc_get_current_ref();
+        p->old_rc_po = rc.getParseOptions();
+        rc.setParseOptions(tpo);
+        p->restore_rc = true;
+        // the thread's options are restored with the override (RuntimeParseOptionsOverrideHelper restores its state)
+        const AbstractStatement* old_stmt;
+        const QoreProgramLocation* old_loc;
+        QoreParseOptions old_po;
+        swap_runtime_parse_options(tpo, old_stmt, old_loc, old_po);
+    }
+    priv = p.release();
 }
 
 QoreReflectionCallCheckHelper::~QoreReflectionCallCheckHelper() {
-    delete static_cast<RuntimeParseOptionsOverrideHelper*>(priv);
+    QoreReflectionCallCheckPriv* p = static_cast<QoreReflectionCallCheckPriv*>(priv);
+    if (p->restore_rc) {
+        rc_get_current_ref().setParseOptions(p->old_rc_po);
+    }
+    delete p;
 }

@@ -34,6 +34,10 @@
 #ifndef _QORE_QORERWLOCK_H
 #define _QORE_QORERWLOCK_H
 
+#include <cassert>
+
+#include <qore/common.h>
+
 class qore_var_rwlock_priv;
 
 //! provides a read-write lock that always prefers readers
@@ -84,6 +88,8 @@ public:
     DLLEXPORT int rdlock();
 
     //! tries to grab the read lock; does not block if unsuccessful; returns 0 if successful
+    /** Unsuccessful also when the current thread holds the write lock
+    */
     DLLEXPORT int tryrdlock();
 
     

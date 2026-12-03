@@ -1,0 +1,197 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the host is not restricted and may lift the restrictions of its children
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class NestedThreadCaptureTest
+
+#! Tests the work continued for a QoreSandboxCapture that code without restrictions makes in a thread of restricted
+#! code (qore#8023)
+/** Restricted code R starts a thread that runs the code of a Program U without restrictions: a capture that U makes
+    there, or in a thread that it starts there, records R's restrictions for the Programs that the work continued for
+    it creates, as the Programs that U creates there take them
+*/
+class NestedThreadCaptureTest inherits QUnit::Test {
+    public {
+        #! the code of every Program of the test
+        const Common = "%modern
+# True if an independent Program created now takes PO_NO_EXTERNAL_PROCESS, otherwise False, or the code of the
+# exception raised
+auto sub taken() {
+    try {
+        Program p(PO_NEW_STYLE, True);
+        return p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# calls the code in a background thread and returns its value
+auto sub on_thread(code c) {
+    Counter cnt(1);
+    auto rv;
+    *hash<ExceptionInfo> err;
+    background sub () {
+        on_exit cnt.dec();
+        try {
+            rv = c();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+    }();
+    cnt.waitForZero();
+    if (err) {
+        throw err.err, err.desc;
+    }
+    return rv;
+}
+";
+
+        #! the code of R, the restricted code
+        const Restricted = "auto sub run_in_thread(code c) {
+    return on_thread(c);
+}
+
+auto sub run(code c) {
+    return c();
+}
+";
+
+        #! the code of U, without restrictions
+        const Unrestricted = "# the work for a capture in a foreign thread (no Program on its stack), and with the capture applied
+hash<string, auto> sub captured() {
+    int h = sb_capture();
+    on_exit sb_capture_free(h);
+    return {
+        \"foreign\": sb_capture_foreign_call(h, \\taken()),
+        \"applied\": sb_capture_applied_call(h, \\taken()),
+    };
+}
+
+# the same in a thread that U starts
+hash<string, auto> sub nested_captured() {
+    return on_thread(\\captured());
+}
+
+# a capture for later use
+int sub capture() {
+    return sb_capture();
+}
+
+# the same, made in a thread that U starts
+int sub nested_capture() {
+    return on_thread(\\capture());
+}
+
+# a reference to one of U's functions above
+code sub call_ref(string name) {
+    hash<string, code> refs = {
+        \"captured\": \\captured(),
+        \"nested_captured\": \\nested_captured(),
+        \"capture\": \\capture(),
+        \"nested_capture\": \\nested_capture(),
+    };
+    return refs{name};
+}
+";
+    }
+
+    constructor() : QUnit::Test("NestedThreadCaptureTest", "1.0", \ARGV) {
+        addTestCase("the captures that unrestricted code makes in a thread of restricted code", \captures());
+        addTestCase("the same captures in a thread of code that may lift restrictions", \liftingCreator());
+        set_return_value(main());
+    }
+
+    #! returns R with the options given; with a sandbox that does not trust it if \a sandboxed
+    static Program restricted(int opts, bool sandboxed = False) {
+        Program r(opts);
+        if (sandboxed) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            r.setSandboxManager(sm);
+        }
+        r.parse(Common + Restricted, "restricted");
+        return r;
+    }
+
+    #! returns U
+    static Program unrestricted() {
+        Program u(PO_NEW_STYLE);
+        u.parse(Common + Unrestricted, "unrestricted");
+        return u;
+    }
+
+    #! creates an independent Program in the caller's code
+    static auto hostTaken() {
+        try {
+            Program p(PO_NEW_STYLE, True);
+            return p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns the results of the captures that U makes in a thread of \a r
+    static hash<string, auto> run(Program r, Program u) {
+        hash<string, auto> rv;
+        foreach string f in ("captured", "nested_captured") {
+            rv{f} = r.callFunction("run_in_thread", u.callFunction("call_ref", f));
+        }
+        # R calls U directly on its own thread
+        rv.direct_captured = r.callFunction("run", u.callFunction("call_ref", "captured"));
+        {
+            int h = r.callFunction("run", u.callFunction("call_ref", "capture"));
+            on_exit sb_capture_free(h);
+            rv.direct_capture = sb_capture_foreign_call(h, \NestedThreadCaptureTest::hostTaken());
+        }
+        # the captures used later by the host's code
+        foreach string f in ("capture", "nested_capture") {
+            int h = r.callFunction("run_in_thread", u.callFunction("call_ref", f));
+            on_exit sb_capture_free(h);
+            rv{f} = sb_capture_foreign_call(h, \NestedThreadCaptureTest::hostTaken());
+        }
+        return rv;
+    }
+
+    #! returns the expected results of run()
+    static hash<string, auto> expected(bool taken) {
+        return {
+            "captured": {"foreign": taken, "applied": taken},
+            "nested_captured": {"foreign": taken, "applied": taken},
+            "capture": taken,
+            "nested_capture": taken,
+            "direct_captured": {"foreign": taken, "applied": taken},
+            "direct_capture": taken,
+        };
+    }
+
+    #! R restricted by parse options, and R sandboxed, which cannot lift restrictions even with %no-child-restrictions:
+    #! the work of U's captures takes R's restrictions
+    captures() {
+        Program u = unrestricted();
+        assertEq({"foreign": False, "applied": False}, u.callFunction("captured"), "U called by the host");
+        hash<string, Program> rs = {
+            "parse options": restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS),
+            "sandboxed": restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS, True),
+        };
+        foreach hash<auto> i in (rs.pairIterator()) {
+            assertEq(expected(True), run(i.value, u), i.key);
+        }
+    }
+
+    #! R with %no-child-restrictions that is not sandboxed: its restrictions do not count
+    liftingCreator() {
+        assertEq(expected(False), run(restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS),
+            unrestricted()), "lifting R");
+    }
+}

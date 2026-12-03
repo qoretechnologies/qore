@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+# The declared return type of a method does not bind an override, which can return any value: each case gives the
+# value of an override that returns an object where the method that the code calls declares int, float, bool or
+# string, and every execution mode must give what the AST interpreter gives (qore#8037)
+
+class X {}
+
+class A {
+    public {
+        int v = 1;
+    }
+
+    int m() { return 1; }
+    int big() { return 0x7fffffffffffffff; }
+    float f() { return 1.5; }
+    string s() { return "a"; }
+    bool flag() { return True; }
+    int getV() { return v; }
+    int setGet(int n) { v = n; return v; }
+
+    int selfCall() { return int(m()); }
+    int selfDot() { return int(self.m()); }
+    float selfFloat() { return float(f()); }
+    string selfString() { return string(s()); }
+    int selfLoop() { int s = 0; for (int i = 0; i < 3; ++i) { auto r = m(); s += int(r); } return s; }
+    auto selfGetterKeep() { auto r; for (int i = 0; i < 3; ++i) { r = getV(); } return r; }
+    static int sm() { return 1; }
+    int viaStatic() { return int(A::sm()); }
+}
+
+class B inherits A {
+    auto m() { return new X(); }
+    auto f() { return new X(); }
+    auto s() { return new X(); }
+    auto flag() { return new X(); }
+    auto getV() { return new X(); }
+    auto setGet(int n) { return new X(); }
+}
+
+final class F {
+    int m() { return 2; }
+}
+
+int sub toInt(A a) { return int(a.m()); }
+float sub toFloat(A a) { return float(a.f()); }
+string sub toString(A a) { return string(a.s()); }
+int sub viaAuto(A a) { auto v = a.m(); return int(v); }
+int sub viaTernary(A a, bool b) { return int(b ? a.m() : 2); }
+int sub viaCoalescing(A a) { return int(a.m() ?? 2); }
+int sub loopConvert(A a) { int s = 0; for (int i = 0; i < 3; ++i) { auto r = a.m(); s += int(r); } return s; }
+auto sub loopKeep(A a) { auto r; for (int i = 0; i < 3; ++i) { r = a.m(); } return r; }
+auto sub getterKeep(A a) { auto r; for (int i = 0; i < 3; ++i) { r = a.getV(); } return r; }
+auto sub setGetKeep(A a) { auto r; for (int i = 0; i < 3; ++i) { r = a.setGet(i); } return r; }
+auto sub boolKeep(A a) { auto r; for (int i = 0; i < 3; ++i) { r = a.flag(); } return r; }
+# a large int of the fast entry is boxed in an allocated node, which the caller releases
+int sub bigSum(A a) { int s = 0; for (int i = 0; i < 3; ++i) { auto r = a.big(); s += r - 0x7ffffffffffffffe; } return s; }
+auto sub floatKeep(A a) { auto r; for (int i = 0; i < 3; ++i) { r = a.f(); } return r; }
+int sub assignInt(A a) { int x = a.m(); return x; }
+int sub finalSum(F f) { int s = 0; for (int i = 0; i < 3; ++i) { s += f.m(); } return s; }
+
+sub run(string name, code c) {
+    try {
+        printf("%s: %y\n", name, c());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s\n", name, ex.err);
+    }
+}
+
+A b = new B();
+run("toInt", auto sub () { return toInt(b); });
+run("toFloat", auto sub () { return toFloat(b); });
+run("toString", auto sub () { return toString(b); });
+run("viaAuto", auto sub () { return viaAuto(b); });
+run("viaTernary", auto sub () { return viaTernary(b, True); });
+run("viaCoalescing", auto sub () { return viaCoalescing(b); });
+run("loopConvert", auto sub () { return loopConvert(b); });
+run("loopKeep", auto sub () { return loopKeep(b); });
+run("getterKeep", auto sub () { return getterKeep(b); });
+run("setGetKeep", auto sub () { return setGetKeep(b); });
+run("boolKeep", auto sub () { return boolKeep(b); });
+run("floatKeep", auto sub () { return floatKeep(b); });
+run("assignInt", auto sub () { return assignInt(b); });
+run("selfCall", auto sub () { return b.selfCall(); });
+run("selfDot", auto sub () { return b.selfDot(); });
+run("selfFloat", auto sub () { return b.selfFloat(); });
+run("selfString", auto sub () { return b.selfString(); });
+run("selfLoop", auto sub () { return b.selfLoop(); });
+run("selfGetterKeep", auto sub () { return b.selfGetterKeep(); });
+run("viaStatic", auto sub () { return b.viaStatic(); });
+# the methods of the base class itself, and of a final class, which have no override
+A a = new A();
+run("base", auto sub () { return toInt(a) + loopConvert(a) + a.selfLoop() + int(getterKeep(a)); });
+run("baseKeep", auto sub () { return (loopKeep(a), boolKeep(a), floatKeep(a), toString(a)); });
+run("bigSum", auto sub () { return bigSum(a) + bigSum(b); });
+run("finalSum", auto sub () { return finalSum(new F()); });

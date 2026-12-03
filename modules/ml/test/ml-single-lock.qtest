@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# ml-single-lock.qtest
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ml
+
+%exec-class MlSingleLockTest
+
+#! A prediction, transformation, update or fitTransform() uses the state of one fit (qore#7895)
+/** The call is held by the debug-build hold points of the module where it has mapped its records with the field
+    names of the fit (or has fitted, for fitTransform()) and not yet used the model; then another thread refits the
+    model with other field names of the same width.  The refit must wait for the held call's lock (which releases the
+    hold), so that the call's result comes from the fit whose field names mapped its records.  No timing is involved:
+    the held thread is released when the refit waits for its lock, or by the test when the refit has finished without
+    waiting.
+*/
+class MlSingleLockTest inherits QUnit::Test {
+    public {
+        #! y = a + 10 * b
+        const Fit1 = (
+            {"a": 1.0, "b": 0.0, "y": 1.0},
+            {"a": 0.0, "b": 1.0, "y": 10.0},
+            {"a": 2.0, "b": 1.0, "y": 12.0},
+            {"a": 1.0, "b": 3.0, "y": 31.0},
+            {"a": 4.0, "b": 2.0, "y": 24.0},
+        );
+
+        #! z = 100 * c + 1000 * d: other field names of the same width
+        const Fit2 = (
+            {"c": 1.0, "d": 0.0, "z": 100.0},
+            {"c": 0.0, "d": 1.0, "z": 1000.0},
+            {"c": 2.0, "d": 1.0, "z": 1200.0},
+            {"c": 1.0, "d": 3.0, "z": 3100.0},
+            {"c": 4.0, "d": 2.0, "z": 2400.0},
+        );
+
+        #! a record with the fields of both fits
+        const Record = {"a": 1.0, "b": 2.0, "c": 3.0, "d": 4.0};
+    }
+
+    constructor() : Test("MlSingleLock", "1.0") {
+        addTestCase("LinearRegression: predict() maps the record and predicts with one fit", \predictTest());
+        addTestCase("StandardScaler: transform() maps the record and transforms with one fit", \transformTest());
+        addTestCase("LinearRegression: update() maps the records and updates one fit", \updateTest());
+        addTestCase("LabelEncoder: fitTransform() transforms with its own fit", \labelEncoderTest());
+        addTestCase("TextFeatures: fitTransform() transforms with its own fit", \textFeaturesTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!exists_function("ml_dbg_state_hold_arm")) {
+            testSkip("the hold points of the ml module are only in debug builds");
+        }
+    }
+
+    predictTest() {
+        ML::LinearRegression lr();
+        lr.fit(Fit1, "y");
+        float expected = lr.predict(Record).prediction;
+        hash<auto> r = runHeld("record-mapped", auto sub () { return lr.predict(Record).prediction; },
+            sub () { lr.fit(Fit2, "z"); });
+        checkHeld(r);
+        # the prediction of the first fit for the values of its own fields
+        assertFloatEq(expected, r.result, 1e-6);
+        checkContended(r);
+        assertEq(("c", "d"), lr.getFieldNames());
+    }
+
+    transformTest() {
+        ML::StandardScaler scaler();
+        scaler.fit(map $1 - "y", Fit1);
+        hash<auto> expected = scaler.transform(Record);
+        hash<auto> r = runHeld("record-mapped", auto sub () { return scaler.transform(Record); },
+            sub () { scaler.fit(map ("c": $1.c * 10.0 + 5.0, "d": $1.d * 3.0), Fit2); });
+        checkHeld(r);
+        # the values of the first fit's fields scaled by the first fit
+        assertEq(expected, r.result);
+        checkContended(r);
+    }
+
+    updateTest() {
+        ML::LinearRegression lr();
+        lr.fit(Fit1, "y");
+        # the model of the second fit alone
+        ML::LinearRegression ref();
+        ref.fit(Fit2, "z");
+        hash<auto> r = runHeld("record-mapped", sub () { lr.update(Fit1, 0.01); }, sub () { lr.fit(Fit2, "z"); });
+        checkHeld(r);
+        # the update was applied to the first fit, which the refit then replaced
+        assertEq(ref.getModelInfo(), lr.getModelInfo());
+        checkContended(r);
+    }
+
+    labelEncoderTest() {
+        list<string> values = ("x", "y", "z");
+        ML::LabelEncoder ref();
+        list<int> expected = ref.fitTransform(values);
+        ML::LabelEncoder le();
+        hash<auto> r = runHeld("fit-transform", auto sub () { return le.fitTransform(values); },
+            sub () { le.fit(("w", "x", "y", "z")); });
+        checkHeld(r);
+        assertEq(expected, r.result);
+        checkContended(r);
+    }
+
+    textFeaturesTest() {
+        list<string> docs = ("apple banana", "banana cherry");
+        ML::TextFeatures ref();
+        list<list<float>> expected = ref.fitTransform(docs);
+        ML::TextFeatures tf();
+        hash<auto> r = runHeld("fit-transform", auto sub () { return tf.fitTransform(docs); },
+            sub () { tf.fit(("aardvark apple", "banana zebra cherry")); });
+        checkHeld(r);
+        assertEq(expected, r.result);
+        checkContended(r);
+    }
+
+    #! checks that neither call failed and that the work was held
+    private checkHeld(hash<auto> r) {
+        if (r.error) {
+            throw r.error.err, r.error.desc, r.error.arg;
+        }
+        assertTrue(r.held, "a thread was held at the point");
+    }
+
+    #! checks that the refit waited for the lock of the held call
+    private checkContended(hash<auto> r) {
+        assertTrue(r.contended, "the refit waited for the lock that the held call holds");
+    }
+
+    #! runs the work, which is held at the point, and then the refit on another thread
+    /** @return a hash with \c result: the result of the work, \c error: an exception of the work or of the refit,
+        \c held: the work was held at the point, and \c contended: the refit waited for the lock of the held work
+    */
+    private hash<auto> runHeld(string point, code work, code refit) {
+        call_function("Qore::ML::ml_dbg_state_hold_arm", point);
+        Counter work_done(1);
+        auto work_result;
+        *hash<ExceptionInfo> work_error;
+        background sub () {
+            on_exit {
+                # releases the hold also if the work failed before the point, so that the test does not wait for it
+                call_function("Qore::ML::ml_dbg_state_hold_release");
+                work_done.dec();
+            }
+            try {
+                work_result = work();
+            } catch (hash<ExceptionInfo> ex) {
+                work_error = ex;
+            }
+        }();
+        bool held = call_function("Qore::ML::ml_dbg_state_hold_wait");
+
+        Queue q();
+        Counter refit_done(1);
+        background sub () {
+            on_exit {
+                refit_done.dec();
+            }
+            try {
+                refit();
+                q.push({});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"error": ex});
+            }
+        }();
+        # the refit has finished: with one lock, only after the held work was released by the refit's wait for the
+        # lock; without it, while the work is still held
+        hash<auto> rv = q.get();
+        hash<auto> info = call_function("Qore::ML::ml_dbg_state_hold_release");
+        work_done.waitForZero();
+        refit_done.waitForZero();
+        if (work_error) {
+            rv.error = work_error;
+        }
+        return rv + info + {"held": held && info.held, "result": work_result};
+    }
+}

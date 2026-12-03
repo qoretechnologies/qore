@@ -1,0 +1,339 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires HttpServer
+%requires UrlDownloader
+%requires WebUtil
+%requires ../../TestCertificates.qm
+
+%exec-class FileApisRestrictedHubsTest
+
+#! Tests that the library APIs that remove, create or read a file at a path that their caller gives refuse a caller
+#! restricted from the file system (qore#6980, part 1: the hubs)
+/** Code restricted from the file system by a parse option (PO_NO_FILESYSTEM) is refused with PERMISSION-DENIED before
+    the file is used, also when unrestricted code loaded the module first (this test): the UNIX domain socket path of
+    a listener of an HTTP server (which the listener removes and creates), the client certificate and the output file
+    of a URL downloader, the size of a local file that a downloader reads, the file root of a WebUtil file handler and
+    its template files.  Code that a sandbox governs is refused by the sandbox's file-system policy when the file is
+    used.  The paths that the host gave an object that it lends to restricted code are the host's; an unrestricted
+    caller is not refused.
+*/
+class FileApisRestrictedHubsTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Source = "%modern
+%requires HttpServer
+%requires UrlDownloader
+%requires WebUtil
+# the error of a call, with the cause of a download error
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.arg.typeCode() == NT_HASH && ex.arg.cause) {
+            return ex.err + \"/\" + ex.arg.cause.err;
+        }
+        return ex.err;
+    }
+}
+# a listener on a UNIX domain socket of a server
+string sub listen(HttpServer s, string path) {
+    return run(sub () { s.addListener(<HttpListenerOptionInfo>{\"node\": path}); });
+}
+# the listeners of a bind address of a server
+string sub listen_bind(HttpServer s, string path) {
+    return run(sub () { s.addListeners(path, <HttpListenerOptionInfo>{}); });
+}
+# a listener with a certificate location
+string sub listen_cert(HttpServer s, string loc) {
+    return run(sub () {
+        s.addListener(<HttpListenerOptionInfo>{\"node\": \"127.0.0.1\", \"service\": 0, \"cert_loc\": loc});
+    });
+}
+# a listener with a certificate and its location, which the listener reads again when its certificate is reloaded
+string sub listen_cert_reload(HttpServer s, SSLCertificate cert, SSLPrivateKey key, string loc) {
+    return run(sub () {
+        hash<auto> info = s.addListener(<HttpListenerOptionInfo>{\"node\": \"127.0.0.1\", \"service\": 0,
+            \"cert\": cert, \"key\": key, \"cert_loc\": loc, \"key_loc\": loc});
+        s.reloadListenerCertificate(info.id);
+    });
+}
+# reloads the certificate of a listener that the host created
+string sub reload_lent(HttpServer s, int id) {
+    return run(sub () { s.reloadListenerCertificate(id); });
+}
+# a template file of a manager that the host lent
+string sub render_lent(TemplateFileManager m, string path) {
+    return run(sub () { m.render(path, path, now_us(), {}); });
+}
+# a listener of a server of the caller
+string sub listen_own(string path) {
+    HttpServer s(<HttpServerOptionInfo>{});
+    on_exit delete s;
+    return listen(s, path);
+}
+string sub dl_cert(string path) {
+    return run(sub () { UrlDownloader d(<UrlDownloadOptions>{\"client_cert\": path}); });
+}
+# the error and its description: the constructor gives the error that loading the certificate raised in the description
+string sub dl_cert_desc(string path) {
+    try {
+        UrlDownloader d(<UrlDownloadOptions>{\"client_cert\": path});
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+string sub dl_file(string url, string out) {
+    return run(sub () { UrlDownloader d(<UrlDownloadOptions>{\"output\": out}); d.download(url); });
+}
+# the error and its description (a download wraps the error that writing the file raised)
+string sub dl_file_desc(string url, string out) {
+    try {
+        UrlDownloader d(<UrlDownloadOptions>{\"output\": out});
+        d.download(url);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+string sub dl_default(string url) {
+    return run(sub () { UrlDownloader d(); d.download(url); });
+}
+string sub dl_stream(string url) {
+    return run(sub () {
+        UrlDownloader d(<UrlDownloadOptions>{\"output\": \"-\"});
+        d.download(url, NOTHING, new BinaryOutputStream());
+    });
+}
+string sub dl_lent(UrlDownloader d, string url) {
+    return run(sub () { d.download(url); });
+}
+string sub dl_lent_stream(UrlDownloader d, string url) {
+    return run(sub () { d.download(url, NOTHING, new BinaryOutputStream()); });
+}
+string sub dl_dir(string url, string dir) {
+    return run(sub () { UrlDownloader d(<UrlDownloadOptions>{\"output_dir\": dir}); d.download(url); });
+}
+string sub file_handler(string root) {
+    return run(sub () { FileHandler h(root); });
+}
+string sub file_template(string path) {
+    return run(sub () { FileTemplate t(path); });
+}
+string sub file_template_reader(string path) {
+    return run(sub () {
+        FileTemplate t(path, StaticTextTemplateBase::DefaultProgramOptions, NOTHING, NOTHING, NOTHING,
+            string sub (string p) { return \"<html></html>\"; });
+    });
+}
+string sub render(string path) {
+    return run(sub () {
+        TemplateFileManager m();
+        m.render(\"t\", path, now_us(), {});
+    });
+}
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-6980-hubs-");
+        #! a directory with a short path for UNIX domain sockets, whose paths are limited to about 100 bytes (the
+        #! test's temporary directory can be deep under the runner's)
+        TmpDir sock_dir("q6980-", NOTHING, "/tmp");
+        #! a file that every caller can read
+        string input;
+    }
+
+    constructor() : QUnit::Test("FileApisRestrictedHubs", "1.0", \ARGV) {
+        input = tmp.path + "/input.html";
+        File f();
+        f.open2(input, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("<html></html>\n");
+
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("HttpServer, " + m, sub () { serverTest(m); });
+            addTestCase("UrlDownloader, " + m, sub () { downloaderTest(m); });
+            addTestCase("WebUtil, " + m, sub () { webUtilTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    private serverTest(string mode) {
+        # the file at the path of the socket, which the listener would remove
+        string path = sock_dir.path + "/s-" + mode;
+        foreach string kind in (("nofs", "sandbox")) {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("keep");
+            f.close();
+            string exp = kind == "nofs" ? "PERMISSION-DENIED" : "FILESYSTEM-ACCESS-DENIED";
+            # a server that the host lends
+            {
+                HttpServer s(<HttpServerOptionInfo>{});
+                on_exit delete s;
+                assertEq(exp, getProgram(kind, mode).callFunction("listen", s, path), kind + " lent " + mode);
+            }
+            assertEq("keep", ReadOnlyFile::readTextFile(path), kind + " the file is kept " + mode);
+            # a server of the caller
+            assertEq(exp, getProgram(kind, mode).callFunction("listen_own", path), kind + " own " + mode);
+            assertEq("keep", ReadOnlyFile::readTextFile(path), kind + " the file is kept, own " + mode);
+            # the listeners of a bind address of a lent server
+            {
+                HttpServer s(<HttpServerOptionInfo>{});
+                on_exit delete s;
+                assertEq(exp, getProgram(kind, mode).callFunction("listen_bind", s, path), kind + " lent bind "
+                    + mode);
+            }
+            assertEq("keep", ReadOnlyFile::readTextFile(path), kind + " the file is kept, bind " + mode);
+        }
+        # the certificate location of a listener of a lent server is the caller's
+        {
+            HttpServer s(<HttpServerOptionInfo>{});
+            on_exit delete s;
+            assertEq("PERMISSION-DENIED", getProgram("nofs", mode).callFunction("listen_cert", s, input),
+                "nofs lent cert_loc " + mode);
+            # also with the certificate given: the listener would read the locations when its certificate is reloaded
+            assertEq("PERMISSION-DENIED", getProgram("nofs", mode).callFunction("listen_cert_reload", s,
+                new SSLCertificate(TestCertificates::CertPem), new SSLPrivateKey(TestCertificates::KeyPem), input),
+                "nofs lent cert and cert_loc " + mode);
+            # the locations that the host gave a listener of the server that it lends are the host's: a borrower
+            # reloads the certificate from them
+            string cert_file = tmp.path + "/cert-" + mode + ".pem";
+            File cf();
+            cf.open2(cert_file, O_CREAT | O_WRONLY | O_TRUNC);
+            cf.write(TestCertificates::CertPem + TestCertificates::KeyPem);
+            cf.close();
+            hash<auto> info = s.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+                "cert_loc": cert_file, "key_loc": cert_file});
+            assertEq("ok", getProgram("nofs", mode).callFunction("reload_lent", s, info.id),
+                "nofs reloads the host's certificate " + mode);
+            # an unrestricted caller reads it (it is not a certificate)
+            assertNeq("PERMISSION-DENIED", getProgram("unrestricted", mode).callFunction("listen_cert", s, input),
+                "unrestricted cert_loc " + mode);
+        }
+        # an unrestricted caller replaces the file with the socket
+        assertEq("ok", getProgram("unrestricted", mode).callFunction("listen_own", path), "unrestricted " + mode);
+        # the listener removed the file and created the socket, which the server's deletion removed
+        assertFalse(is_file(path), "unrestricted: the file was replaced " + mode);
+    }
+
+    private downloaderTest(string mode) {
+        string out = tmp.path + "/out-" + mode;
+        string missing = tmp.path + "/missing-" + mode;
+        Program nofs = getProgram("nofs", mode);
+        # the client certificate is read when the downloader is created
+        assertEq("PERMISSION-DENIED", nofs.callFunction("dl_cert", input), "nofs client_cert " + mode);
+        # the output file, also the default one in the current directory
+        # a download raises its errors as DOWNLOAD-* errors with the cause in the argument
+        assertEq("DOWNLOAD-ERROR/PERMISSION-DENIED", nofs.callFunction("dl_file", "data://abc", out),
+            "nofs output " + mode);
+        assertFalse(is_file(out), "nofs: nothing written " + mode);
+        assertEq("DOWNLOAD-ERROR/PERMISSION-DENIED", nofs.callFunction("dl_default", "data://abc"),
+            "nofs default output " + mode);
+        # a local file is refused before anything about it is read: a file that does not exist gives the same error
+        string rv = nofs.callFunction("dl_stream", "file://" + input);
+        assertEq(rv, nofs.callFunction("dl_stream", "file://" + missing), "nofs local file, missing " + mode);
+        assertRegex("PERMISSION-DENIED", rv, "nofs local file " + mode);
+        # a stream output of data that is not a file is not refused
+        assertEq("ok", nofs.callFunction("dl_stream", "data://abc"), "nofs stream " + mode);
+
+        # an output directory is not created
+        string dir = tmp.path + "/dir-" + mode;
+        assertEq("DOWNLOAD-ERROR/PERMISSION-DENIED", nofs.callFunction("dl_dir", "data://abc", dir),
+            "nofs output_dir " + mode);
+        assertFalse(is_dir(dir), "nofs: no directory created " + mode);
+
+        # a local file that the caller gives a downloader that the host lent is the caller's input
+        {
+            UrlDownloader d(<UrlDownloadOptions>{"output": "-"});
+            string lrv = nofs.callFunction("dl_lent_stream", d, "file://" + input);
+            assertRegex("PERMISSION-DENIED", lrv, "nofs lent local file " + mode);
+            assertEq(lrv, nofs.callFunction("dl_lent_stream", d, "file://" + missing),
+                "nofs lent local file, missing " + mode);
+        }
+
+        # the output file that the host gave a downloader that it lends is the host's
+        {
+            UrlDownloader d(<UrlDownloadOptions>{"output": out, "clobber": True});
+            assertEq("ok", nofs.callFunction("dl_lent", d, "data://abc"), "lent " + mode);
+            assertEq("abc", ReadOnlyFile::readTextFile(out), "lent: written " + mode);
+            unlink(out);
+        }
+
+        # the sandbox's policy refuses the files
+        Program sbx = getProgram("sandbox", mode);
+        assertRegex("^DOWNLOAD-IO-ERROR: .*FILESYSTEM-ACCESS-DENIED", sbx.callFunction("dl_cert_desc", input),
+            "sandbox client_cert " + mode);
+        assertRegex("^DOWNLOAD-IO-ERROR: .*not permitted by security policy",
+            sbx.callFunction("dl_file_desc", "data://abc", out), "sandbox output " + mode);
+        assertFalse(is_file(out), "sandbox: nothing written " + mode);
+
+        # an unrestricted caller
+        Program unr = getProgram("unrestricted", mode);
+        assertEq("DOWNLOAD-IO-ERROR", unr.callFunction("dl_cert", input), "unrestricted client_cert: not a PEM "
+            + mode);
+        assertEq("ok", unr.callFunction("dl_file", "data://abc", out), "unrestricted output " + mode);
+        assertEq("abc", ReadOnlyFile::readTextFile(out), "unrestricted: written " + mode);
+        unlink(out);
+        assertEq("ok", unr.callFunction("dl_stream", "file://" + input), "unrestricted local file " + mode);
+    }
+
+    private webUtilTest(string mode) {
+        Program nofs = getProgram("nofs", mode);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("file_handler", tmp.path), "nofs file handler " + mode);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("file_template", input), "nofs file template " + mode);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("render", input), "nofs render " + mode);
+        # a template whose source the creator reads is not a file of the template
+        assertEq("ok", nofs.callFunction("file_template_reader", input), "nofs template with a reader " + mode);
+        # the template file that the caller gives a manager that the host lent is the caller's input; a template that
+        # the host created is the host's
+        {
+            TemplateFileManager m();
+            assertEq("PERMISSION-DENIED", nofs.callFunction("render_lent", m, input), "nofs lent render " + mode);
+            m.render(input, input, now_us(), {});
+            assertEq("ok", nofs.callFunction("render_lent", m, input), "nofs lent render, host's template " + mode);
+        }
+
+        Program unr = getProgram("unrestricted", mode);
+        assertEq("ok", unr.callFunction("file_handler", tmp.path), "unrestricted file handler " + mode);
+        assertEq("ok", unr.callFunction("file_template", input), "unrestricted file template " + mode);
+        assertEq("ok", unr.callFunction("render", input), "unrestricted render " + mode);
+    }
+
+    #! returns a Program of the given kind
+    private Program getProgram(string kind, string mode) {
+        Program p;
+        switch (kind) {
+            case "nofs":
+                p = new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+                break;
+            case "sandbox": {
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(False);
+                sm.setNetworkDefaultPolicy(True);
+                p = new Program(PO_NEW_STYLE);
+                p.setSandboxManager(sm);
+                break;
+            }
+            default:
+                p = new Program(PO_NEW_STYLE);
+                break;
+        }
+        p.setExecMode(Modes{mode});
+        p.parse(Source, kind);
+        return p;
+    }
+}

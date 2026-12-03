@@ -186,6 +186,9 @@ smtp.sendMessage(msg);@endcode
     @section smtpclient_relnotes SmtpClient Release Notes
 
     @subsection smtpclient_v2_2 SmtpClient 2.2
+    - the constructors of the client are in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted
+      from the network cannot create a client, and a UNIX domain socket is refused to code restricted from the file
+      system (\c PERMISSION-DENIED; <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - the \c EHLO and \c HELO commands sent for code restricted from external information name \c localhost
       instead of the hostname (see @ref sandbox_ambient_host_data)
     - The \c send-email action accepts \c plain-body with a \c text/html body to send both representations
@@ -558,8 +561,13 @@ public class SmtpClient {
         for logging
         @param dbglog a closure for debugging/technical log messages; a single string argument will be passed to this
         code for logging
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string host, softint port, *code log, *code dbglog) {
+    constructor(string host, softint port, *code log, *code dbglog) [dom=NETWORK] {
         log_info = log;
         log_debug = dbglog;
 
@@ -587,8 +595,13 @@ SmtpClient smtp("smtptls://user@gmail.com:password@smtp.gmail.com", \log(), \log
         @throw SMTPCLIENT-UNKNOWN-PROTOCOL the protocol (scheme) given is unknown or unsupported
         @throw SMTPCLIENT-INVALID-AUTHENTICATION partial authentication credentials passed; the username or password
         is missing
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string url, *code log, *code dbglog) {
+    constructor(string url, *code log, *code dbglog) [dom=NETWORK] {
         log_info = log;
         log_debug = dbglog;
 
@@ -632,8 +645,13 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         well as credentials in the URL raises an exception rather than silently ignoring one of them.
 
         @since %SmtpClient 2.2
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string url, hash<auto> opts) {
+    constructor(string url, hash<auto> opts) [dom=NETWORK] {
         log_info = opts.log;
         log_debug = opts.dbglog;
 
@@ -733,6 +751,11 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         }
 
         connect = uh.port ? sprintf("%s:%d", uh.host, uh.port) : uh.host;
+        # a UNIX domain socket is a file: not for a creator restricted from the file system (qore#6943)
+        if (connect =~ /^\// && SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
+            throw "PERMISSION-DENIED", sprintf("the UNIX domain socket %y cannot be used: the calling code is "
+                "restricted from the FILESYSTEM functional domain", connect);
+        }
         logDbg("SmtpClient server: %y", connect);
 
         if (uh.username) {
@@ -2118,7 +2141,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
             },
             "options": HttpConnection::ConnectionScheme.options + {
                 "auth_mechanism": <ConnectionOptionInfo>{
-                    "display_name": "Auth Mechanism",
+                    "display_name": "Auth mechanism",
                     "short_desc": "Forces a specific SASL authentication mechanism",
                     "type": "string",
                     "desc": "Forces a specific SASL authentication mechanism instead of selecting one from the "
@@ -2159,7 +2182,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                     "sensitive": True,
                 },
                 "security": <ConnectionOptionInfo>{
-                    "display_name": "Security Type",
+                    "display_name": "Security type",
                     "short_desc": "Sets the type of security to use",
                     "type": "string",
                     "desc": "Sets the security option for the object; note that this option, if set to any value "
@@ -2179,7 +2202,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                     ),
                 },
                 "token": <ConnectionOptionInfo>{
-                    "display_name": "Authorization Token",
+                    "display_name": "Authorization token",
                     "short_desc": "An OAuth2 bearer token for SASL XOAUTH2 / OAUTHBEARER logins",
                     "type": "string",
                     "desc": "An OAuth2 bearer token to use for authentication.\n\n"

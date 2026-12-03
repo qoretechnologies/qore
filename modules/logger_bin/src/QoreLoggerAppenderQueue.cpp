@@ -33,9 +33,27 @@
 #include "QC_LoggerAppender.h"
 #include "qore/intern/ql_misc.h"
 
+//! the error that the Queue of a deleted LoggerAppenderQueue object raises (qore#7881)
+const char* LoggerQueueDeletedErr = "LOGGER-QUEUE-DELETED";
+
+//! returns true if the exception is that of the Queue of a deleted LoggerAppenderQueue object
+static bool isQueueDeletedError(ExceptionSink& xsink) {
+    const QoreValue v = xsink.getExceptionErr();
+    if (v.getType() != NT_STRING) {
+        return false;
+    }
+    QoreStringValueHelper err(v);
+    return !strcmp(err->c_str(), LoggerQueueDeletedErr);
+}
+
 //! Adds appender event with optional timeout for backpressure
 bool QoreLoggerAppenderQueue::push(ExceptionSink* xsink, const QoreObject* appender, int64 type,
         const QoreValue params, int64 timeout_ms) {
+    // a queue whose object was destroyed is processed by nobody (qore#7881)
+    if (isClosed()) {
+        return false;
+    }
+
     // Calculate byte size of params for memory tracking
     int64 param_size = q_get_value_byte_size(params, xsink);
     if (*xsink) {
@@ -49,7 +67,7 @@ bool QoreLoggerAppenderQueue::push(ExceptionSink* xsink, const QoreObject* appen
         // Wait for space if blocking
         // Note: Always allow an entry when queue is empty to prevent deadlock with oversized entries
         if (timeout_ms >= 0) {
-            while (current_bytes.load() + param_size > max_bytes && current_bytes.load() > 0) {
+            while (current_bytes.load() + param_size > max_bytes && current_bytes.load() > 0 && !isClosed()) {
                 if (timeout_ms == 0) {
                     // Block indefinitely
                     byte_cond.wait(byte_lock);
@@ -69,6 +87,10 @@ bool QoreLoggerAppenderQueue::push(ExceptionSink* xsink, const QoreObject* appen
             }
         }
 
+        // the queue was closed while this producer waited for space (qore#7881)
+        if (isClosed()) {
+            return false;
+        }
         current_bytes += param_size;
     }
 
@@ -79,6 +101,16 @@ bool QoreLoggerAppenderQueue::push(ExceptionSink* xsink, const QoreObject* appen
     h->setKeyValue("params", params.refSelf(), nullptr);
     h->setKeyValue("_size", param_size, nullptr);  // Store size for byte tracking
     q.push(xsink, qobj, h.release());
+    // the queue was closed while the event was pushed: refused like a closed queue (qore#7881)
+    if (*xsink && isClosed() && isQueueDeletedError(*xsink)) {
+        xsink->clear();
+        if (max_bytes > 0) {
+            AutoLocker al(byte_lock);
+            current_bytes -= param_size;
+            byte_cond.broadcast();
+        }
+        return false;
+    }
 
     // Roll back current_bytes if push failed
     if (*xsink && max_bytes > 0) {
@@ -150,7 +182,9 @@ QoreHashNode* QoreLoggerAppenderQueue::getEvent(int64 ms, ExceptionSink* xsink) 
     if (*xsink) {
         const QoreValue v = xsink->getExceptionErr();
         QoreStringValueHelper err(v);
-        if (v.getType() == NT_STRING && !strcmp(err->c_str(), "QUEUE-TIMEOUT")) {
+        // a queue whose object was deleted has no more events (qore#7881)
+        if (v.getType() == NT_STRING && (!strcmp(err->c_str(), "QUEUE-TIMEOUT")
+                || (isClosed() && !strcmp(err->c_str(), LoggerQueueDeletedErr)))) {
             xsink->clear();
         }
         return nullptr;
@@ -166,4 +200,41 @@ QoreHashNode* QoreLoggerAppenderQueue::getEvent(int64 ms, ExceptionSink* xsink) 
         }
     }
     return rv;
+}
+
+QoreListNode* QoreLoggerAppenderQueue::getValuesForCheck() {
+    // the queue object is set when the object is created and is the q internal member too (qore#7848)
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        if (qobj) {
+            rv->push(qobj->objectRefSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_logger_appender_queue_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLoggerAppenderQueue*>(pd)->getValuesForCheck();
+}
+
+void QoreLoggerAppenderQueue::destructor(ExceptionSink* xsink) {
+    // the Queue is the q internal member, which is released after the destructor: the reference is taken over first
+    // (qore#7881)
+    if (!owns_qobj) {
+        qobj->ref();
+        owns_qobj = true;
+    }
+    closed.store(true, std::memory_order_release);
+    {
+        AutoLocker al(byte_lock);
+        byte_cond.broadcast();
+    }
+    // the Queue is closed under its own lock: its events are discarded, its waiting consumers and producers are woken,
+    // and later pushes fail, so that no event is left in it that nobody processes (its cycle through the appender,
+    // whose private data references this one, could no longer be collected)
+    SimpleRefHolder<QoreStringNode> desc(new QoreStringNode("the LoggerAppenderQueue object has been deleted"));
+    q.setError(LoggerQueueDeletedErr, *desc, qobj, xsink);
+    current_bytes = 0;
 }

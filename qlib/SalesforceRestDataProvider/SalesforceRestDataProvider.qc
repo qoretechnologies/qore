@@ -87,7 +87,7 @@ public class SalesforceRestDataProvider inherits SalesforceRestDataProviderBase 
 
     #! Returns the data provider description
     *string getDesc() {
-        return sprintf("Root Salesforce data provider for URL `%s`", rest.getUrl().toString());
+        return sprintf("Root Salesforce data provider for URL `%s`", rest.getSafeUrl());
     }
 
     #! Registers a child data provider

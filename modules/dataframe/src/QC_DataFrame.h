@@ -39,6 +39,7 @@ DLLLOCAL extern const TypedHashDecl* hashdeclColumnStats;
 DLLLOCAL extern const TypedHashDecl* hashdeclCsvOptions;
 DLLLOCAL extern const TypedHashDecl* hashdeclParquetReadOptions;
 DLLLOCAL extern const TypedHashDecl* hashdeclParquetWriteOptions;
+DLLLOCAL extern const TypedHashDecl* hashdeclArrowMemoryPoolInfo;
 
 namespace QoreDataFrameNS {
 
@@ -254,6 +255,14 @@ public:
 
     //! Write this DataFrame to an Arrow IPC stream binary
     DLLLOCAL BinaryNode* toArrowIpc(ExceptionSink* xsink) const;
+
+    //! Returns the statistics of Arrow's default memory pool, or of the pool of the backend given
+    /** the module allocates every Arrow and Parquet buffer from Arrow's default memory pool
+    */
+    DLLLOCAL static QoreHashNode* getArrowMemoryPoolInfo(const QoreStringNode* backend, ExceptionSink* xsink);
+
+    //! Returns the names of the memory pool backends of the Arrow library
+    DLLLOCAL static QoreListNode* getArrowMemoryBackends();
 
     // --- ML Integration ---
 

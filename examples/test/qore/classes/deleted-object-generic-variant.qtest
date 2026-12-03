@@ -19,19 +19,19 @@
     while the parse-time search left it out: m<Obj>(o) with m<X>(X x) and m(auto x) was committed to m<X>(X x) at parse
     time and resolved among both variants at run time. Both searches now take the same candidates, and an untyped
     parameter does not tie with a typed one at parse time, so the call is committed to m<X>(X x) as m(Obj x) beside
-    m(auto x) is. A deleted object keeps its class for the selection (qore#6159), so it selects m<X>(X x) as a live
-    object does, also when the call is resolved at run time. The probes (deleted-object-generic-variant/probes.q) call
-    generic methods, static methods and functions with explicit type arguments, with typed, untyped, named and captured
-    arguments and from a generic class (also with the class's type parameter as the type argument), with non-generic
-    overloads, inferred type arguments and a generic class's own method as controls; also with an argument that only the
-    variant without type parameters accepts, with a method of a child class beside a generic method of its parent class,
-    without arguments, and with explicit type arguments that no generic variant takes, for a live and a deleted object,
-    and through shared call sites with live and deleted objects in turn, other receivers, the calling generic function's
-    type parameter and four threads.  Also a method type parameter bounded by the class's type parameter (qore#6155):
-    m<X: T>() is checked with the receiver's type arguments, in the class (m<T>(a), and a static method called from a
-    method of the class) and from outside it, within and outside the bound, with a default type that names T, and with
-    a receiver that names the calling code's type parameter (Bounded<U>::sm(a)), which is the calling code's type
-    argument (qore#6308) and satisfies the bound.
+    m(auto x) is. A deleted object is no value for the selection (qore#7760), so a parameter of its class, or of a type
+    parameter given its class, does not take it, also when the call is resolved at run time. The probes
+    (deleted-object-generic-variant/probes.q) call generic methods, static methods and functions with explicit type
+    arguments, with typed, untyped, named and captured arguments and from a generic class (also with the class's type
+    parameter as the type argument), with non-generic overloads, inferred type arguments and a generic class's own
+    method as controls; also with an argument that only the variant without type parameters accepts, with a method of a
+    child class beside a generic method of its parent class, without arguments, and with explicit type arguments that no
+    generic variant takes, for a live and a deleted object, and through shared call sites with live and deleted objects
+    in turn, other receivers, the calling generic function's type parameter and four threads. Also a method type
+    parameter bounded by the class's type parameter (qore#6155): m<X: T>() is checked with the receiver's type
+    arguments, in the class (m<T>(a), and a static method called from a method of the class) and from outside it, within
+    and outside the bound, with a default type that names T, and with a receiver that names the calling code's type
+    parameter (Bounded<U>::sm(a)), which is the calling code's type argument (qore#6308) and satisfies the bound.
     The probes run in each execution mode in a child process, with tiered execution at the IR
     tier and promoted to native code, and as qcc-compiled executables (-O0, -O3).
 */
@@ -39,16 +39,24 @@ class DeletedObjectGenericVariantTest inherits QUnit::Test {
     public {
         const ExecModes = ("ast", "ir", "jit", "tiered");
 
-        #! the results of the calls made with a live and with a deleted object, which keeps its class (qore#6159)
+        #! the results of the calls made with a live object
         const Common = (map "\"X\"", xrange(12)).join("|") + "|" + (map "\"Obj\"", xrange(5)).join("|")
             + "|\"plain-auto\"|\"plain-auto\"|\"X\"|\"T\"|\"child-auto\"";
         const Live = Common + "|PARSE-TYPE-ERROR|PARSE-TYPE-ERROR|PARSE-TYPE-ERROR|\"X\"|\"plain\"|\"plain-T\""
             "|\"X\"|\"X\"|\"plain\"|1|1|RUNTIME-OVERLOAD-ERROR|\"plain\"|\"splain\"|\"sX\"|\"s\""
             "|\"sX\"|\"oX\"|\"sX\"";
-        #! the calls through shared call sites: live and deleted objects in turn, other receivers, type arguments of
-        #! the calling generic function, and four threads
-        const Deleted = Common + "|base-X,base-X,base-X,base-X,base-X,base-X|base-X,override-auto,base-X,"
-            "override-auto|base-X,override-auto|X,plain-auto,X|[True, True, True, True]";
+        #! the results of the same calls with a deleted object, which is no value for the selection of a variant
+        #! (qore#7760): a parameter of the class or of a type parameter bound to it does not take it, and the variant
+        #! without type parameters is selected where there is one; then the calls through shared call sites: live and
+        #! deleted objects in turn, other receivers, type arguments of the calling generic function, and four threads
+        const Deleted = "RUNTIME-OVERLOAD-ERROR|\"plain-auto\"|RUNTIME-OVERLOAD-ERROR|\"plain-auto\""
+            "|RUNTIME-OVERLOAD-ERROR|RUNTIME-OVERLOAD-ERROR|\"plain-auto\"|RUNTIME-OVERLOAD-ERROR|\"plain-auto\""
+            "|RUNTIME-OVERLOAD-ERROR"
+            "|RUNTIME-OVERLOAD-ERROR|RUNTIME-OVERLOAD-ERROR|RUNTIME-OVERLOAD-ERROR|RUNTIME-OVERLOAD-ERROR"
+            "|\"plain-auto\"|RUNTIME-OVERLOAD-ERROR|\"plain-auto\"|\"plain-auto\"|\"plain-auto\""
+            "|RUNTIME-OVERLOAD-ERROR|RUNTIME-OVERLOAD-ERROR|RUNTIME-OVERLOAD-ERROR"
+            "|base-X,base-auto,base-X,base-auto,base-X,base-auto|base-X,override-auto,base-X,override-auto"
+            "|base-auto,override-auto|X,plain-auto,X|[True, True, True, True]";
     }
 
     private {

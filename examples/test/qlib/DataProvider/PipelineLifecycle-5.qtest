@@ -17,7 +17,7 @@
 
 %exec-class PipelineLifecyclePart5
 
-#! runs part 5 of 6 of the cases of PipelineLifecycleBase
+#! runs part 5 of 9 of the cases of PipelineLifecycleBase
 class PipelineLifecyclePart5 inherits PipelineLifecycleBase {
     constructor() : PipelineLifecycleBase("PipelineLifecyclePart5", 5) {
     }

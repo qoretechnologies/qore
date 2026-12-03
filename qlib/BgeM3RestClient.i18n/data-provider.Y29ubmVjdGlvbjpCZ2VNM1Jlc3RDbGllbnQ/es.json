@@ -16,7 +16,7 @@
           "message": "Clave de API opcional para implementaciones de sidecar que habilitan autenticación; enviada como el encabezado `Authorization: Bearer`. Las implementaciones locales normalmente no requieren una clave.\n\n**Nota: la verificación de ping de esta conexión no puede verificar esta opción.** El sidecar BGE-M3 sirve `/health`, `/metrics` y `/embed` sin autenticación, y `/health` —el destino del ping— también es la ruta de sondas de vida y preparación de Kubernetes, por lo que debe permanecer sin autenticación incluso cuando una puerta de enlace exige autenticación frente al sidecar. Por tanto, no existe ningún punto final que responda con 401 por una clave faltante o incorrecta. Un ping exitoso significa que el sidecar es alcanzable y que el modelo está cargado; no significa que la clave sea correcta. Donde una puerta de enlace exige autenticación, una clave incorrecta o faltante se detecta en la primera llamada a `/embed`."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "El nombre del modelo devuelto mediante `getModel()`. El sidecar FastAPI BGE-M3 siempre sirve el modelo `bge-m3`; esta opción existe para que los sistemas posteriores puedan registrar el nombre del modelo sin necesidad de una solicitud adicional de información del servidor."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Nombre del modelo"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

@@ -1,0 +1,237 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires FtpPoller
+%requires ServerSentEventClient
+%requires HttpClientDataProvider
+%requires UrlDownloader
+%requires HttpServer
+%requires TelnetClient
+%requires SmtpClient
+%requires Pop3Client
+%requires ImapClient
+%requires MllpUtil
+%requires ConnectionProvider
+
+%exec-class NetworkApisRestrictedTest
+
+#! Tests that library code that connects to or listens on an address that its caller gives refuses a caller
+#! restricted from the network, and that a UNIX domain socket is a file (qore#6943, part 3)
+/** Library code runs with its own %Program's options, so code restricted from the network (PO_NO_NETWORK) could have
+    it connect (an FTP poller, a server-sent event client, an HTTP connection of the HTTP client data provider, an FTP
+    download) or listen (a listener added to an HTTP server), and code restricted from the file system
+    (PO_NO_FILESYSTEM) could have a client use a UNIX domain socket.
+*/
+class NetworkApisRestrictedTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Source = "%modern
+%requires FtpPoller
+%requires ServerSentEventClient
+%requires HttpClientDataProvider
+%requires UrlDownloader
+%requires HttpServer
+%requires TelnetClient
+%requires SmtpClient
+%requires Pop3Client
+%requires ImapClient
+%requires MllpUtil
+%requires ConnectionProvider
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub new_obj(string cls, softlist<auto> args) {
+    return run(sub () { object o = create_object_args(cls, args); });
+}
+# downloads a URL with a downloader of its own; the error and its description
+string sub download(string url) {
+    try {
+        UrlDownloader::UrlDownloader d();
+        d.download(url);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+# a method of a server that the host lent that adds a listener
+string sub listener_method(HttpServer::HttpServer server, string method) {
+    return run(sub () {
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{\"node\": \"127.0.0.1\", \"service\": 0};
+        switch (method) {
+            case \"addListener(int)\": server.addListener(0); break;
+            case \"addListenerAsync(int)\": server.addListenerAsync(0).get(); break;
+            case \"addListeners(string)\": server.addListeners(\"127.0.0.1:0\", info); break;
+            case \"addListenersAsync(string)\": server.addListenersAsync(\"127.0.0.1:0\", info).get(); break;
+            case \"addListeners(hash)\": server.addListeners(info); break;
+            case \"addListenersAsync(hash)\": server.addListenersAsync(info).get(); break;
+            case \"addQuicListener\": server.addQuicListener(info); break;
+        }
+    });
+}
+# the FTP poller data provider of a connection that the host lent
+string sub lent_ftp_poller(object conn) {
+    return run(sub () { object o = conn.getDataProvider(\"ftppoller\"); });
+}
+# adds a listener to a server that the host lent and stops it
+string sub add_listener(HttpServer::HttpServer server, bool async) {
+    return run(sub () {
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{\"node\": \"127.0.0.1\", \"service\": 0};
+        if (async) {
+            server.addListenerAsync(info).get();
+        } else {
+            server.addListener(info);
+        }
+    });
+}
+";
+    }
+
+    private {
+        #! the directory of the UNIX domain socket paths, which are never opened
+        TmpDir tmp("qore-6943-");
+    }
+
+    constructor() : QUnit::Test("NetworkApisRestricted", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("clients created by restricted code, " + m, sub () { createTest(m); });
+            addTestCase("FTP download, " + m, sub () { downloadTest(m); });
+            addTestCase("HTTP server listeners, " + m, sub () { listenerTest(m); });
+            addTestCase("UNIX domain sockets, " + m, sub () { socketTest(m); });
+            addTestCase("references are refused when parsed, " + m, sub () { parseTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! Code restricted from the network cannot create an FTP poller or a server-sent event client
+    private createTest(string mode) {
+        Program nonet = getProgram("nonet", mode);
+        # the data provider creates a poller of a subclass of the module (FtpPoller is abstract)
+        string rv = nonet.callFunction("new_obj", "FtpPoller::FtpPollerDataProvider",
+            {"url": "ftp://127.0.0.1:1/", "username": "u", "password": "p"});
+        assertEq("INVALID-FUNCTION-ACCESS", rv, "nonet FTP poller data provider " + mode);
+        assertEq("INVALID-FUNCTION-ACCESS", nonet.callFunction("new_obj",
+            "ServerSentEventClient::ServerSentEventClient", {"url": "http://127.0.0.1:1"}),
+            "nonet server-sent event client " + mode);
+        # the poller of a connection that the host created and lent is created for the code that it is lent to (it
+        # fails to connect: no server listens on port 1)
+        ConnectionProvider::FtpConnection conn("f", "ftp", "ftp://u:p@127.0.0.1:1/");
+        string rv2 = nonet.callFunction("lent_ftp_poller", conn);
+        assertEq("SOCKET-CONNECT-ERROR", rv2, "lent FTP connection poller " + mode);
+    }
+
+    #! An FTP download is refused to code restricted from the network
+    private downloadTest(string mode) {
+        # the downloader reports the refusal as a download error
+        assertRegex("^DOWNLOAD-ERROR: .*restricted from the NETWORK functional domain$",
+            getProgram("nonet", mode).callFunction("download", "ftp://127.0.0.1:1/x"), "nonet FTP download " + mode);
+        # an unrestricted caller connects (no server listens on port 1)
+        string rv = getProgram("unrestricted", mode).callFunction("download", "ftp://127.0.0.1:1/x");
+        assertFalse(rv =~ /NETWORK functional domain/, "unrestricted FTP download " + mode);
+        assertNeq("ok", rv, "unrestricted FTP download: no server " + mode);
+    }
+
+    #! A listener cannot be added to a server that the host lent to code restricted from the network
+    private listenerTest(string mode) {
+        HttpServer::HttpServer server();
+        on_exit server.stop();
+        Program nonet = getProgram("nonet", mode);
+        foreach bool async in ((False, True)) {
+            assertEq("PERMISSION-DENIED", nonet.callFunction("add_listener", server, async),
+                sprintf("nonet listener (async: %y) %s", async, mode));
+        }
+        foreach string method in (("addListener(int)", "addListenerAsync(int)", "addListeners(string)",
+                "addListenersAsync(string)", "addListeners(hash)", "addListenersAsync(hash)", "addQuicListener")) {
+            assertEq("PERMISSION-DENIED", nonet.callFunction("listener_method", server, method),
+                sprintf("nonet %s %s", method, mode));
+        }
+        assertEq(0, server.getListeners().size(), "no listener was added " + mode);
+        # an unrestricted caller adds one
+        assertEq("ok", getProgram("unrestricted", mode).callFunction("add_listener", server, False),
+            "unrestricted listener " + mode);
+        assertEq(1, server.getListeners().size(), "the listener was added " + mode);
+    }
+
+    #! A client cannot use a UNIX domain socket for code restricted from the file system
+    private socketTest(string mode) {
+        # the path of a UNIX domain socket and its form in a URL
+        string path = tmp.path + "/x.sock";
+        string upath = encode_url(path, True);
+        Program nofs = getProgram("nofs", mode);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("new_obj", "TelnetClient::TelnetClient", path),
+            "nofs telnet UNIX socket " + mode);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("new_obj", "SmtpClient::SmtpClient",
+            "smtp://socket=" + upath),
+            "nofs SMTP UNIX socket " + mode);
+        list<list<string>> sockets = (
+            ("TelnetClient::TelnetClient", "telnet://socket=" + upath),
+            ("Pop3Client::Pop3Client", "pop3://u:p@socket=" + upath),
+            ("ImapClient::ImapClient", "imap://u:p@socket=" + upath),
+            ("MllpUtil::MllpListener", path),
+        );
+        foreach list<string> c in (sockets) {
+            assertEq("PERMISSION-DENIED", nofs.callFunction("new_obj", c[0], c[1]), sprintf("nofs %s %y %s", c[0],
+                c[1], mode));
+        }
+        # a host and port is not a file
+        assertEq("ok", nofs.callFunction("new_obj", "TelnetClient::TelnetClient", "127.0.0.1:1"),
+            "nofs telnet host " + mode);
+        assertEq("ok", nofs.callFunction("new_obj", "SmtpClient::SmtpClient", "smtp://127.0.0.1:1"),
+            "nofs SMTP host " + mode);
+        foreach list<string> c in ((("Pop3Client::Pop3Client", "pop3://u:p@127.0.0.1:1"),
+                ("ImapClient::ImapClient", "imap://u:p@127.0.0.1:1"), ("MllpUtil::MllpListener", "127.0.0.1:0"))) {
+            assertEq("ok", nofs.callFunction("new_obj", c[0], c[1]), sprintf("nofs %s %y %s", c[0], c[1], mode));
+        }
+        # an unrestricted caller creates the clients (they connect when used)
+        Program unr = getProgram("unrestricted", mode);
+        assertEq("ok", unr.callFunction("new_obj", "TelnetClient::TelnetClient", path),
+            "unrestricted telnet UNIX socket " + mode);
+        assertEq("ok", unr.callFunction("new_obj", "SmtpClient::SmtpClient", "smtp://socket=" + upath),
+            "unrestricted SMTP UNIX socket " + mode);
+        foreach list<string> c in (sockets) {
+            # a listener of a UNIX domain socket binds when it is started
+            assertEq("ok", unr.callFunction("new_obj", c[0], c[1]), sprintf("unrestricted %s %y %s", c[0], c[1],
+                mode));
+        }
+    }
+
+    #! Code restricted from the network cannot reference the constructors and functions
+    private parseTest(string mode) {
+        foreach string f in (("new FtpPoller::FtpPoller({})", "new ServerSentEventClient::ServerSentEventClient({})",
+                "HttpClientDataProvider::HttpClientDataProvider::getHttpConnection({})")) {
+            Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+            p.setExecMode(Modes{mode});
+            assertThrows("PARSE-EXCEPTION", "functional domain: NETWORK", \p.parse(),
+                ("%requires FtpPoller\n%requires ServerSentEventClient\n%requires HttpClientDataProvider\n"
+                    "sub f() { auto x = " + f + "; }", "nonet-parse"), f + " " + mode);
+        }
+    }
+
+    #! returns a Program of the given kind
+    private Program getProgram(string kind, string mode) {
+        int opts = PO_NEW_STYLE;
+        if (kind == "nonet") {
+            opts |= PO_NO_NETWORK;
+        } else if (kind == "nofs") {
+            opts |= PO_NO_FILESYSTEM;
+        }
+        Program p(opts);
+        p.setExecMode(Modes{mode});
+        p.parse(Source, kind);
+        return p;
+    }
+}

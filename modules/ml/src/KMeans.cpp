@@ -28,6 +28,8 @@
 #include "QC_KMeans.h"
 #include "ml_serialization.h"
 
+#include <cmath>
+#include <new>
 #include <numeric>
 
 // Extern declaration for hashdecl (defined in ml-module.cpp)
@@ -61,8 +63,9 @@ void QoreKMeans::initKMeansPP(const MatrixXd& data) {
 
         // Normalize to get probabilities
         double total = min_distances.sum();
-        if (total <= 0.0) {
-            // All distances are zero; choose randomly
+        if (!(total > 0.0) || !std::isfinite(total)) {
+            // All distances are zero, or they have no finite sum (values that are not numbers or too large):
+            // choose uniformly
             int idx = dist(rng);
             centroids.row(c) = data.row(idx);
             continue;
@@ -147,8 +150,19 @@ void QoreKMeans::updateCentroids(const MatrixXd& data, const std::vector<int>& a
     centroid_counts = counts;
 }
 
-void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    StateLock lk(*this);
+    fitLocked(lk, data, xsink, names);
+}
+
+void QoreKMeans::fitLocked(const StateLock& lk,
+    const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names) {
+    assert(&lk.model == this);
+    if (data.rows() > INT32_MAX || data.cols() > INT32_MAX) {
+        xsink->raiseException("ML-KMEANS-ERROR", "the number of rows and columns must each be at most %d",
+            INT32_MAX);
+        return;
+    }
     int n = static_cast<int>(data.rows());
     if (n == 0) {
         xsink->raiseException("ML-KMEANS-ERROR",
@@ -161,6 +175,41 @@ void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink) {
             "reduce k or provide more data", k, n);
         return;
     }
+
+    // the field names change with the model
+    std::vector<std::string> new_names;
+    if (names) {
+        new_names = *names;
+    }
+
+    // a fit that fails or is cancelled leaves the model as it was before the fit: its state is moved aside here and
+    // moved back unless the fit succeeds; the centroid counts are copied, as a fit without iterations keeps them,
+    // before the centroids are moved, so that a failed copy leaves the model as it was
+    struct PreviousState {
+        QoreKMeans& m;
+        std::vector<int> centroid_counts;
+        MatrixXd centroids;
+        std::mt19937 rng;
+        double inertia;
+        int n_features;
+        bool fitted;
+        bool keep = false;
+
+        PreviousState(QoreKMeans& m) : m(m), centroid_counts(m.centroid_counts), centroids(std::move(m.centroids)),
+                rng(m.rng), inertia(m.inertia), n_features(m.n_features), fitted(m.fitted) {
+        }
+
+        ~PreviousState() {
+            if (!keep) {
+                m.centroids = std::move(centroids);
+                m.centroid_counts.swap(centroid_counts);
+                m.rng = rng;
+                m.inertia = inertia;
+                m.n_features = n_features;
+                m.fitted = fitted;
+            }
+        }
+    } previous(*this);
 
     n_features = static_cast<int>(data.cols());
 
@@ -205,10 +254,15 @@ void QoreKMeans::fit(const MatrixXd& data, ExceptionSink* xsink) {
     }
 
     fitted = true;
+    ML_DBG_HOLD_POINT("fit-field-names");
+    if (names) {
+        field_names.swap(new_names);
+    }
+    previous.keep = true;
 }
 
 void QoreKMeans::update(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before update()");
@@ -220,8 +274,17 @@ void QoreKMeans::update(const MatrixXd& data, ExceptionSink* xsink) {
             static_cast<int>(data.cols()), n_features);
         return;
     }
+    if (data.rows() > INT32_MAX) {
+        xsink->raiseException("ML-KMEANS-ERROR", "the number of rows must be at most %d", INT32_MAX);
+        return;
+    }
 
     int n = static_cast<int>(data.rows());
+
+    // the batch updates copies of the centroids and their counts, which replace the model's only when the whole
+    // batch succeeds, so that a failed or cancelled update leaves the model as it was
+    MatrixXd new_centroids = centroids;
+    std::vector<int> new_counts = centroid_counts;
 
     // Mini-batch update (Sculley 2010)
     for (int i = 0; i < n; ++i) {
@@ -232,7 +295,7 @@ void QoreKMeans::update(const MatrixXd& data, ExceptionSink* xsink) {
         double min_dist = std::numeric_limits<double>::max();
         int best = 0;
         for (int c = 0; c < k; ++c) {
-            double d = (data.row(i) - centroids.row(c)).squaredNorm();
+            double d = (data.row(i) - new_centroids.row(c)).squaredNorm();
             if (d < min_dist) {
                 min_dist = d;
                 best = c;
@@ -241,25 +304,29 @@ void QoreKMeans::update(const MatrixXd& data, ExceptionSink* xsink) {
 
         // Update centroid with learning rate 1/(count+1)
         // the count saturates at its maximum, where the learning rate no longer changes
-        if (centroid_counts[best] < INT32_MAX - 1) {
-            ++centroid_counts[best];
+        if (new_counts[best] < INT32_MAX - 1) {
+            ++new_counts[best];
         }
-        double lr = 1.0 / centroid_counts[best];
-        centroids.row(best) = (1.0 - lr) * centroids.row(best) + lr * data.row(i);
+        double lr = 1.0 / new_counts[best];
+        new_centroids.row(best) = (1.0 - lr) * new_centroids.row(best) + lr * data.row(i);
     }
 
     // Recompute inertia on this batch
-    inertia = 0.0;
+    double new_inertia = 0.0;
     for (int i = 0; i < n; ++i) {
         double min_dist = std::numeric_limits<double>::max();
         for (int c = 0; c < k; ++c) {
-            double d = (data.row(i) - centroids.row(c)).squaredNorm();
+            double d = (data.row(i) - new_centroids.row(c)).squaredNorm();
             if (d < min_dist) {
                 min_dist = d;
             }
         }
-        inertia += min_dist;
+        new_inertia += min_dist;
     }
+
+    centroids.swap(new_centroids);
+    centroid_counts.swap(new_counts);
+    inertia = new_inertia;
 }
 
 QoreHashNode* QoreKMeans::predictInternal(const RowVectorXd& point, ExceptionSink* xsink) const {
@@ -293,7 +360,12 @@ QoreHashNode* QoreKMeans::predictInternal(const RowVectorXd& point, ExceptionSin
 }
 
 QoreHashNode* QoreKMeans::predict(const RowVectorXd& point, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreKMeans::predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -303,7 +375,12 @@ QoreHashNode* QoreKMeans::predict(const RowVectorXd& point, ExceptionSink* xsink
 }
 
 QoreListNode* QoreKMeans::predictMatrix(const MatrixXd& data, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictMatrixLocked(lk, data, xsink);
+}
+
+QoreListNode* QoreKMeans::predictMatrixLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -333,89 +410,95 @@ QoreListNode* QoreKMeans::predictMatrix(const MatrixXd& data, ExceptionSink* xsi
 
 QoreHashNode* QoreKMeans::predictMatrixColumns(const MatrixXd& data, bool include_centroid_distances,
         ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-    if (!fitted) {
-        xsink->raiseException("ML-KMEANS-ERROR",
-            "model has not been fitted: call fit() or fitMatrix() before predictMatrixColumns()");
-        return nullptr;
-    }
-    if (data.cols() != n_features) {
-        xsink->raiseException("ML-KMEANS-ERROR",
-            "input has %d features but model was trained with %d features",
-            static_cast<int>(data.cols()), n_features);
-        return nullptr;
-    }
+    MLStateLock lk(mtx);
+    try {
+        if (!fitted) {
+            xsink->raiseException("ML-KMEANS-ERROR",
+                "model has not been fitted: call fit() or fitMatrix() before predictMatrixColumns()");
+            return nullptr;
+        }
+        if (data.cols() != n_features) {
+            xsink->raiseException("ML-KMEANS-ERROR",
+                "input has %d features but model was trained with %d features",
+                static_cast<int>(data.cols()), n_features);
+            return nullptr;
+        }
 
-    size_t n_rows = static_cast<size_t>(data.rows());
-    ReferenceHolder<QoreBufferNode> cluster_buffer(
-        new QoreBufferNode(QoreBufferElementType::Int64, false, n_rows), xsink);
-    ReferenceHolder<QoreBufferNode> distance_buffer(
-        new QoreBufferNode(QoreBufferElementType::Float64, false, n_rows), xsink);
-    int64* clusters = static_cast<int64*>(cluster_buffer->getRawData());
-    double* distances = static_cast<double*>(distance_buffer->getRawData());
+        size_t n_rows = static_cast<size_t>(data.rows());
+        ReferenceHolder<QoreBufferNode> cluster_buffer(
+            new QoreBufferNode(QoreBufferElementType::Int64, false, n_rows), xsink);
+        ReferenceHolder<QoreBufferNode> distance_buffer(
+            new QoreBufferNode(QoreBufferElementType::Float64, false, n_rows), xsink);
+        int64* clusters = static_cast<int64*>(cluster_buffer->getRawData());
+        double* distances = static_cast<double*>(distance_buffer->getRawData());
 
-    ReferenceHolder<QoreListNode> centroid_buffers(new QoreListNode(autoTypeInfo), xsink);
-    std::vector<double*> centroid_values;
-    if (include_centroid_distances) {
-        centroid_values.reserve(k);
-        for (int c = 0; c < k; ++c) {
-            if (c && !(c % 100) && qore_check_cancel(xsink, "KMeans centroid buffer allocation")) {
+        ReferenceHolder<QoreListNode> centroid_buffers(new QoreListNode(autoTypeInfo), xsink);
+        std::vector<double*> centroid_values;
+        if (include_centroid_distances) {
+            centroid_values.reserve(k);
+            for (int c = 0; c < k; ++c) {
+                if (c && !(c % 100) && qore_check_cancel(xsink, "KMeans centroid buffer allocation")) {
+                    return nullptr;
+                }
+                ReferenceHolder<QoreBufferNode> buffer(
+                    new QoreBufferNode(QoreBufferElementType::Float64, false, n_rows), xsink);
+                centroid_values.push_back(static_cast<double*>(buffer->getRawData()));
+                centroid_buffers->push(buffer.release(), xsink);
+                if (*xsink) {
+                    return nullptr;
+                }
+            }
+        }
+
+        for (Eigen::Index i = 0; i < data.rows(); ++i) {
+            if (i && !(i % 100) && qore_check_cancel(xsink, "KMeans predictMatrixColumns")) {
                 return nullptr;
             }
-            ReferenceHolder<QoreBufferNode> buffer(
-                new QoreBufferNode(QoreBufferElementType::Float64, false, n_rows), xsink);
-            centroid_values.push_back(static_cast<double*>(buffer->getRawData()));
-            centroid_buffers->push(buffer.release(), xsink);
+
+            double min_dist = std::numeric_limits<double>::max();
+            int best = 0;
+            for (int c = 0; c < k; ++c) {
+                if (c && !(c % 100) && qore_check_cancel(xsink, "KMeans centroid distance calculation")) {
+                    return nullptr;
+                }
+                double d = (data.row(i) - centroids.row(c)).norm();
+                if (include_centroid_distances) {
+                    centroid_values[c][i] = d;
+                }
+                if (d < min_dist) {
+                    min_dist = d;
+                    best = c;
+                }
+            }
+            clusters[i] = best;
+            distances[i] = min_dist;
+        }
+
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+        rv->setKeyValue("cluster", cluster_buffer.release(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        rv->setKeyValue("distance", distance_buffer.release(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        if (include_centroid_distances) {
+            rv->setKeyValue("centroid_distances", centroid_buffers.release(), xsink);
             if (*xsink) {
                 return nullptr;
             }
         }
-    }
-
-    for (Eigen::Index i = 0; i < data.rows(); ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "KMeans predictMatrixColumns")) {
-            return nullptr;
-        }
-
-        double min_dist = std::numeric_limits<double>::max();
-        int best = 0;
-        for (int c = 0; c < k; ++c) {
-            if (c && !(c % 100) && qore_check_cancel(xsink, "KMeans centroid distance calculation")) {
-                return nullptr;
-            }
-            double d = (data.row(i) - centroids.row(c)).norm();
-            if (include_centroid_distances) {
-                centroid_values[c][i] = d;
-            }
-            if (d < min_dist) {
-                min_dist = d;
-                best = c;
-            }
-        }
-        clusters[i] = best;
-        distances[i] = min_dist;
-    }
-
-    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
-    rv->setKeyValue("cluster", cluster_buffer.release(), xsink);
-    if (*xsink) {
+        return rv.release();
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-KMEANS-ERROR", "the result of " QLLD " rows for %d centroids does not fit in the "
+            "available memory", (int64)data.rows(), k);
         return nullptr;
     }
-    rv->setKeyValue("distance", distance_buffer.release(), xsink);
-    if (*xsink) {
-        return nullptr;
-    }
-    if (include_centroid_distances) {
-        rv->setKeyValue("centroid_distances", centroid_buffers.release(), xsink);
-        if (*xsink) {
-            return nullptr;
-        }
-    }
-    return rv.release();
 }
 
 QoreListNode* QoreKMeans::getCentroids(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-KMEANS-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -433,7 +516,7 @@ QoreListNode* QoreKMeans::getCentroids(ExceptionSink* xsink) {
     return rv.release();
 }
 
-std::vector<uint8_t> QoreKMeans::serializeState() const {
+std::vector<uint8_t> QoreKMeans::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, k);

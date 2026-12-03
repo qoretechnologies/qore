@@ -144,6 +144,9 @@ RestHandler handler(NOTHING, swagger);
 
 
     @section swagger_2_6 Swagger v2.6
+    - @ref Swagger::SwaggerLoader::fromFile() "SwaggerLoader::fromFile()" and the external references of a schema raise
+      \c PERMISSION-DENIED for a file of code restricted from the file system, also for a schema lent to it (see
+      @ref sandbox_caller_domains; <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - the external references of a schema expand no environment variables of the host for code restricted from
       external information (see @ref sandbox_ambient_host_data)
     - the types of a document are built in type builds, as those of an OpenAPI 3 document are (see
@@ -610,6 +613,10 @@ public class SwaggerLoader {
 
         @note a tenant that calls it owns the new schema (see
         @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
+            one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static SwaggerSchema fromString(string swaggerSpecification, *bool json, *hash<auto> opts) {
         string ser;
@@ -636,8 +643,13 @@ public class SwaggerLoader {
 
         @note a tenant that calls it owns the new schema (see
         @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
+            one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static SwaggerSchema fromFile(string filepath, *hash<auto> opts) {
+        check_caller_file_access(sprintf("the Swagger file %y", filepath));
         string file_data = ReadOnlyFile::readTextFile(filepath);
         SwaggerSchema rv(file_data, SwaggerLoader::parseSchemaContent(filepath, file_data), opts);
         if (!SandboxManager::createsSharedObjects()) {
@@ -788,6 +800,46 @@ public class ParameterGroup inherits ObjectBase {
 
 #! This is the root document object for the API specification. It combines what previously was the Resource Listing and API Declaration (version 1.2 and earlier) together into one document.
 public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator {
+    private:internal {
+        #! True if the code that created the schema may read local files (qore#6980): the files of the external
+        #! references of the schema are read only then, also when a reference is resolved later for other code, such
+        #! as the code that the host lends the schema to; transient: the code that deserializes the schema decides
+        transient bool ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+
+        #! The external references that the document itself names (qore#6980), also in the files of its external
+        #! references: only they are read with the access of the code that created the schema; a reference that
+        #! other code gives to a method of the schema is read only if that code may read the file itself; serialized
+        #! with the document, which a deserialized schema does not parse again
+        hash<string, bool> own_ext_refs = {};
+    }
+
+    #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
+    private:internal static addExtRefs(auto v, reference<hash<string, bool>> refs) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                foreach hash<auto> i in (v.pairIterator()) {
+                    if (i.key == "$ref") {
+                        if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
+                            refs{i.value} = True;
+                        }
+                    } else {
+                        # a mapping value that is a reference (a bare name is a schema of the document); the key may
+                        # also be the name of a property
+                        if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
+                            && i.value.mapping.typeCode() == NT_HASH) {
+                            map refs{$1} = True, i.value.mapping.iterator(),
+                                $1.typeCode() == NT_STRING && $1 =~ /[\/#:]/ && $1 !~ /^#/;
+                        }
+                        SwaggerSchema::addExtRefs(i.value, \refs);
+                    }
+                }
+                break;
+            case NT_LIST:
+                map SwaggerSchema::addExtRefs($1, \refs), v;
+                break;
+        }
+    }
+
     private {
         #! Whether a schema of the document has a read-only property
         bool readonly_properties = False;
@@ -999,6 +1051,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     #! common constructor implementation
     private constructorIntern(string schema_source, hash<auto> oh, *hash<auto> opts) {
+        {
+            hash<string, bool> refs = {};
+            SwaggerSchema::addExtRefs(oh, \refs);
+            own_ext_refs = refs;
+        }
         hash_str = schema_source.toSHA256();
 
         # process options
@@ -1267,6 +1324,9 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # the transient member is initialized here, as this method is defined
         response_types = {};
         self += members;
+        # a transient member is initialized here, after the members, as this method is defined: the code that
+        # deserializes the schema decides whether the files of its references are read (qore#6980)
+        ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
         if (SandboxManager::createsSharedObjects()) {
             remove typemap;
         }
@@ -1978,6 +2038,13 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         #! get file content
         string content;
 
+        # a reference that the document does not name is the calling code's input (qore#6980), also for an
+        # import callback, which reads it with the access of the code that gave the callback
+        bool own_ref = own_ext_refs{refstr} ?? False;
+        if (!own_ref) {
+            check_caller_file_access(sprintf("the external reference %y", refstr));
+        }
+
         if (try_import)
             content = call_function(try_import, ext_ref);
         else {
@@ -1989,10 +2056,23 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             # derive target file name if def_path is set and the reference is not an absolute path
             if (def_path && !absolute_path(ext_ref))
                 ext_ref = def_path + DirSep + ext_ref;
+            # the code that created the schema decides (qore#6980): its content may come from the calling code
+            # through other library code, and a schema that the host created and lent reads its own references
+            if (!ext_files_allowed) {
+                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the code "
+                    "that created the schema is restricted from the FILESYSTEM functional domain", ext_ref);
+            }
             content = ReadOnlyFile::readTextFile(ext_ref);
         }
 
         hash<auto> h = SwaggerLoader::parseSchemaContent(ext_ref, content);
+        # the references of the file of a reference of the document are the document's as well
+        if (own_ref) {
+            hash<string, bool> refs = {};
+            SwaggerSchema::addExtRefs(h, \refs);
+            # one key at a time: a concurrent resolution adds its own
+            map own_ext_refs{$1} = True, keys refs;
+        }
         if (int_ref) {
             if (!h.hasKey(int_ref))
                 throw "INVALID-REFERENCE", sprintf("%y: external reference %y loaded (%d bytes) and parsed, but "
@@ -4999,6 +5079,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @param oh deserialized hash from the source schema description describing an object in the schema
         @param swagger the REST schema for resolving references
         @param require_items if @ref True, require \c items for array types
+        @param location the location of the schema in its document, if known; a reference is identified by the
+        schema it refers to, and a schema with the same name and content as one parsed before is that schema,
+        with its location; see @ref RestSchemaValidator::AbstractRestSchemaObject::getSchemaIdentity()
+        "getSchemaIdentity()"
+
+        @return the resolved or cached schema object, or a newly parsed object
 
         @throws INVALID-FIELD-FORMAT field has invalid format
         @throws INVALID-FIELD-TYPE field has invalid type
@@ -5020,8 +5106,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return new SchemaObject(name, oh, swagger, hash_str, require_items, location);
     }
 
-    #! throws an \c "INVALID-FIELD-TYPE" exception
-    /** @throws INVALID-FIELD-TYPE due to a type error in the call
+    #! Throws an \c "INVALID-FIELD-TYPE" exception for a non-hash schema definition
+    /** @param name the name of the object
+        @param error the invalid schema definition to identify in the exception
+        @param swagger the REST schema; unused because this overload always throws
+        @param require_items the array-item requirement; unused because this overload always throws
+        @param location the schema location; unused because this overload always throws
+
+        @throws INVALID-FIELD-TYPE the schema definition is not a hash
     */
     static SchemaObject newSchemaObject(string name, auto error, SwaggerSchema swagger, *bool require_items,
             *string location) {

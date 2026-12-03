@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 
 %modern
 %no-child-restrictions
@@ -7,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTInitFixpointTransientExceptionTest
@@ -35,8 +37,18 @@ class AOTInitFixpointTransientExceptionTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     private write(string path, string body) {
@@ -104,7 +116,7 @@ main();
 ");
 
         string env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
-        string interpreted = run(sprintf("%s %s", qore_bin, src));
+        string interpreted = runProgram(sprintf("%s %s", qore_bin, src), "source script");
         assertEq("dep\n", interpreted, "source script result: " + interpreted);
 
         string compile_out = run(sprintf("%s %s -c --output-dir=%s %s", env, qcc_bin, qo_dir, src));
@@ -114,7 +126,7 @@ main();
         string link_out = run(sprintf("%s %s -o %s %s/*.qo", env, qcc_bin, app, qo_dir));
         assertTrue(is_file(app), "qcc linked script .qo executable: " + link_out);
 
-        string compiled = run(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, app));
+        string compiled = runProgram(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, app), "linked script .qo");
         assertEq(interpreted, compiled, "linked script .qo result matches source mode: " + compiled);
     }
 }

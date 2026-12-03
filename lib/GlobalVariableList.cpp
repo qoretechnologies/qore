@@ -216,6 +216,21 @@ void GlobalVariableList::parseRemove(const char* name, ExceptionSink* xsink) {
     }
 }
 
+void GlobalVariableList::getThreadVars(const std::string& path,
+        std::vector<std::pair<std::string, Var*>>& vars) const {
+    for (map_var_t::const_iterator i = vmap.begin(); i != vmap.end(); i++) {
+        if (!i->second->isThreadLocal()) {
+            continue;
+        }
+        std::string n = path;
+        if (!n.empty()) {
+            n.append("::");
+        }
+        n.append(i->first);
+        vars.emplace_back(std::move(n), i->second);
+    }
+}
+
 void GlobalVariableList::getGlobalVars(const std::string& path, QoreHashNode& h) const {
     for (map_var_t::const_iterator i = vmap.begin(); i != vmap.end(); i++) {
         std::string n = path;

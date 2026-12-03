@@ -150,7 +150,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         assertTrue(is_file(build_dir + "/qo-scripts/scc-map.cmake"),
             "configured the constant-owner group: " + configure);
 
-        string clean = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string clean = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(3, occurrences(clean, "qcc: script-context .qo"),
             "the clean build compiles every member in one shared parse: " + clean);
 
@@ -162,7 +162,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         # a comment in the consumer: one stale component, compiled on the standalone path
         string member = snippets_dir + "/handler.qc";
         write(member, read(member) + "# documentation-only correction\n");
-        string edited = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string edited = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(-1, edited.find("cross-resolution failed"),
             "the stale component is preloaded with the owner of every constant its siblings "
                 "reference: " + edited);
@@ -173,7 +173,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         assertEq(1, occurrences(edited, "qcc: script-context .qo"),
             "only the edited component is recompiled: " + edited);
 
-        string converged = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string converged = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(0, occurrences(converged, "qcc: script-context .qo"),
             "the build after the incremental compile converges: " + converged);
     }
@@ -209,7 +209,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         string configure = run(sprintf("cmake -S %s -B %s%s", src_dir, build_dir,
             qore_dir ? " -DQore_DIR=" + qore_dir : ""));
         assertTrue(is_file(build_dir + "/qo-scripts/scc-map.cmake"), "configured: " + configure);
-        string clean = run(sprintf("cmake --build %s -- -j4", build_dir));
+        string clean = runBuild(tmp.path, sprintf("cmake --build %s -- -j4", build_dir));
         assertEq(2, occurrences(clean, "qcc: script-context .qo"), "clean group parse: " + clean);
         string depfile = glob(build_dir + "/qo/*consumer_qc.qo.d")[0];
         string old_depfile = read(depfile);
@@ -220,7 +220,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         write(consumer, "%modern\nint sub measurement() {\n"
             "    list<Metrics::Measurements> values = ({\"size\": 42},);\n"
             "    return values[0].size;\n}\n");
-        string edited = run(sprintf("cmake --build %s -- -j4", build_dir));
+        string edited = runBuild(tmp.path, sprintf("cmake --build %s -- -j4", build_dir));
         assertEq(-1, edited.find("Error"), "the new typedef use compiles: " + edited);
         assertEq(1, occurrences(edited, "qcc: script-context .qo"),
             "only the edited consumer compiles: " + edited);
@@ -231,7 +231,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         # still has to work even though that old depfile omitted the provider.
         write(depfile, old_depfile);
         write(consumer, read(consumer) + "# rebuild with a legacy depfile\n");
-        string legacy = run(sprintf("cmake --build %s -- -j4", build_dir));
+        string legacy = runBuild(tmp.path, sprintf("cmake --build %s -- -j4", build_dir));
         assertEq(-1, legacy.find("Error"), "an existing use with an old depfile also compiles: " + legacy);
         assertEq(1, occurrences(legacy, "qcc: script-context .qo"),
             "the legacy depfile does not require a group parse: " + legacy);
@@ -239,11 +239,11 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
             "public namespace Metrics {\n"
             "public typedef Measurements = hash<string, auto>;\n"
             "}\n");
-        string changed = run(sprintf("cmake --build %s -- -j4", build_dir));
+        string changed = runBuild(tmp.path, sprintf("cmake --build %s -- -j4", build_dir));
         assertEq(-1, changed.find("Error"), "a changed alias rebuilds successfully: " + changed);
         assertEq(2, occurrences(changed, "qcc: script-context .qo"),
             "the source dependency rebuilds both the provider and its consumer: " + changed);
-        string converged = run(sprintf("cmake --build %s -- -j4", build_dir));
+        string converged = runBuild(tmp.path, sprintf("cmake --build %s -- -j4", build_dir));
         assertEq(0, occurrences(converged, "qcc: script-context .qo"), "the next build is current: " + converged);
     }
 
@@ -359,7 +359,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         assertTrue(is_file(build_dir + "/qo-scripts/scc-map.cmake"),
             variant + ": configured the executed-callee group: " + configure);
 
-        string clean = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string clean = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(4, occurrences(clean, "qcc: script-context .qo"),
             variant + ": the clean build compiles every member in one shared parse: " + clean);
 
@@ -369,7 +369,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
             string member = snippets_dir + "/" + name + ".qc";
             write(member, read(member) + "# documentation-only correction\n");
         }
-        string edited = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string edited = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(-1, edited.find("parse commit failed"),
             variant + ": code a preloaded sibling runs at parse commit finds everything it calls: " + edited);
         assertEq(-1, edited.find("is not declared in this Program"),
@@ -392,13 +392,13 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         # the consumer alone, now that the engine's object is the standalone one
         string member = snippets_dir + "/store.qc";
         write(member, read(member) + "# a second correction\n");
-        string again = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string again = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(-1, again.find("parse commit failed"),
             variant + ": a later standalone compile still preloads what the engine calls: " + again);
         assertEq(1, occurrences(again, "qcc: script-context .qo"),
             variant + ": only the edited component is recompiled: " + again);
 
-        string converged = run(sprintf("cmake --build %s -- -j9", build_dir));
+        string converged = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
         assertEq(0, occurrences(converged, "qcc: script-context .qo"),
             variant + ": the build after the incremental compiles converges: " + converged);
     }
@@ -527,7 +527,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
             "configured a group that can be parsed in part: " + configure);
 
         string build = sprintf("QORE_QCC_SUBSET_PARSE=1 cmake --build %s -- -j9", build_dir);
-        string clean = run(build);
+        string clean = runBuild(tmp.path, build);
         assertEq(5, occurrences(clean, "qcc: script-context .qo"),
             "the clean build compiles every member: " + clean);
 
@@ -535,7 +535,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
             string member = snippets_dir + "/" + name + ".qc";
             write(member, read(member) + "# documentation-only correction\n");
         }
-        string edited = run(build);
+        string edited = runBuild(tmp.path, build);
         assertEq(1, occurrences(edited, "compiling 2 of 5 sources in one shared parse"),
             "both edited consumers are compiled in one partial parse: " + edited);
         assertEq(-1, edited.find("leaving"),
@@ -555,7 +555,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         assertEq(-1, edited.find("falling back"),
             "the partial parse is not replaced by the group's own parse: " + edited);
 
-        string converged = run(build);
+        string converged = runBuild(tmp.path, build);
         assertEq(0, occurrences(converged, "qcc: script-context .qo"),
             "the build after the partial parse converges: " + converged);
     }
@@ -632,16 +632,16 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
 
         string configure = run(sprintf("cmake -S %s -B %s%s", src_dir, build_dir,
             qore_dir ? " -DQore_DIR=" + qore_dir : ""));
-        assertTrue(is_file(build_dir + "/Makefile"), "the fixture configures: " + configure);
+        assertTrue(isConfigured(build_dir), "the fixture configures: " + configure);
         string build = sprintf("cmake --build %s -- -j9", build_dir);
-        string clean = run(build);
+        string clean = runBuild(tmp.path, build);
         assertEq(2, occurrences(clean, "qcc: script-context .qo"),
             "the clean build compiles both members: " + clean);
 
         write(snippets_dir + "/a.qc", replace(replace(provider, "f(string a)", "f(string a, *string b)"),
             "return a;", "return a + (b ?? \"\");"));
         write(snippets_dir + "/b.qc", replace(consumer, "A::f(\"x\")", "A::f(\"x\", \"y\")"));
-        string edited = run(build);
+        string edited = runBuild(tmp.path, build);
         assertEq(-1, edited.find("PARSE-TYPE-ERROR"),
             "the consumer is not compiled against the provider's previous object: " + edited);
         assertEq(-1, edited.find("cannot build stale component"), "the incremental plan succeeds: " + edited);
@@ -654,7 +654,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         assertEq(2, occurrences(edited, "qcc: script-context .qo"),
             "each edited member is compiled once: " + edited);
 
-        string converged = run(build);
+        string converged = runBuild(tmp.path, build);
         assertEq(0, occurrences(converged, "qcc: script-context .qo"),
             "the build after the incremental compiles converges: " + converged);
     }

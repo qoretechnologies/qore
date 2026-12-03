@@ -39,7 +39,7 @@
 //! Abstract class that defines the interface for logger events
 /** Event data (@ref LoggerEvent) are formatted before the record is passed to the target
 */
-qclass LoggerEvent [ns=Qore::Logger; arg=QoreLoggerEvent* event; internal_members=*Logger logger,*LoggerLevel level,auto messageArgs,auto throwableInfo];
+qclass LoggerEvent [ns=Qore::Logger; arg=QoreLoggerEvent* event; internal_members=*Logger logger,*LoggerLevel level,auto messageArgs,auto throwableInfo; values_visitor=qore_logger_event_check_values];
 
 //! Destroys the event
 /** The private data of the event, which can be referenced longer than the object, keeps its level, arguments and

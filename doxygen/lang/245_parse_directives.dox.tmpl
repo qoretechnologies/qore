@@ -93,7 +93,7 @@
     |@ref ifdef "%ifdef" <em>define_name</em>|Opens a @ref conditional_parsing "conditionally-parsed" block; if the given @ref conditional_parsing "parse define" is defined, then the block after the @ref ifdef "%ifdef" is parsed until either an @ref elif "%elif", @ref else "%else", or an @ref endif "%endif" <br/><br/>Since %Qore 0.8.3
     |@ref ifndef "%ifndef" <em>define_name</em>|Opens a @ref conditional_parsing "conditionally-parsed" block; if the given @ref conditional_parsing "parse define" is not defined, then the block after the @ref ifndef "%ifndef" is parsed until either an @ref elif "%elif", @ref else "%else", or an @ref endif "%endif" <br/><br/>Since %Qore 0.8.3
     |@ref include "%include" <em>file_name</em>|Starts parsing \a file_name immediately. Parsing resumes with the current input after \a file_name has been completely parsed
-    |@ref lockdown "%lockdown"|Made up of @ref no-external-access "%no-external-access", @ref no-threads "%no-threads", and @ref no-io "%no-io"; equivalent to parse option @ref Qore::PO_LOCKDOWN and the \c --lockdown command line option
+    |@ref lockdown "%lockdown"|Made up of @ref no-external-access "%no-external-access", @ref no-threads "%no-threads", @ref no-io "%no-io", and @ref no-reflection "%no-reflection"; equivalent to parse option @ref Qore::PO_LOCKDOWN and the \c --lockdown command line option
     |@ref lock-options "%lock-options"|Prohibits further changes to parse options (equivalent to the <tt>-</tt><tt>-lock-options</tt> command line option)
     |@ref lock-warnings "%lock-warnings"|Prohibits further changes to the warning mask (equivalent to the <tt>-</tt><tt>-lock-warnings</tt> command line option)
     |@ref loose-args "%loose-args"|reverts the effect of the @ref strict-args "%strict-args" parse options
@@ -1590,7 +1590,7 @@ sub validate_input(int value, int max_value) {
     @ref Qore::PO_LOCKDOWN
 
     @par Description:
-    The most restrictive parse restriction, making any external access, threading, i/o, etc illegal.  Made up of @ref no-external-access "%no-external-access", @ref no-threads "%no-threads", and @ref no-io "%no-io"
+    The most restrictive parse restriction, making any external access, threading, i/o, reflection, etc illegal.  Made up of @ref no-external-access "%no-external-access", @ref no-threads "%no-threads", @ref no-io "%no-io", and @ref no-reflection "%no-reflection"
 
     <hr>
     @section lock-options %lock-options
@@ -1745,7 +1745,10 @@ ArrayList l();
     domain, such as @ref no-filesystem "%no-filesystem") is given only to a module that declares that its command
     handler honors the restrictions of the code that issues it; for any other module the directive raises
     \c PARSE-COMMAND-ERROR (see @ref qore_modules).  A program or module compiled with \c qcc records its
-    \c %%module-cmd directives and issues them again when it is loaded.
+    \c %%module-cmd directives and issues them again when it is loaded: those of a compiled module run in the
+    module's own Program, with the sandbox that this Program gets from the code that loads it (the sandbox that the
+    Program of its source module would get), as when its source is parsed there, so a sandboxed Program can load a
+    compiled module with \c %%module-cmd directives whenever it can load the module's source.
 
     A command can also be issued at runtime with @ref Qore::Program::issueModuleCmd() "Program::issueModuleCmd()".
 
@@ -1925,6 +1928,7 @@ ArrayList l();
     - getpwuid()
     - getpwuid2()
     - get_qore_library_info()
+    - get_startup_environment()
     - the build constants @ref Qore::BuildHost "BuildHost", @ref Qore::Compiler "Compiler", @ref Qore::CFLAGS "CFLAGS"
       and @ref Qore::LDFLAGS "LDFLAGS", including reads through reflection
     - getuid()
@@ -1963,6 +1967,13 @@ ArrayList l();
     - the values of the process-information variables \c Qore::ARGV, \c Qore::QORE_ARGV and \c Qore::ENV, which are
       empty in the %Program and are read empty from other %Programs that are not restricted from external information
       (see @ref sandbox_program_process_information)
+    - the connections of the host and their credentials (since %Qore 3.0): the
+      @ref connectionprovider_caller_scoped "ConnectionProvider functions" that look connections up by name or list
+      them give code with this option only the connections of modules that resolve names for the calling code
+    .
+    This option, or a sandbox, is the boundary for the host's secrets: code restricted only from other functional
+    domains (ex: @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") gets
+    the host's connections with their credentials.
 
     @par Known Limitation:
     The following still give paths of the host to code with this option:
@@ -1987,7 +1998,8 @@ ArrayList l();
     "Program::subscribeThreadEvents()") of the threads of a Program with this option, which are made in the thread,
     and the messages of a module load that the host makes while a load for such code is in progress, or of a module
     that such code loaded first (the \c desc of its child modules); and the exceptions caught in threads that the
-    code of a module that such code loaded first starts, as that module inherited the option.
+    code of a module that such code loaded first starts, when that module inherited the option (a module that is not
+    library code: a library module is parsed with its own options, see @ref module_parse_option_masks).
 
     <hr>
     @section no-external-process %no-external-process
@@ -2058,6 +2070,7 @@ ArrayList l();
     - mkfifo()
     - readlink()
     - rename()
+    - rename_no_replace()
     - rmdir()
     - stat()
     - statvfs()

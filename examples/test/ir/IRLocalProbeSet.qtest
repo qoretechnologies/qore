@@ -1,0 +1,51 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+
+%exec-class IRLocalProbeSetTest
+
+#! qore#7924: the IR interpreter's table of the pre-instantiated locals of a call does not depend on their addresses
+/** Runs qore-ir-local-probe-set-test (ir_local_probe_set.cpp): the table is keyed by the locals' declaration numbers,
+    so the same keys at other addresses and in other orders give the same table; dense keys and keys spanning 3n give
+    a perfect table, sparse keys fall back to probing and are found; the empty set, null members, a non-member with a
+    member's key, members with equal keys and a very large set are handled; and an allocation failure while a table is
+    built, in the table and in the replacement of a set and its table (QoreIRLocalProbeSet::replaceSet(), used by
+    QoreIRFunction::setCachedPreInstantiated()), leaves the previous table and set intact.
+*/
+class IRLocalProbeSetTest inherits QUnit::Test {
+    constructor() : Test("IR local probe set", "1.0", \ARGV) {
+        addTestCase("the pre-instantiated locals' table", \nativeTest());
+        set_return_value(main());
+    }
+
+    private nativeTest() {
+        string native = ENV.QORE_IR_LOCAL_PROBE_SET_TEST
+            ?? dirname(TestInterpreter::qore_interpreter()) + "/qore-ir-local-probe-set-test";
+        if (!is_file(native)) {
+            testSkip("the native IR local probe set test executable is not available");
+            return;
+        }
+        string prefix;
+        foreach string name in (("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")) {
+            if (ENV{name}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                prefix += name + "=" + shellQuote(ENV{name}) + " ";
+            }
+        }
+        int rc;
+        string output = backquote(prefix + shellQuote(native) + " 2>&1", \rc);
+        assertEq(0, rc, output);
+        assertEq("PASS: 13 IR local probe set cases\n", output);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

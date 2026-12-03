@@ -1,0 +1,24 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - each case runs in a child process that sets its own --exec-mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# part 9 of the cases of PipelineLifecycle.qc: synchronous pipelines, and the release of the pipeline
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%include PipelineLifecycle.qc
+
+%exec-class PipelineLifecyclePart9
+
+#! runs part 9 of 9 of the cases of PipelineLifecycleBase
+class PipelineLifecyclePart9 inherits PipelineLifecycleBase {
+    constructor() : PipelineLifecycleBase("PipelineLifecyclePart9", 9) {
+    }
+}

@@ -55,7 +55,8 @@ struct QoreThreadScratchHolder {
 
     A thread without Qore thread data (a foreign thread that is not registered with the library) does not keep the
     object, as nothing would release it when the thread ends: each use there allocates an object of its own, which
-    is freed when this object goes out of scope.
+    is freed when this object goes out of scope.  A registered thread whose registration of the object's release
+    cannot be allocated does the same for that use.
 
     An allocation failure does not throw: the object is then false, and the caller reports the error (the caller is
     often called by an I/O thread, where nothing catches \c std::bad_alloc).

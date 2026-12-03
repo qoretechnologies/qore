@@ -288,6 +288,16 @@ if (laq.isFull()) {
     @tableofcontents
 
     @section logger_v1_1 v1.1
+    - the constructors of the file appenders (@ref Logger::AbstractLoggerAppenderFileRotate
+      "AbstractLoggerAppenderFileRotate", @ref Logger::LoggerAppenderFileRotate "LoggerAppenderFileRotate",
+      @ref Logger::LoggerAppenderFileRing "LoggerAppenderFileRing" and
+      @ref Logger::LoggerAppenderFileArchive "LoggerAppenderFileArchive") are in the
+      @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from the file system cannot create
+      them (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    - the archive event of @ref Logger::LoggerAppenderFileArchive "LoggerAppenderFileArchive" moves the file only to
+      a name that @ref Logger::LoggerAppenderFileArchive::archive() "archive()" computed (\c LOGGER-ERROR), so the
+      code that an appender is lent to cannot move its file elsewhere
+      (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - the \c %%E{VAR} field of the file names of the file appenders gives no value of the host's environment for an
       appender that code restricted from external information created (see @ref sandbox_ambient_host_data)
     - code that is sandboxed or acts for sandboxed code can change the logger of a
@@ -2150,7 +2160,13 @@ public class AbstractLoggerAppenderFileRotate inherits public LoggerAppenderFile
         const int DEFAULT_ROTATION_COUNT = 10;
     }
 
-    constructor(*string name, LoggerLayout layout, *string encoding)
+    #! Creates the appender
+    /** @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+        from the file system cannot create the object; an object that unrestricted code created works for the
+        code that it is lent to (see @ref sandbox_caller_domains,
+        <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    */
+    constructor(*string name, LoggerLayout layout, *string encoding) [dom=FILESYSTEM]
             : LoggerAppenderFile(name, layout, "", encoding) {}
 
     #! Pushes a rotate event
@@ -2235,9 +2251,14 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
 
         For example, the archive pattern \c "%p%f.%i" rotates log file \c "/var/run/log/MyLogger.log" to:
         \c "/var/run/log/MyLogger.log.1" \c "/var/run/log/MyLogger.log.2" \c "/var/run/log/MyLogger.log.3".
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     constructor(*string name, LoggerLayout layout, string filename, int count = DEFAULT_ROTATION_COUNT,
-            string archive = DEFAULT_ARCHIVE_PATTERN, *string encoding)
+            string archive = DEFAULT_ARCHIVE_PATTERN, *string encoding) [dom=FILESYSTEM]
             : AbstractLoggerAppenderFileRotate(name, layout, encoding), LoggerPattern(filename) {
         setFileName(format(NOTHING));  # no dynamic vars as timestamp
         self.count = count;
@@ -2409,9 +2430,15 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
 
         For example, the pattern \c "/var/run/log/%c.log.%i{%03d}" creates the following file names:
         \c "/var/run/log/MyLogger.log.000", \c "/var/run/log/MyLogger.log.001" etc.
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     constructor(*string name, LoggerLayout layout, string pattern, int count = DEFAULT_ROTATION_COUNT,
-            *string encoding): AbstractLoggerAppenderFileRotate(name, layout, encoding), LoggerPattern(pattern) {
+            *string encoding) [dom=FILESYSTEM]
+            : AbstractLoggerAppenderFileRotate(name, layout, encoding), LoggerPattern(pattern) {
         # set a provisional filename, to be updated when file is opened
         patternData.timestamp = now_us();
         patternData.count = count;
@@ -2555,6 +2582,13 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
         #! True if the code that created the appender could read the host's environment itself (qore#6844): the
         #! \c %%E{VAR} field gives the values of the environment only then, wherever the file name is formatted
         bool env_allowed = SandboxManager::callerMayReadExternalInfo();
+
+        #! The archive file names that archive() computed and whose archive events are pending (qore#6980): the
+        #! archive event moves the file only to such a name, as its parameter may come from the code that the
+        #! appender is lent to
+        transient hash<string, int> pending_archives = {};
+        #! Guards pending_archives; the events of a queue run in another thread
+        transient Mutex pending_lock();
     }
 
     #! Creates the object
@@ -2585,9 +2619,15 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
 
         For example, the archive pattern \c "%p/archive/%d/%f" archives log file \c "/var/run/log/MyLogger.log" to:
         \c "/var/run/log/archive/20180120102030/MyLogger.log".
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     constructor(*string name, LoggerLayout layout, string filename, string archive = DEFAULT_ARCHIVE_PATTERN,
-            *string encoding): LoggerAppenderFile(name, layout, filename, encoding), LoggerPattern(filename) {
+            *string encoding) [dom=FILESYSTEM]
+            : LoggerAppenderFile(name, layout, filename, encoding), LoggerPattern(filename) {
         setFileName(format(NOTHING));  # no dynamic vars as timestamp
         setPattern(archive);
     }
@@ -2650,6 +2690,7 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
     public processEventImpl(int type, auto params) {
         switch (type) {
             case EVENT_ARCHIVE:
+                takeArchiveName(params);
                 mkdir_ex(dirname(params), 0777, True);
                 if (isOpen()) {
                     if (lifecycleMarkersEnabled()) {
@@ -2692,8 +2733,46 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
         if (is_file(afn)) {
             throw "LOGGER-ERROR", "Target file already exists";
         }
-        pushEvent(EVENT_ARCHIVE, afn);
+        {
+            AutoLock al(pending_lock);
+            ++pending_archives{afn};
+        }
+        bool posted;
+        try {
+            posted = pushEvent(EVENT_ARCHIVE, afn);
+        } catch (hash<ExceptionInfo> ex) {
+            # a synchronous event that failed after it consumed the name leaves nothing pending
+            dropArchiveName(afn);
+            rethrow;
+        }
+        if (!posted) {
+            # the queue did not take the event (it is full)
+            dropArchiveName(afn);
+        }
         return afn;
+    }
+
+    #! Consumes an archive file name that archive() computed (qore#6980)
+    /** @throw LOGGER-ERROR the name was not computed by archive() for a pending archive event: the parameter of an
+        archive event that was not posted by archive(), for example by the code that the appender is lent to
+    */
+    private:internal takeArchiveName(auto name) {
+        AutoLock al(pending_lock);
+        if (name.typeCode() != NT_STRING || !pending_archives{name}) {
+            throw "LOGGER-ERROR", sprintf("%y is not the file name of a pending archive event of this appender",
+                name);
+        }
+        if (!--pending_archives{name}) {
+            remove pending_archives{name};
+        }
+    }
+
+    #! Drops an archive file name of archive() whose event was not processed, if it is still pending
+    private:internal dropArchiveName(string name) {
+        AutoLock al(pending_lock);
+        if (pending_archives{name} && !--pending_archives{name}) {
+            remove pending_archives{name};
+        }
     }
 
     #! Returns the archive filename

@@ -24,7 +24,7 @@
           "message": "Le jeton d’API BaseLinker utilisé pour l’authentification. Il est envoyé à chaque requête sous la forme de l’en-tête HTTP `X-BLToken` (jeton brut, sans préfixe `Bearer`).\n\n**Pour obtenir votre jeton d’API :**\n1. Connectez-vous à votre tableau de bord BaseLinker\n2. Ouvrez **Compte et autres** → **Mon compte**\n3. Ouvrez l’onglet **API**\n4. Générez un nouveau jeton et copiez sa valeur"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Jeton API"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

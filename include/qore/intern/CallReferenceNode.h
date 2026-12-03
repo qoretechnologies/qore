@@ -246,6 +246,11 @@ public:
         return scope_cls ? scope_cls : (method ? method->getClass() : nullptr);
     }
 
+    //! Returns the receiver of the calls of a static method of a generic class that the reference has, or nullptr
+    DLLLOCAL const QoreTypeInfo* getReceiverTypeInfo() const {
+        return receiver_type_info;
+    }
+
     //! Returns the receiver of the calls through a reference to the static method \a m created at run time
     /** For a method of a generic class, it is the specialization that \a scope_cls (the class that the reference
         names) inherits, if any, otherwise, in the code of a class that is or inherits the method's class
@@ -329,6 +334,11 @@ public:
     }
 
     //! marks the reference as one that a Program object gave (see FunctionCallReferenceNode::setLentProgram())
+    //! returns true if a Program object gave the reference: its calls are lent calls (qore#7693)
+    DLLLOCAL bool isLentProgram() const {
+        return lent_program;
+    }
+
     DLLLOCAL void setLentProgram() {
         lent_program = true;
     }
@@ -652,6 +662,11 @@ public:
 
     //! marks the reference as one that a Program object gave (Program::getCallReference()): its calls record the call
     //! into the Program as the Program object's methods that run its code do (qore#7678)
+    //! returns true if a Program object gave the reference: its calls are lent calls (qore#7693)
+    DLLLOCAL bool isLentProgram() const {
+        return lent_program;
+    }
+
     DLLLOCAL void setLentProgram() {
         lent_program = true;
     }
@@ -799,6 +814,11 @@ private:
         the reference does (qore#7220)
     */
     bool lookup_without_ctx = false;
+    //! true if \a qc has a lent-domain gate (qore_class_private::lent_gate, qore#8007): a call is made in that class
+    //! context once the gate is set
+    bool lent_ctx = false;
+    //! true if a call can be made in the class context \a qc (see evalInContext()): one test for the usual call
+    bool ctx_check = false;
 
     //! returns the class context that a call looks the method up with (see lookup_without_ctx)
     DLLLOCAL const qore_class_private* getLookupContext() const {
@@ -904,10 +924,19 @@ public:
 
     //! Raises the exception of a call of the method for an object that has been deleted, before the arguments are
     //! evaluated (issue #5784) and when the call is made: naming the class of the method and the method, as the call
-    //! of the method raises it (issue #6083)
+    //! of the method raises it (issue #6083); and the exception of a direct call through the object once the Program
+    //! that owns the object's class has been deleted (qore#8098)
     /** @return -1 if the exception was raised, 0 if not
     */
     DLLLOCAL int checkObject(ExceptionSink* xsink) const;
+
+    //! makes the checks of checkObject() for the runtime's fast call of the reference (qore#5725)
+    /** Out of line, in the file of checkObject(), so that the fast call, in another file, makes the same checks
+        however checkObject() is defined there
+
+        @return -1 if the exception was raised, 0 if not
+    */
+    DLLLOCAL int checkObjectForFastCall(ExceptionSink* xsink) const;
 
     //! creates the reference with the class context of the creating code
     DLLLOCAL RunTimeResolvedMethodReferenceNode(const QoreProgramLocation* loc, QoreObject* n_obj,
@@ -944,6 +973,24 @@ public:
         return obj;
     }
 
+    //! returns the Program that a call of the reference gives a user method (the Program of the object when the
+    //! reference was created), or nullptr if the reference runs its method in the Program of the code that created it
+    //! (see \c pgm_ref); without the flags of \c pgm_ref (PGM_LENT_CTX can be set with either)
+    DLLLOCAL QoreProgram* getMethodProgram() const {
+        return pgm_ref & PGM_CREATOR ? nullptr : reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_FLAGS);
+    }
+
+    //! returns true if the creator had a class context with a lent-domain gate (PGM_LENT_CTX, qore#8007), which is
+    //! then returned by getClassContext()
+    DLLLOCAL bool hasLentGatedCreatorContext() const {
+        return pgm_ref & PGM_LENT_CTX;
+    }
+
+    //! returns the class context of the code that created the reference (qore_no_class_ctx() if it had none)
+    DLLLOCAL const qore_class_private* getClassContext() const {
+        return qc;
+    }
+
 private:
     QoreObject* obj;
     const QoreMethod* method;
@@ -971,9 +1018,24 @@ private:
     uintptr_t pgm_ref;
     //! set in \c pgm_ref if it is the Program of the code that created the reference
     static constexpr uintptr_t PGM_CREATOR = 1;
+    //! set in \c pgm_ref if the creator had a class context with a lent-domain gate (qore_class_private::lent_gate,
+    //! any class of a Program; qore#8007): a call is made in that class context once the gate is set
+    //! (qore_call_ref_eval_as_creator()), tested after the process-wide gate (qore_owner_rules_present); the call
+    //! of a reference without it tests the flags of the value that it loads anyway, as before
+    static constexpr uintptr_t PGM_LENT_CTX = 2;
+    //! the flags of \c pgm_ref
+    static constexpr uintptr_t PGM_FLAGS = PGM_CREATOR | PGM_LENT_CTX;
 
     //! sets up the Program of the reference; \a creator is the Program of the code that creates it
     DLLLOCAL void init(QoreProgram* creator);
+
+    //! makes a call of a reference with flags in \c pgm_ref with \a f, given the Program of the call: one created
+    //! for a builtin method of an object of another Program (PGM_CREATOR), or by code with a class context
+    //! (PGM_LENT_CTX, qore#8007), which is made in the creator's class context once a lent-domain gate can be set
+    /** Out of line, so that the call of a reference without flags keeps its code as before
+    */
+    template <typename F>
+    DLLLOCAL QoreValue evalFlagged(RuntimeConfig& rc, F f) const;
 
     DLLLOCAL virtual ~RunTimeResolvedMethodReferenceNode();
 };
@@ -993,7 +1055,8 @@ DLLLOCAL const QoreProgram* qore_call_reference_code_program(const ResolvedCallR
 DLLLOCAL void qore_raise_not_call_reference(ExceptionSink* xsink, const QoreProgramLocation* loc, const QoreValue& v);
 
 //! Raises the exception that a call through @a rcr raises before it evaluates the arguments, if any (issue #5784)
-/** A reference to a method of an object that has been deleted.
+/** A reference to a method of an object that has been deleted, or of an object whose class's owning Program has been
+    deleted (qore#8098).
 
     @return -1 if the exception was raised, 0 if not
 */

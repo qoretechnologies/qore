@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlRefitStateLinearTest
+
+#! A linear model whose refit fails or is cancelled keeps the model of its previous fit
+/** (qore#7854) A failed or cancelled fit leaves the model as it was before the call: its coefficients or support
+    vectors, its field names and its fitted flag.
+*/
+class MlRefitStateLinearTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml refit state: linear models", "1.0", \ARGV) {
+        addTestCase("LinearRegression keeps its model when a refit fails", \linearRegressionFailTest());
+        addTestCase("Ridge keeps its model when a refit fails", \ridgeFailTest());
+        addTestCase("Lasso keeps its model when a refit is cancelled", \lassoCancelTest());
+        addTestCase("ElasticNet keeps its model when a refit is cancelled", \elasticNetCancelTest());
+        addTestCase("LogisticRegression keeps its model when a refit fails", \logisticFailTest());
+        addTestCase("LogisticRegression keeps its model when a refit is cancelled", \logisticCancelTest());
+        addTestCase("SVM keeps its model when a refit fails", \svmFailTest());
+        addTestCase("SVM keeps its model when a refit is cancelled", \svmCancelTest());
+        set_return_value(main());
+    }
+
+    #! records of two features and a regression target
+    const RegRecords = (
+        {"a": 0.0, "b": 1.0, "t": 1.0}, {"a": 1.0, "b": 0.0, "t": 2.0},
+        {"a": 2.0, "b": 1.0, "t": 5.0}, {"a": 3.0, "b": 3.0, "t": 9.0},
+    );
+    #! records of three other features and another regression target
+    const OtherRegRecords = (
+        {"x": 0.0, "y": 1.0, "z": 2.0, "t": 100.0}, {"x": 1.0, "y": 0.0, "z": 1.0, "t": 200.0},
+        {"x": 2.0, "y": 2.0, "z": 0.0, "t": 50.0}, {"x": 3.0, "y": 1.0, "z": 5.0, "t": 10.0},
+    );
+    #! records of two features and a class
+    const Records = (
+        {"a": 0.0, "b": 0.0, "c": 0}, {"a": 1.0, "b": 0.0, "c": 0},
+        {"a": 5.0, "b": 1.0, "c": 1}, {"a": 6.0, "b": 1.0, "c": 1},
+    );
+    #! records of three other features with a single class
+    const OneClassRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0, "c": 1}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 1},
+    );
+    #! records without features, which a fit refuses
+    const RefusedRecords = ({"c": 0}, {"c": 1});
+    #! records of three other features with a class label that a fit refuses (qore#7852)
+    const RefusedLabelRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0, "c": 0}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 1e300},
+    );
+    #! records of three other features with three classes
+    const ThreeClassRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0, "c": 0}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 1},
+        {"x": 5.0, "y": 5.0, "z": 5.0, "c": 2}, {"x": 6.0, "y": 6.0, "z": 6.0, "c": 2},
+    );
+    #! points of two features
+    const Matrix = ((0.5, 0.0), (5.5, 1.0), (2.0, 2.0));
+    const Points = ({"a": 0.5, "b": 0.0}, {"a": 5.5, "b": 1.0}, {"a": 2.0, "b": 2.0});
+
+    #! runs @p refit in a thread that is cancelled before it starts the refit; returns the error of the refit
+    static string cancelledRefit(code refit) {
+        Queue ready();
+        Queue blocked();
+        Queue done();
+        int tid = background sub () {
+            ready.push(True);
+            # the cancellation stays pending after this call, so the refit is cancelled at its first check
+            try {
+                blocked.get(10000);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            string err = "completed";
+            try {
+                refit();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            done.push(err);
+        }();
+        ready.get(10000);
+        cancel_thread(tid, "cancelled by the test");
+        return done.get(10000);
+    }
+
+    #! a sparse matrix of three features whose second feature is always zero
+    static ML::SparseMatrix singularSparse() {
+        return new ML::SparseMatrix(((1.0, 0.0, 2.0), (2.0, 0.0, 1.0), (3.0, 0.0, 1.0)));
+    }
+
+    linearRegressionFailTest() {
+        ML::LinearRegression lr({"fit_intercept": False});
+        lr.fit(RegRecords, "t");
+        list<auto> before = lr.predictMatrix(Matrix);
+        # the normal equations of the refit are singular
+        assertThrows("ML-LINEAR-REGRESSION-ERROR", \lr.fitMatrixSparse(), (singularSparse(), (1.0, 2.0, 3.0)));
+        assertTrue(lr.isFitted());
+        assertEq(("a", "b"), lr.getFieldNames());
+        assertEq(before, lr.predictMatrix(Matrix));
+        assertEq(before, map lr.predict($1), Points);
+    }
+
+    ridgeFailTest() {
+        ML::Ridge ridge({"alpha": 0.0, "fit_intercept": False});
+        ridge.fit(RegRecords, "t");
+        list<auto> before = ridge.predictMatrix(Matrix);
+        # the normal equations of the refit are singular
+        assertThrows("ML-RIDGE-ERROR", \ridge.fitMatrixSparse(), (singularSparse(), (1.0, 2.0, 3.0)));
+        assertTrue(ridge.isFitted());
+        assertEq(("a", "b"), ridge.getFieldNames());
+        assertEq(before, ridge.predictMatrix(Matrix));
+        assertEq(before, map ridge.predict($1), Points);
+    }
+
+    lassoCancelTest() {
+        ML::Lasso lasso({"alpha": 0.01});
+        lasso.fit(RegRecords, "t");
+        list<auto> before = lasso.predictMatrix(Matrix);
+        int iterations = lasso.getIterationsRun();
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { lasso.fit(OtherRegRecords, "t"); }));
+        assertTrue(lasso.isFitted());
+        assertEq(("a", "b"), lasso.getFieldNames());
+        assertEq(iterations, lasso.getIterationsRun());
+        assertEq(before, lasso.predictMatrix(Matrix));
+        assertEq(before, map lasso.predict($1), Points);
+    }
+
+    elasticNetCancelTest() {
+        ML::ElasticNet enet({"alpha": 0.01});
+        enet.fit(RegRecords, "t");
+        list<auto> before = enet.predictMatrix(Matrix);
+        int iterations = enet.getIterationsRun();
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { enet.fit(OtherRegRecords, "t"); }));
+        assertTrue(enet.isFitted());
+        assertEq(("a", "b"), enet.getFieldNames());
+        assertEq(iterations, enet.getIterationsRun());
+        assertEq(before, enet.predictMatrix(Matrix));
+        assertEq(before, map enet.predict($1), Points);
+    }
+
+    logisticFailTest() {
+        ML::LogisticRegression lr();
+        lr.fit(Records, "c");
+        list<auto> before = lr.predictMatrix(Matrix);
+        # a refit needs at least two classes
+        assertThrows("ML-LOGISTIC-REGRESSION-ERROR", \lr.fit(), (OneClassRecords, "c"));
+        assertTrue(lr.isFitted());
+        assertEq(("a", "b"), lr.getFieldNames());
+        assertEq((0.0, 1.0), lr.getClasses());
+        assertEq(before, lr.predictMatrix(Matrix));
+        assertEq(before, map lr.predict($1), Points);
+
+        # a first fit that fails leaves the model unfitted
+        lr = new ML::LogisticRegression();
+        assertThrows("ML-LOGISTIC-REGRESSION-ERROR", \lr.fit(), (OneClassRecords, "c"));
+        assertFalse(lr.isFitted());
+        assertEq(0, lr.getFieldNames().size());
+    }
+
+    logisticCancelTest() {
+        ML::LogisticRegression lr();
+        lr.fit(Records, "c");
+        list<auto> before = lr.predictMatrix(Matrix);
+        ML::SparseMatrix other(((0.0, 0.0, 1.0), (1.0, 1.0, 0.0), (5.0, 5.0, 5.0), (6.0, 6.0, 6.0)));
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { lr.fitMatrixSparse(other, (0.0, 0.0, 2.0, 2.0)); }));
+        assertTrue(lr.isFitted());
+        assertEq(("a", "b"), lr.getFieldNames());
+        assertEq((0.0, 1.0), lr.getClasses());
+        assertEq(before, lr.predictMatrix(Matrix));
+    }
+
+    svmFailTest() {
+        ML::SVM svm({"seed": 1});
+        svm.fit(Records, "c");
+        list<auto> before = svm.predictMatrix(Matrix);
+        # data without features is refused
+        assertThrows("ML-SVM-ERROR", \svm.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-SVM-ERROR", \svm.fit(), (RefusedLabelRecords, "c"));
+        assertTrue(svm.isFitted());
+        assertEq(("a", "b"), svm.getFieldNames());
+        assertEq(before, svm.predictMatrix(Matrix));
+        assertEq(before, map svm.predict($1), Points);
+
+        # a first fit that fails leaves the model unfitted
+        svm = new ML::SVM({"seed": 1});
+        assertThrows("ML-SVM-ERROR", \svm.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-SVM-ERROR", \svm.fit(), (RefusedLabelRecords, "c"));
+        assertFalse(svm.isFitted());
+        assertEq(0, svm.getFieldNames().size());
+    }
+
+    svmCancelTest() {
+        ML::SVM svm({"seed": 1});
+        svm.fit(Records, "c");
+        list<auto> before = svm.predictMatrix(Matrix);
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { svm.fit(ThreeClassRecords, "c"); }));
+        assertTrue(svm.isFitted());
+        assertEq(("a", "b"), svm.getFieldNames());
+        assertEq(before, svm.predictMatrix(Matrix));
+        assertEq(before, map svm.predict($1), Points);
+    }
+}

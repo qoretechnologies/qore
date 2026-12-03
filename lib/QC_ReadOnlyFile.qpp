@@ -196,6 +196,14 @@ const S_ISVTX = S_ISVTX;
     thread is cancelled or its @ref Qore::Program "Program" is interrupted, with a \c THREAD-CANCELLED or
     \c PROGRAM-INTERRUPTED exception.
 
+    @anchor file_fifo_end
+    Every read of a named pipe returns its end once its last writer has closed it.  On macOS, a blocking
+    \c read(2) of a named pipe can miss the end of the pipe and wait forever when the last writer closes the pipe just
+    as the read starts to wait, while \c select(2) reports it; there, the reads of a named pipe or a socket wait
+    until it is readable before they read it, including the reads of lines, characters and binary integers (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8008">issue #8008</a>).  Regular files, anonymous pipes
+    and devices are read at once.
+
     @anchor file_close_on_exec
     The descriptors of files opened with this class and with @ref Qore::File "File", of sockets created or accepted by
     @ref Qore::Socket "Socket" and of the pipes of @ref Qore::File::getPipe() "File::getPipe()" are close-on-exec: a
@@ -212,7 +220,7 @@ const S_ISVTX = S_ISVTX;
     @since %Qore 0.8.6 this class was split from the @ref Qore::File class and added as a base class of
     @ref Qore::File
  */
-qclass ReadOnlyFile [arg=File* f; dom=FILESYSTEM; vparent=AbstractPollableIoObjectBase];
+qclass ReadOnlyFile [arg=File* f; dom=FILESYSTEM; vparent=AbstractPollableIoObjectBase; values_visitor=qore_file_check_values];
 
 //! Creates the %ReadOnlyFile object
 /** The constructor takes the file path and one optional argument that will set the default
@@ -336,7 +344,7 @@ nothing ReadOnlyFile::open(string path, *string encoding) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "ReadOnlyFile::open", xsink))
+    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
     if (q_check_path(*path, "READONLYFILE-OPEN-ERROR", xsink)) {
@@ -369,7 +377,7 @@ int ReadOnlyFile::close() {
         return QoreValue();
     }
 
-    if (check_system_object_change(self, "ReadOnlyFile::close", xsink)) {
+    if (check_standard_descriptor_change(self, *f, "ReadOnlyFile::close", xsink)) {
         return QoreValue();
     }
 
@@ -987,7 +995,7 @@ int ReadOnlyFile::setPos(int position = 0) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::setPos", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "ReadOnlyFile::setPos", xsink))
+    if (check_standard_stream_change(self, *f, "ReadOnlyFile::setPos", xsink))
         return QoreValue();
 
     return f->setPos(position, xsink);
@@ -1293,10 +1301,19 @@ bool ReadOnlyFile::isForegroundTty() [flags=CONSTANT] {
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow the file to
     be read
     @throw FILE-OPEN-ERROR the path contains a NUL character; see @ref path_nul_characters
+    @throw ILLEGAL-EXPRESSION called with a system constant object (@ref stdin, @ref stdout, @ref stderr) for code
+    that is restricted from @ref no-terminal-io "terminal I/O"
+    @throw SHARED-OBJECT-ERROR called with a system constant object by code that a restricting sandbox or a sandbox
+    with an isolation domain governs, as for open() (see @ref Qore::File "File")
 
     @since %Qore 1.19
 */
 AbstractPollOperation<auto> ReadOnlyFile::startPollRead(string path, bool as_string = True, int max_bytes = -1) [flags=NAMED_ARGS;dom=FILESYSTEM] {
+    // the file is reopened as by open() (qore#8338)
+    if (check_terminal_io(self, "ReadOnlyFile::startPollRead", xsink)
+        || check_standard_descriptor_change(self, *f, "ReadOnlyFile::startPollRead", xsink)) {
+        return QoreValue();
+    }
     TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
     if (*xsink || q_check_path(**npath, "FILE-OPEN-ERROR", xsink)) {
         return QoreValue();

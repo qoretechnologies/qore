@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - qore_cancellable_poll() of a binary module woken by the deadline of a cancellation scope
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class CancelScopeCppApiTest
+
+#! Tests the cancellation scope API for binary modules from a module's own C++ code (issue #7941)
+/** qore_cancel_scope_enter() / qore_cancel_scope_leave() (QoreCancelScopeHelper) bound a module's code with a request
+    of its own: qore_check_cancel() and qore_cancellable_poll() raise it as THREAD-CANCELLED, which
+    qore_cancel_scope_owns_exception() tells from any other request; leaving the scope withdraws it.
+*/
+class CancelScopeCppApiTest inherits QUnit::Test {
+    constructor() : QUnit::Test("CancelScopeCppApiTest", "1.0", \ARGV) {
+        addTestCase("a scope requested by qore_cancel_scope_cancel()", \testCancel());
+        addTestCase("a scope requested at once", \testAtOnce());
+        addTestCase("a deadline ends a wait", \testDeadline());
+        addTestCase("a scope without a request", \testNoRequest());
+        addTestCase("an external request is not the scope's own", \testExternal());
+        set_return_value(main());
+    }
+
+    testCancel() {
+        hash<auto> h = cpp_api_cancel_scope(-1, True, False);
+        assertTrue(h.cancel, "the first request wins");
+        assertFalse(h.cancel_again, "a second request does nothing");
+        assertTrue(h.raised, "the check raises the request");
+        assertEq("THREAD-CANCELLED", h.err);
+        assertEq("scope", h.source);
+        assertEq(h.id, h.scope_id);
+        assertTrue(h.own);
+        assertTrue(h.requested);
+        assertTrue(h.thread_requested);
+        assertFalse(h.cancel_after_leave, "a released scope takes no request");
+        assertTrue(h.requested_after_leave, "the request is still reported after the release");
+        assertFalse(h.after_leave, "leaving the scope withdraws its request");
+    }
+
+    testAtOnce() {
+        hash<auto> h = cpp_api_cancel_scope(0, False, False);
+        assertTrue(h.raised);
+        assertEq("scope", h.source);
+        assertTrue(h.own);
+        assertFalse(h.after_leave);
+    }
+
+    testDeadline() {
+        hash<auto> h = cpp_api_cancel_scope(50, False, True);
+        assertEq(-2, h.rc, "the wait is ended by the deadline (QORE_POLL_CANCELLED)");
+        assertEq("THREAD-CANCELLED", h.err);
+        assertTrue(h.own);
+        assertFalse(h.after_leave);
+    }
+
+    testNoRequest() {
+        hash<auto> h = cpp_api_cancel_scope(-1, False, False);
+        assertFalse(h.raised);
+        assertFalse(h.own);
+        assertFalse(h.requested);
+        assertFalse(h.thread_requested);
+        assertFalse(h.after_leave);
+    }
+
+    testExternal() {
+        Queue to_main();
+        Queue from_main();
+        Queue res();
+        int tid = background sub () {
+            defer_thread_cancel(sub () {
+                to_main.push(True);
+                from_main.get();
+            });
+            hash<auto> h = cpp_api_cancel_scope(-1, True, False);
+            # the external request is still pending after the scope was left
+            h.pending = thread_cancelled();
+            clear_thread_cancel();
+            res.push(h);
+        }();
+        to_main.get();
+        cancel_thread(tid, "external");
+        from_main.push(True);
+        hash<auto> h = res.get();
+        assertEq("thread", h.source, "the external request is raised first");
+        assertFalse(h.own);
+        assertTrue(h.after_leave, "the external request stays pending after the scope was left");
+        assertTrue(h.pending);
+    }
+}

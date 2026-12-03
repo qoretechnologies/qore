@@ -70,6 +70,13 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
         int max_subscriptions = DefaultMaxSubscriptions;
     }
 
+    private:internal {
+        #! the executor found to run no restricted code and the restriction epoch at which it was (qore#7303); one
+        #! hash, so that they are always read together; a hashdecl, so that compiled code reads its epoch as an int
+        #! (qore#7856)
+        *hash<GraphQLExecutorTrustInfo> executor_trust;
+    }
+
     #! creates the handler for the given execution engine
     /** @param n_executor the GraphQL execution engine
         @param auth an optional authenticator for the handler
@@ -93,6 +100,50 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
     #! returns a GraphQL WebSocket connection object for a new client connection
     WebSocketHandler::WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         return new GraphQLWsConnection(self, executor, cx, max_subscriptions);
+    }
+
+    #! Returns the request context that the executor gets as the context value of its resolvers (qore#7303)
+    /** The request context without its credentials when the executor runs the code of a restricted %Program
+        (@ref GraphQLHandler::GraphQLExecutor::runsRestrictedCode() "GraphQLExecutor::runsRestrictedCode()", and the
+        class of the executor checked by the handler itself; see @ref graphqlhandler_credentials), else \a cx as given; the connection calls it for each operation
+
+        @param cx the request context of the connection
+        @param ex the executor of the connection, if not the handler's
+
+        @return the context value of the resolvers
+    */
+    hash<auto> getExecutionContext(hash<auto> cx, *GraphQLExecutor ex) {
+        # the executor of the connection, or the handler's
+        GraphQLExecutor exec = ex ?? executor;
+        # the decision kept while the restriction epoch does not change, for the same executor (qore#7303)
+        # the epoch of the hashdecl is an int, never 0, which restricted callers get
+        *hash<GraphQLExecutorTrustInfo> trust = executor_trust;
+        if (trust && trust.executor === exec && trust.epoch == SandboxManager::getRestrictionEpoch()) {
+            return cx;
+        }
+        return executorIsRestricted(exec) ? filterRequestForCode(cx, cx.hdr ?? {}).cx : cx;
+    }
+
+    #! Returns @ref True if the executor runs the code of a restricted %Program, and keeps a decision that it does
+    #! not with the restriction epoch (qore#7303)
+    /** The class of the executor is checked here as well as by the executor, so that the decision never depends on
+        the object that is judged alone; fails closed
+    */
+    private:internal bool executorIsRestricted(GraphQLExecutor ex) {
+        int object_epoch;
+        int code_epoch;
+        bool restricted;
+        try {
+            restricted = SandboxManager::isFromRestrictedProgram(ex, \object_epoch)
+                || ex.runsRestrictedCode(\code_epoch);
+        } catch (hash<ExceptionInfo> e) {
+            # fails closed
+            restricted = True;
+        }
+        executor_trust = (!restricted && object_epoch && object_epoch == code_epoch)
+            ? <GraphQLExecutorTrustInfo>{"executor": ex, "epoch": object_epoch}
+            : NOTHING;
+        return restricted;
     }
 }
 
@@ -121,6 +172,17 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
         executor = n_executor;
         gctx = n_ctx;
         max_subscriptions = n_max_subscriptions;
+    }
+
+    #! returns the context value of the resolvers of an operation (qore#7303)
+    /** The request context of the connection, without its credentials when the executor runs the code of a
+        restricted %Program (see GraphQLWsHandler::getExecutionContext())
+    */
+    private auto getExecutionContext() {
+        if (gctx.typeCode() != NT_HASH) {
+            return gctx;
+        }
+        return cast<GraphQLWsHandler>(handler).getExecutionContext(gctx, executor);
     }
 
     #! handles an incoming text protocol message
@@ -223,7 +285,7 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
                     }
                 }
                 hash<auto> subr = executor.executeSubscription(query, payload.variables,
-                    payload.operationName, gctx);
+                    payload.operationName, getExecutionContext());
                 if (exists subr.errors) {
                     sendMsg({"type": "error", "id": id, "payload": subr.errors});
                     return;
@@ -237,7 +299,8 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
                 background streamLoop(id, subr.subscription);
             } else {
                 # query or mutation: execute once, then complete
-                hash<auto> result = executor.execute(query, payload.variables, payload.operationName, gctx);
+                hash<auto> result = executor.execute(query, payload.variables, payload.operationName,
+                    getExecutionContext());
                 sendMsg({"type": "next", "id": id, "payload": result});
                 sendMsg({"type": "complete", "id": id});
             }
@@ -254,6 +317,8 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
     private streamLoop(string id, hash<auto> subscription) {
         AbstractIterator it;
         try {
+            # the context of the resolvers is decided again for the event source and for each event (qore#7303)
+            subscription.ctx = getExecutionContext();
             it = executor.getSubscriptionStream(subscription);
         } catch (hash<ExceptionInfo> ex) {
             sendMsg({"type": "error", "id": id, "payload": ({"message": ex.desc},)});
@@ -273,6 +338,7 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
         }
         try {
             while (isActive(id) && it.next()) {
+                subscription.ctx = getExecutionContext();
                 hash<auto> ev = executor.resolveSubscriptionEvent(subscription, it.getValue());
                 sendMsg({"type": "next", "id": id, "payload": ev});
             }

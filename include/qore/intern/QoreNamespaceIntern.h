@@ -550,6 +550,15 @@ public:
         nsl.getGlobalVars(h);
     }
 
+    //! adds the thread_local variables of the namespace and its subnamespaces with their namespace-qualified names
+    //! (qore#2685)
+    DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
+        std::string path;
+        getPath(path);
+        var_list.getThreadVars(path, vars);
+        nsl.getThreadVars(vars);
+    }
+
     DLLLOCAL void clearConstants(QoreListNode& l);
     DLLLOCAL void clearData(ExceptionSink* xsink);
     DLLLOCAL void deleteData(ExceptionSink* xsink);
@@ -1172,6 +1181,30 @@ public:
             if (i->second.depth() > ns->depth) {
                 i->second.assign(ns, obj);
             }
+        }
+    }
+
+    //! an entry allocated before the object that it is for is made (see reserve(); qore#7840)
+    typedef typename map_t::node_type reserved_t;
+
+    //! allocates an entry for an object with the given name that updateReserved() adds; can throw std::bad_alloc
+    DLLLOCAL static reserved_t reserve(const std::string& name) {
+        // the node is allocated in a map of its own and taken out of it
+        map_t tmp;
+        return tmp.extract(tmp.emplace(name, info_t()).first);
+    }
+
+    //! as update(), with an entry allocated by reserve() for the name of the object; allocates nothing
+    DLLLOCAL void updateReserved(reserved_t&& entry, qore_ns_private* ns, T* obj) {
+        assert(!entry.empty());
+        assert(entry.key() == obj->getName());
+        typename map_t::iterator i = this->lower_bound(entry.key());
+        if (i == this->end() || i->first != entry.key()) {
+            entry.mapped() = info_t(ns, obj);
+            this->insert(i, std::move(entry));
+        } else if (i->second.depth() > ns->depth) {
+            // if the old depth is > the new depth, then replace
+            i->second.assign(ns, obj);
         }
     }
 
@@ -1807,6 +1840,9 @@ protected:
     DLLLOCAL int runtimeImportClass(ExceptionSink* xsink, qore_ns_private& ns, const QoreClass* c, QoreProgram* spgm,
             q_setpub_t set_pub, const char* new_name = nullptr, bool inject = false,
             const qore_class_private* injectedClass = nullptr, bool reexport = false) {
+        // the entry of the copy in the class map is allocated before the copy is made, as its entry in the class list
+        // of the namespace is, so that the copy is published without an allocation (qore#7840)
+        clmap_t::reserved_t entry = clmap_t::reserve(new_name ? new_name : c->getName());
         QoreClass* nc = ns.runtimeImportClass(xsink, c, spgm, set_pub, new_name, inject, injectedClass, reexport);
         if (!nc)
             return -1;
@@ -1814,7 +1850,11 @@ protected:
         //printd(5, "qore_root_ns_private::runtimeImportClass() this: %p ns: %p '%s' (depth %d) class: %p %s\n", this,
         //  &ns, ns.name.c_str(), ns.depth, nc, nc->getName());
 
-        clmap.update(nc->getName(), &ns, nc);
+        clmap.updateReserved(std::move(entry), &ns, nc);
+        // a copy added to a namespace whose Program's data has been released releases the references that the class
+        // list does not hold, which can raise an exception (std::bad_alloc) when the copy is published already
+        QORE_CLASS_COPY_FAULT_POINT();
+        ns.classList.finishAdd(*nc);
         return 0;
     }
 
@@ -1846,11 +1886,6 @@ protected:
 
         fmap.update(fe->getName(), fe);
         return 0;
-    }
-
-    DLLLOCAL bool runtimeExistsFunctionIntern(const char* name) {
-        RuntimeNamespaceReadLocker rnl(*this);
-        return fmap.find(name) != fmap.end();
     }
 
     DLLLOCAL const QoreClass* runtimeFindClassIntern(const char* name, const qore_ns_private*& ns) const {
@@ -3023,6 +3058,12 @@ public:
         return rv;
     }
 
+    //! returns the thread_local variables of the Program with their namespace-qualified names (qore#2685)
+    DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
+        RuntimeNamespaceReadLocker rnl(*this);
+        qore_ns_private::getThreadVars(vars);
+    }
+
     DLLLOCAL void commitModule(QoreModuleContext& qmc) {
         for (unsigned j = 0; j < qmc.mcnl.size(); ++j) {
             ModuleContextNamespaceCommit& mc = qmc.mcnl[j];
@@ -3164,6 +3205,12 @@ public:
             ExceptionSink* xsink);
 
     DLLLOCAL QoreListNode* runtimeFindCallVariants(const char* name, ExceptionSink* xsink);
+
+    //! resolves the typedefs and the types of the global variables of the current parse
+    /** Called before any code of the parse is parse-initialized, so that code that refers to a global variable reads
+        its type resolved in the namespace that declares the variable
+    */
+    DLLLOCAL int parseInitDeclarationTypes();
 
     DLLLOCAL int parseInit();
 
@@ -3348,8 +3395,10 @@ public:
         return rns.rpriv->runtimeFindFunctionEntryIntern(name, policy);
     }
 
-    DLLLOCAL static bool runtimeExistsFunction(RootQoreNamespace& rns, const char* name) {
-        return rns.rpriv->runtimeExistsFunctionIntern(name);
+    //! Returns true if runtimeFindFunctionEntry() finds a function: the lookup of the call methods (qore#8293)
+    DLLLOCAL static bool runtimeExistsFunction(RootQoreNamespace& rns, const char* name,
+            LexicalSemanticPolicy policy) {
+        return runtimeFindFunctionEntry(rns, name, policy) != nullptr;
     }
 
     DLLLOCAL static void addConstant(qore_root_ns_private& rns, qore_ns_private& ns, const char* cname,

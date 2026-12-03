@@ -16,8 +16,10 @@
 %exec-class ModuleParseOptionMaskTest
 
 #! Module restrictions and module parse option masks, with source and AOT modules in every execution mode
-/** A user module inherits the restrictions of the Program that loads it first and is refused by it if its code uses
-    functionality they forbid; a loaded module is imported by other Programs without a check.  Source modules and AOT
+/** A library module (one in the process-wide module path, as the modules here are) is parsed with its own options
+    whatever Program loads it (qore#6874); any other user module inherits the restrictions of the Program that loads
+    it first and is refused by it if its code uses functionality they forbid; a loaded module is imported by other
+    Programs without a check.  Source modules and AOT
     modules are treated the same way: an AOT module records the restrictions its code would conflict with, which are
     checked when it is loaded.  A thread_local variable in a module is not thread
     control.  Module parse option masks (set_module_parse_option_mask(), load_module_masked(),
@@ -260,11 +262,15 @@ printf(\"module: %s\\n\", mask_str(get_module_parse_option_mask(\"MaskClassMod\"
         };
 
         #! the expected output of each script
+        /** The modules are library code (in the process-wide module path), which is parsed with its own options
+            whatever Program loads it (qore#6874): a restriction of the loading Program does not refuse them, so a
+            mask that strips restrictions changes nothing for them, and a mask that adds restrictions still applies
+        */
         const Expected = {
             "load": "tl: loaded: 1
-exit: refused
-thread: refused
-user: refused
+exit: loaded
+thread: loaded
+user: loaded
 unrestricted: loaded: 42
 ",
             "global": "mask: strip=no-thread-classes,no-thread-control add=
@@ -287,7 +293,7 @@ tl: loaded: 1
 dependency: strip=no-thread-classes,no-thread-control add=
 global: strip= add=
 import: loaded: 42
-not masked: refused
+not masked: loaded
 again: strip= add=no-external-info
 ",
             "negative": "positive: MODULE-PARSE-OPTION-MASK-ERROR
@@ -307,7 +313,7 @@ sandboxed load: MODULE-PARSE-OPTION-MASK-ERROR
 sandboxed add: MODULE-PARSE-OPTION-MASK-ERROR
 still unchanged: strip= add=
 ",
-            "defs": "first: refused
+            "defs": "first: loaded
 import: loaded
 masked: loaded: 7
 module: strip=no-class-defs add=
@@ -328,13 +334,13 @@ module: strip=no-class-defs add=
         }
         writeFile(tmp.path + "/common.ql", Common);
 
-        addTestCase("a module with thread_local variables is loaded by code without thread control; a module that uses thread control or threads, or a module that loads one, is not", \testScript(), ("load",));
+        addTestCase("library modules are loaded by code without thread control, whatever they use", \testScript(), ("load",));
         addTestCase("the process mask lets code without threads load modules that use threads; a module keeps the mask it was loaded with", \testScript(), ("global",));
         addTestCase("a module loaded by unrestricted code is imported by a restricted Program without a check, and a loaded module can be masked", \testScript(), ("import",));
         addTestCase("a mask adds restrictions to the modules loaded after it is set", \testScript(), ("add",));
         addTestCase("a masked load masks the module and the modules it loads, and an already loaded module gets the mask too", \testScript(), ("masked",));
         addTestCase("invalid masks, unknown modules and callers that may not change masks are refused", \testScript(), ("negative",));
-        addTestCase("definition restrictions apply to the first load of source and AOT modules alike, masks strip them, and a loaded module is imported without a check", \testScript(), ("defs",));
+        addTestCase("definition restrictions do not apply to library modules, source and AOT alike, and a loaded module is imported without a check", \testScript(), ("defs",));
         set_return_value(main());
     }
 

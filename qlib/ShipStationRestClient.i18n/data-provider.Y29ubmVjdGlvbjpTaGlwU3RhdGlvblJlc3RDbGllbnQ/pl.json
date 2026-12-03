@@ -24,7 +24,7 @@
           "message": "Klucz API **V1** ShipStation używany jako nazwa użytkownika w uwierzytelnianiu HTTP Basic.\n\n**Aby uzyskać poświadczenia V1:**\n1. Zaloguj się do ShipStation pod adresem https://app.shipstation.com\n2. Kliknij ikonę kółka (Ustawienia) w prawym górnym rogu\n3. Przejdź do **Konto > Ustawienia API**\n4. Kliknij „Generuj klucze API”, jeśli nie masz jeszcze żadnych\n5. Skopiuj swój klucz API\n\n**Uwaga:** Musi to być klucz V1 (część pary klucz API + sekret API). Klucze API V2 (jeden token) nie są kompatybilne z tą integracją. Klucze API V1 są dostępne na planach ShipStation Gold, Scale lub wyższych."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Sekret API ShipStation **V1**, używany jako hasło dla uwierzytelniania HTTP Basic Auth.\n\n**Aby uzyskać dane uwierzytelniające V1:**\n1. Zaloguj się do ShipStation pod adresem https://app.shipstation.com\n2. Kliknij ikonę koła (Ustawienia) w prawym górnym rogu\n3. Przejdź do **Konto > Ustawienia API**\n4. Sekret API jest wyświetlany obok klucza API\n\n**Uwaga:** Sekret API jest pokazywany tylko raz przy jego generowaniu. Jeśli go stracisz, będziesz musiał wygenerować nowe dane uwierzytelniające."
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.display_name": {
-          "source": "API Secret",
+          "source": "API secret",
           "message": "Sekret API"
         },
         "connection.U2hpcFN0YXRpb25SZXN0Q2xpZW50.scheme.U2hpcFN0YXRpb25SZXN0Q29ubmVjdGlvbg.option.YXBpX3NlY3JldA.short_desc": {

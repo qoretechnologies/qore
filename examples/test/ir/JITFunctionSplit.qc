@@ -1,0 +1,471 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The cases of the JITFunctionSplit-<n>.qtest tests: each runs one part of them, so that each takes a short time, and
+# together they run every case (see addPartCase())
+
+#! The split of a large function into bounded LLVM functions before its JIT compilation (qore#6379)
+/** LLVM's code generation costs more than linearly in the size of one LLVM function, so a function of at least
+    QORE_JIT_SPLIT_MIN_INSTS IR instructions is compiled as a coordinator that calls helpers of about
+    QORE_JIT_SPLIT_TARGET_INSTS IR instructions each, with the outliner of qcc (qore_jit_split_function()).  The cases
+    check that:
+    - the largest LLVM function of a split function is bounded while the function grows, and the number of the
+      functions grows with it (the trace of QORE_JIT_TIMING);
+    - a function over the default threshold gives the results of the AST in every execution mode;
+    - with the split forced on every function, exceptions through handlers and the call stack, try/catch/rethrow,
+      early returns with the order of destructors, loops, closures, references and the locals that the parts share
+      give the output of the AST; an exception in the body of a functional operator that reads its implicit
+      arguments in a try block of a helper releases the current element before the operator's partial result, as
+      without the split; a loop in a helper is cancelled; a debugger that attaches in a split function gets
+      the steps of the statements of its helpers;
+    - negative: a function over QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS, or with the split disabled, is not split;
+    - the coordinator of a split function stays bounded while the function grows: the calls of its helpers use the
+      table-driven release and reload of the locals that they share (qore#7994);
+    - a function under the IR budget whose whole native code is over QORE_JIT_MAX_LLVM_INSTRUCTIONS is split at its
+      next promotion attempt and runs natively; when its split is over the budget too, it stays on the IR tier after
+      exactly one retry; with the split disabled it is not retried (qore#7994).
+*/
+class JITFunctionSplitBase inherits QUnit::Test {
+    public {
+        #! the catch blocks of the functions of testBoundedFunctions()
+        const Blocks = (50, 100, 200);
+
+        #! the largest LLVM function of the split functions of testBoundedFunctions()
+        /** about 28000-35000 LLVM instructions with helpers of 1500 IR instructions; the function with 200 catch blocks
+            had 272000 in one function without the split
+        */
+        const MaxFunction = 60000;
+
+        #! the largest ratio of the size of the module of the function with 200 catch blocks and of the one with 100
+        /** linear growth: about 1.87 */
+        const MaxModuleRatio = 2.3;
+
+        #! the largest growth of the coordinator from the function with 100 catch blocks to the one with 200 (LLVM
+        #! instructions)
+        /** about 200 with the table-driven release and reload of the locals that the helpers share; 7265 when each call
+            of a helper released and reloaded them inline, which kept the coordinator of a function of 2000 catch blocks
+            over QORE_JIT_MAX_LLVM_INSTRUCTIONS (qore#7994)
+        */
+        const MaxCoordinatorGrowth = 2000;
+
+        #! the LLVM budget of testLlvmBudget(): the whole function of 50 catch blocks has about 69300 LLVM instructions,
+        #! the largest function of its split about 36200; the compile cost of the whole function is over that of one
+        #! function of this size, and the sum of the costs of the functions of its split under it (qore#8296)
+        const LlvmBudgetSplit = 60000;
+
+        #! the LLVM budget of testLlvmBudgetSplitFails(): under the largest function of the split
+        const LlvmBudgetTooSmall = 15000;
+
+        #! the trace of a split: the function, its functions, the largest of them and the module (LLVM instructions)
+        const SplitPattern = "^\\[JIT\\] split '([^'@]+)@[^']*' into ([0-9]+) functions \\(largest ([0-9]+) LLVM "
+            "instructions; coordinator ([0-9]+); module ([0-9]+)\\)$";
+
+        #! the environment that forces the split of every function into parts of a few statements
+        const ForcedSplit = "QORE_JIT_SPLIT_MIN_INSTS=1 QORE_JIT_SPLIT_TARGET_INSTS=20";
+
+        #! the environment that forces the split of every function into parts that hold a whole try statement with a
+        #! functional operator in its try block
+        const ForcedSplitTry = "QORE_JIT_SPLIT_MIN_INSTS=1 QORE_JIT_SPLIT_TARGET_INSTS=40";
+    }
+
+    private {
+        string qore_bin;
+
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
+
+        #! the directory of the child scripts
+        string dir;
+    }
+
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
+        qore_bin = TestInterpreter::qore_interpreter();
+        dir = get_script_dir() + DirSep + "JITFunctionSplit" + DirSep;
+        addPartCase(1, "the largest LLVM function of a split function is bounded", \testBoundedFunctions());
+        addPartCase(1, "a function over the threshold gives the results of the AST in every mode", \testDefaultModes());
+        addPartCase(2, "split functions give the output of the AST", \testSemantics());
+        addPartCase(1, "an exception in a functional operator's body in a helper releases the element first",
+            \testImplicitArgs());
+        addPartCase(2, "a loop in a helper is cancelled", \testCancel());
+        addPartCase(2, "a debugger gets the steps of the helpers", \testDebugger());
+        addPartCase(2, "negative: a function is not split over the limit, with the split disabled, or under the IR "
+            "budget", \testNotSplit());
+        addPartCase(2, "a function over the handler budget is split and compiled", \testHandlerBudget());
+        addPartCase(2, "a function that is split is no callee of a batch", \testBatchCallee());
+        addPartCase(3, "a function whose whole native code is over the LLVM budget is split and runs natively",
+            \testLlvmBudget());
+        addPartCase(3, "a function whose split is over the LLVM budget too stays on the IR tier after one retry",
+            \testLlvmBudgetSplitFails());
+        addPartCase(3, "negative: a function over the LLVM budget is not retried with the split disabled",
+            \testLlvmBudgetNoSplit());
+        set_return_value(main());
+    }
+
+    #! adds a case if it is in the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    #! Builds a function with \a locals locals and \a blocks try statements, some of which return early (qore#6409)
+    private string getCode(int locals, int blocks, int calls) {
+        string code = "%modern
+
+int sub may_throw(int i) { if (i < 0) { throw \"NEG\", \"negative\"; } return i + 1; }
+string sub fmt(int i, string s) { return sprintf(\"%s%d\", s, i); }
+
+int sub big(int n) {
+";
+        for (int i = 0; i < locals; ++i) {
+            switch (i % 4) {
+                case 0: code += sprintf("    int i%d = n + %d;\n", i, i); break;
+                case 1: code += sprintf("    string s%d = \"v%d\";\n", i, i); break;
+                case 2: code += sprintf("    list<int> l%d = (%d, 2, 3);\n", i, i); break;
+                default: code += sprintf("    hash<string, int> h%d = {\"k\": %d};\n", i, i);
+            }
+        }
+        for (int b = 0; b < blocks; ++b) {
+            int ii = (b * 4) % locals;
+            ii -= ii % 4;
+            int si = ii + 1 < locals ? ii + 1 : 1;
+            int li = ii + 2 < locals ? ii + 2 : 2;
+            int hi = ii + 3 < locals ? ii + 3 : 3;
+            code += "    try {\n";
+            code += sprintf("        i%d = may_throw(i%d - %d);\n", ii, ii, b % 7 == 3 ? 1000 : 0);
+            code += sprintf("        s%d = fmt(i%d, s%d);\n", si, ii, si);
+            code += sprintf("        l%d += i%d;\n", li, ii);
+            code += sprintf("        h%d.k += i%d;\n", hi, ii);
+            code += "    } catch (hash<ExceptionInfo> ex) {\n";
+            code += sprintf("        s%d += ex.err;\n", si);
+            code += sprintf("        i%d = 0;\n", ii);
+            code += "    }\n";
+            if (b % 5 == 4) {
+                code += sprintf("    if (i%d > 1000000) { return i%d; }\n", ii, ii);
+            }
+        }
+        code += "    int r = 0;\n";
+        for (int i = 0; i < locals; ++i) {
+            switch (i % 4) {
+                case 0: code += sprintf("    r += i%d;\n", i); break;
+                case 1: code += sprintf("    r += s%d.size();\n", i); break;
+                case 2: code += sprintf("    r += l%d.size();\n", i); break;
+                default: code += sprintf("    r += h%d.k;\n", i);
+            }
+        }
+        code += sprintf("    return r;
+}
+
+int t = 0;
+for (int c = 0; c < %d; ++c) {
+    t += big(c);
+}
+printf(\"rv:%%d\\n\", t);
+", calls);
+        return code;
+    }
+
+    #! runs a script in an execution mode with the environment \a env and returns the result with its trace
+    private hash<ExecModeHarness::ModeRunResult> runScript(string path, string mode, *string env) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --enable-debug "
+            "--exec-mode=%s %s", qore_bin, mode, path), NOTHING, ExecModeHarness::TraceEnv + (env ? " " + env : ""));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, sprintf("%s (%s): exit status: %s", basename(path), mode, r.out));
+        # native code must have been compiled with JIT and tiered execution, and nothing with ast and ir
+        ExecModeHarness::check_native(r);
+        return r;
+    }
+
+    #! writes the code to a file of the test and returns its path
+    private string write(TmpDir tmp, string name, string code) {
+        string path = tmp.path + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        return path;
+    }
+
+    #! returns the functions of the split of the function \a name in the trace: the number of functions, the largest
+    #! function and the module, in LLVM instructions; no value if it was not split
+    private *hash<auto> getSplit(list<string> trace, string name) {
+        foreach string line in (trace) {
+            *list<*string> m = regex_extract(line, SplitPattern);
+            if (m && m[0] == name) {
+                return {"functions": m[1].toInt(), "largest": m[2].toInt(), "coordinator": m[3].toInt(),
+                    "module": m[4].toInt()};
+            }
+        }
+    }
+
+    #! the largest LLVM function stays bounded while the function grows, and the functions grow with it
+    testBoundedFunctions() {
+        TmpDir tmp("qore-jit-split-");
+        list<hash<auto>> splits = ();
+        foreach int blocks in (Blocks) {
+            string path = write(tmp, sprintf("big-%d.qr", blocks), getCode(100, blocks, 3));
+            # the functions under the default threshold (the IR budget) are split too, as the split's shape is checked
+            hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_SPLIT_MIN_INSTS=3000");
+            *hash<auto> split = getSplit(r.trace, "big");
+            assertTrue(exists split, sprintf("%d catch blocks: the function is split: %s", blocks,
+                r.trace.join("\n")));
+            if (!split) {
+                return;
+            }
+            assertTrue(split.largest <= MaxFunction, sprintf("%d catch blocks: the largest function has %d LLVM "
+                "instructions (at most %d)", blocks, split.largest, MaxFunction));
+            splits += split + {"blocks": blocks};
+        }
+        for (int i = 1; i < splits.size(); ++i) {
+            assertTrue(splits[i].functions > splits[i - 1].functions, sprintf("%d catch blocks: %d functions, more "
+                "than %d with %d", splits[i].blocks, splits[i].functions, splits[i - 1].functions,
+                splits[i - 1].blocks));
+        }
+        float ratio = float(splits[2].module) / splits[1].module;
+        assertTrue(ratio <= MaxModuleRatio, sprintf("the module grows by %0.2f when the catch blocks double (at most "
+            "%0.2f): %d -> %d", ratio, MaxModuleRatio, splits[1].module, splits[2].module));
+        # the coordinator does not grow with the calls of its helpers (qore#7994)
+        int growth = splits[2].coordinator - splits[1].coordinator;
+        assertTrue(growth <= MaxCoordinatorGrowth, sprintf("the coordinator grows by %d LLVM instructions when the "
+            "catch blocks double (at most %d): %d -> %d", growth, MaxCoordinatorGrowth, splits[1].coordinator,
+            splits[2].coordinator));
+    }
+
+    #! the lines of the trace about the function \a name that match \a pattern (after the name)
+    private list<string> traceLines(list<string> trace, string name, string pattern) {
+        return select trace, regex($1, "'" + name + "@[^']*'" + pattern);
+    }
+
+    #! a function under the IR budget whose whole native code is over the LLVM budget is split at its next promotion
+    #! attempt, and runs natively, in jit and tiered mode (qore#7994)
+    testLlvmBudget() {
+        TmpDir tmp("qore-jit-split-");
+        # 5067 IR instructions, under the IR budget: not split before its native code is lowered
+        string path = write(tmp, "llvm-budget.qr", getCode(100, 50, 30));
+        string ast = runScript(path, "ast").out;
+        foreach string mode in (("jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = runScript(path, mode, "QORE_JIT_MAX_LLVM_INSTRUCTIONS="
+                + LlvmBudgetSplit);
+            string trace = r.trace.join("\n");
+            assertEq(ast, r.out, mode + ": results");
+            assertEq(1, traceLines(r.trace, "big", " is over the LLVM budget whole").size(), mode + ": released for "
+                "a split once: " + trace);
+            assertEq(1, traceLines(r.trace, "big", " \\([0-9]+ IR instructions; over the LLVM budget whole\\)$")
+                .size(), mode + ": split at the next attempt: " + trace);
+            assertTrue(exists getSplit(r.trace, "big"), mode + ": the function is split: " + trace);
+            assertEq(1, traceLines(r.trace, "big", " and promoted to JIT tier").size(), mode + ": the split function "
+                "runs natively: " + trace);
+            assertEq(2, traceLines(r.trace, "big", " on background thread").size(), mode + ": compiled twice: "
+                + trace);
+        }
+    }
+
+    #! a function whose split is over the LLVM budget too stays on the IR tier after exactly one retry, though it is
+    #! called many times (qore#7994)
+    testLlvmBudgetSplitFails() {
+        TmpDir tmp("qore-jit-split-");
+        string path = write(tmp, "llvm-budget-fails.qr", getCode(100, 50, 30));
+        string ast = runScript(path, "ast").out;
+        foreach string mode in (("jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = runScript(path, mode, "QORE_JIT_MAX_LLVM_INSTRUCTIONS="
+                + LlvmBudgetTooSmall);
+            string trace = r.trace.join("\n");
+            assertEq(ast, r.out, mode + ": results");
+            assertEq(1, traceLines(r.trace, "big", " is over the LLVM budget whole").size(), mode + ": released for "
+                "a split once: " + trace);
+            assertEq(1, traceLines(r.trace, "big", " \\([0-9]+ IR instructions; over the LLVM budget whole\\)$")
+                .size(), mode + ": split once: " + trace);
+            assertEq(2, traceLines(r.trace, "big", " on background thread").size(), mode + ": compiled twice, not "
+                "again: " + trace);
+            assertEq((), traceLines(r.trace, "big", " and promoted to JIT tier"), mode + ": not promoted");
+            assertEq(1, (select r.trace, regex($1, "^\\[JIT\\] skipped native compilation of 'big@[^']*' "
+                "\\(LLVM budget exceeded; [0-9]+ LLVM instructions in its split; ")).size(), mode + ": the split is "
+                "over the budget: " + trace);
+        }
+    }
+
+    #! negative: with the split disabled, a function over the LLVM budget fails once, as before (qore#7994)
+    testLlvmBudgetNoSplit() {
+        TmpDir tmp("qore-jit-split-");
+        string path = write(tmp, "llvm-budget-no-split.qr", getCode(100, 50, 30));
+        string ast = runScript(path, "ast").out;
+        hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_MAX_LLVM_INSTRUCTIONS="
+            + LlvmBudgetSplit + " QORE_JIT_SPLIT_MIN_INSTS=0");
+        string trace = r.trace.join("\n");
+        assertEq(ast, r.out, "results");
+        assertEq((), traceLines(r.trace, "big", " is over the LLVM budget whole"), "not released for a split: "
+            + trace);
+        assertEq(1, traceLines(r.trace, "big", " on background thread").size(), "compiled once: " + trace);
+        assertEq((), traceLines(r.trace, "big", " and promoted to JIT tier"), "not promoted");
+    }
+
+    #! a function over the default threshold gives the results of the AST in every execution mode
+    testDefaultModes() {
+        TmpDir tmp("qore-jit-split-");
+        # 16197 IR instructions, over the IR budget (10000), which stays on the IR tier without the split
+        string path = write(tmp, "big-200.qr", getCode(100, 200, 30));
+        string ast = runScript(path, "ast").out;
+        assertRegex("^rv:[0-9]+\n$", ast);
+        foreach string mode in (("ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = runScript(path, mode);
+            assertEq(ast, r.out, mode);
+            if (mode != "ir") {
+                assertTrue(exists getSplit(r.trace, "big"), mode + ": the function is split");
+            }
+        }
+    }
+
+    #! the output of the forced split (\a env) of every function in JIT and tiered execution is that of the AST
+    private checkForcedSplit(string script, list<string> split_functions, string env = ForcedSplit) {
+        string path = dir + script;
+        string ast = runScript(path, "ast", env).out;
+        foreach string mode in (("ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = runScript(path, mode, env);
+            assertEq(ast, r.out, sprintf("%s (%s)", script, mode));
+            if (mode != "ir") {
+                foreach string name in (split_functions) {
+                    assertTrue(exists getSplit(r.trace, name), sprintf("%s (%s): '%s' is split", script, mode,
+                        name));
+                }
+            }
+        }
+    }
+
+    testSemantics() {
+        # the functions of the script that the forced split divides (see there)
+        checkForcedSplit("split-semantics.qr", ("f_return", "f_refs", "f_locals", "f_trycatch", "g_try", "g_escape",
+            "g_rec", "rec_caller"));
+    }
+
+    #! the release order of an exception in the body of a functional operator that reads its implicit arguments, in a
+    #! try statement that the split puts into a helper whole (qore#6379)
+    testImplicitArgs() {
+        checkForcedSplit("split-implicit-args.qr", ("g_map", "g_nested"), ForcedSplitTry);
+    }
+
+    testCancel() {
+        checkForcedSplit("split-cancel.qr", ("spin",));
+    }
+
+    #! the steps of the statements that a split function runs after a debugger attached are those of the IR tier
+    testDebugger() {
+        string path = dir + "split-debug.qr";
+        hash<ExecModeHarness::ModeRunResult> ir = runScript(path, "ir", ForcedSplit);
+        assertRegex("RESULT:v=1-end:3:5", ir.out);
+        # the lines of the statements marked "### STEP"
+        list<int> markers = ();
+        foreach string line in (ReadOnlyFile::readTextFile(path).split("\n")) {
+            if (line =~ /### STEP$/) {
+                markers += $# + 1;
+            }
+        }
+        assertEq(8, markers.size());
+        foreach string mode in (("jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = runScript(path, mode, ForcedSplit);
+            assertEq(ir.out, r.out, mode);
+            assertTrue(exists getSplit(r.trace, "stepped"), mode + ": 'stepped' is split");
+            list<int> steps = map $1.toInt(), (r.out =~ x/STEPLINES:\[([0-9, ]*)\]/)[0].split(", ");
+            foreach int line in (markers) {
+                assertTrue(inlist(line, steps), sprintf("%s: the statement at line %d has a step", mode, line));
+            }
+        }
+    }
+
+    #! Builds a function with \a n try statements whose catch blocks have a local and an on_exit handler
+    private string getHandlerCode(int n) {
+        string code = "%modern
+
+int sub may_throw(int i) { if (i < 0) { throw \"NEG\", \"negative\"; } return i + 1; }
+
+int sub big(int n) {
+    int r = 0;
+";
+        for (int i = 0; i < n; ++i) {
+            code += sprintf("    try {
+        r += may_throw(n - %d);
+    } catch (hash<ExceptionInfo> ex) {
+        int l%d = r + %d;
+        on_exit { r += l%d; }
+        r += 1;
+    }
+", i % 7 == 3 ? 1000 : 0, i, i, i);
+        }
+        code += "    return r;
+}
+
+int t = 0;
+for (int c = 0; c < 3; ++c) {
+    t += big(c);
+}
+printf(\"rv:%d\\n\", t);
+";
+        return code;
+    }
+
+    #! a function over the handler budget, which stays on the IR tier without the split, is split (qore#6104)
+    testHandlerBudget() {
+        TmpDir tmp("qore-jit-split-");
+        string path = write(tmp, "handlers.qr", getHandlerCode(150));
+        string ast = runScript(path, "ast").out;
+        # 7507 IR instructions, under the IR budget; a handler cost of about 24000, over this budget, and of at most
+        # about 6000 in each of its functions (the coordinator counts all the locals of the function)
+        # without the LLVM budget, which the compile cost of its split is over by default (qore#8296): the handler
+        # budget is tested
+        hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_MAX_HANDLER_COST=12000 "
+            "QORE_JIT_MAX_LLVM_INSTRUCTIONS=0");
+        assertEq(ast, r.out, "results");
+        assertTrue(exists getSplit(r.trace, "big"), "split: " + r.trace.join("\n"));
+        assertEq(1, (select r.trace, $1 =~ /^\[BG-JIT\] compiled 'big@[^']*' and promoted to JIT tier/).size(),
+            "compiled");
+        # negative: with the split disabled, it stays on the IR tier
+        r = runScript(path, "jit", "QORE_JIT_MAX_HANDLER_COST=12000 QORE_JIT_SPLIT_MIN_INSTS=0");
+        assertEq(ast, r.out, "results without the split");
+        assertEq(1, (select r.trace, $1 =~ /^\[BG-JIT\] skipped native promotion of 'big@.*handler budget exceeded/)
+            .size(), "without the split: the function stays on the IR tier");
+    }
+
+    #! a small function that calls a function that is split is compiled, without the split function in its batch
+    /** The function of testHandlerBudget(), which is split for its handler budget, under the IR budget: folded into
+        the batch of its caller, it made the batch fail the handler budget, and the caller stayed on the IR tier
+    */
+    testBatchCallee() {
+        TmpDir tmp("qore-jit-split-");
+        string code = replace(getHandlerCode(150), "    t += big(c);", "    t += root(c);");
+        code = replace(code, "int t = 0;", "int sub root(int n) {\n    return big(n) + 1;\n}\n\nint t = 0;");
+        string path = write(tmp, "batch-callee.qr", code);
+        string ast = runScript(path, "ast").out;
+        hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_MAX_HANDLER_COST=12000");
+        assertEq(ast, r.out, "results");
+        assertTrue(exists getSplit(r.trace, "big"), "the callee is split: " + r.trace.join("\n"));
+        assertEq(1, (select r.trace, $1 =~ /^\[BG-JIT\] compiled 'root@[^']*' and promoted to JIT tier/).size(),
+            "the caller is compiled: " + r.trace.join("\n"));
+        assertEq((), (select r.trace, $1 =~ /^\[BG-JIT\] skipped native promotion of 'root@/), "the caller is not "
+            "skipped");
+    }
+
+    #! negative: no split over QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS, nor with QORE_JIT_SPLIT_MIN_INSTS=0
+    testNotSplit() {
+        TmpDir tmp("qore-jit-split-");
+        # over the IR budget: not split, the function stays on the IR tier, as without the split
+        string path = write(tmp, "big-200.qr", getCode(100, 200, 3));
+        string ast = runScript(path, "ast").out;
+        foreach string env in (("QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS=1000", "QORE_JIT_SPLIT_MIN_INSTS=0")) {
+            hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", env);
+            assertEq(ast, r.out, env);
+            assertEq(NOTHING, getSplit(r.trace, "big"), env + ": the function is not split");
+            assertEq((), (select r.trace, $1 =~ /^\[BG-JIT\] splitting 'big@/), env + ": no split is started");
+            assertEq(1, (select r.trace,
+                $1 =~ /^\[BG-JIT\] skipped native promotion of 'big@.*compilation budget exceeded/).size(),
+                env + ": the function stays on the IR tier");
+        }
+        # under the IR budget, the default does not split the function: it is compiled whole (without the LLVM budget,
+        # which it is over whole: that split is testLlvmBudget()'s)
+        path = write(tmp, "big-100.qr", getCode(100, 100, 3));
+        hash<ExecModeHarness::ModeRunResult> r = runScript(path, "jit", "QORE_JIT_MAX_LLVM_INSTRUCTIONS=0");
+        assertEq(runScript(path, "ast").out, r.out, "under the IR budget");
+        assertEq(NOTHING, getSplit(r.trace, "big"), "under the IR budget: the function is not split");
+        assertEq(1, (select r.trace, $1 =~ /^\[BG-JIT\] compiled 'big@[^']*' and promoted to JIT tier/).size(),
+            "under the IR budget: the function is compiled");
+    }
+}

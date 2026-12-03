@@ -16,7 +16,7 @@
           "message": "La clé API Kit utilisée pour l’authentification par clé API via l’en-tête `X-Kit-Api-Key`.\n\n**Pour obtenir votre clé API :**\n1. Connectez-vous à votre compte Kit\n2. Allez dans **Paramètres** > **Développeur**\n3. Créez une nouvelle clé API V4\n\nLimite de taux : 120 requêtes toutes les 60 secondes avec authentification par clé API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

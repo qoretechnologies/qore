@@ -1,0 +1,59 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class QppClassConstantsTest
+
+#! the constant resolved at parse time in a constant expression
+const DrainTimeout = Http3ServerPollOperation::DefaultDrainTimeout;
+
+#! A builtin class constant declared in a qpp file (qore#1789) is a constant of its class
+/** Http3ServerPollOperation::DefaultDrainTimeout was added to the class by hand-written C++, as qpp had no class
+    constants; it is now declared in the class's qpp file, and qpp generates its registration and its documentation
+*/
+class QppClassConstantsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("qpp class constants", "1.0") {
+        addTestCase("the value of the constant", \valueTest());
+        addTestCase("the constant is resolved at parse time", \parseTimeTest());
+        addTestCase("reflection finds the constant", \reflectionTest());
+        set_return_value(main());
+    }
+
+    valueTest() {
+        assertEq(5s, Http3ServerPollOperation::DefaultDrainTimeout);
+        assertEq("date", Http3ServerPollOperation::DefaultDrainTimeout.type());
+    }
+
+    #! a default argument and a constant expression use the constant
+    private static date getDrainTimeout(date t = Http3ServerPollOperation::DefaultDrainTimeout) {
+        return t;
+    }
+
+    parseTimeTest() {
+        assertEq(5s, DrainTimeout);
+        assertEq(5s, QppClassConstantsTest::getDrainTimeout());
+        # in a Program parsed at run time, also in a constant expression
+        Program p(PO_NEW_STYLE);
+        p.parse("const T = Http3ServerPollOperation::DefaultDrainTimeout + 1s; date sub t() { return T; }", "pt");
+        assertEq(6s, p.callFunction("t"));
+        # an unknown constant of the class is a parse error
+        Program q(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", \q.parse(), ("auto sub t() { return Http3ServerPollOperation::NoSuchConstant; }",
+            "unknown"));
+    }
+
+    reflectionTest() {
+        Class cls = Class::forName("Http3ServerPollOperation");
+        ClassConstant con = cls.getConstant("DefaultDrainTimeout");
+        assertEq("DefaultDrainTimeout", con.getName());
+        assertEq(5s, con.getValue());
+        assertEq(MC_PUBLIC, con.getModifiers() & (MC_PUBLIC | MC_PRIVATE | MC_PRIVATEINTERNAL));
+        assertTrue((map $1.getName(), cls.getConstants()).contains("DefaultDrainTimeout"));
+    }
+}

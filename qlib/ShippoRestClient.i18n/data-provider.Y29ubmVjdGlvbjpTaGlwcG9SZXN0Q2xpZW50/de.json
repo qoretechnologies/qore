@@ -32,7 +32,7 @@
           "message": "Ihr Shippo-API-Token zur Authentifizierung.\n\n**So erhalten Sie Ihren API-Token:**\n1. Melden Sie sich bei https://apps.goshippo.com/ an\n2. Navigieren Sie zu **Einstellungen > API**\n3. Kopieren Sie Ihren **Live-Token** für die Produktion\n4. Verwenden Sie den **Test-Token** für Entwicklung und Tests\n\n**Token-Format:** `shippo_live_xxxxx` oder `shippo_test_xxxxx`\n\n**Hinweis:** Verwenden Sie entweder API-Token oder OAuth2 – nicht beides gleichzeitig."
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API-Token"
         },
         "connection.U2hpcHBvUmVzdENsaWVudA.scheme.U2hpcHBvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

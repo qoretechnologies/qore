@@ -160,3 +160,34 @@ hashdecl Qore::DataFrame::ParquetWriteOptions {
     //! Whether to store serialized Arrow schema metadata in the Parquet file
     *bool store_schema;
 }
+
+//! Statistics of an Apache Arrow memory pool
+/** The counters are those of the pool, which Arrow keeps for the whole process: they count every allocation from the
+    pool, by this module and by any other user of the same Arrow library in the process.  The counters are read one
+    at a time while other threads may allocate from the pool, so they are not a consistent snapshot of it.
+
+    @par Example:
+    @code{.py}
+hash<DataFrame::ArrowMemoryPoolInfo> before = DataFrame::DataFrame::getArrowMemoryPoolInfo();
+DataFrame::DataFrame df = DataFrame::DataFrame::readParquet("orders.parquet");
+hash<DataFrame::ArrowMemoryPoolInfo> after = DataFrame::DataFrame::getArrowMemoryPoolInfo();
+printf("%s pool: %d allocations, %d bytes\n", after.backend, after.num_allocations - before.num_allocations,
+    after.total_bytes_allocated - before.total_bytes_allocated);
+    @endcode
+
+    @see @ref Qore::DataFrame::DataFrame::getArrowMemoryPoolInfo() "DataFrame::getArrowMemoryPoolInfo()"
+
+    @since dataframe 1.0
+*/
+hashdecl Qore::DataFrame::ArrowMemoryPoolInfo {
+    //! The name of the allocator of the pool: \c "jemalloc", \c "mimalloc" or \c "system"
+    string backend;
+    //! The number of bytes allocated from the pool and not yet freed
+    int bytes_allocated;
+    //! The highest number of bytes allocated from the pool at any time, or -1 if the pool does not track it
+    int max_memory;
+    //! The number of bytes allocated from the pool in total, freed or not
+    int total_bytes_allocated;
+    //! The number of allocations from the pool in total, freed or not
+    int num_allocations;
+}

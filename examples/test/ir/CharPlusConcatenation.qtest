@@ -219,7 +219,8 @@ for (int i = 0; i < 3; ++i) {
             "plusequals \"ab\":string \"abc\":string \"a1\":string \"a\":string \"a1.5\":string \"a\":string"
                 + " \"xa\":string 1:integer",
             "elements \"ab\":string \"az\":string \"xa\":string",
-            "softchar a:char INVALID-CHAR-CONVERSION",
+            # "%y" writes a char as a char literal (qore#301)
+            "softchar c'a':char INVALID-CHAR-CONVERSION",
             "folded [\"ab\", \"a1\", \"1a\", \"abc\", \"abc\", \"a1.5\"]",
         );
     }

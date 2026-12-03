@@ -32,7 +32,9 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <new>
 #include <numeric>
+#include <stdexcept>
 
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclKNNClassificationResult;
@@ -59,8 +61,15 @@ double QoreKNN::computeDistance(const RowVectorXd& a, const RowVectorXd& b) cons
     return 1.0 - a.dot(b) / (norm_a * norm_b);
 }
 
-void QoreKNN::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+void QoreKNN::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    StateLock lk(*this);
+    fitLocked(lk, X, y, xsink, names, target);
+}
+
+void QoreKNN::fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    assert(&lk.model == this);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-KNN-ERROR",
@@ -82,9 +91,51 @@ void QoreKNN::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
         return;
     }
 
+    if (task == "classification") {
+        // class labels are rounded to 64-bit integers: each must be a number in that range (qore#7852)
+        for (Eigen::Index i = 0; i < y.size(); ++i) {
+            double v = y(i);
+            if (!(v >= -9.0e18 && v <= 9.0e18)) {
+                xsink->raiseException("ML-KNN-ERROR", "class label %g in row " QLLD " is not a number in the "
+                    "range of a 64-bit integer", v, (int64)i);
+                return;
+            }
+        }
+    }
+
+    // the new state is built aside and replaces the model's only when it is complete (qore#7854)
+    MatrixXd new_data;
+    VectorXd new_labels;
+    std::vector<std::string> new_names;
+    std::string new_target;
+    try {
+        new_data = X;
+        new_labels = y;
+        if (names) {
+            new_names = *names;
+        }
+        if (target) {
+            new_target = *target;
+        }
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-KNN-ERROR", "not enough memory to fit the model to " QLLD " rows",
+            (int64)X.rows());
+        return;
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-KNN-ERROR", "not enough memory to fit the model to " QLLD " rows",
+            (int64)X.rows());
+        return;
+    }
+
     n_features = static_cast<int>(X.cols());
-    ref_data = X;
-    ref_labels = y;
+    ref_data.swap(new_data);
+    ref_labels.swap(new_labels);
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 
@@ -234,7 +285,13 @@ QoreHashNode* QoreKNN::predictInternal(const RowVectorXd& point, ExceptionSink* 
 
 QoreHashNode* QoreKNN::predictClassification(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictClassificationLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreKNN::predictClassificationLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");
@@ -255,7 +312,13 @@ QoreHashNode* QoreKNN::predictClassification(const RowVectorXd& point,
 
 QoreHashNode* QoreKNN::predictRegression(const RowVectorXd& point,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictRegressionLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreKNN::predictRegressionLocked(const StateLock& lk, const RowVectorXd& point,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");
@@ -276,7 +339,13 @@ QoreHashNode* QoreKNN::predictRegression(const RowVectorXd& point,
 
 QoreListNode* QoreKNN::predictClassificationMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictClassificationMatrixLocked(lk, X, xsink);
+}
+
+QoreListNode* QoreKNN::predictClassificationMatrixLocked(const StateLock& lk, const MatrixXd& X,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");
@@ -310,7 +379,13 @@ QoreListNode* QoreKNN::predictClassificationMatrix(const MatrixXd& X,
 
 QoreListNode* QoreKNN::predictRegressionMatrix(const MatrixXd& X,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictRegressionMatrixLocked(lk, X, xsink);
+}
+
+QoreListNode* QoreKNN::predictRegressionMatrixLocked(const StateLock& lk, const MatrixXd& X,
+        ExceptionSink* xsink) const {
+    assert(&lk.model == this);
 
     if (!fitted) {
         xsink->raiseException("ML-KNN-ERROR", "model has not been fitted");
@@ -342,7 +417,7 @@ QoreListNode* QoreKNN::predictRegressionMatrix(const MatrixXd& X,
     return rv.release();
 }
 
-std::vector<uint8_t> QoreKNN::serializeState() const {
+std::vector<uint8_t> QoreKNN::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeInt32(buf, k);

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - SQLite native driver, integer primary keys and schema catalog reads
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -15,6 +14,11 @@
 %exec-class PortableIdentityColumns
 
 class PortableIdentityColumns inherits QUnit::Test {
+    private {
+        #! why the sqlite3 driver cannot be used, or an empty string if it can; NOTHING until it was checked
+        *string sqlite3_missing;
+    }
+
     constructor() : Test("PortableIdentityColumns", "1.0", \ARGV) {
         foreach string driver in ("sqlite3", "pgsql", "mysql", "oracle", "firebird", "freetds") {
             addTestCase(driver + " identity round trip", \roundTrip(), (driver,));
@@ -30,6 +34,20 @@ class PortableIdentityColumns inherits QUnit::Test {
         OracleRunSchema::teardown();
         FirebirdRunDatabase::teardown();
         MssqlRunDatabase::teardown();
+    }
+
+    #! returns why the sqlite3 driver cannot be used (a native module that a build or a CI job can leave out), or an
+    #! empty string if it can
+    private string sqlite3Missing() {
+        if (!exists sqlite3_missing) {
+            try {
+                load_module("sqlite3");
+                sqlite3_missing = "";
+            } catch (hash<ExceptionInfo> ex) {
+                sqlite3_missing = sprintf("the sqlite3 driver is not available: %s: %s", ex.err, ex.desc);
+            }
+        }
+        return sqlite3_missing;
     }
 
     private Datasource connect(string driver) {
@@ -63,7 +81,15 @@ class PortableIdentityColumns inherits QUnit::Test {
         if (!connstr) {
             testSkip(driver + " connection is not configured");
         }
-        return new Datasource(connstr);
+        # the driver of a configured connection is a native module, which a build or a CI job can leave out
+        try {
+            return new Datasource(connstr);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "LOAD-MODULE-ERROR") {
+                testSkip(sprintf("the %s driver is not available: %s", driver, ex.desc));
+            }
+            rethrow;
+        }
     }
 
     private static create(AbstractTable t, Datasource ds) {
@@ -127,7 +153,11 @@ class PortableIdentityColumns inherits QUnit::Test {
             assertEq((), actual.getAlignSql(step));
         }
 
-        # Different native types (e.g. Oracle NUMBER vs SQLite INTEGER PRIMARY KEY).
+        # Different native types (e.g. Oracle NUMBER vs SQLite INTEGER PRIMARY KEY); the checks of the database above
+        # have run
+        if (string why = sqlite3Missing()) {
+            testSkip(why);
+        }
         Datasource dst("sqlite3:x@:memory:");
         on_exit dst.rollback();
         Database target(dst);

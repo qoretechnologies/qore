@@ -180,10 +180,11 @@ class AOTQoLockTest inherits QUnit::Test {
         string trace = fifo(tmp, "trace");
         on_exit release(leave);
 
-        # the holder stays in its critical section until the case writes to "leave"
+        # the holder stays in its critical section until the case writes a line to "leave"; it ends on the line, not on
+        # the end of the FIFO, which a reader that waits in read(2) when the writer closes can miss on macOS (#8000)
         Queue holder = runInBackground(sprintf("%s %s %s /bin/sh -c %s 2>&1",
             q(qore_bin), q(lock_tool), q(lock),
-            q(sprintf("echo A-enter-$QORE_QO_LOCK_WAITED >> %s; echo in > %s; cat %s > /dev/null; "
+            q(sprintf("echo A-enter-$QORE_QO_LOCK_WAITED >> %s; echo in > %s; read -r go < %s; "
                 "echo A-leave >> %s", log, inside, leave, log))));
         # the holder is inside its critical section
         {
@@ -236,13 +237,13 @@ class AOTQoLockTest inherits QUnit::Test {
         string trace = fifo(tmp, "trace");
         string inside = fifo(tmp, "inside");
         string hold = fifo(tmp, "hold");
-        # the command of the holder waits for "hold"
+        # the command of the holder waits for a line on "hold" (not for its end: see testContendedSerialises())
         on_exit release(hold);
 
         # the shell's report that the holder was killed goes to the output of the shell, not to the test's
         Queue holder = runInBackground(sprintf("{ QORE_QO_LOCK_TRACE=1 %s %s %s /bin/sh -c %s 2> %s; } 2>&1",
             q(qore_bin), q(lock_tool), q(lock),
-            q(sprintf("echo held > %s; cat %s > /dev/null", inside, hold)), q(trace)));
+            q(sprintf("echo held > %s; read -r go < %s", inside, hold)), q(trace)));
         ReadOnlyFile trace_reader(trace);
         *string line = readFifoLine(trace_reader);
         *list<*string> m = (line =~ x/^qore-qo-lock: locked .* pid ([0-9]+)$/);

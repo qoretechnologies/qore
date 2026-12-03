@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode
-# test-platform: macos - module loading of AOT modules compiled with qcc and of their dependencies
 
 %modern
 %no-child-restrictions
@@ -14,66 +13,18 @@
 
 %exec-class AotDependencyDomainsTest
 
-#! Regression test for issue #6351: the dependencies of an AOT module that declares a functional domain
-/** A module loaded as library code that declares a functional domain in its header (\c domains) does not inherit the
-    restriction of that domain from the Program loading it, and the modules that its code requires, which its Program
-    loads after the header, do not either.  The module loader loads the dependencies of an AOT module before its
-    initialization, with the Program loading the module, so they inherited the restriction: a dependency that uses
-    the domain was refused (AOT-MODULE-RESTRICTED) where the source modules load.  The module info note of a qmod now
-    records the domains the module declares, which the loader removes from the restrictions that the dependencies
-    inherit, for a module loaded as library code.
-
-    load.q loads, in a Program that disallows locale control, an outer module that requires a module using it:
-    - DdOuter declares the locale control domain: the inner module runs
-    - DdOuterOther declares another domain: the inner module is refused
-    - DdOuter loaded by a path outside the module path is not library code: the inner module is refused
-    - DdPre requires the inner module before its header, where the restriction still applies: it is refused
-    - DdTop declares the locale control domain and requires DdMid, which declares another one and requires the inner
-      module: the inner module has both removed and runs (DdTop0 and DdMid0: the middle module declares none)
-    - DdVer requires it with a version requirement after the header: it runs; DdDup before and after the header: it is
-      refused
-    - DdTopPre requires DdMidLc before its header, which declares the domain itself: the inner module runs
-    - DdIfdef requires it after the header in code that a conditional excludes: the source does not load it; the
-      compiled module lists it as a dependency, which is loaded without relief and refused
-    - DdOuter loaded with load_module() by the Program's code: the inner module runs; by a path outside the module
-      path: it is refused (restricted code cannot load such a module at run time)
-    - DdIx requires the inner module after its header, but an included file requires DdMid0 before the header, which
-      loads it first: it is refused; DdAix likewise with DdPreInit, whose initialization loads it
-    - DdPos requires an unrelated module (DdUnrel) before its header and the inner module after it: it runs
-    - DdTry requests DdWrap, which requires the inner module, with %try-module after its header: it runs from source;
-      qcc loads the module of a %try-module directive before the parse to check that it is available, so the compiled
-      module cannot tell when its source loads the inner module, and loads it with the restriction (it fails closed)
-    - DdPath (written by the test) requires the inner module by its path after its header: it runs
-    - DdTI requires DdPreChild before its header, whose initialization loads the inner module in a Program of its own,
-      and requests the inner module after its header, also with %try-module: it is refused
-    - DdXm requires DdXd after its header, which the initialization of DdXe (required after the header through an
-      included file) loads first through DdXa, required before the header: DdXd runs with the restriction, and the
-      inner module that it loads is refused
-    - DdPrM (with an included file) and DdPrT (with %try-module) request DdPrB before their headers, which requires
-      DdPrEx, and require DdPrD after them, which requires DdPrEx too: DdPrEx keeps the restriction and the inner module
-      that it loads is refused
-    - DdZ requires DdPrB before its header and DdPrD after it, with a request of DdPrD in excluded code first: refused
-    - DdY restricts locale control again after its header, before it requires DdPrD: refused
-    - DdSxO declares the domain and requires DdSxN after its header, which restricts locale control itself and
-      requires DdSxI: DdSxI keeps the restriction
-    - DdCfO -> DdCfN and DdCgO restrict locale control again in a conditional on PO_NO_GUI, which the loading Program
-      has: DdSxI keeps the restriction (a compiled module was compiled without it, so it relieves nothing)
-    - DdHd does so in a conditional on DD_HOST_DEFINE, which the loading Program defines: likewise
-    - DdSig does so where HAVE_SIGNAL_HANDLING is not defined, which depends on the process (qore -b): likewise
-    - DdOpt has a conditional on a library option (it depends on the build configuration of the library, and a qmod
-      compiled by one build is loaded by another of the same sources) and requires the inner module after its
-      header: it runs from source; the compiled module relieves nothing (it fails closed)
-    - DdRA restricts locale control itself and requires DdRB, which declares the domain and requires the inner module
-      after its header: DdRB's header lifts the restriction that DdRA gives it (qore#6406) for the inner module: it
-      runs
-    - DdInx declares the domain, has a conditional on a built-in define before its header and requires the inner
-      module after it: it runs from source; the conditional makes the compiled module's record inexact
-      (QMDR_INEXACT, qore#6386), and the compiled module relieves nothing (it fails closed)
-    - DdHookTop declares the domain and requires DdHookMid (always a source module) after its header, whose constant
-      runs a callback that the loading Program registered with DdHook: the callback, the loading Program's own code,
-      loads the inner module, which inherits the Program's restrictions in full and is refused; only DdHookMid's own
-      load is relieved
-    each from source modules and from modules compiled with qcc, with the same output.
+#! The dependencies of library modules, from source and compiled, in every load shape (qore#6351, qore#6874)
+/** The module loader loads the dependencies of an AOT module before its initialization, with the Program loading the
+    module, so they inherited that Program's restrictions where the dependencies of the source module did not, which
+    the domains that the modules declared relieved in some shapes only (qore#6351, qore#6386, qore#6406).  Since
+    qore#6874 a library module is parsed with its own options whatever Program loads it, so a dependency that is
+    library code never inherits a restriction from the code loading it, and the result no longer depends on the shape
+    of the load.  load.q loads, in a Program that disallows locale control, an outer module that requires DdInner,
+    which uses locale control, in each of these shapes (see checkCases()): DdInner runs in each, from source modules
+    and from modules compiled with qcc.
+    Restricted code cannot load a module by its path under the name of a module in the module path, which it would
+    replace for every later user (qore#7908, checkShadowing()); the outer module outside the module path has a name
+    of its own (DdOuterPath).
 */
 class AotDependencyDomainsTest inherits QUnit::Test {
     private {
@@ -86,7 +37,6 @@ class AotDependencyDomainsTest inherits QUnit::Test {
             "DdOpt", "DdRB", "DdRA", "DdInx", "DdHook", "DdHookTop");
 
         const Ran = "inner ran\n";
-        const Refused = "refused: DdInner uses locale control\n";
     }
 
     constructor() : QUnit::Test("dependencies of AOT modules that declare functional domains", "1.0", \ARGV) {
@@ -110,83 +60,89 @@ class AotDependencyDomainsTest inherits QUnit::Test {
             shellQuote(get_script_dir() + "/load.q"), shellQuote(mod), ns, how));
     }
 
-    #! checks the cases with the modules of a directory and an outer module outside it
-    private checkCases(string module_dir, string untrusted_outer, string what) {
-        assertEq(Ran, load(module_dir, "DdOuter", "DdOuter"), what + ": a declared domain is lifted");
-        assertEq(Refused, load(module_dir, "DdOuterOther", "DdOuterOther"),
-            what + ": a domain that is not declared is not lifted");
-        assertEq(Refused, load(module_dir, untrusted_outer, "DdOuter"),
-            what + ": a module that is not library code lifts no domain");
-        assertEq(Refused, load(module_dir, "DdPre", "DdPre"),
-            what + ": a module required before the header is loaded with the restriction");
-        assertEq(Ran, load(module_dir, "DdTop", "DdTop"),
-            what + ": the domains of nested module headers are removed together");
-        assertEq(Ran, load(module_dir, "DdTop0", "DdTop0"),
-            what + ": a module that declares no domain passes the domain removed by its loader on");
-        assertEq(Ran, load(module_dir, "DdVer", "DdVer"), what + ": a request with a version requirement");
-        assertEq(Refused, load(module_dir, "DdDup", "DdDup"),
-            what + ": a module required before and after the header is loaded with the restriction");
-        assertEq(Ran, load(module_dir, "DdTopPre", "DdTopPre"),
-            what + ": a module required before the header removes the domain that it declares itself");
-        assertEq(Ran, load(module_dir, "DdOuter", "DdOuter", "runtime"),
-            what + ": a module loaded with load_module() by the restricted code");
-        # restricted code cannot load a module outside the module path at run time at all
-        assertRegex("^(refused: DdInner uses locale control|LOAD-MODULE-ERROR: .* outside the module path)",
-            load(module_dir, untrusted_outer, "DdOuter", "runtime"),
-            what + ": a module that is not library code loaded with load_module() lifts no domain");
-        assertEq(Refused, load(module_dir, "DdIx", "DdIx"),
-            what + ": a module that a module loaded before the header loads first is loaded with the restriction");
-        assertEq(Refused, load(module_dir, "DdAix", "DdAix"),
-            what + ": a module that the initialization of a module loaded before the header loads first");
-        assertEq(Ran, load(module_dir, "DdPos", "DdPos"),
-            what + ": an unrelated module required before the header does not prevent the relief");
-        assertEq(what == "source" ? Ran : Refused, load(module_dir, "DdTry", "DdTry"),
-            what + ": a module requested with %try-module after the header (a compiled module fails closed)");
-        # the source refuses it with the parse error of the inner module in the child Program
-        assertRegex("^(refused: DdInner uses locale control|.*set_thread_tz.*LOCALE_CONTROL)",
-            load(module_dir, "DdTI", "DdTI"),
-            what + ": a module loaded before the header outside the module's dependencies is not relieved");
-        assertEq(Refused, load(module_dir, "DdXm", "DdXm"),
-            what + ": a dependency that code with the restrictions before the header loads first is not relieved");
-        assertEq(Refused, load(module_dir, "DdPrM", "DdPrM"),
-            what + ": a module that a request before the header in an included file loads first is not relieved");
-        assertEq(Refused, load(module_dir, "DdPrT", "DdPrT"),
-            what + ": a module that a %try-module request before the header loads first is not relieved");
-        assertEq(Refused, load(module_dir, "DdZ", "DdZ"),
-            what + ": a request in excluded code before the header does not change the order of the loads");
-        assertEq(Refused, load(module_dir, "DdY", "DdY"),
-            what + ": a module requested after the restriction is added again after the header is not relieved");
-        assertRegex("^restricted: ", load(module_dir, "DdSxO", "DdSxO"),
-            what + ": a module that restricts a domain itself takes the relief of the module loading it back");
-        assertRegex("^restricted: ", load(module_dir, "DdCfO", "DdCfO"),
-            what + ": a module that restricts a domain in a conditional on a parse option passes no relief on");
-        assertRegex("^restricted: ", load(module_dir, "DdCgO", "DdCgO"),
-            what + ": a module that restricts its domain in a conditional on a parse option relieves nothing");
-        assertRegex("^restricted: ", load(module_dir, "DdHd", "DdHd"),
-            what + ": a module that restricts its domain in a conditional on a define of the loading code");
-        # qore -b: no signal handling, so HAVE_SIGNAL_HANDLING is not defined
-        assertRegex("^restricted: ", load(module_dir, "DdSig", "DdSig", "requires", "-b"),
-            what + ": a module that restricts its domain in a conditional on an option of the process");
-        assertEq(what == "source" ? Ran : Refused, load(module_dir, "DdOpt", "DdOpt"),
-            what + ": a conditional on a library option makes a compiled module relieve nothing");
-        assertEq(Ran, load(module_dir, "DdRA", "DdRA"),
-            what + ": the header lifts a restriction that the module requiring the module gives it");
-        assertEq(what == "source" ? Ran : Refused, load(module_dir, "DdInx", "DdInx"),
-            what + ": a module whose requests before the header are inexact relieves nothing when compiled");
-        assertEq(Refused, load(module_dir, "DdHookTop", "DdHookTop", "hook"),
-            what + ": a module that the loading Program's code loads while a dependency is loaded is not relieved");
+    #! checks the cases with the modules of a directory, an outer module outside it with a name of its own, and a copy
+    #! of the outer module of the directory outside it
+    /** Each case loads, in a Program that disallows locale control, a module that requires the inner module, which
+        uses locale control, in one of the shapes that decided whether the inner module inherited the restriction
+        before qore#6874 (the relief of the domains that the modules declare, qore#6351, qore#6386, qore#6406).  The
+        inner module is library code, which is parsed with its own options whatever loads it, so it runs in every
+        shape, from source and compiled alike.
+    */
+    private checkCases(string module_dir, string untrusted_outer, string outer_copy, string what) {
+        # module, how it is loaded, interpreter options, description
+        list<list<string>> cases = (
+            ("DdOuter", "requires", "", "a module that declares the domain"),
+            ("DdOuterOther", "requires", "", "a module that declares another domain"),
+            (untrusted_outer, "requires", "", "a module that is not library code"),
+            ("DdPre", "requires", "", "a module required before the header"),
+            ("DdTop", "requires", "", "nested module headers"),
+            ("DdTop0", "requires", "", "a module that declares no domain"),
+            ("DdVer", "requires", "", "a request with a version requirement"),
+            ("DdDup", "requires", "", "a module required before and after the header"),
+            ("DdTopPre", "requires", "", "a module required before the header that declares the domain itself"),
+            ("DdOuter", "runtime", "", "a module loaded with load_module() by the restricted code"),
+            ("DdIx", "requires", "", "a module that a module loaded before the header loads first"),
+            ("DdAix", "requires", "", "a module that the initialization of a module loaded before the header loads"),
+            ("DdPos", "requires", "", "an unrelated module required before the header"),
+            ("DdTry", "requires", "", "a module requested with %try-module after the header"),
+            ("DdTI", "requires", "", "a module loaded before the header outside the module's dependencies"),
+            ("DdXm", "requires", "", "a dependency that code before the header loads first"),
+            ("DdPrM", "requires", "", "a module that a request before the header in an included file loads first"),
+            ("DdPrT", "requires", "", "a module that a %try-module request before the header loads first"),
+            ("DdZ", "requires", "", "a request in excluded code before the header"),
+            ("DdY", "requires", "", "a module requested after the restriction is added again after the header"),
+            ("DdSxO", "requires", "", "a module that restricts the domain itself"),
+            ("DdCfO", "requires", "", "a module that restricts the domain in a conditional on a parse option"),
+            ("DdCgO", "requires", "", "a module that restricts its domain in a conditional on a parse option"),
+            ("DdHd", "requires", "", "a conditional on a define of the loading code"),
+            ("DdSig", "requires", "-b", "a module that restricts its domain in a conditional on an option of the "
+                "process"),
+            ("DdOpt", "requires", "", "a conditional on a library option"),
+            ("DdRA", "requires", "", "a module requiring the module restricts the domain"),
+            ("DdInx", "requires", "", "a module whose requests before the header are inexact"),
+            ("DdHookTop", "hook", "", "the loading Program's code loads the inner module while a dependency is "
+                "loaded"),
+        );
+        foreach list<string> c in (cases) {
+            string mod = c[0];
+            string ns = (mod =~ x/([^\/]+)\.qm(od)?$/)[0] ?? mod;
+            assertEq(Ran, load(module_dir, mod, ns, c[1], c[2]), sprintf("%s: %s", what, c[3]));
+        }
+        checkShadowing(module_dir, outer_copy, what);
+        # restricted code cannot load a module outside the module path at run time under the name of a module in it
+        assertRegex("^(inner ran|LOAD-MODULE-ERROR: .* outside the module path)",
+            load(module_dir, untrusted_outer, "DdOuterPath", "runtime"),
+            what + ": a module that is not library code loaded with load_module()");
         # the source does not load a module that a conditional excludes; a compiled module lists it as a dependency
-        # and loads it without relief (it fails closed)
-        assertEq(what == "source" ? "no inner\n" : Refused, load(module_dir, "DdIfdef", "DdIfdef"),
-            what + ": a request that a conditional excludes gets no relief");
+        # and loads it, and in either form the code that would call it is excluded
+        assertEq("no inner\n", load(module_dir, "DdIfdef", "DdIfdef"), what + ": a request that a conditional excludes");
+    }
+
+    #! restricted code that loads a copy of DdOuter by its path is refused, and DdOuter of the module path is still the
+    #! module loaded by its name afterwards (qore#7908)
+    private checkShadowing(string module_dir, string outer_copy, string what) {
+        list<string> l = load(module_dir, outer_copy, "DdOuter", "shadow").split("\n");
+        assertRegex("^path: LOAD-MODULE-ERROR: cannot load module 'DdOuter' from path '[^']*DdOuter\\.qm(od)?': code "
+            "that a sandbox governs or whose functional domains are restricted cannot load a module by a path that a "
+            "parse directive of its own gives under the name of module '[^']*DdOuter\\.qm(od)?' in the module path, which it would replace for every "
+            "later user$", l[0], what + ": a copy of a module in the module path loaded by its path is refused");
+        assertEq("loaded after the refusal: False", l[1],
+            what + ": the refused copy does not replace the module of the module path");
+        assertEq("by name: " + Ran.substr(0, -1), l[2],
+            what + ": the module of the module path is loaded by its name after the refusal");
+        *string file = ((l[3] ?? "") =~ x/^file: (.*)$/)[0];
+        assertEq(realpath(module_dir), file ? realpath(dirname(file)) : NOTHING,
+            what + ": the module loaded by its name is the one of the module path (" + (l[3] ?? "") + ")");
     }
 
     testSource() {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         mkdir(dir + "/untrusted");
+        copy_file(get_script_dir() + "/untrusted/DdOuterPath.qm", dir + "/untrusted/DdOuterPath.qm");
         copy_file(get_script_dir() + "/modules/DdOuter.qm", dir + "/untrusted/DdOuter.qm");
-        checkCases(get_script_dir() + "/modules", dir + "/untrusted/DdOuter.qm", "source");
+        checkCases(get_script_dir() + "/modules", dir + "/untrusted/DdOuterPath.qm", dir + "/untrusted/DdOuter.qm",
+            "source");
         assertEq(Ran, load(writePathModule(dir), "DdPath", "DdPath"), "source: a request by path after the header");
     }
 
@@ -231,9 +187,19 @@ class AotDependencyDomainsTest inherits QUnit::Test {
             assertEq(0, rc, mod + ": " + output);
         }
         copy_file(mod_dir + "/DdOuter.qmod", dir + "/untrusted/DdOuter.qmod");
+        # DdOuterPath is compiled outside the module directory, with the modules it requires in the module path
+        copy_file(get_script_dir() + "/untrusted/DdOuterPath.qm", dir + "/untrusted/DdOuterPath.qm");
+        {
+            int rc;
+            string output = backquote(sprintf("QORE_MODULE_DIR=%s %s --module --strip-source -o %s %s 2>&1",
+                shellQuote(mod_dir), shellQuote(qccBin()), shellQuote(dir + "/untrusted/DdOuterPath.qmod"),
+                shellQuote(dir + "/untrusted/DdOuterPath.qm")), \rc);
+            assertEq(0, rc, "DdOuterPath: " + output);
+            unlink(dir + "/untrusted/DdOuterPath.qm");
+        }
         # the programs use the compiled modules only
         map unlink(mod_dir + "/" + $1 + ".qm"), Modules;
-        checkCases(mod_dir, dir + "/untrusted/DdOuter.qmod", "qcc");
+        checkCases(mod_dir, dir + "/untrusted/DdOuterPath.qmod", dir + "/untrusted/DdOuter.qmod", "qcc");
 
         # a request by path names the source of the inner module, which stays; the outer module is compiled
         string path_dir = writePathModule(dir);

@@ -42,22 +42,24 @@ public:
     //! Fit and transform in one step
     DLLLOCAL MatrixXd fitTransform(const MatrixXd& X, ExceptionSink* xsink);
 
-    DLLLOCAL bool isFitted() const override { return fitted; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "OneHotEncoder"; }
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) {
-        field_names = names;
-    }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override {
-        return field_names;
-    }
 
     //! Get the output feature names (one per category per input feature)
     DLLLOCAL QoreListNode* getOutputFeatureNames(ExceptionSink* xsink) const;
 
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreOneHotEncoder* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     bool drop_first;  //!< drop first category to avoid multicollinearity
@@ -71,7 +73,6 @@ private:
     int n_output_cols = 0;
 
     std::vector<std::string> field_names;
-    mutable std::mutex mtx;
 };
 
 #endif

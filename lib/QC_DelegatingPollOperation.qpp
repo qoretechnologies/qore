@@ -196,7 +196,8 @@ public:
     //! the run-time parse options of the code that created the operation, which on_complete_code runs with
     /** A callback that is a call reference to builtin code sets no options of its own (qore#6208)
     */
-    const QoreThreadRuntimeParseOptions on_complete_po = QoreThreadRuntimeParseOptions::capture();
+    // the completion of an operation runs as part of the lent Program call that started it, if any (qore#7693)
+    const QoreThreadRuntimeParseOptions on_complete_po = QoreThreadRuntimeParseOptions::captureWithLentCall();
     QoreObject* counter_obj;
     bool inner_has_abort;
     bool inner_has_get_output;
@@ -322,7 +323,8 @@ public:
 
     DLLLOCAL void abort(ExceptionSink* xsink) override {
         if (inner_base) {
-            inner_base->abort(xsink);
+            // the inner operation is the caller's, which can step it itself: the shared abort entry (qore#8311)
+            qore_socket_poll_op_abort(inner_base, xsink);
         } else if (inner_has_abort) {
             ValueHolder rv(inner_obj->evalMethod("abort", nullptr, xsink), xsink);
         }
@@ -345,7 +347,9 @@ public:
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override {
         if (inner_base) {
-            QoreHashNode* next = inner_base->continuePoll(xsink);
+            // the inner operation is the caller's, which can still reference and step it: its step is made at the
+            // shared step boundary, whose refusal is this step's (qore#8311)
+            QoreHashNode* next = qore_socket_poll_op_continue(inner_base, xsink);
             if (next && send_bound && !*xsink && !send_bound->check(*inner_base, *next, xsink)) {
                 next->deref(xsink);
                 return nullptr;
@@ -358,7 +362,7 @@ public:
             return nullptr;
         }
         if (rv->getType() == NT_HASH) {
-            return rv.release().get<QoreHashNode>();
+            return rv.releaseAs<QoreHashNode>();
         }
         return nullptr;
     }
@@ -409,6 +413,11 @@ protected:
         return "delegating";
     }
 };
+
+SocketPollOperationBase* qore_delegating_poll_op_inner_base(SocketPollOperationBase* op) {
+    DelegatingPollOperationPriv* dop = dynamic_cast<DelegatingPollOperationPriv*>(op);
+    return dop ? dop->inner_base : nullptr;
+}
 
 static bool qore_delegating_poll_op_has_override(const QoreClass* cls, const char* method) {
     const QoreMethod* meth = cls->findMethod(method);

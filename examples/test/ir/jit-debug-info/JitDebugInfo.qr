@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Child script of JitDebugInfo.qtest: runs a function that the JIT compiles and prints its result and the number of
+# entries of the GDB JIT interface (dbg_get_jit_debugger_entry_count(), debug builds only)
+
+int sub f(int x) {
+    int t = 0;
+    for (int i = 0; i < x; ++i) {
+        string s = sprintf("%d", i);
+        t += s.size() + i * 2;
+        if (t > 50) {
+            t -= 7;
+        }
+    }
+    return t;
+}
+
+printf("result: %d\n", f(20));
+if (Option::HAVE_LIBRARY_DEBUGGING) {
+    printf("entries: %d\n", call_function("dbg_get_jit_debugger_entry_count"));
+}

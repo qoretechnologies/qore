@@ -85,7 +85,7 @@ list<hash<ParseOptionInfo>> l = get_parse_option_info("de-DE");
     message ids @c parse-option.PO_NAME.display_name and @c parse-option.PO_NAME.desc, where
     @c PO_NAME is the parse-option constant name, against the English source text as it appears in
     this module. A locale with no catalog, or a message with no translation, falls back to the
-    English source, so a caller always receives usable text.
+    English source, so a caller always receives usable text. English display names use sentence case.
 
     Everything else in @ref ParseOptionInfo is an identity, not presentation: the constant name, the
     numeric code, the parse directive and the functional domain are protocol and are never
@@ -152,83 +152,99 @@ public const CatalogDomain = "qore.parse-options";
 */
 const hash<string, hash<ParseOptionSourceText>> SourceText = {
     "PO_ALLOW_BARE_REFS": <ParseOptionSourceText>{
-        "display_name": "Bare References",
+        "display_name": "Bare references",
         "desc": "Requires bare references: the \"$\" character may not be used in variable names, method calls, or object member references. Set implicitly by %new-style.",
     },
     "PO_ALLOW_DEBUGGER": <ParseOptionSourceText>{
-        "display_name": "Allow Debugger",
+        "display_name": "Allow debugger",
         "desc": "Allows debugging actions that could be insecure, such as reading the thread-local variable stack; required by the Breakpoint, DebugProgram, and ProgramControl classes.",
     },
     "PO_ALLOW_INJECTION": <ParseOptionSourceText>{
-        "display_name": "Allow Injection",
+        "display_name": "Allow injection",
         "desc": "Allows code and dependency injection into the Program container.",
     },
     "PO_ALLOW_REPARSE": <ParseOptionSourceText>{
-        "display_name": "Allow Reparse",
+        "display_name": "Allow reparse",
         "desc": "Allows the Program container to be parsed more than once.",
     },
     "PO_ALLOW_RETURNS": <ParseOptionSourceText>{
-        "display_name": "Allow returns Keyword",
+        "display_name": "Allow returns keyword",
         "desc": "Allows the deprecated \"returns\" keyword to be used in declarations.",
     },
     "PO_ALLOW_STATEMENT_NO_EFFECT": <ParseOptionSourceText>{
-        "display_name": "Allow Statements With No Effect",
+        "display_name": "Allow statements with no effect",
         "desc": "Accepts expression statements that can have no effect, which are otherwise a parse error.",
     },
     "PO_ALLOW_WEAK_REFERENCES": <ParseOptionSourceText>{
-        "display_name": "Allow Weak References",
+        "display_name": "Allow weak references",
         "desc": "Allows the weak assignment operator (:=) to be used.",
     },
     "PO_ASSUME_LOCAL": <ParseOptionSourceText>{
-        "display_name": "Assume Local Variable Scope",
+        "display_name": "Assume local variable scope",
         "desc": "Gives a variable local scope when it is first referenced without \"my\" or \"our\". Set implicitly by %new-style.",
     },
     "PO_BROKEN_CAST": <ParseOptionSourceText>{
-        "display_name": "Legacy Cast Handling",
+        "display_name": "Legacy cast handling",
         "desc": "Restores the pre-0.9.4 cast<> behavior, where NOTHING was accepted without an error.",
     },
     "PO_BROKEN_ELLIPSES": <ParseOptionSourceText>{
-        "display_name": "Legacy Varargs Handling",
+        "display_name": "Legacy varargs handling",
         "desc": "Restores the pre-1.17 behavior of assuming varargs for every abstract method.",
     },
+    "PO_BROKEN_INT_ASSIGNMENTS": <ParseOptionSourceText>{
+        "display_name": "Legacy int assignments",
+        "desc": "Restores the pre-0.8.12 runtime handling of \"int\" and \"softint\" assignments, where runtime type errors were ignored.",
+    },
     "PO_BROKEN_LIST_PARSING": <ParseOptionSourceText>{
-        "display_name": "Legacy List Parsing",
+        "display_name": "Legacy list parsing",
         "desc": "Restores the pre-0.8.12 list parsing, where certain lists without parentheses were rewritten to make top-level statements such as \"list l = 1, 2, 3;\" valid.",
     },
     "PO_BROKEN_LIST_RANGE": <ParseOptionSourceText>{
-        "display_name": "Legacy List Range",
+        "display_name": "Legacy list range",
         "desc": "Restores the pre-2.0 behavior of the list range operator.",
     },
     "PO_BROKEN_LOGIC_PRECEDENCE": <ParseOptionSourceText>{
-        "display_name": "Legacy Logic Precedence",
+        "display_name": "Legacy logic precedence",
         "desc": "Restores the pre-0.8.12 precedence of the logical and bitwise operators.",
     },
     "PO_BROKEN_LOOP_STATEMENT": <ParseOptionSourceText>{
-        "display_name": "Legacy Loop Statement Handling",
+        "display_name": "Legacy loop statement handling",
         "desc": "Accepts \"break\" and \"continue\" outside a loop, as before 0.8.13.",
     },
     "PO_BROKEN_NAMESPACE_RESOLUTION": <ParseOptionSourceText>{
-        "display_name": "Legacy Namespace Resolution",
+        "display_name": "Legacy namespace resolution",
         "desc": "Restores the legacy namespace resolution behavior.",
     },
+    "PO_BROKEN_NARROWED_TYPES": <ParseOptionSourceText>{
+        "display_name": "Legacy unnarrowed types",
+        "desc": "Disables parse-time type narrowing: the narrowed type information of \"auto\", \"hash<auto>\" and \"list<auto>\" declarations is not used.",
+    },
+    "PO_BROKEN_OPERATORS": <ParseOptionSourceText>{
+        "display_name": "Legacy operator parsing",
+        "desc": "Restores the pre-0.8.12 parsing of multi-character operators written with spaces between their characters.",
+    },
     "PO_BROKEN_RANGE": <ParseOptionSourceText>{
-        "display_name": "Legacy Range Handling",
+        "display_name": "Legacy range handling",
         "desc": "Includes the upper limit in range() and xrange(), as before 0.9.5.",
     },
     "PO_BROKEN_REFERENCES": <ParseOptionSourceText>{
-        "display_name": "Legacy Reference Handling",
+        "display_name": "Legacy reference handling",
         "desc": "Does not enforce \"reference\" and \"*reference\" type restrictions, as before 0.8.13.",
     },
     "PO_BROKEN_SPRINTF": <ParseOptionSourceText>{
-        "display_name": "Legacy sprintf Handling",
+        "display_name": "Legacy sprintf handling",
         "desc": "Restores the pre-0.9 sprintf() format handling, where a missing argument was treated differently from NOTHING.",
     },
     "PO_DEFAULT": <ParseOptionSourceText>{
         "display_name": "Default",
         "desc": "No parse options; the value a Program container starts with when none are given.",
     },
+    "PO_ENABLE_DEBUG": <ParseOptionSourceText>{
+        "display_name": "Enable debug statements",
+        "desc": "Enables the @assert and @debug statements, which are otherwise ignored at parse time.",
+    },
     "PO_IN_MODULE": <ParseOptionSourceText>{
-        "display_name": "In Module",
+        "display_name": "In module",
         "desc": "Marks the Program container as the body of a module; set by the module loader rather than by user code.",
     },
     "PO_LOCKDOWN": <ParseOptionSourceText>{
@@ -236,95 +252,95 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
         "desc": "The most restrictive sandbox: denies external access, I/O, process and thread control, and every other functional domain in a single option.",
     },
     "PO_LOCK_WARNINGS": <ParseOptionSourceText>{
-        "display_name": "Lock Warnings",
+        "display_name": "Lock warnings",
         "desc": "Prevents the Program container's warning mask from being changed once it has been set.",
     },
     "PO_NEW_STYLE": <ParseOptionSourceText>{
-        "display_name": "New Style",
+        "display_name": "New style",
         "desc": "The recommended pre-3.0 dialect: bare references plus local variable scope. Superseded by %modern, which adds type and argument strictness on top.",
     },
     "PO_NO_CHILD_PO_RESTRICTIONS": <ParseOptionSourceText>{
-        "display_name": "No Child Restrictions",
+        "display_name": "No child restrictions",
         "desc": "Allows child Program containers to be created with fewer restrictions than the parent, which otherwise can never be relaxed.",
     },
     "PO_NO_DATABASE": <ParseOptionSourceText>{
-        "display_name": "No Database Access",
+        "display_name": "No database access",
         "desc": "Denies access to database drivers and connections.",
     },
     "PO_NO_DEBUGGING": <ParseOptionSourceText>{
-        "display_name": "No Debugging",
+        "display_name": "No debugging",
         "desc": "Denies access to functionality that would expose the internals of the Program container.",
     },
     "PO_NO_EMBEDDED_LOGIC": <ParseOptionSourceText>{
-        "display_name": "No Embedded Logic",
+        "display_name": "No embedded logic",
         "desc": "Denies the creation of new Program containers and the evaluation of embedded code.",
     },
     "PO_NO_ENUM": <ParseOptionSourceText>{
-        "display_name": "No Enum Definitions",
+        "display_name": "No enum definitions",
         "desc": "Denies the definition of new enum types.",
     },
     "PO_NO_EXTERNAL_ACCESS": <ParseOptionSourceText>{
-        "display_name": "No External Access",
+        "display_name": "No external access",
         "desc": "Denies every form of access to resources outside the Program container: the filesystem, the network, databases, external processes, and more.",
     },
     "PO_NO_EXTERNAL_INFO": <ParseOptionSourceText>{
-        "display_name": "No External Information",
+        "display_name": "No external information",
         "desc": "Denies access to information about the host system and its environment.",
     },
     "PO_NO_EXTERNAL_PROCESS": <ParseOptionSourceText>{
-        "display_name": "No External Processes",
+        "display_name": "No external processes",
         "desc": "Denies starting external processes and communicating with them.",
     },
     "PO_NO_FILESYSTEM": <ParseOptionSourceText>{
-        "display_name": "No Filesystem Access",
+        "display_name": "No filesystem access",
         "desc": "Denies access to the filesystem.",
     },
     "PO_NO_GLOBAL_VARS": <ParseOptionSourceText>{
-        "display_name": "No Global Variables",
+        "display_name": "No global variables",
         "desc": "Denies the definition of new global variables.",
     },
     "PO_NO_GUI": <ParseOptionSourceText>{
-        "display_name": "No GUI Access",
+        "display_name": "No GUI access",
         "desc": "Denies access to the graphical user interface of the host system.",
     },
     "PO_NO_INHERIT_GLOBAL_VARS": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit Global Variables",
+        "display_name": "Do not inherit global variables",
         "desc": "Creates the Program container without the parent's global variables.",
     },
     "PO_NO_INHERIT_PROGRAM_DATA": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit Program Data",
+        "display_name": "Do not inherit program data",
         "desc": "Creates the Program container without any of the parent's program data.",
     },
     "PO_NO_INHERIT_SYSTEM_CLASSES": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit System Classes",
+        "display_name": "Do not inherit system classes",
         "desc": "Creates the Program container without Qore's builtin classes.",
     },
     "PO_NO_INHERIT_SYSTEM_CONSTANTS": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit System Constants",
+        "display_name": "Do not inherit system constants",
         "desc": "Creates the Program container without Qore's builtin constants.",
     },
     "PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit System Functions",
+        "display_name": "Do not inherit system functions",
         "desc": "Creates the Program container without Qore's builtin functions.",
     },
     "PO_NO_INHERIT_SYSTEM_HASHDECLS": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit System Hashdecls",
+        "display_name": "Do not inherit system hashdecls",
         "desc": "Creates the Program container without Qore's builtin hashdecls.",
     },
     "PO_NO_INHERIT_USER_CLASSES": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit User Classes",
+        "display_name": "Do not inherit user classes",
         "desc": "Creates the Program container without the parent's user-defined classes.",
     },
     "PO_NO_INHERIT_USER_CONSTANTS": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit User Constants",
+        "display_name": "Do not inherit user constants",
         "desc": "Creates the Program container without the parent's user-defined constants.",
     },
     "PO_NO_INHERIT_USER_FUNC_VARIANTS": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit User Functions",
+        "display_name": "Do not inherit user functions",
         "desc": "Creates the Program container without the parent's user-defined functions.",
     },
     "PO_NO_INHERIT_USER_HASHDECLS": <ParseOptionSourceText>{
-        "display_name": "Do Not Inherit User Hashdecls",
+        "display_name": "Do not inherit user hashdecls",
         "desc": "Creates the Program container without the parent's user-defined hashdecls.",
     },
     "PO_NO_IO": <ParseOptionSourceText>{
@@ -332,59 +348,63 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
         "desc": "Denies every form of I/O: the filesystem, the network, terminal I/O, and the GUI.",
     },
     "PO_NO_LOCALE_CONTROL": <ParseOptionSourceText>{
-        "display_name": "No Locale Control",
+        "display_name": "No locale control",
         "desc": "Denies changing the locale, the default character encoding, and the default time zone.",
     },
     "PO_NO_MODULES": <ParseOptionSourceText>{
-        "display_name": "No Module Loading",
+        "display_name": "No module loading",
         "desc": "Denies loading modules.",
     },
     "PO_NO_NETWORK": <ParseOptionSourceText>{
-        "display_name": "No Network Access",
+        "display_name": "No network access",
         "desc": "Denies access to the network.",
     },
     "PO_NO_PROCESS_CONTROL": <ParseOptionSourceText>{
-        "display_name": "No Process Control",
+        "display_name": "No process control",
         "desc": "Denies actions that affect the process as a whole, such as exiting or changing the working directory.",
     },
     "PO_NO_REFLECTION": <ParseOptionSourceText>{
-        "display_name": "No Reflection",
+        "display_name": "No reflection",
         "desc": "Denies access to reflection, which would otherwise expose the definitions in the Program container.",
     },
     "PO_NO_SUBROUTINE_DEFS": <ParseOptionSourceText>{
-        "display_name": "No Function Definitions",
+        "display_name": "No function definitions",
         "desc": "Denies the definition of new functions.",
     },
     "PO_NO_TERMINAL_IO": <ParseOptionSourceText>{
-        "display_name": "No Terminal I/O",
+        "display_name": "No terminal I/O",
         "desc": "Denies reading from and writing to the terminal.",
     },
     "PO_NO_THREADS": <ParseOptionSourceText>{
-        "display_name": "No Threads",
+        "display_name": "No threads",
         "desc": "Denies every thread-related capability at once: starting threads, thread control, the threading classes, and thread information.",
     },
     "PO_NO_THREAD_CLASSES": <ParseOptionSourceText>{
-        "display_name": "No Threading Classes",
+        "display_name": "No threading classes",
         "desc": "Denies access to the threading classes, such as Mutex, Queue, and Condition.",
     },
     "PO_NO_THREAD_CONTROL": <ParseOptionSourceText>{
-        "display_name": "No Thread Control",
+        "display_name": "No thread control",
         "desc": "Denies starting threads and other thread control operations.",
     },
     "PO_NO_THREAD_INFO": <ParseOptionSourceText>{
-        "display_name": "No Thread Information",
+        "display_name": "No thread information",
         "desc": "Denies access to information about the threads running in the process.",
     },
     "PO_NO_TOP_LEVEL_STATEMENTS": <ParseOptionSourceText>{
-        "display_name": "No Top-Level Statements",
+        "display_name": "No top-level statements",
         "desc": "Denies statements outside a function, method, or class.",
     },
     "PO_NO_TRANSIENT": <ParseOptionSourceText>{
-        "display_name": "No Transient Members",
+        "display_name": "No transient members",
         "desc": "Denies the \"transient\" keyword in class member declarations.",
     },
+    "PO_NO_TYPEDEF": <ParseOptionSourceText>{
+        "display_name": "No typedef definitions",
+        "desc": "Disables the \"typedef\" keyword, so that it can be used as an identifier, for backwards compatibility.",
+    },
     "PO_NO_UNCONTROLLED_APIS": <ParseOptionSourceText>{
-        "display_name": "No Uncontrolled APIs",
+        "display_name": "No uncontrolled APIs",
         "desc": "Denies APIs that the sandboxing options cannot control, such as loading external C code.",
     },
     "PO_REQUIRE_OUR": <ParseOptionSourceText>{
@@ -392,20 +412,24 @@ const hash<string, hash<ParseOptionSourceText>> SourceText = {
         "desc": "Requires every global variable to be declared with \"our\" before it is used.",
     },
     "PO_REQUIRE_PROTOTYPES": <ParseOptionSourceText>{
-        "display_name": "Require Prototypes",
+        "display_name": "Require prototypes",
         "desc": "Requires types to be declared for every function and method parameter and return value.",
     },
     "PO_REQUIRE_TYPES": <ParseOptionSourceText>{
-        "display_name": "Require Types",
+        "display_name": "Require types",
         "desc": "Requires types to be declared everywhere they can be: parameters, return values, variables, and members. Part of %modern.",
     },
     "PO_STRICT_ARGS": <ParseOptionSourceText>{
-        "display_name": "Strict Arguments",
+        "display_name": "Strict arguments",
         "desc": "Rejects excess arguments in calls and turns argument type errors into exceptions instead of accepting them silently. Part of %modern.",
     },
     "PO_STRICT_BOOLEAN_EVAL": <ParseOptionSourceText>{
-        "display_name": "Strict Boolean Evaluation",
+        "display_name": "Strict boolean evaluation",
         "desc": "Uses strict (pre-0.8.6) boolean evaluation, where only a true boolean value is true.",
+    },
+    "PO_STRONG_ENCAPSULATION": <ParseOptionSourceText>{
+        "display_name": "Strong encapsulation",
+        "desc": "Denies out-of-line class, namespace and method declarations: a class or namespace is declared in one place, with its methods. Part of %modern.",
     },
 };
 

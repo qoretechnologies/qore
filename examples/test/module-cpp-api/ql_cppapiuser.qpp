@@ -28,9 +28,11 @@
 #include <qore/OutputStream.h>
 #include <qore/QoreColumnarResult.h>
 #include <qore/QoreSandboxManager.h>
+#include <qore/QoreTypeSafeReferenceHelper.h>
 #include <qore/QoreColumnarResult.h>
 
 #include <alloca.h>
+#include <new>
 #include <atomic>
 #include <cerrno>
 #include <climits>
@@ -138,6 +140,51 @@ private:
 // the buffers allocated with sb_mem_alloc(), by handle
 // the class created by cpp_api_class_key_value_release() while it is released
 static QoreClass* kv_probe_class = nullptr;
+
+// the number of objects of the classes created by cpp_api_add_source_program_class() whose C++ destructor has run
+static std::atomic<int64> source_program_class_destroyed{0};
+
+static void source_program_class_constructor(const QoreMethod& method, const void*, QoreObject* self,
+        const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    self->setPrivate(method.getClass()->getID(), new AbstractPrivateData);
+}
+
+static void source_program_class_destructor(QoreObject*, AbstractPrivateData* data, RuntimeConfig&,
+        ExceptionSink* xsink) {
+    ++source_program_class_destroyed;
+    data->deref(xsink);
+}
+
+static QoreValue source_program_class_value(const QoreMethod&, const void*, QoreObject*, AbstractPrivateData*,
+        const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    return QoreValue(1ll);
+}
+
+// returns a new builtin class for cpp_api_add_source_program_class() and the related functions (qore#8074), with the
+// source Program given (spgm), or none if nullptr
+static QoreClass* new_source_program_class(QoreProgram* spgm, const char* name) {
+    std::string path = std::string("::") + name;
+    QoreClassHolder cls(spgm ? new QoreBuiltinClass(spgm, name, path.c_str())
+        : new QoreBuiltinClass(name, path.c_str()));
+    QoreClass* qc = cls;
+    qc->addConstructor(nullptr, source_program_class_constructor);
+    qc->setDestructor(source_program_class_destructor);
+    qc->addMethod(nullptr, "value", source_program_class_value, Public, QCF_CONSTANT, QDOM_DEFAULT, bigIntTypeInfo);
+    return cls.release();
+}
+
+// adds a new class from new_source_program_class() to the root namespace of pgm, whose parse lock the caller holds;
+// raises CPP-API-ERROR and adds nothing if the root namespace already has a class with the name
+static int add_source_program_class(QoreProgram* pgm, QoreProgram* spgm, const char* name, ExceptionSink* xsink) {
+    QoreNamespace* root = pgm->getRootNS();
+    if (root->findLocalClass(name)) {
+        xsink->raiseException("CPP-API-ERROR", "the root namespace already has a class named '%s'", name);
+        return -1;
+    }
+    QoreClassHolder cls(new_source_program_class(spgm, name));
+    root->addSystemClass(cls.release());
+    return 0;
+}
 
 static std::mutex sb_mem_lock;
 static std::map<int64, void*> sb_mem_buffers;
@@ -673,6 +720,16 @@ bool cpp_api_program_has_sandbox() [flags=RET_VALUE_ONLY] {
     return static_cast<bool>(sm);
 }
 
+//! adds a directory to the process-wide module path as an embedding host does after the library is initialized
+/** With ModuleManager::addModuleDir(), which ignores a caller that is sandboxed or restricted: the directory is not a
+    directory of library code, which are those of the module path when the library is initialized
+
+    @param dir the directory to add
+*/
+nothing cpp_api_add_module_dir(string dir) [dom=MODULES] {
+    ModuleManager::addModuleDir(dir->c_str());
+}
+
 //! adds a namespace to the root namespace of a loaded user module's Program, as a binary module does at runtime
 /** Takes the module Program's parse ownership, as module-jni does when it attaches its \c Jni namespace to a Program
     the first time the Program's Java classes are used, and adds a new namespace through the public
@@ -734,6 +791,89 @@ bool cpp_api_add_runtime_subclass(string name, string parent) {
     static_cast<QoreClass*>(cls)->addMember("local", Public, stringTypeInfo, new QoreStringNode("runtime"));
     pgm->getRootNS()->addSystemClass(cls.release());
     return true;
+}
+
+//! Creates a builtin class with a source Program and adds it to the root namespace of the current Program (qore#8074)
+/** The class is created with QoreBuiltinClass(QoreProgram*, const char*, const char*, int64), as the language bridge
+    modules create the classes of a Program, and is added with QoreNamespace::addSystemClass(), holding the current
+    Program's parse lock.  It has a constructor, a method \c value() that returns @c 1, and a C++ destructor counted
+    by cpp_api_source_program_class_destroyed().
+
+    @param name the name of the new class in the root namespace
+    @param source the Program to give as the source Program of the class; the current Program if not given
+
+    @return @ref True "True" if the class was added, @ref False "False" if the current Program could not be owned for
+    parsing because it is being deleted
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a Program
+    @throw OBJECT-ALREADY-DELETED the Program given was deleted after the call's arguments were evaluated (a Program
+    deleted before is no value for the parameter and is passed as NOTHING, so the current Program is the source)
+    @throw CPP-API-ERROR the root namespace already has a class with this name
+*/
+bool cpp_api_add_source_program_class(string name, *object source) {
+    ReferenceHolder<QoreProgram> spgm(xsink);
+    if (source) {
+        // raises an exception if it returns nullptr
+        spgm = static_cast<QoreProgram*>(source->getReferencedPrivateData(CID_PROGRAM, xsink));
+        if (!spgm) {
+            assert(*xsink);
+            return QoreValue();
+        }
+    }
+    QoreProgram* pgm = getProgram();
+    CurrentProgramRuntimeExternalParseContextHelper pch;
+    if (!pch) {
+        return false;
+    }
+    if (add_source_program_class(pgm, spgm ? *spgm : pgm, name->c_str(), xsink)) {
+        return QoreValue();
+    }
+    return true;
+}
+
+//! Creates a builtin class without a source Program and adds it to the root namespace of the current Program
+/** The control case of cpp_api_add_source_program_class() (qore#8074): the class is created with
+    QoreBuiltinClass(const char*, const char*, int64) and has the same methods.
+
+    @param name the name of the new class in the root namespace
+
+    @return @ref True "True" if the class was added, @ref False "False" if the current Program could not be owned for
+    parsing because it is being deleted
+
+    @throw CPP-API-ERROR the root namespace already has a class with this name
+*/
+bool cpp_api_add_builtin_class(string name) {
+    QoreProgram* pgm = getProgram();
+    CurrentProgramRuntimeExternalParseContextHelper pch;
+    if (!pch) {
+        return false;
+    }
+    if (add_source_program_class(pgm, nullptr, name->c_str(), xsink)) {
+        return QoreValue();
+    }
+    return true;
+}
+
+//! Returns an object of a builtin class created for the current Program and added to no namespace (qore#7797)
+/** The class is created as by cpp_api_add_source_program_class() with the current Program as its source Program, and
+    is held only by the object returned, which can outlive the Program.
+
+    @param name the name of the new class
+*/
+object cpp_api_new_source_program_object(string name) {
+    QoreClassHolder cls(new_source_program_class(getProgram(), name->c_str()));
+    QoreClass* qc = cls;
+    qc->initializeBuiltin();
+    ReferenceHolder<QoreObject> obj(new QoreObject(qc, getProgram()), xsink);
+    obj->setPrivate(qc->getID(), new AbstractPrivateData);
+    return obj.release();
+}
+
+//! returns the number of objects of the classes created by cpp_api_add_source_program_class() whose C++ destructor has run
+/** @return the number of objects destroyed so far in the process (qore#8074)
+*/
+int cpp_api_source_program_class_destroyed() [flags=RET_VALUE_ONLY] {
+    return source_program_class_destroyed.load();
 }
 
 //! records each child process that this process creates with fork() in a file
@@ -919,6 +1059,74 @@ int cpp_api_queue_private_refs(object queue) [flags=RET_VALUE_ONLY] {
     int refs = pd->reference_count() - 1;
     pd->deref(xsink);
     return refs;
+}
+
+//! runs a check or a wait of a module's own code in a cancellation scope made with the C++ API (issue #7941)
+/** @param timeout_ms the scope's timeout: negative for none, 0 for a scope requested at once
+    @param cancel_first if @ref True, the scope is requested with qore_cancel_scope_cancel() before the check
+    @param wait if @ref True, a wait on a pipe that never becomes readable with qore_cancellable_poll() (without a
+    timeout); otherwise a check with qore_check_cancel()
+
+    @return a hash with: \c id: the scope's ID; \c cancel, \c cancel_again: the results of the requests (if made);
+    \c raised: @ref True if an exception was raised; \c err, \c source, \c scope_id: of the exception;
+    \c own: qore_cancel_scope_owns_exception(); \c requested: qore_cancel_scope_is_requested(); \c thread_requested:
+    qore_is_thread_cancel_requested(); \c after_leave: @ref True if a check raised after the scope was left
+*/
+hash<auto> cpp_api_cancel_scope(int timeout_ms, bool cancel_first, bool wait) {
+#ifdef _QORE_HAS_CANCEL_SCOPE
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        QoreCancelScopeHelper scope(timeout_ms, "cpp scope", xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        assert(scope.get());
+        rv->setKeyValue("id", qore_cancel_scope_get_id(scope.get()), xsink);
+        if (cancel_first) {
+            rv->setKeyValue("cancel", scope.cancel("cpp cancel"), xsink);
+            rv->setKeyValue("cancel_again", scope.cancel("again"), xsink);
+        }
+        ExceptionSink xs;
+        if (wait) {
+            TestPipe p(xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            struct pollfd pfd = {p.readFd(), POLLIN, 0};
+            int rc = qore_cancellable_poll(&pfd, 1, -1, &xs, "cpp scope wait");
+            rv->setKeyValue("rc", rc, xsink);
+        } else {
+            qore_check_cancel(&xs, "cpp scope check");
+        }
+        rv->setKeyValue("raised", (bool)xs, xsink);
+        if (xs) {
+            rv->setKeyValue("err", xs.getExceptionErr().refSelf(), xsink);
+            QoreValue arg = xs.getExceptionArg();
+            if (arg.getType() == NT_HASH) {
+                const QoreHashNode* h = arg.get<const QoreHashNode>();
+                rv->setKeyValue("source", h->getKeyValue("source").refSelf(), xsink);
+                rv->setKeyValue("scope_id", h->getKeyValue("scope_id").refSelf(), xsink);
+            }
+        }
+        rv->setKeyValue("own", scope.ownsException(xs), xsink);
+        rv->setKeyValue("requested", qore_cancel_scope_is_requested(scope.get()), xsink);
+        rv->setKeyValue("thread_requested", qore_is_thread_cancel_requested(), xsink);
+        xs.clear();
+        // a reference of the caller keeps the scope's state readable after it was left
+        qore_cancel_scope* held = scope.get();
+        qore_cancel_scope_ref(held);
+        scope.leave();
+        rv->setKeyValue("cancel_after_leave", qore_cancel_scope_cancel(held, "late"), xsink);
+        rv->setKeyValue("requested_after_leave", qore_cancel_scope_is_requested(held), xsink);
+        qore_cancel_scope_deref(held);
+        ExceptionSink xs2;
+        rv->setKeyValue("after_leave", qore_check_cancel(&xs2, "after leave"), xsink);
+        xs2.clear();
+    }
+    return rv.release();
+#else
+    return xsink->raiseException("CPP-API-ERROR", "the cancellation scope API is not available");
+#endif
 }
 
 //! waits for a new pipe to become readable with qore_cancellable_poll()
@@ -1464,6 +1672,61 @@ int cpp_api_env_set_pair(string name1, string name2, string value) [dom=PROCESS]
 */
 bool cpp_api_env_is_set(string name) [dom=EXTERNAL_INFO] {
     return SystemEnvironment::isSet(name->c_str());
+}
+
+//! returns a copy of the read-only copy of the environment at library initialization (qore_get_startup_environment())
+/** @return a copy of the hash that qore_get_startup_environment() returns, with its type; an empty hash if it
+    returns \c nullptr
+*/
+hash<auto> cpp_api_startup_env() [dom=EXTERNAL_INFO] {
+#ifdef _QORE_HAS_STARTUP_ENVIRONMENT
+    const QoreHashNode* env = qore_get_startup_environment();
+    return env ? env->copy() : new QoreHashNode(autoTypeInfo);
+#else
+    return new QoreHashNode(autoTypeInfo);
+#endif
+}
+
+//! reads a variable of the environment at library initialization with qore_get_startup_environment_value()
+/** @param name the name of the variable
+
+    @return the value of the variable, or @ref nothing if it was not set
+*/
+*string cpp_api_startup_env_value(string name) [dom=EXTERNAL_INFO] {
+#ifdef _QORE_HAS_STARTUP_ENVIRONMENT
+    std::string value = "unchanged";
+    if (!qore_get_startup_environment_value(name->c_str(), value)) {
+        // the value is left unchanged for a variable that was not set
+        if (value != "unchanged") {
+            return xsink->raiseException("STARTUP-ENV-ERROR", "the value was changed for a variable that was not "
+                "set");
+        }
+        return QoreValue();
+    }
+    return new QoreStringNode(value);
+#else
+    return xsink->raiseException("STARTUP-ENV-ERROR", "_QORE_HAS_STARTUP_ENVIRONMENT is not defined");
+#endif
+}
+
+//! returns how qore_get_startup_environment() behaves from a binary module's view
+/** @return a hash with the keys:
+    - \c macro: True if the headers define _QORE_HAS_STARTUP_ENVIRONMENT
+    - \c same: True if two calls return the same hash, which is not \c nullptr
+    - \c null_name: True if qore_get_startup_environment_value() returns false for a \c nullptr name
+*/
+hash<auto> cpp_api_startup_env_info() [dom=EXTERNAL_INFO] {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+#ifdef _QORE_HAS_STARTUP_ENVIRONMENT
+    rv->setKeyValue("macro", true, xsink);
+    const QoreHashNode* env = qore_get_startup_environment();
+    rv->setKeyValue("same", env && env == qore_get_startup_environment(), xsink);
+    std::string value;
+    rv->setKeyValue("null_name", !qore_get_startup_environment_value(nullptr, value), xsink);
+#else
+    rv->setKeyValue("macro", false, xsink);
+#endif
+    return rv.release();
 }
 
 //! tries to change and read the environment while holding a QoreEnvironmentReadLock
@@ -2853,6 +3116,113 @@ object cpp_api_columnar_add_column(auto data, string kind, int precision = 0, in
 */
 object cpp_api_columnar_from_driver_column_hash(hash<auto> columns, *hash<auto> desc) {
     return qore_columnar_result_to_object(QoreColumnarResult::fromColumnHash(columns, desc, xsink), xsink);
+}
+
+
+//! Pushes the value of a variable to a new list of one element and returns the size of the list after the push
+/** For the test of a push whose preparation of the value fails (qore#7950): a list or hash that a weak reference
+    designates is pushed as a copy of its own, whose allocation can fail with std::bad_alloc (debug builds:
+    dbg_fail_allocation()); the probe catches it, and the list must be unchanged then.  The value is read through a
+    reference, so that the container itself is pushed (an argument given by value would be the copy already)
+
+    @param r a reference to the variable whose value to push
+
+    @return a hash with \c size, the size of the list after the push, and \c failed, true if the push failed
+*/
+hash<auto> cpp_api_list_push_size(reference r) [flags=RET_VALUE_ONLY] {
+    ValueHolder val(xsink);
+    {
+        QoreTypeSafeReferenceHelper helper(r, xsink);
+        if (!helper) {
+            return QoreValue();
+        }
+        // a reference of its own to the value of the variable; the lock of the variable is released before the push
+        val = helper.getValue().refSelf();
+    }
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
+    if (l->push(1, xsink)) {
+        return QoreValue();
+    }
+    bool failed = false;
+    try {
+        if (l->push(val.release(), xsink)) {
+            failed = true;
+        }
+    } catch (std::bad_alloc&) {
+        failed = true;
+    }
+    if (*xsink) {
+        // the failure raised in the sink is reported in the result
+        xsink->clear();
+        failed = true;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("size", static_cast<int64>(l->size()), xsink);
+    rv->setKeyValue("failed", failed, xsink);
+    return rv.release();
+}
+
+//! Pushes the value of a variable to a new list<softstring> and returns the reference count of the value after it
+/** For the test of a push whose conversion of the value fails (qore#7950, qore#8071): a number pushed to a
+    list<softstring> is converted to a string, whose allocation can fail with std::bad_alloc (debug builds:
+    dbg_fail_allocation(), which the probe arms itself right before the push when \a fail is set, so that no other
+    allocation of the call fails); the probe catches it.  The variable keeps a reference to the value, so the count
+    after the push is 1 if the push released the value that it was given, and more if it lost it
+
+    @param r a reference to the variable whose value to push
+    @param fail makes the first allocation of string storage of the push fail (debug builds only)
+
+    @return a hash with \c size, the size of the list after the push, \c failed, true if the push failed, and
+    \c refs, the reference count of the value after the push
+*/
+hash<auto> cpp_api_softstring_list_push(reference r, bool fail = False) [flags=RET_VALUE_ONLY] {
+    ValueHolder val(xsink);
+    {
+        QoreTypeSafeReferenceHelper helper(r, xsink);
+        if (!helper) {
+            return QoreValue();
+        }
+        val = helper.getValue().refSelf();
+    }
+    const AbstractQoreNode* node = val->getInternalNode();
+    if (!node) {
+        xsink->raiseException("CPP-API-ERROR", "the value must be a node");
+        return QoreValue();
+    }
+    ReferenceHolder<QoreListNode> l(new QoreListNode(softStringTypeInfo), xsink);
+    // arms (1) and disarms (0) the debug hook of a failed allocation, the first of at least one byte
+    auto arm = [] (int64 n, ExceptionSink* sink) -> bool {
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), sink);
+        args->push(n, sink);
+        args->push(1, sink);
+        ValueHolder rv(getProgram()->callFunction("dbg_fail_allocation", *args, sink), sink);
+        return !*sink;
+    };
+    if (fail && !arm(1, xsink)) {
+        return QoreValue();
+    }
+    bool failed = false;
+    try {
+        if (l->push(val.release(), xsink)) {
+            failed = true;
+        }
+    } catch (std::bad_alloc&) {
+        failed = true;
+    }
+    if (fail) {
+        // the hook is disarmed whatever happened in the push, with a sink of its own
+        ExceptionSink disarm_sink;
+        arm(0, &disarm_sink);
+    }
+    if (*xsink) {
+        xsink->clear();
+        failed = true;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("size", static_cast<int64>(l->size()), xsink);
+    rv->setKeyValue("failed", failed, xsink);
+    rv->setKeyValue("refs", static_cast<int64>(node->reference_count()), xsink);
+    return rv.release();
 }
 
 ///@}

@@ -27,7 +27,10 @@
 
 #include "QC_Tensor.h"
 
+#include <cmath>
+#include <cstddef>
 #include <cstring>
+#include <new>
 #include <limits>
 #include <vector>
 #include <memory>
@@ -131,6 +134,10 @@ struct inferred_tensor_type_t {
 
 int inferTensorTypeRec(QoreValue value, inferred_tensor_type_t& info, ExceptionSink* xsink) {
     if (value.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return -1;
+        }
         const QoreListNode* list = value.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "inferring tensor dtype")) {
@@ -276,6 +283,52 @@ QoreTensor::~QoreTensor() {
     }
 }
 
+int QoreTensor::checkEmptyOutput(const std::vector<int64_t>& shape, uint64_t elements, const char* err,
+        const char* what, ExceptionSink* xsink) {
+    if (elements) {
+        return 0;
+    }
+    // the lists of each level: one for each position of the dimensions before it
+    uint64_t nodes = 0;
+    uint64_t positions = 1;
+    for (int64_t dim : shape) {
+        nodes += positions;
+        if (nodes > MaxEmptyOutputNodes) {
+            xsink->raiseException(err, "%s: a shape without elements gives more than " QLLD " lists before its zero "
+                "dimension", what, (int64)MaxEmptyOutputNodes);
+            return -1;
+        }
+        if (!dim) {
+            break;
+        }
+        // capped above the limit, which the next level then exceeds
+        positions = static_cast<uint64_t>(dim) > MaxEmptyOutputNodes / positions
+            ? MaxEmptyOutputNodes + 1 : positions * static_cast<uint64_t>(dim);
+    }
+    return 0;
+}
+
+QoreBufferNode* QoreTensor::newBuffer(QoreBufferElementType type, uint64_t count, const char* what,
+        ExceptionSink* xsink) {
+    // a bool buffer stores one bit and a string buffer one offset per element; the others their element size
+    uint64_t element_size = type == QoreBufferElementType::Bool ? 1
+        : (type == QoreBufferElementType::String ? sizeof(uint64_t) : qore_buffer_element_storage_size(type));
+    constexpr uint64_t max_bytes = static_cast<uint64_t>(std::numeric_limits<ptrdiff_t>::max());
+    if (count > std::numeric_limits<size_t>::max() || (element_size && count > (max_bytes / element_size) - 1)) {
+        xsink->raiseException("ML-TENSOR-SHAPE-ERROR",
+            "%s: a tensor of " QLLD " elements of type '%s' exceeds the addressable memory", what, (int64)count,
+            qore_buffer_element_type_name(type));
+        return nullptr;
+    }
+    try {
+        return new QoreBufferNode(type, false, static_cast<size_t>(count));
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-TENSOR-SHAPE-ERROR", "%s: not enough memory for a tensor of " QLLD " elements of "
+            "type '%s'", what, (int64)count, qore_buffer_element_type_name(type));
+        return nullptr;
+    }
+}
+
 int QoreTensor::parseShape(const QoreListNode* shape, std::vector<int64_t>& out, ExceptionSink* xsink) {
     out.clear();
     if (!shape) {
@@ -288,6 +341,17 @@ int QoreTensor::parseShape(const QoreListNode* shape, std::vector<int64_t>& out,
             return -1;
         }
         QoreValue v = shape->retrieveEntry(i);
+        // a dimension is an integer: a float value must be finite and integral, or it would be converted to
+        // another dimension
+        qore_type_t t = v.getType();
+        if (t == NT_FLOAT || t == NT_NUMBER) {
+            double d = v.getAsFloat();
+            if (!std::isfinite(d) || d != std::trunc(d) || d < 0 || d >= 9223372036854775808.0) {
+                xsink->raiseException("ML-TENSOR-SHAPE-ERROR",
+                    "tensor shape dimension %zu is not an integer >= 0 in the range of int64", i);
+                return -1;
+            }
+        }
         int64_t dim = v.getAsBigInt();
         if (dim < 0) {
             xsink->raiseException("ML-TENSOR-SHAPE-ERROR",
@@ -327,6 +391,10 @@ int QoreTensor::inferListShape(QoreValue value, std::vector<int64_t>& shape, Exc
         return 0;
     }
 
+    // each nesting level of the data is a call
+    if (q_check_stack(xsink)) {
+        return -1;
+    }
     const QoreListNode* list = value.get<const QoreListNode>();
     shape.push_back(static_cast<int64_t>(list->size()));
     if (list->empty()) {
@@ -367,6 +435,10 @@ int QoreTensor::inferListShape(QoreValue value, std::vector<int64_t>& shape, Exc
 
 int QoreTensor::flattenToList(QoreValue value, QoreListNode& out, ExceptionSink* xsink) {
     if (value.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return -1;
+        }
         const QoreListNode* list = value.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening tensor data")) {
@@ -616,7 +688,11 @@ QoreTensor* QoreTensor::fromColumns(const QoreListNode* columns_arg, const QoreS
         return nullptr;
     }
 
-    ReferenceHolder<QoreBufferNode> buffer(new QoreBufferNode(element_type, false, rows * width), xsink);
+    // the columns can be the same buffer, so the size of the tensor is not bounded by the memory of the columns
+    ReferenceHolder<QoreBufferNode> buffer(newBuffer(element_type, rows * width, "fromColumns()", xsink), xsink);
+    if (!buffer) {
+        return nullptr;
+    }
     switch (element_type) {
         case QoreBufferElementType::Float32:
             if (packDenseColumns<float>(**buffer, columns, rows, xsink)) {
@@ -743,7 +819,11 @@ QoreTensor* QoreTensor::concatRows(const QoreListNode* tensors_arg, ExceptionSin
     }
     size_t total_elements = static_cast<size_t>(total_elements_i64);
 
-    ReferenceHolder<QoreBufferNode> buffer(new QoreBufferNode(element_type, false, total_elements), xsink);
+    // the tensors can be the same tensor, so the size of the result is not bounded by the memory of the tensors
+    ReferenceHolder<QoreBufferNode> buffer(newBuffer(element_type, total_elements, "concatRows()", xsink), xsink);
+    if (!buffer) {
+        return nullptr;
+    }
     size_t output_offset = 0;
     for (size_t i = 0; i < tensors.size(); ++i) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "concatenating tensor rows")) {
@@ -856,6 +936,10 @@ QoreValue QoreTensor::toListImpl(size_t depth, size_t& offset, ExceptionSink* xs
         return buffer->getReferencedEntry(offset++, xsink);
     }
 
+    // each dimension of the shape is a call
+    if (q_check_stack(xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
     int64_t dim = shape[depth];
     for (int64_t i = 0; i < dim; ++i) {
@@ -871,6 +955,9 @@ QoreValue QoreTensor::toListImpl(size_t depth, size_t& offset, ExceptionSink* xs
 }
 
 QoreValue QoreTensor::toList(ExceptionSink* xsink) const {
+    if (checkEmptyOutput(shape, buffer->size(), "ML-TENSOR-SHAPE-ERROR", "toList()", xsink)) {
+        return QoreValue();
+    }
     size_t offset = 0;
     return toListImpl(0, offset, xsink);
 }
@@ -921,9 +1008,10 @@ QoreTensor* qore_ml_make_mock_device_tensor(const QoreTensor* host, const std::s
 QoreTensor* qore_ml_make_device_tensor(const QoreTensor* host, const std::string& device_kind,
         int64_t device_id, ExceptionSink* xsink) {
     QoreBufferDeviceKind kind = mockDeviceKindFromName(device_kind);
-    if (device_id < 0) {
+    // a device runtime takes a device id as an int
+    if (device_id < 0 || device_id > INT32_MAX) {
         xsink->raiseException("ML-TENSOR-DEVICE-ERROR",
-            "device_id must be >= 0; got " QLLD, (long long)device_id);
+            "device_id must be in the range 0 to 2147483647; got " QLLD, (long long)device_id);
         return nullptr;
     }
 

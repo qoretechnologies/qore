@@ -48,7 +48,7 @@
           "message": "Forza un meccanismo di autenticazione SASL specifico invece di selezionarne uno tra quelli annunciati dal server nel suo messaggio `EHLO`.\n\nLascialo impostato su `auto` a meno che un server non annunci un meccanismo che non può effettivamente completare; la selezione automatica utilizza sempre l'elenco delle capacità letto dopo `STARTTLS`, che è l'elenco che riflette ciò che il collegamento sicuro supporta effettivamente"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "Meccanismo di autenticazione"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Imposta l'opzione di sicurezza per l'oggetto; nota che se questa opzione è impostata su un valore diverso da `default`, sovrascriverà qualsiasi sicurezza implicita nello schema dell'URL"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "Tipo di sicurezza"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Un token bearer OAuth2 da usare per l'autenticazione.\n\nQuando impostato, la connessione si autentica con un meccanismo SASL bearer-token (`XOAUTH2` o `OAUTHBEARER`) invece di una password, come richiesto dai provider che hanno dismesso gli accessi con password.\n\n**Richiede l'opzione `username`** e è in conflitto con l'opzione `password` e con le credenziali fornite nell'URL. I token di accesso scadono; aggiornali durante la connessione invece di affidarsi a un token catturato una volta sola"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Token di autorizzazione"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

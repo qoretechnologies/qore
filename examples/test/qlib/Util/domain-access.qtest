@@ -1,0 +1,79 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class DomainAccessTest
+
+#! check_caller_domain_access() and check_creator_domain_access(): the functional domains that library code uses for
+#! its caller (qore#6943)
+class DomainAccessTest inherits QUnit::Test {
+    private {
+        const Source = "%modern
+%requires Util
+# the error and its description
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+string sub caller(int domain) {
+    return run(sub () { check_caller_domain_access(domain, \"the operation\"); });
+}
+string sub creator(int domain) {
+    return run(sub () { check_creator_domain_access(domain, \"the operation\"); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("DomainAccess", "1.0", \ARGV) {
+        addTestCase("restricted calling code", \restrictedTest());
+        addTestCase("unrestricted calling code", \unrestrictedTest());
+        set_return_value(main());
+    }
+
+    restrictedTest() {
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        p.parse(Source, "noproc");
+        foreach string f in (("caller", "creator")) {
+            assertEq("PERMISSION-DENIED: the operation cannot be performed: the calling code is restricted from the "
+                "EXTERNAL_PROCESS functional domain", p.callFunction(f, DOM_EXTERNAL_PROCESS), f + " refused");
+            # a mask names only the domains that the code is restricted from
+            assertEq("PERMISSION-DENIED: the operation cannot be performed: the calling code is restricted from the "
+                "EXTERNAL_PROCESS functional domain", p.callFunction(f, DOM_EXTERNAL_PROCESS | DOM_NETWORK),
+                f + " refused for a mask");
+            # a domain that the code is not restricted from
+            assertEq("ok", p.callFunction(f, DOM_NETWORK), f + " not refused for another domain");
+        }
+        Program p2(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS | PO_NO_NETWORK);
+        p2.parse(Source, "noproc-nonet");
+        assertRegex("restricted from the (EXTERNAL_PROCESS and NETWORK|NETWORK and EXTERNAL_PROCESS) functional "
+            "domain$", p2.callFunction("caller", DOM_EXTERNAL_PROCESS | DOM_NETWORK), "the names of two domains");
+    }
+
+    unrestrictedTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse(Source, "unrestricted");
+        foreach string f in (("caller", "creator")) {
+            assertEq("ok", p.callFunction(f, DOM_EXTERNAL_PROCESS | DOM_NETWORK), f + " not refused");
+        }
+        # the test's own code
+        string rv = "ok";
+        try {
+            check_caller_domain_access(DOM_EXTERNAL_PROCESS, "the operation");
+            check_creator_domain_access(DOM_EXTERNAL_PROCESS, "the operation");
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+        assertEq("ok", rv, "the test's own code is not refused");
+    }
+}

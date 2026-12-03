@@ -1,0 +1,230 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlRefitStateTreesTest
+
+#! A tree model whose refit fails or is cancelled keeps the model of its previous fit
+/** (qore#7854) A failed or cancelled fit leaves the model as it was before the call: its trees, its field names and
+    its fitted flag.
+*/
+class MlRefitStateTreesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml refit state: tree models", "1.0", \ARGV) {
+        addTestCase("DecisionTree keeps its model when a refit fails", \dtFailTest());
+        addTestCase("RandomForest keeps its model when a refit fails", \rfFailTest());
+        addTestCase("RandomForest keeps its model when a refit is cancelled", \rfCancelTest());
+        addTestCase("GradientBoostedTrees keeps its model when a refit fails", \gbtFailTest());
+        addTestCase("GradientBoostedTrees keeps its model when a refit is cancelled", \gbtCancelTest());
+        addTestCase("GradientBoostedTrees keeps its binary classifier when a refit is cancelled",
+            \gbtBinaryCancelTest());
+        addTestCase("GradientBoostedTrees keeps its multiclass classifier when a refit is cancelled",
+            \gbtMultiCancelTest());
+        addTestCase("IsolationForest keeps its model when a refit is cancelled", \ifCancelTest());
+        set_return_value(main());
+    }
+
+    #! records of two features and a class
+    const Records = (
+        {"a": 0.0, "b": 0.0, "c": 0}, {"a": 1.0, "b": 0.0, "c": 0},
+        {"a": 5.0, "b": 1.0, "c": 1}, {"a": 6.0, "b": 1.0, "c": 1},
+    );
+    #! records without a feature besides the target, which a fit refuses
+    const RefusedRecords = (
+        {"c": 0}, {"c": 1},
+    );
+    #! records of other features with a class label outside the integer range, which a fit refuses (qore#7852)
+    const RefusedLabelRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0, "c": 0}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 3e9},
+    );
+    #! records of other features with other classes
+    const OtherRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0, "c": 1}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 1},
+        {"x": 5.0, "y": 5.0, "z": 5.0, "c": 0}, {"x": 6.0, "y": 6.0, "z": 6.0, "c": 0},
+    );
+    #! records of two features and a regression target
+    const RegRecords = (
+        {"a": 0.0, "b": 0.0, "t": 1.0}, {"a": 1.0, "b": 0.0, "t": 2.0},
+        {"a": 5.0, "b": 1.0, "t": 5.0}, {"a": 6.0, "b": 1.0, "t": 6.0},
+    );
+    #! records of other features with another regression target
+    #! records of two features and three classes
+    const MultiRecords = (
+        {"a": 0.0, "b": 0.0, "c": 0}, {"a": 1.0, "b": 0.0, "c": 0},
+        {"a": 5.0, "b": 1.0, "c": 1}, {"a": 6.0, "b": 1.0, "c": 1},
+        {"a": 10.0, "b": 2.0, "c": 2}, {"a": 11.0, "b": 2.0, "c": 2},
+    );
+    #! records of other features with three other classes
+    const OtherMultiRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0, "c": 5}, {"x": 1.0, "y": 1.0, "z": 1.0, "c": 6},
+        {"x": 5.0, "y": 5.0, "z": 5.0, "c": 7}, {"x": 6.0, "y": 6.0, "z": 6.0, "c": 5},
+    );
+    const MultiPoints = ({"a": 0.5, "b": 0.0}, {"a": 5.5, "b": 1.0}, {"a": 10.5, "b": 2.0});
+    const OtherRegRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0, "t": 100.0}, {"x": 1.0, "y": 1.0, "z": 1.0, "t": 200.0},
+    );
+    const Points = ({"a": 0.5, "b": 0.0}, {"a": 5.5, "b": 1.0});
+    #! records of two features, and of three other features, for an anomaly detector
+    const FeatureRecords = ({"a": 0.0, "b": 0.0}, {"a": 1.0, "b": 0.0}, {"a": 5.0, "b": 1.0}, {"a": 6.0, "b": 1.0});
+    const OtherFeatureRecords = (
+        {"x": 0.0, "y": 0.0, "z": 0.0}, {"x": 1.0, "y": 1.0, "z": 1.0},
+        {"x": 5.0, "y": 5.0, "z": 5.0}, {"x": 6.0, "y": 6.0, "z": 6.0},
+    );
+
+    #! runs @p refit in a thread that is cancelled before it starts the refit; returns the error of the refit
+    static string cancelledRefit(code refit) {
+        Queue ready();
+        Queue blocked();
+        Queue done();
+        int tid = background sub () {
+            ready.push(True);
+            # the cancellation stays pending after this call, so the refit is cancelled at its first check
+            try {
+                blocked.get(10000);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            string err = "completed";
+            try {
+                refit();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            done.push(err);
+        }();
+        ready.get(10000);
+        cancel_thread(tid, "cancelled by the test");
+        return done.get(10000);
+    }
+
+    dtFailTest() {
+        ML::DecisionTree dt({"seed": 1});
+        dt.fit(Records, "c");
+        list<auto> before = map dt.predictClassification($1), Points;
+        assertThrows("ML-DECISION-TREE-ERROR", \dt.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-DECISION-TREE-ERROR", \dt.fit(), (RefusedLabelRecords, "c"));
+        assertTrue(dt.isFitted());
+        assertEq(("a", "b"), dt.getFieldNames());
+        assertEq(before, map dt.predictClassification($1), Points);
+
+        # a first fit that fails leaves the model unfitted
+        dt = new ML::DecisionTree({"seed": 1});
+        assertThrows("ML-DECISION-TREE-ERROR", \dt.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-DECISION-TREE-ERROR", \dt.fit(), (RefusedLabelRecords, "c"));
+        assertFalse(dt.isFitted());
+        assertEq(0, dt.getFieldNames().size());
+    }
+
+    rfFailTest() {
+        ML::RandomForest rf({"n_trees": 3, "seed": 1});
+        rf.fit(Records, "c");
+        list<auto> before = map rf.predictClassification($1), Points;
+        assertThrows("ML-RANDOM-FOREST-ERROR", \rf.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-RANDOM-FOREST-ERROR", \rf.fit(), (RefusedLabelRecords, "c"));
+        assertTrue(rf.isFitted());
+        assertEq(("a", "b"), rf.getFieldNames());
+        assertEq(before, map rf.predictClassification($1), Points);
+
+        rf = new ML::RandomForest({"n_trees": 3, "seed": 1});
+        assertThrows("ML-RANDOM-FOREST-ERROR", \rf.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-RANDOM-FOREST-ERROR", \rf.fit(), (RefusedLabelRecords, "c"));
+        assertFalse(rf.isFitted());
+        assertEq(0, rf.getFieldNames().size());
+    }
+
+    rfCancelTest() {
+        # more trees than the fit fits between two checks for cancellation
+        ML::RandomForest rf({"n_trees": 11, "bootstrap": False, "seed": 1});
+        rf.fit(Records, "c");
+        list<auto> before = map rf.predictClassification($1), Points;
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { rf.fit(OtherRecords, "c"); }));
+        assertTrue(rf.isFitted());
+        assertEq(("a", "b"), rf.getFieldNames());
+        assertEq(11, rf.getTreesData().size());
+        assertEq(before, map rf.predictClassification($1), Points);
+    }
+
+    gbtFailTest() {
+        ML::GradientBoostedTrees gbt({"n_estimators": 3, "seed": 1});
+        gbt.fit(Records, "c");
+        list<auto> before = map gbt.predictClassification($1), Points;
+        assertThrows("ML-GBT-ERROR", \gbt.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-GBT-ERROR", \gbt.fit(), (RefusedLabelRecords, "c"));
+        assertTrue(gbt.isFitted());
+        assertEq(("a", "b"), gbt.getFieldNames());
+        assertEq(before, map gbt.predictClassification($1), Points);
+
+        gbt = new ML::GradientBoostedTrees({"n_estimators": 3, "seed": 1});
+        assertThrows("ML-GBT-ERROR", \gbt.fit(), (RefusedRecords, "c"));
+        assertThrows("ML-GBT-ERROR", \gbt.fit(), (RefusedLabelRecords, "c"));
+        assertFalse(gbt.isFitted());
+        assertEq(0, gbt.getFieldNames().size());
+    }
+
+    gbtBinaryCancelTest() {
+        # more rounds than the fit runs between two checks for cancellation
+        ML::GradientBoostedTrees gbt({"n_estimators": 11, "seed": 1});
+        gbt.fit(Records, "c");
+        list<auto> before = map gbt.predictClassification($1), Points;
+        float init = gbt.getInitialPrediction();
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { gbt.fit(OtherRecords, "c"); }));
+        assertTrue(gbt.isFitted());
+        assertEq(11, gbt.getActualEstimators());
+        assertEq(11, gbt.getNumTrees());
+        assertEq(init, gbt.getInitialPrediction());
+        assertEq((0.0, 1.0), gbt.getClasses());
+        assertEq(("a", "b"), gbt.getFieldNames());
+        assertEq(before, map gbt.predictClassification($1), Points);
+    }
+
+    gbtMultiCancelTest() {
+        # more rounds than the fit runs between two checks for cancellation; the state is checked before the model
+        # predicts
+        ML::GradientBoostedTrees gbt({"n_estimators": 11, "seed": 1});
+        gbt.fit(MultiRecords, "c");
+        list<auto> before = map gbt.predictClassification($1), MultiPoints;
+        list<auto> init = gbt.getInitialPredictions();
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { gbt.fit(OtherMultiRecords, "c"); }));
+        assertTrue(gbt.isFitted());
+        assertEq(11, gbt.getActualEstimators());
+        assertEq(33, gbt.getNumTrees());
+        assertEq((0.0, 1.0, 2.0), gbt.getClasses());
+        assertEq(init, gbt.getInitialPredictions());
+        assertEq(("a", "b"), gbt.getFieldNames());
+        assertEq(before, map gbt.predictClassification($1), MultiPoints);
+    }
+
+    gbtCancelTest() {
+        # more rounds than the fit runs between two checks for cancellation
+        ML::GradientBoostedTrees gbt({"n_estimators": 11, "task": "regression", "seed": 1});
+        gbt.fit(RegRecords, "t");
+        list<auto> before = map gbt.predictRegression($1), Points;
+        float init = gbt.getInitialPrediction();
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { gbt.fit(OtherRegRecords, "t"); }));
+        assertTrue(gbt.isFitted());
+        assertEq(("a", "b"), gbt.getFieldNames());
+        assertEq(init, gbt.getInitialPrediction());
+        assertEq(11, gbt.getActualEstimators());
+        assertEq(11, gbt.getNumTrees());
+        assertEq(before, map gbt.predictRegression($1), Points);
+    }
+
+    ifCancelTest() {
+        ML::IsolationForest iforest({"n_trees": 5, "sample_size": 4, "seed": 1});
+        iforest.fit(FeatureRecords);
+        list<auto> before = map iforest.score($1), Points;
+        assertEq("THREAD-CANCELLED", cancelledRefit(sub () { iforest.fit(OtherFeatureRecords); }));
+        assertTrue(iforest.isFitted());
+        assertEq(("a", "b"), iforest.getFieldNames());
+        assertEq(4, iforest.getActualSampleSize());
+        assertEq(5, iforest.getTrees().size());
+        assertEq(before, map iforest.score($1), Points);
+        assertEq(before, iforest.scoreMatrix(((0.5, 0.0), (5.5, 1.0))));
+    }
+}

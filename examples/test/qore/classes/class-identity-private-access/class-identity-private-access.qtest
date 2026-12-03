@@ -7,7 +7,7 @@
 %modern
 %no-child-restrictions
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires ../../../TestInterpreter.qm
 %requires FsUtil
@@ -80,7 +80,8 @@ class ClassIdentityPrivateAccessTest inherits QUnit::Test {
         string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
             shellQuote(fixture)));
         assertTrue(is_file(program), "the fixture compiled: " + output);
-        check(backquote(shellQuote(program) + " 2>&1"));
+        # the program runs in its default environment; a warning of the module loader on stderr is not its output
+        check(ExecModeHarness::run_command(shellQuote(program), NOTHING, "QORE_JIT_TIMING=1").out);
     }
 
     private static string shellQuote(string value) {

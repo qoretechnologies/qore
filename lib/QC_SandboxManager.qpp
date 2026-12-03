@@ -41,6 +41,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -481,6 +482,68 @@ bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms) {
 
 // checks the network policy that applies to the calling code against every address of a TCP destination, as a
 // connection made here would be checked (qore#6745)
+// returns true if a sandbox that does not trust its code governs the code of the closure or call reference (see
+// SandboxManager::isCodeFromRestrictedProgram())
+static bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c) {
+    if (qore_program_is_restricted(qore_call_reference_code_program(c))) {
+        return true;
+    }
+    // a closure or call reference that restricted code created is that code's
+    QoreSandboxContext* creation = qore_get_call_reference_provenance(c);
+    if (!creation) {
+        return false;
+    }
+    bool restricted = false;
+    for (QoreSandboxManager* sm : {creation->manager, creation->policy_manager, creation->provenance_manager,
+            creation->provenance_policy_manager}) {
+        if (sm && !sm->trustsUncontrolledApis()) {
+            restricted = true;
+            break;
+        }
+    }
+    creation->deref();
+    return restricted;
+}
+
+// returns true if the restriction epoch is not given to the calling code (qore#7303): restricted code, which a
+// sandbox that does not trust its code governs; the cheap test comes first, so trusted code that no sandbox governs
+// pays a load of its Program's state only
+static bool qore_restriction_epoch_hidden() {
+    return qore_calling_code_is_untrusted() && !qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::All);
+}
+
+int64 qore_restriction_epoch_for_caller() {
+    // restricted code gets no epoch: the epoch of the process tells of the changes of other Programs
+    return qore_restriction_epoch_hidden() ? 0 : qore_restriction_epoch();
+}
+
+// the check of SandboxManager::isFromRestrictedProgram() and isCodeFromRestrictedProgram() with the restriction epoch
+// (qore#7303): the code is always checked, and an answer that it is trusted is given as the epoch at which it was
+// made, which the caller keeps and compares with getRestrictionEpoch() itself; it is valid while the epoch has that
+// value (see qore_restriction_epoch()).  The epoch is read before and after the check: an answer made while the epoch
+// changed is not given as one that can be kept, and an answer that the code is restricted never is.  Restricted code
+// is given no epoch, as the epoch of the process tells of the changes of state of other Programs.  Fails closed.
+template <typename F>
+static bool qore_sandbox_check_with_epoch(const ReferenceNode* epoch, F restricted, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_restriction_check_inc();
+#endif
+    int64 before = qore_restriction_epoch();
+    bool rv;
+    try {
+        rv = restricted();
+    } catch (std::bad_alloc&) {
+        rv = true;
+    }
+    int64 after = qore_restriction_epoch();
+    int64 kept = (!rv && before == after && !qore_restriction_epoch_hidden()) ? before : 0;
+    QoreTypeSafeReferenceHelper rh(epoch, xsink);
+    if (!rh || rh.assign(kept)) {
+        return true;
+    }
+    return rv;
+}
+
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
@@ -625,7 +688,10 @@ hashdecl ImmediateCallerInfo {
         %Program, or of a module that is not library code (loaded by its path) whose %Program has one; or any code if,
         while it or the running code ran, a closure or call reference that restricted or sandboxed code created was
         called, or a method of an object that code restricted from the file system, the network or external
-        information created (an object of code that only a sandbox governs does not count)
+        information created (an object of code that only a sandbox governs does not count); or code other than library
+        module code of a thread that restricted or sandboxed code (also code of a sandbox that trusts it with
+        uncontrolled APIs) started, or of a task or operation callback of such code that the thread runs, which runs
+        for that code; library module code is the same code on any thread, as in a synchronous call
     */
     bool restricted;
     //! the number of the immediate caller's frame
@@ -1806,9 +1872,11 @@ hash<NetworkSecurityConfigInfo> SandboxManager::getNetworkConfiguration() {
     - of the functional-domain restrictions of the calling code, only those of the file system, the network and
       external information are lent (see isCallerRestricted()); native code is never loaded for the caller through it,
       and a thread started inside the call for a caller with a sandbox keeps that caller's restrictions
-    - an object of a builtin class records no restrictions of the code that created it: a builtin method (or one of a
-      binary module) that checks its caller when it runs, and that the trusted code calls inside the call, judges the
-      trusted code, also for an object that the caller created
+    - an object of a builtin class (also one of a binary module) records the restrictions of the code that created or
+      copied it: a builtin method that checks its caller when it runs, and that the trusted code calls inside the call
+      on an object that the caller created, applies the caller's restrictions, as for an object of a module's class
+      (issue #7039); only the form of a path that the method returns follows the trusted code that gets it (see
+      @ref sandbox_fs_dir_cwd)
 
     @note Objects that the code inside the call creates from data that the caller gave (deserialization, for example)
     are objects of classes that the caller chose, whose code then runs with the lent access: trusted code
@@ -1987,6 +2055,66 @@ static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=N
     qore_sandbox_check_network_connect(host->c_str(), port, xsink);
 }
 
+//! Returns @ref True if the filesystem policy in force for the calling code allows the given access to a path
+/** The policy is the one that a filesystem operation of the calling code would be checked with at this point (the
+    sandboxes in force for it, see @ref sandbox_filesystem); nothing is accessed.  Code that does an operation for its
+    caller uses it to choose how to do it: @ref FsUtil::create_file_no_replace() "FsUtil::create_file_no_replace()"
+    creates its file unnamed in a directory where the policy allows creating but not deleting files (see
+    @ref sandbox_unnamed_files).
+
+    The path is resolved as for the operation (see @ref sandbox_fs_path_resolution); it does not have to exist.  The
+    answer tells nothing that an operation refused by the policy would not tell.
+
+    @param path the path to check
+    @param access_modes the access, a combination of the @ref sandbox_fs_modes "QSEC_*" filesystem access modes;
+    all of them must be allowed
+
+    @return @ref True if the policy allows the access, or if no policy is in force for the calling code; @ref False if
+    it does not allow it
+
+    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched), as for
+    the operation; the path contains a NUL character (see @ref path_nul_characters)
+    @throw SANDBOX-ARGUMENT-ERROR \a access_modes is 0 or has bits that are not filesystem access modes
+
+    @note This method is in the \c FILESYSTEM @ref function_domains "functional domain": code restricted from the
+    file system cannot call it, but module code that such code calls can call it
+
+    @par Example:
+    @code{.py}
+bool can_delete = SandboxManager::isFilesystemAccessAllowed("/var/spool/out/.tmp", QSEC_DELETE);
+    @endcode
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_modes) [dom=FILESYSTEM] {
+    if (!access_modes || (access_modes & ~QSEC_ALL)) {
+        xsink->raiseException("SANDBOX-ARGUMENT-ERROR", "SandboxManager::isFilesystemAccessAllowed(): invalid access "
+            "modes " QLLD, access_modes);
+        return QoreValue();
+    }
+    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+        return QoreValue();
+    }
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (!smh) {
+        // no policy applies, so the access would not be checked
+        return true;
+    }
+    ExceptionSink xsink2;
+    if (smh->checkFilesystemAccess(path->c_str(), (int)access_modes, &xsink2)) {
+        return true;
+    }
+    // only a denial is the answer; any other error (the path cannot be resolved) is raised as for the operation
+    QoreValue err = xsink2.getExceptionErr();
+    QoreStringDataHelper err_str(err);
+    if (err_str && !strcmp(err_str.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
+        xsink2.clear();
+        return false;
+    }
+    xsink->assimilate(xsink2);
+    return QoreValue();
+}
+
 //! Registers a fixed privileged resource operation before entering sandbox execution
 /** The returned callback masks pre-existing filesystem/network policy, including provenance, for its fixed
     operation. It preserves interruption and thread limits. A sandboxed callback invoked by the operation retains
@@ -2091,6 +2219,12 @@ static code SandboxManager::createSystemPolicyCall(code call) [dom=UNCONTROLLED_
     a capability (see @ref sandbox_manager_classes)
 
     @note
+    - code restricted only by its parse options (ex: @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") that no
+      restricting sandbox governs is not restricted (see @ref sandbox_manager_classes), so it can create a capability
+      for its own callback; the callback is that code, which runs with its own parse options and the checks that
+      apply to it (it can, for example, compile code into a %Program that may read external information no more than
+      without the capability: see @ref sandbox_lent_program_information), so the capability lifts none of its
+      restrictions (qore#8014)
     - create the capability during trusted startup or module initialization, before any tenant code runs, and keep
       it where tenant code cannot reach it: a \c private:internal static member (a \c private member is visible to
       a sandboxed subclass; see design/module-sandboxing-audit-guide.md); a sandboxed caller that gets the capability
@@ -2157,6 +2291,10 @@ static code SandboxManager::createTrustedBuildCall(code call) [dom=UNCONTROLLED_
       arguments that the governed %Program's code passes to their methods later (URLs, paths) are used with the
       objects' rights, and are still checked against the sandbox's policy; code that the governed %Program gives them
       (callbacks) runs as that %Program's code, with its restrictions, also when the factory calls it
+    - the governed %Program's sandbox owns them, as it owns the objects of its own code
+      (@ref sandbox_object_ownership): the host code changes their non-public state in the call (it gives a data
+      provider its logger, for example), and so does the governed %Program's code later; not an object that a method
+      of an object that another sandbox owns creates
 
     Two axes are kept apart: the functional-domain restrictions of the code that creates an object (here the host's)
     and the sandbox that governs the object (here the governed %Program's).
@@ -2203,6 +2341,69 @@ static auto SandboxManager::callGoverned(code factory, Program governed, *softli
         return QoreValue();
     }
     return qore_sandbox_call_governed(factory, *pgm, call_args, xsink);
+}
+
+//! Calls host code under both the sandbox that governs the calling code and the sandbox of a governed %Program
+/** As callGoverned(), except that the sandbox of the call is the composition of the sandbox that governs the calling
+    code and the sandbox of @p governed: every operation of the call, and of the objects that it creates, must be
+    allowed by both, and the interrupts and limits of both apply (qore#7962).  The composition never weakens the
+    sandbox that governs the calling code, so this method can also be called by host code that a restricting sandbox
+    governs, such as host code that a sandboxed caller calls, where callGoverned() is refused.
+
+    Trusted host code that must establish that the policy of a %Program applies to an operation calls this method
+    instead of deciding whether to call callGoverned() from what isSandboxed() or isGoverned() answers: those answers
+    do not tell which policy applies, and can be stale when the operation runs.  The policy of @p governed applies
+    whatever applied before, and stricter policies that applied remain:
+    - the sandbox of the calling code is the one that the enforcement of its operations uses at the point of the call:
+      in a capability of createSystemPolicyCall(), whose operation the policy of the calling code does not restrict,
+      and in code that no sandbox governs, the composition is the sandbox of @p governed
+    - the members of a composition are sandbox managers, not configurations: a manager with the same configuration as
+      one that already applies is a member of its own
+    - the sandboxes of different isolation domains are never composed: the call is refused
+
+    The method grants nothing, so it is in no functional domain: host code that a sandboxed caller calls, under the
+    caller's sandbox, can call it.  A factory that host code creates while it serves a sandboxed caller has the
+    caller's sandbox as its provenance, which applies when it runs, also in the composition; a factory authored by
+    code whose functional domains are restricted is refused.
+
+    @param factory the host code to call; it must not have been created by code whose functional domains are
+    restricted
+    @param governed the %Program whose sandbox is composed with the sandbox that governs the calling code; it must
+    have a sandbox manager (see Program::setSandboxManager()) or the sandbox of the code that created it, and it is
+    referenced for the call
+    @param call_args optional arguments for @p factory
+
+    @return the value that @p factory returns
+
+    @throw SANDBOX-CALL-GOVERNED-ERROR the calling code has restricted functional domains (also as seen through
+    library code); @p factory was created by code whose functional domains are restricted; @p governed has no
+    sandbox manager or has been deleted; the sandbox of @p governed and the sandbox that governs the calling code have different isolation
+    domains.  @p factory is not called then
+
+    Exceptions that @p factory raises are raised unchanged; the sandbox and application of the call are removed on
+    every exit.
+
+    @par Example:
+    @code{.py}
+# a container creates a provider for a caller that a sandbox may already govern: the interface's policy applies in
+# any case, with any stricter policy that applies to the caller
+AbstractDataProvider sub get_provider(Program interface_pgm, AbstractConnection conn) {
+    return SandboxManager::callGovernedComposed(\conn.getDataProvider(), interface_pgm);
+}
+    @endcode
+
+    @note Use @ref Qore::Option::HAVE_SANDBOX_CALL_GOVERNED_COMPOSED "HAVE_SANDBOX_CALL_GOVERNED_COMPOSED" to check
+    for the method (\c %ifdef HAVE_SANDBOX_CALL_GOVERNED_COMPOSED)
+
+    @since %Qore 3.0
+*/
+static auto SandboxManager::callGovernedComposed(code factory, Program governed, *softlist<auto> call_args) {
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(governed->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    return qore_sandbox_call_governed_composed(factory, *pgm, call_args, xsink);
 }
 
 //! Creates a capability that starts a fixed operation in a new thread that no sandbox governs
@@ -2467,6 +2668,95 @@ static bool SandboxManager::isFromRestrictedProgram(object obj) [flags=RET_VALUE
     return qore_object_program_is_restricted(obj);
 }
 
+//! Returns the restriction epoch of the process (qore#7303)
+/** A number, never 0, that changes before and after every change of state that can make code restricted: a policy of
+    a sandbox tightened (setUncontrolledApiPolicy()), a sandbox set for or removed from a %Program
+    (Program::setSandboxManager()), the sandbox of the code that creates a %Program or commits code in it attached to
+    the %Program, a %Program marked sandboxed or restricted by the code that it parses, the sandboxes of a %Program
+    released, and the source %Program of a class released.  An answer of
+    isFromRestrictedProgram(object, reference<int>) or isCodeFromRestrictedProgram(softlist<code>, reference<int>)
+    that the code is trusted is valid while the epoch has the value that it gave: library code keeps the value and
+    compares it with this method, a check that costs a load of the epoch, and makes the check again when the epoch
+    changed.
+
+    The epoch of the process changes with the state of every %Program, so restricted code (isRestricted()) that asks
+    for it gets 0, which no answer that can be kept has, and the checks give it no epoch either.  The code of a
+    library that restricted code calls is that library's: it gets the epoch, and library code that gives an epoch to
+    its caller gives it only to trusted code.
+
+    @return the restriction epoch of the process, or 0 for restricted code
+
+    @par Example:
+    @code{.py}
+# trusted while the epoch is the one of the last check that found the object trusted; 0 is never kept
+bool restricted;
+if (!trusted_epoch || trusted_epoch != SandboxManager::getRestrictionEpoch()) {
+    # trusted_epoch is set to 0 if the object is restricted
+    restricted = SandboxManager::isFromRestrictedProgram(obj, \trusted_epoch);
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static int SandboxManager::getRestrictionEpoch() [flags=RET_VALUE_ONLY] {
+    // JIT and AOT code calls qore_rt_restriction_epoch() in place of this method (qore#7856), which returns the same
+    return qore_restriction_epoch_for_caller();
+}
+
+//! Returns @ref True if the object is of a restricted %Program, with the epoch of a trusted answer (qore#7303)
+/** As isFromRestrictedProgram(object), which tells whether a sandbox that does not trust its code governs the %Program
+    of the class of the object, and gives the restriction epoch at which an answer that it is trusted can be kept:
+    the object is checked, and if it is trusted, \a epoch is set to the epoch at which the answer was made, and else,
+    or if the epoch changed while the object was checked, to 0, which no epoch has.  The caller keeps the answer and
+    its epoch, and uses the answer while getRestrictionEpoch() gives the same epoch.  The epoch changes before and
+    after every change of state that can make code restricted, so an answer that is kept is never used once the object
+    can be restricted.  Restricted code is given 0 (see getRestrictionEpoch()).  Fails closed.
+
+    The caller keeps \a epoch for the same object only, in a place that the code that it judges cannot write.
+
+    @param obj the object
+    @param epoch set to the epoch of this answer if the object is trusted, else to 0
+
+    @return @ref True if a governing sandbox of the Program of the class of the object refuses uncontrolled APIs
+
+    @see getRestrictionEpoch()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isFromRestrictedProgram(object obj, reference<int> epoch) {
+    return qore_sandbox_check_with_epoch(epoch, [obj] () -> bool {
+        return qore_object_program_is_restricted(obj);
+    }, xsink);
+}
+
+//! Returns @ref True if any of the code is of a restricted %Program, with the epoch of a trusted answer (qore#7303)
+/** As isCodeFromRestrictedProgram(code) for each of \a codes, and gives the restriction epoch at which an answer that
+    they are trusted can be kept, as isFromRestrictedProgram(object, reference<int>) does.  The caller keeps \a epoch
+    for the same list of code only, in a place that the code that it judges cannot write.  Fails closed.
+
+    @param codes the closures and call references
+    @param epoch set to the epoch of this answer if all the code is trusted, else to 0
+
+    @return @ref True if a sandbox that does not trust its code governs the code of one of the closures or call
+    references
+
+    @see getRestrictionEpoch()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, reference<int> epoch) {
+    return qore_sandbox_check_with_epoch(epoch, [codes] () -> bool {
+        ConstListIterator li(codes);
+        while (li.next()) {
+            const ResolvedCallReferenceNode* c = li.getValue().get<const ResolvedCallReferenceNode>();
+            if (!c || qore_sandbox_code_is_restricted(c)) {
+                return true;
+            }
+        }
+        return false;
+    }, xsink);
+}
+
 //! Returns @ref True if a sandbox that does not trust its code governs the code of the given closure or call reference
 /** As isFromRestrictedProgram() decides for an object: the code is restricted when the %Program whose code a call of it
     runs is governed by a sandbox that does not trust its code (one that refuses uncontrolled APIs, see isRestricted()):
@@ -2498,24 +2788,7 @@ bool restricted = SandboxManager::isCodeFromRestrictedProgram(callback);
     @since %Qore 3.0
 */
 static bool SandboxManager::isCodeFromRestrictedProgram(code c) [flags=RET_VALUE_ONLY] {
-    if (qore_program_is_restricted(qore_call_reference_code_program(c))) {
-        return true;
-    }
-    // a closure or call reference that restricted code created is that code's
-    QoreSandboxContext* creation = qore_get_call_reference_provenance(c);
-    if (!creation) {
-        return false;
-    }
-    bool restricted = false;
-    for (QoreSandboxManager* sm : {creation->manager, creation->policy_manager, creation->provenance_manager,
-            creation->provenance_policy_manager}) {
-        if (sm && !sm->trustsUncontrolledApis()) {
-            restricted = true;
-            break;
-        }
-    }
-    creation->deref();
-    return restricted;
+    return qore_sandbox_code_is_restricted(c);
 }
 
 //! Returns the ID of the Program of the class of the given object if a sandbox governs it
@@ -3395,7 +3668,12 @@ static nothing SandboxManager::transferObjectToCaller(object obj) {
     counts for the code that calls it, not for the code that it reaches: library code that restricted code reaches
     through a call reference is that library's code, as when restricted code calls it directly
     (isImmediateCallerModule() returns @ref True for it), while the run of trusted code (\c trusted_frame) ends at the
-    code that called the reference.
+    code that called the reference.  The code of a thread that restricted or sandboxed code started (also code of a
+    sandbox that trusts it with uncontrolled APIs), and of a task or an operation callback of such code that a thread
+    runs, runs for that code, which is below the start of the thread or of the work: its immediate caller is
+    restricted too, also when it is the code of the host's own closure that the restricted code had the thread run,
+    unless it is library module code, which is the same code on any thread, as when restricted code calls it
+    synchronously (so that a handover between library code works on such a thread as in a call).
 
     The frames are the calls between the code of different %Programs, which every execution mode records, also for
     the code of AOT-compiled modules; calls within a %Program are not frames, so the method costs the calls nothing.
@@ -3662,6 +3940,11 @@ static bool SandboxManager::callerMayReadExternalInfo() [flags=RET_VALUE_ONLY] {
     host's credentials to restricted code unless it means to grant them; sandboxed callers are refused regardless
     (see @ref sandbox_ambient_host_data).
 
+    A sandbox or @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" (or another restriction of
+    @ref Qore::DOM_EXTERNAL_INFO "DOM_EXTERNAL_INFO") is the boundary for the host's secrets: code restricted only from
+    other functional domains (ex: @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or
+    @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") may receive them, and this method returns @ref True for it.
+
     It reveals only whether the calling code is sandboxed or restricted, so it is not restricted itself.
 
     @return @ref True if the calling code may receive the host's secrets, or the host granted it; @ref False if not
@@ -3683,6 +3966,95 @@ if (!SandboxManager::callerMayReceiveHostSecrets()) {
 */
 static bool SandboxManager::callerMayReceiveHostSecrets() [flags=RET_VALUE_ONLY] {
     return qore_caller_may_receive_host_secrets();
+}
+
+//! Refuses code that a sandbox restricts, or that is a tenant, that does not own an object when it asks for its secrets
+/** A library class that lends its objects to restricted code, and that gives a secret that an object holds (a token, a
+    header with credentials, a URL with a password) to its callers through a method, calls this method first, with
+    the owner of the object (see getCallerProgramId()), so that a borrower of the object cannot read the secret that
+    the object's host gave it, while the library's own code that acts for the borrower can (a data provider that
+    signs a request with the token of a client that it was given).
+
+    The method raises \c PERMISSION-DENIED unless one of these holds, checked in this order, and it fails closed:
+    - the code that calls the method that calls this one is the owner: its @ref getCallerProgramId() is \a owner
+    - the code is not restricted (@ref isRestricted()) and is not a tenant: no sandbox that has an
+      @ref sandbox_isolation_domains "isolation domain", or more than one, governs it
+    - the method's own caller is the code of a library module (a module that restricted code loaded itself is not
+      library code): the module acts for its caller
+
+    An owner that calls the method through a class that it declared itself (a subclass of the library class) is
+    refused, as code that a class of restricted code or of a tenant runs: the owner calls it through the library class.
+
+    The method that gives the secret must call this method itself: the decision reads the frame of the method that calls
+    it, so a helper method in between (a "check" method that the getters call) makes the check see the getter, which is
+    library code, as the caller, and it allows everything.
+
+    The method's own caller is decided from the call stack, never from file names: it is the code that called the
+    method that called this method, on the thread's call stack (a call through call_object_method() or a call
+    reference or closure of the borrower is the borrower's code, so it is refused).
+
+    @note The check cannot see that library code forwards a call that a borrower chose, with arguments that a borrower
+    chose, to the method: library code must not call a callable that its caller supplied, with arguments that its caller
+    supplied, in a way that reaches a protected value, and must not give a closure or call reference of its own that
+    reaches the method to its caller, as the closure is library code when the borrower calls it (see
+    design/module-sandboxing-audit-guide.md).
+
+    @param owner the program id of the code that owns the object (see getCallerProgramId()), or @ref nothing if it has
+    none, in which case only the second and third conditions allow
+    @param what what the caller asks for, for the exception text (ex: \c "token")
+
+    @throw PERMISSION-DENIED the calling code is restricted or a tenant, does not own the object, and the method's own
+    caller is not the code of a library module
+
+    @par Example:
+    @code{.py}
+class Client {
+    private:internal *int owner;
+    constructor() {
+        owner = SandboxManager::getCallerProgramId();
+    }
+    string getToken() {
+        SandboxManager::checkSecretAccess(owner, "token");
+        return token;
+    }
+}
+    @endcode
+
+    @see
+    - getCallerProgramId()
+    - isRestricted()
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::checkSecretAccess(*int owner, string what) {
+    // code that restricted code created or declared, which runs in another Program (such as the owner's) as restricted
+    // code does: neither the owner nor code that is not restricted, and not library code either (qore#7202)
+    const bool from_restricted = qore_program_is_restricted(qore_foreign_calling_code_program())
+        || qore_calling_class_is_restricted();
+    if (!from_restricted) {
+        // the owner: the code that called the method that calls this one (a module is not a program on the stack
+        // for it)
+        qore_program_id_t id;
+        if (owner && !qore_get_caller_program_id(id) && static_cast<int64>(id) == owner) {
+            return QoreValue();
+        }
+        // code that is not restricted and is not a tenant gives and takes as it likes: restricted as the runtime
+        // classifies it (qore_caller_is_restricted(): also a Program that is restricted without a sandbox manager,
+        // and code compiled in a restricted Program), and a tenant, which a mixed isolation domain is too (fails
+        // closed)
+        const bool tenant = !qore_caller_isolation_domain().empty();
+        if (qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::All) && !qore_caller_is_restricted()
+            && !tenant) {
+            return QoreValue();
+        }
+        // the code of a library module acts for its caller
+        if (qore_caller_of_builtin_caller_is_library_code()) {
+            return QoreValue();
+        }
+    }
+    xsink->raiseException("PERMISSION-DENIED", "code that a sandbox restricts, or that belongs to a tenant, cannot "
+        "take the %s of an object that it does not own", what->c_str());
+    return QoreValue();
 }
 
 //! Returns the temporary directory of the %Program of the calling code, if the host gave it one

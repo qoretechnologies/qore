@@ -29,8 +29,10 @@
     information.
 */
 
+#include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/QoreIR.h"
+#include "qore/intern/QoreIRAnalysis.h"
 
 #include "qore/intern/QoreJITIncludes.h"
 #include <qore/QoreRegexInterface.h>
@@ -1995,6 +1997,14 @@ static bool skipAOTSerializedValue(const QoreAOTBinaryReader& reader,
 
         case QoreAOTValueTag::VT_CHAR:
             return skip_fixed(4, "char value");
+
+        case QoreAOTValueTag::VT_AMBIENT_DATE:
+            // The AOT5 epoch gates tag 23 during structural validation as well as decoding.
+            if (reader.getHeader().version < QORE_AOT_AMBIENT_DATE_VERSION) {
+                error = "ambient date literal in an earlier AOT format";
+                return false;
+            }
+            return skip_fixed(11, "ambient date literal");
 
         case QoreAOTValueTag::VT_ABS_DATE:
             return skip_fixed(16, "absolute date value");
@@ -4334,6 +4344,19 @@ bool QoreAOTBinaryWriter::writeValue(const QoreValue& v) {
                 writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_NOTHING));
                 return true;
             }
+            if (const auto* literal = dynamic_cast<const QoreAmbientDateLiteral*>(dt)) {
+                // Tag 23 is emitted only by writers at or above the AOT5 ambient-date epoch.
+                static_assert(QORE_AOT_BINARY_VERSION >= QORE_AOT_AMBIENT_DATE_VERSION);
+                writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_AMBIENT_DATE));
+                writeU16(literal->year);
+                writeU8(literal->month);
+                writeU8(literal->day);
+                writeU8(literal->hour);
+                writeU8(literal->minute);
+                writeU8(literal->second);
+                writeU32(literal->us);
+                return true;
+            }
             if (dt->isRelative()) {
                 writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_REL_DATE));
                 // For relative dates, store individual components
@@ -4947,6 +4970,7 @@ static void qore_aot_trace_metadata_decompress(const uint8_t* input, const char*
 }
 
 bool QoreAOTBinaryReader::open(const uint8_t* in_data, uint32_t in_size, std::string& error, bool verify_checksum) {
+    ambient_literal_zone.reset();
     section_stored_sizes.clear();
     // the metadata of an earlier open stays with the other readers that share it (qore#6702)
     decoded.reset();
@@ -5636,6 +5660,28 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                 return QoreValue();
             }
             return QoreValue::makeStringValue(str, len, QEM.findCreate(enc_name));
+        }
+
+        case QoreAOTValueTag::VT_AMBIENT_DATE: {
+            // AOT5 introduced tag 23. Check its epoch before consuming any civil fields.
+            if (getHeader().version < QORE_AOT_AMBIENT_DATE_VERSION || end - ptr < 11) {
+                error = "invalid ambient date literal record";
+                return QoreValue();
+            }
+            int year = readU16(ptr);
+            int month = *ptr++;
+            int day = *ptr++;
+            int hour = *ptr++;
+            int minute = *ptr++;
+            int second = *ptr++;
+            uint32_t us = readU32(ptr);
+            if (year > 9999 || month > 99 || day > 99 || hour > 99 || minute > 99 || second > 99 || us > 999999) {
+                error = "invalid civil fields in ambient date literal";
+                return QoreValue();
+            }
+            const AbstractQoreZoneInfo* zone = ambient_literal_zone ? *ambient_literal_zone
+                : (loading_pgm ? loading_pgm->currentTZ() : currentTZ());
+            return QoreValue(DateTimeNode::makeAbsolute(zone, year, month, day, hour, minute, second, us));
         }
 
         case QoreAOTValueTag::VT_ABS_DATE: {
@@ -11003,6 +11049,7 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     //   bit  2 = signature literally has the `...` ellipsis (sig->hasVarargs())
     //   bit  3 = callable type-parameter declarations follow parse options
     //   bit  4 = the declared functional domains (i64) follow the parse options (v33)
+    //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED; v55, qore#7899)
     //   bit 15 = format marker: "bits 2+ are meaningful" (new-format qmod)
     //
     // Bits 0 and 2 together let the reader separate two distinct
@@ -11053,6 +11100,14 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     int64 declared_domain = uvb ? uvb->getDeclaredDomain() : QDOM_DEFAULT;
     if (declared_domain) {
         flags |= 0x0010;
+    }
+    // bit 5: the variant is declared deprecated: a call to it from code parsed against the image gives the same
+    // DEPRECATED warning as a call to the variant parsed from source (qore#7899); written only into images of a
+    // format that has it (v55)
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_DEPRECATED_VARIANT_VERSION) {
+        if (v->getFlags() & QCF_DEPRECATED) {
+            flags |= QORE_AOT_SIG_FLAG_DEPRECATED;
+        }
     }
     writer.writeU16(flags);
 
@@ -13065,13 +13120,9 @@ bool qoreAOTWriteDefaultArgValuePayload(QoreAOTBinaryWriter& writer, const QoreV
         param_name, error, parent_locals);
 }
 
-//! Lower a closure variant to IR for serialization
-/** Follows the same pattern as buildContextForVariant() in QoreAOTRuntime.cpp.
-    @param variant the closure variant to lower
-    @param error_out optional detailed error destination
-    @return heap-allocated IR function, or nullptr on failure (caller owns)
-*/
-QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, std::string* error_out) {
+//! Lowers a closure with terminating throws, or with debugger continuations using the native slot layout.
+static QoreIRFunction* lowerAOTClosureIR(const UserClosureVariant* variant, std::string* error_out,
+        std::unique_ptr<QoreIRFunction> native_ir = nullptr) {
     StatementBlock* sb = const_cast<UserClosureVariant*>(variant)->getStatementBlock();
     if (!sb) {
         if (error_out) {
@@ -13081,6 +13132,16 @@ QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, 
     }
 
     auto* ir = new QoreIRFunction("<closure>");
+
+    ir->native_throw_terminates = !native_ir;
+    if (native_ir) {
+        // The runtime binds the native closure's slots by index to the serialized IR. Keep the native slots
+        // as a prefix before lowering any debugger-only paths, including the handlers in those paths.
+        ir->local_var_slots = native_ir->local_var_slots;
+        ir->max_local_slot_id = native_ir->max_local_slot_id;
+        // The native graph owns the synthetic parameters of its background helpers in that prefix.
+        ir->native_throw_body = std::move(native_ir);
+    }
 
     // Record pre-instantiated locals from signature
     const UserSignature* sig = const_cast<UserClosureVariant*>(variant)->getUserSignature();
@@ -13257,16 +13318,11 @@ bool qoreAOTClosureOwnsLocal(const QoreIRFunction* closure_ir, const LocalVar* l
     if (closure_ir->pre_instantiated_locals.count(var_ptr)) {
         return true;
     }
-    // a parameter of a background helper of the closure is the helper's own variable, not a capture
-    bool helper_param = false;
-    qoreAOTForEachBackgroundHelperParam(*closure_ir, [lv, &helper_param](const LocalVar* param) {
-        if (param == lv) {
-            helper_param = true;
-            return false;
-        }
-        return true;
-    });
-    if (helper_param) {
+    // Each lowering owns its own background helper parameters. Both sets can have slots in the image.
+    auto other_param = [lv](const LocalVar* param) { return param != lv; };
+    if (!qoreAOTForEachBackgroundHelperParam(*closure_ir, other_param)
+            || (closure_ir->native_throw_body
+                && !qoreAOTForEachBackgroundHelperParam(*closure_ir->native_throw_body, other_param))) {
         return true;
     }
     for (const LocalVar* body_lv : closure_ir->all_body_locals) {
@@ -13358,6 +13414,25 @@ bool qoreAOTPrepareClosureIRLocalSlots(QoreIRFunction* closure_ir, const UserSig
         closure_ir->computeSlotIdsAndEmbed();
     }
     return true;
+}
+
+//! Returns the closure IR for the image, including the continuation of a throw that the debugger dismisses.
+QoreIRFunction* lowerClosureForSerialization(const UserClosureVariant* variant, std::string* error_out) {
+    std::unique_ptr<QoreIRFunction> native(lowerAOTClosureIR(variant, error_out));
+    if (!native || !native->needs_separate_debug_ir) {
+        return native.release();
+    }
+    // The capture used only by an on_exit handler can have no slot until native lowering finishes. On the
+    // dismissal path the same handler is also lowered inline, where it can get a slot before argv (#5825).
+    // UserClosureVariant::parseInit records the owning closure together with its lexical captures.
+    auto* owner = const_cast<UserClosureFunction*>(static_cast<const UserClosureFunction*>(variant->getSourceFunction()));
+    if (!qoreAOTPrepareClosureIRLocalSlots(native.get(), variant->getUserSignature(), owner->getVList())) {
+        if (error_out) {
+            *error_out = "cancelled while preparing native closure slots";
+        }
+        return nullptr;
+    }
+    return lowerAOTClosureIR(variant, error_out, std::move(native));
 }
 
 bool qoreAOTWriteClosureCaptures(QoreAOTBinaryWriter& writer, const LVarSet* vlist,
@@ -13513,6 +13588,150 @@ static const QoreProgramLocation* qore_aot_call_expr_location(const AbstractQore
     unless the payload is written for a digest (QoreAOTBinaryWriter::omit_source_locations) or the call is written
     as GENERIC_EVAL, which its readers recognize as the first byte of an expression.
 */
+bool qore_aot_write_global_varref(QoreAOTBinaryWriter& writer, const Var* global_var,
+        const char* fallback_name, const std::vector<AOTGlobalSlotId>& parent_globals) {
+    if (!global_var) {
+        return false;
+    }
+    // First pass: match by exact Var* pointer identity so namespaced globals (whose AOTGlobalSlotId::name is
+    // namespace-qualified, while global_var->getName() is unqualified) always bind to the right slot and beat any
+    // earlier name-only entry.
+    for (size_t i = 0; i < parent_globals.size(); ++i) {
+        if (parent_globals[i].global_var == global_var) {
+            writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
+            writer.writeStringRef(std::to_string(i).c_str());
+            return true;
+        }
+    }
+    // Second pass: fall back to a name-only slot entry when no exact pointer match exists.
+    const char* var_name = global_var->getName();
+    if (var_name && *var_name) {
+        for (size_t i = 0; i < parent_globals.size(); ++i) {
+            if (!parent_globals[i].global_var && parent_globals[i].name == var_name) {
+                writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
+                writer.writeStringRef(std::to_string(i).c_str());
+                return true;
+            }
+        }
+    }
+    // Member defaults and other non-function payloads do not have a SLOT_MAP global table.
+    // Preserve the global variable identity by name so the loader can resolve it in the target
+    // program namespace instead of falling back to EXPR_TREE.
+    const char* gname = (fallback_name && *fallback_name) ? fallback_name : var_name;
+    if (!gname || !*gname) {
+        return false;
+    }
+    std::string ref = "name:";
+    ref += gname;
+    writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
+    writer.writeStringRef(ref.c_str());
+    return true;
+}
+
+static bool write_local_varref(QoreAOTBinaryWriter& writer, const VarRefNode* varref,
+        const std::vector<AOTLocalSlotId>& parent_locals) {
+    // Look up the local slot index using pointer identity first (handles
+    // same-named variables in different scopes), then fall back to name
+    const void* var_ptr = varref->ref.id;
+    if (var_ptr) {
+        for (size_t i = 0; i < parent_locals.size(); ++i) {
+            if (parent_locals[i].local_var_ptr == var_ptr) {
+                writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
+                writer.writeStringRef(std::to_string(i).c_str());
+                return true;
+            }
+        }
+    }
+    for (size_t i = 0; i < parent_locals.size(); ++i) {
+        if (varref->getName() && parent_locals[i].name == varref->getName()) {
+            writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
+            writer.writeStringRef(std::to_string(i).c_str());
+            return true;
+        }
+    }
+    std::string top_ref;
+    if (qore_aot_top_level_local_ref(writer, varref, top_ref)) {
+        writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
+        writer.writeStringRef(top_ref.c_str());
+        return true;
+    }
+    return false;
+}
+
+bool qore_aot_write_parse_ref_lvalue(QoreAOTBinaryWriter& writer, const QoreValue& lv_expr,
+        const std::vector<AOTLocalSlotId>& parent_locals,
+        const std::vector<AOTGlobalSlotId>& parent_globals,
+        const AOTConstantReverseMap* const_reverse_map) {
+    // Check whether the lvalue root is a VarRefNewObjectNode (global/thread-local or local/closure).
+    // Outside PARSE_REF, classifyAndWriteExpr() serializes VarRefNewObjectNode as a plain constructor
+    // (for VrnConstruct); inside PARSE_REF, dropping the VarRefNode loses the variable binding:
+    // - For global/thread-local roots (e.g., \our Foo g() or \our Foo g().v), encode as
+    //   ASSIGN(GLOBAL_VARREF, constructor) using existing AOTExprKind tags (unambiguous because Qore
+    //   forbids taking a reference to an assignment expression, qore#8291).
+    // - For local/closure roots (e.g., \hash<string, int> h().a or \list<int> l()[0]), interpreter
+    //   ParseReferenceNode::doPartialEval() binds the captured local/closure storage directly without
+    //   running the constructor, so encode the root as LOCAL_VARREF (qore#8291).
+    auto has_vrn_root = [](QoreValue cur) -> bool {
+        while (cur.hasNode()) {
+            if (auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(cur.getInternalNode())) {
+                qore_var_t vtype = vrn->getType();
+                if ((vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) && vrn->ref.var != nullptr) {
+                    return true;
+                }
+                if ((vtype == VT_LOCAL || vtype == VT_LOCAL_TS || vtype == VT_CLOSURE) && vrn->ref.id != nullptr) {
+                    return true;
+                }
+                return false;
+            }
+            if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(cur.getInternalNode())) {
+                cur = sq->getLeft();
+                continue;
+            }
+            if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(cur.getInternalNode())) {
+                cur = hd->getLeft();
+                continue;
+            }
+            return false;
+        }
+        return false;
+    };
+
+    if (!has_vrn_root(lv_expr)) {
+        return classifyAndWriteExpr(writer, lv_expr, parent_locals, parent_globals, const_reverse_map);
+    }
+
+    if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(lv_expr.getInternalNode())) {
+        writer.writeU8(static_cast<uint8_t>(AOTExprKind::HASH_DEREF));
+        if ((writer.feature_flags & QORE_AOT_FEAT_HASH_DEREF_TYPEINFO) != 0) {
+            writer.writeStringRef(qore_get_aot_serializable_type_path(hd->getTypeInfo()).c_str());
+        }
+        return qore_aot_write_parse_ref_lvalue(writer, hd->getLeft(), parent_locals, parent_globals,
+                const_reverse_map)
+            && classifyAndWriteExpr(writer, hd->getRight(), parent_locals, parent_globals, const_reverse_map);
+    }
+
+    if (auto* sq = dynamic_cast<const QoreSquareBracketsOperatorNode*>(lv_expr.getInternalNode())) {
+        writer.writeU8(static_cast<uint8_t>(AOTExprKind::SQUARE_BRACKET));
+        return qore_aot_write_parse_ref_lvalue(writer, sq->getLeft(), parent_locals, parent_globals,
+                const_reverse_map)
+            && classifyAndWriteExpr(writer, sq->getRight(), parent_locals, parent_globals, const_reverse_map);
+    }
+
+    auto* vrn = dynamic_cast<const VarRefNewObjectNode*>(lv_expr.getInternalNode());
+    assert(vrn);
+    qore_var_t vtype = vrn->getType();
+    if (vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) {
+        assert(vrn->ref.var);
+        writer.writeU8(static_cast<uint8_t>(AOTExprKind::ASSIGN));
+        if (!qore_aot_write_global_varref(writer, vrn->ref.var, vrn->getName(), parent_globals)) {
+            return false;
+        }
+        return classifyAndWriteExpr(writer, lv_expr, parent_locals, parent_globals, const_reverse_map);
+    }
+    assert((vtype == VT_LOCAL || vtype == VT_LOCAL_TS || vtype == VT_CLOSURE) && vrn->ref.id);
+    return write_local_varref(writer, vrn, parent_locals);
+}
+
 bool classifyAndWriteExpr(QoreAOTBinaryWriter& writer, const QoreValue& expr,
         const std::vector<AOTLocalSlotId>& parent_locals,
         const std::vector<AOTGlobalSlotId>& parent_globals,
@@ -13891,64 +14110,12 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     if (auto* varref = dynamic_cast<const VarRefNode*>(node)) {
         if (varref->getType() == VT_LOCAL || varref->getType() == VT_LOCAL_TS ||
                 varref->getType() == VT_CLOSURE) {
-            // Look up the local slot index using pointer identity first (handles
-            // same-named variables in different scopes), then fall back to name
-            const void* var_ptr = varref->ref.id;
-            bool found = false;
-            // First pass: match by pointer identity (exact match)
-            if (var_ptr) {
-                for (size_t i = 0; i < parent_locals.size(); ++i) {
-                    if (parent_locals[i].local_var_ptr == var_ptr) {
-                        writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
-                        writer.writeStringRef(std::to_string(i).c_str());
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            // Second pass: fall back to name match (for cases where pointer isn't available)
-            if (!found) {
-                for (size_t i = 0; i < parent_locals.size(); ++i) {
-                    if (varref->getName() && parent_locals[i].name == varref->getName()) {
-                        writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
-                        writer.writeStringRef(std::to_string(i).c_str());
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            if (found) {
-                return true;
-            }
-            std::string top_ref;
-            if (qore_aot_top_level_local_ref(writer, varref, top_ref)) {
-                writer.writeU8(static_cast<uint8_t>(AOTExprKind::LOCAL_VARREF));
-                writer.writeStringRef(top_ref.c_str());
+            if (write_local_varref(writer, varref, parent_locals)) {
                 return true;
             }
         } else if (varref->getType() == VT_GLOBAL || varref->getType() == VT_THREAD_LOCAL) {
-            Var* global_var = varref->ref.var;
-            if (global_var) {
-                // Find the global slot index by name
-                for (size_t i = 0; i < parent_globals.size(); ++i) {
-                    if (parent_globals[i].name == global_var->getName()) {
-                        writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                        writer.writeStringRef(std::to_string(i).c_str());
-                        return true;
-                    }
-                }
-                // Member defaults and other non-function payloads do not have
-                // a SLOT_MAP global table.  Preserve the global variable
-                // identity by name so the loader can resolve it in the target
-                // program namespace instead of falling back to EXPR_TREE.
-                const char* name = global_var->getName();
-                if (name && *name) {
-                    std::string ref = "name:";
-                    ref += name;
-                    writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                    writer.writeStringRef(ref.c_str());
-                    return true;
-                }
+            if (qore_aot_write_global_varref(writer, varref->ref.var, nullptr, parent_globals)) {
+                return true;
             }
         }
     }
@@ -14681,7 +14848,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     if (auto* prn = dynamic_cast<const ParseReferenceNode*>(node)) {
         writer.writeU8(static_cast<uint8_t>(AOTExprKind::PARSE_REF));
         writeTypePathRef(writer, prn->getTypeInfo());
-        return write_inline_expr(prn->getLVExp());
+        return qore_aot_write_parse_ref_lvalue(writer, prn->getLVExp(), parent_locals, parent_globals,
+            const_reverse_map);
     }
 
     // NewHashDeclNode: hashdecl construction (e.g., <StatInfo>{"size": 1})
@@ -16778,7 +16946,8 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
         uint32_t written = 0;
         for (const auto& inst : func.blocks[b]->instructions) {
             if (func.catch_exit_depths.count(inst.get()) || func.catch_cleanup_results.count(inst.get())
-                    || inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None) {
+                    || inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None
+                    || qore_ir_is_exception_only_release(*inst)) {
                 if (written > UINT16_MAX) {
                     qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has a catch cleanup "
                         "beyond the instructions that a block can have in the AOT format");
@@ -16824,7 +16993,70 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
             }
         }
     }
-    return writeTable(exit_restores);
+    if (!writeTable(exit_restores)) {
+        return false;
+    }
+    // the values that the frame's exit releases before the iterator of a fold
+    // (QoreIRIteratorCreateInstruction::exit_release_values), which the IR interpreter that runs a module's debug IR
+    // releases as the IR that it was made from does (qore#7930); only an iterator that the exit releases has them
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION) {
+        // and the temporaries of a fold's expression, which it releases before them (qore#7976)
+        std::vector<std::tuple<uint16_t, uint16_t, const QoreIRIteratorCreateInstruction*>> releases;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get());
+                if (!create || (create->exit_release_values.empty() && create->exit_release_temps.empty())) {
+                    continue;
+                }
+                // the reader takes them only for an iterator that the exit releases before the handlers
+                if (create->restore_on_exception_exit != QoreIRExceptionExitRestore::BeforeHandlers) {
+                    qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has exit releases for "
+                        "an iterator that the frame's exit does not release before the handlers");
+                    return false;
+                }
+                auto p = pos.find(inst.get());
+                if (p == pos.end()) {
+                    continue;
+                }
+                if (create->exit_release_values.size() > UINT16_MAX || create->exit_release_temps.size() > UINT16_MAX) {
+                    qoreAOTSetExprSerializationError("the IR of function '" + func.name + "' has an iterator with "
+                        "more exit releases than the AOT format can record");
+                    return false;
+                }
+                releases.emplace_back(p->second.first, p->second.second, create);
+            }
+        }
+        std::sort(releases.begin(), releases.end());
+        writer.writeU32(static_cast<uint32_t>(releases.size()));
+        for (const auto& [block, inst, create] : releases) {
+            writer.writeU16(block);
+            writer.writeU16(inst);
+            for (const std::vector<QoreIRValue>* values : {&create->exit_release_values, &create->exit_release_temps}) {
+                writer.writeU16(static_cast<uint16_t>(values->size()));
+                for (const QoreIRValue& v : *values) {
+                    writer.writeU32(v.id);
+                }
+            }
+        }
+    }
+    // the releases of the exception cleanup of a functional operator (QoreIRInstruction::exception_cleanup_release),
+    // which are no uses of the values that they release for the IR interpreter's analysis: a Phi then takes over the
+    // first element of a fold over an iterator and each accumulator, as in the IR that the debug IR was made from,
+    // which releases the first element when the next accumulator replaces it (qore#7975)
+    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION) {
+        std::unordered_map<const QoreIRInstruction*, uint32_t> cleanup_releases;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (qore_ir_is_exception_only_release(*inst)) {
+                    cleanup_releases.emplace(inst.get(), 1);
+                }
+            }
+        }
+        if (!writeTable(cleanup_releases)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // ---- Namespace Deserialization (Phase 4) ----
@@ -20814,6 +21046,7 @@ static bool readAndSetupVariantSignature(
         UserVariantBase* uvb,
         bool& sig_has_ellipsis,
         bool& needs_extra_args_flag,
+        bool& deprecated,
         int& entry_first_line,
         int& entry_last_line,
         QoreParseOptions& variant_parse_options,
@@ -20844,6 +21077,8 @@ static bool readAndSetupVariantSignature(
     //   bit  1 = is_user
     //   bit  2 = signature literally has `...` (sig->hasVarargs())
     //   bit  3 = callable type-parameter declarations follow parse options
+    //   bit  4 = the declared functional domains follow the parse options
+    //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED, returned in deprecated)
     //   bit 15 = new-format marker — bits 2+ are meaningful
     //
     // Pre-marker qmods used bit 0 as the OR of both concepts, and
@@ -20855,6 +21090,8 @@ static bool readAndSetupVariantSignature(
     bool bit0 = (sig_flags & 0x0001) != 0;
     bool bit2 = (sig_flags & 0x0004) != 0;
     bool has_callable_type_params = reader.getHeader().version >= 10 && (sig_flags & 0x0008);
+    deprecated = new_format && reader.getHeader().version >= QORE_AOT_DEPRECATED_VARIANT_VERSION
+        && (sig_flags & QORE_AOT_SIG_FLAG_DEPRECATED) != 0;
     if (new_format) {
         // bit 2 tells us precisely whether the signature had `...`;
         // bit 0 - bit 2 is the QCF_USES_EXTRA_ARGS flag alone.
@@ -21407,6 +21644,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
 
             bool sig_has_ellipsis = false;
             bool needs_extra_args_flag = false;
+            bool deprecated = false;
             int entry_first_line = 0;
             int entry_last_line = 0;
             QoreParseOptions variant_parse_options;
@@ -21414,7 +21652,7 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
                 uses_type_table ? &type_table_resolved : nullptr;
             const std::vector<const char*>* tp = uses_type_table ? &type_table_paths : nullptr;
             if (!readAndSetupVariantSignature(reader, type_resolver, pgm, ptr, end,
-                    ufv, sig_has_ellipsis, needs_extra_args_flag, entry_first_line,
+                    ufv, sig_has_ellipsis, needs_extra_args_flag, deprecated, entry_first_line,
                     entry_last_line, variant_parse_options, error, nullptr, tt, tp)
                     || qore_aot_section_overrun(bounds, "FUNCTIONS", error)) {
                 // variant ownership transfers to addPendingVariant or cleanup
@@ -21434,6 +21672,10 @@ bool QoreAOTBinaryDeserializer::deserializeFunctions(std::string& error) {
             // can still route callers passing extra args here.
             if (needs_extra_args_flag) {
                 ufv->setFlag(QCF_USES_EXTRA_ARGS);
+            }
+            // a call to a deprecated variant gives a DEPRECATED warning as with the source (qore#7899)
+            if (deprecated) {
+                ufv->setFlag(QCF_DEPRECATED);
             }
 
             // since v25 the variant flags record whether each variant is exported (a function can have public and
@@ -21612,6 +21854,7 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
 
             bool sig_has_ellipsis = false;
             bool needs_extra_args_flag = false;
+            bool deprecated = false;
             int entry_first_line = 0;
             int entry_last_line = 0;
             QoreParseOptions variant_parse_options;
@@ -21623,7 +21866,7 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
                 uses_type_table ? &type_table_resolved : nullptr;
             const std::vector<const char*>* tp = uses_type_table ? &type_table_paths : nullptr;
             if (!readAndSetupVariantSignature(reader, type_resolver, pgm, ptr, end,
-                    umv, sig_has_ellipsis, needs_extra_args_flag, entry_first_line,
+                    umv, sig_has_ellipsis, needs_extra_args_flag, deprecated, entry_first_line,
                     entry_last_line, variant_parse_options, error, qc, tt, tp)
                     || qore_aot_section_overrun(bounds, "METHODS", error)) {
                 delete mvb;
@@ -21642,6 +21885,10 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
             // rethrow $1.err, ...`).
             if (needs_extra_args_flag) {
                 mvb->setFlag(QCF_USES_EXTRA_ARGS);
+            }
+            // a call to a deprecated method variant gives a DEPRECATED warning as with the source (qore#7899)
+            if (deprecated) {
+                mvb->setFlag(QCF_DEPRECATED);
             }
 
             // Collect BCA (Base Class Constructor Arguments) raw blob data
@@ -21876,7 +22123,7 @@ bool QoreAOTBinaryDeserializer::importInheritedMembersOf(uint32_t i, std::string
     qore_class_private* priv = qore_class_private::get(*qc);
     // initializeMembers() recurses to the base classes whose members are not yet imported, and stops while the
     // parse stack reserve remains (issue #6047); no parse reports that here, so the load fails with the error
-    if (q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+    if (q_thread_parse_stack_reserve_exceeded()) {
         thread_stack_exceeded = true;
         error = QORE_PARSE_STACK_DESC;
         return false;
@@ -23411,13 +23658,25 @@ void applyModulePathListsToProgram(QoreProgram* pgm,
         }
         return false;
     };
+    // the compiled directives of code whose Program is not trusted are that code's choice, as
+    // applyModulePathDirective() records them when they are parsed (qore#7908); a directory is marked before it is
+    // added, so that it is never searched unmarked
+    const bool tenant = !pp->library_module && qore_program_code_is_untrusted(pgm);
+    // another thread can search the module path for the Program or copy its lists meanwhile
+    AutoLocker al(pp->module_path_lock);
     for (const std::string& p : prepended) {
         if (!has(pp->prepended_module_paths, p)) {
+            if (tenant) {
+                pp->tenant_module_paths.insert(p);
+            }
             pp->prepended_module_paths.push_back(p);
         }
     }
     for (const std::string& p : appended) {
         if (!has(pp->appended_module_paths, p)) {
+            if (tenant) {
+                pp->tenant_module_paths.insert(p);
+            }
             pp->appended_module_paths.push_back(p);
         }
     }

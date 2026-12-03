@@ -1,0 +1,100 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a library module of the test datasource-chooser-caller-domains.qtest (qore#7910): it creates and configures
+# datasources for its caller, as library modules such as DbDataProvider do from a connection string that the caller
+# gives
+
+%modern
+
+module ChooserLib7910 {
+    version = "1.0";
+    desc = "test library module that creates datasources for its caller (qore#7910)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ChooserLib7910 {
+#! creates a datasource from a connection string that the caller gives
+public Datasource sub make_ds(string str) {
+    return new Datasource(str);
+}
+
+#! creates a pool from a connection string that the caller gives
+public DatasourcePool sub make_pool(string str) {
+    return new DatasourcePool(str);
+}
+
+#! sets the database name of a datasource for the caller
+public nothing sub set_db(Datasource ds, string db) {
+    ds.setDBName(db);
+}
+
+#! copies a datasource for the caller
+public Datasource sub copy_ds(Datasource ds) {
+    return ds.copy();
+}
+
+#! creates a datasource inside a system-policy barrier of this module's code
+/** @return the datasource (key \c ds) and what SandboxManager::isCallerRestricted() answers for the filesystem, network
+    and external process domains at the same point (keys \c no_filesystem, \c no_network and
+    \c no_external_process)
+*/
+public hash<auto> sub make_ds_barrier(string str) {
+    return SandboxManager::callWithSystemPolicy(hash<auto> sub () {
+        return {
+            "ds": new Datasource(str),
+            "no_filesystem": SandboxManager::isCallerRestricted(DOM_FILESYSTEM),
+            "no_network": SandboxManager::isCallerRestricted(DOM_NETWORK),
+            "no_external_process": SandboxManager::isCallerRestricted(DOM_EXTERNAL_PROCESS),
+        };
+    });
+}
+
+#! creates datasources from values that its caller gives; a host lends an object of it to restricted code
+public class Maker {
+    #! creates a datasource from a connection string that the caller gives
+    Datasource make(string str) {
+        return new Datasource(str);
+    }
+
+    #! creates a datasource from the connection string that the caller's callback returns
+    Datasource viaCallback(code c) {
+        return new Datasource(c());
+    }
+
+    #! returns an object of this module that keeps the connection string that the caller gives
+    Holder makeHolder(string str) {
+        return new Holder(str);
+    }
+}
+
+#! keeps a connection string and creates datasources from it
+public class Holder {
+    private:internal {
+        string str;
+    }
+
+    constructor(string str) {
+        self.str = str;
+    }
+
+    #! creates a datasource from the connection string that it keeps
+    Datasource get() {
+        return new Datasource(str);
+    }
+}
+
+#! creates a datasource in a trusted build that this module's initialization created
+public Datasource sub make_ds_trusted_build(string str) {
+    return TrustedBuild7910::build(str);
+}
+}
+
+#! the trusted build of the module, created when the class's static members are initialized, during trusted startup
+class TrustedBuild7910 {
+    public {
+        static code build = SandboxManager::createTrustedBuildCall(\ChooserLib7910::make_ds());
+    }
+}

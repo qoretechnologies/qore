@@ -109,6 +109,10 @@ DLLLOCAL void qore_type_info_destroyed(const QoreTypeInfo* ti);
 DLLLOCAL bool qore_type_info_is_live(const QoreTypeInfo* ti);
 #endif
 
+//! Returns true if \a p, a list (\a t is NT_LIST) or a hash (NT_HASH), was freed under a weak reference, or is a copy
+//! of one, which a type takes as no value (qore#7760); defined inline in qore/intern/QoreContainerFreed.h
+DLLLOCAL inline bool qore_container_is_freed(const AbstractQoreNode* p, qore_type_t t);
+
 class QoreTypeInfo {
 public:
     const q_return_vec_t return_vec;
@@ -235,24 +239,54 @@ public:
     //! returns true if \a ti is a union with an enum type that accepts the enum value \a n (qore#6277, qore#6407)
     DLLLOCAL static bool unionHasEnumTypeFor(const QoreTypeInfo* ti, const QoreValue& n);
 
+    //! the fast path of the parameters of every call (see acceptInputParam()); left to the compiler to inline, as an
+    //! inlining forced at every caller costs the calls of scalar parameters more
+    /** An object is always checked, as before; a list or hash is accepted only if it was not freed under a weak
+        reference, which a type takes as no value (qore#7760): the spec that matches tells whether to check it
+        (QoreAcceptSpec::fast_accept), so that a scalar value and an object cost what they did, and the check is one
+        inline load of the container's state (qore_container_is_freed())
+    */
     DLLLOCAL bool acceptsRuntimeValueWithoutFilter(const QoreValue& n) const {
         if (n.isEnum()) {
             return false;
         }
 
         qore_type_t t = n.getType();
+        // an object is always checked
         if (t == NT_OBJECT) {
             return false;
         }
 
         for (const QoreAcceptSpec& as : accept_vec) {
-            // a typed callable checks the signature of the callable with the map of its specs (qore#6660)
-            if (!as.map && as.spec.isRuntimeBaseType(t)) {
-                return true;
+            // a plain type without a map (a typed callable checks the signature of the callable with the map of its
+            // specs, qore#6660)
+            if (as.fast_t == t) {
+                return as.fast_accept || !qore_container_is_freed(n.getPtr(), t);
             }
         }
         return false;
     }
+
+    //! Returns false if a value of base type \a t cannot be a value that a type takes as no value (see isDeadValue())
+    /** true for every type from NT_LIST on, so that a scalar value costs one comparison: only an object, a list and a
+        hash can be such a value
+    */
+    DLLLOCAL static constexpr bool mayBeDeadType(qore_type_t t) {
+        static_assert(NT_HASH == NT_LIST + 1 && NT_OBJECT == NT_LIST + 2);
+        return t >= NT_LIST;
+    }
+
+    //! Returns true if \a n is a value that a type takes as no value (qore#7760)
+    /** A deleted object, held by a strong or a weak reference, and a list or hash freed under a weak reference (the
+        empty stand-in read through it, or a copy of one: see qore_list_private::getFreedStandIn()) are no value for a
+        type: a type that accepts no value takes them as no value, and converts them as it converts no value (an
+        optional soft list type gives an empty list, as the soft list type does); any other type, a class type too,
+        raises a type error.
+    */
+    DLLLOCAL static bool isDeadValue(const QoreValue& n);
+
+    //! Returns true if \a n, whose base type is \a t, is a value that a type takes as no value (see isDeadValue())
+    DLLLOCAL static bool isDeadValue(const QoreValue& n, qore_type_t t);
 
     //! Returns true if this is a typed callable type (code<...> or *code<...>; see QoreComplexCodeTypeInfo)
     /** A flag that the constructor of QoreComplexCodeTypeInfo sets, so that the type comparisons can ask it on every
@@ -1295,6 +1329,15 @@ public:
         return hasType(second);
     }
 
+    //! Returns true if the value can be stored as it is in a slot of type \a ti without the slot's type check: its type
+    //! is a subset of \a ti, and it is not a value that a type takes as no value (see isDeadValue())
+    /** a deleted object, or a list or hash freed under a weak reference, has the type of its class or container, but
+        is no value for the slot's type, which checks it (qore#7760)
+    */
+    DLLLOCAL static bool storesValueUnchecked(const QoreTypeInfo* ti, const QoreValue& n) {
+        return superSetOf(ti, n.getTypeInfo()) && !(n.isPointer() && isDeadValue(n));
+    }
+
     // returns true if first's output is a superset of second's output with a strict interpretation that the order of return declarations must also be the same
     DLLLOCAL static bool outputSuperSetOf(const QoreTypeInfo* first, const QoreTypeInfo* second) {
         if (!hasType(first))
@@ -1516,6 +1559,13 @@ public:
     DLLLOCAL void acceptInputIntern(ExceptionSink* xsink, const char* arg_type, bool obj, int param_num,
             const char* param_name, QoreValue& n, LexicalSemanticPolicy policy, LValueHelper* lvhelper = nullptr,
             q_lvalue_vts_e vts = QLVTS_None) const;
+
+    //! accepts a value that the type takes as no value (see isDeadValue()): as no value, which is then accepted as
+    //! any other value, or with a type error if the type does not accept no value
+    template <typename FilterPolicy>
+    DLLLOCAL __attribute__((noinline, cold)) void acceptDeadValue(ExceptionSink* xsink, const char* arg_type,
+            bool obj, int param_num, const char* param_name, QoreValue& n, LValueHelper* lvhelper,
+            FilterPolicy policy) const;
 
     //! As acceptInputIntern() for the lvalue of a weak (:=) or opaque (@=) assignment (qore#7619)
     /** The conversion of a value that is not a list that gives a list (a softlist type wraps the value in a new list,
@@ -5218,6 +5268,16 @@ DLLLOCAL const QoreTypeInfo* qore_get_signature_type_parameter_type(const UserSi
     @param ti2 a second type being destroyed (the or-nothing variant); may be nullptr
 */
 DLLLOCAL void qore_purge_derived_types(const void* owner, const QoreTypeInfo* ti1, const QoreTypeInfo* ti2);
+
+//! Returns true if a derived type or an entry of a generic type cache is keyed by \a owner, \a ti1 or \a ti2
+/** If not, qore_purge_derived_types() purges nothing for them and allocates no memory (qore#7708).  Allocates no
+    memory itself.
+
+    @param owner a class, hashdecl or signature, as for qore_purge_derived_types(); may be nullptr
+    @param ti1 a type; may be nullptr
+    @param ti2 a second type; may be nullptr
+*/
+DLLLOCAL bool qore_derived_types_keyed(const void* owner, const QoreTypeInfo* ti1, const QoreTypeInfo* ti2);
 
 
 //! What a generic cache removed, released after every lock is released

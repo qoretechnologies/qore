@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%allow-debugger
+
+# Each case replaces a local or a parameter of a frame with set_local_var_value() from code that the frame calls and
+# prints what the frame then reads; a case that is refused prints the error: AOT-compiled code keeps some variables in
+# native code and refuses to set them (AOT-FRAME-ERROR), and must never keep the old value of a variable that was set
+# (qore#8030)
+
+class Base {
+    int next(int v) {
+        return v + 1;
+    }
+}
+
+class Derived inherits Base {
+    int next(int v) {
+        return v + 10;
+    }
+}
+
+# replaces its caller's "receiver" with a Derived object
+class Replacer inherits Base {
+    int next(int v) {
+        set_local_var_value(1, "receiver", new Derived());
+        return v + 1;
+    }
+}
+
+# replaces the named variable of its caller's frame
+sub replaceLocal(string name, auto value) {
+    set_local_var_value(1, name, value);
+}
+
+# an optional receiver parameter replaced by the first call of the loop
+int sub optionalReceiver(*Base receiver) {
+    int sum = 0;
+    for (int i = 0; i < 6; ++i) {
+        sum += receiver.next(0);
+    }
+    return sum;
+}
+
+# a receiver parameter replaced by the first call of the loop: the call is made to Replacer::next(), an override of
+# the method that the code calls
+int sub receiver(Base receiver) {
+    int sum = 0;
+    for (int i = 0; i < 6; ++i) {
+        sum += receiver.next(0);
+    }
+    return sum;
+}
+
+# a receiver body local replaced by the first call of the loop
+int sub localReceiver() {
+    Base receiver = new Replacer();
+    int sum = 0;
+    for (int i = 0; i < 6; ++i) {
+        sum += receiver.next(0);
+    }
+    return sum;
+}
+
+# a body local replaced by a callee called through call_function()
+auto sub bodyLocal(auto v) {
+    auto payload = 17;
+    call_function("replaceLocal", "payload", v);
+    return payload;
+}
+
+# a parameter replaced by a callee called through call_function()
+auto sub param(auto payload, auto v) {
+    call_function("replaceLocal", "payload", v);
+    return payload;
+}
+
+# an object parameter replaced by a callee called through call_function()
+auto sub objectParam(Base payload) {
+    call_function("replaceLocal", "payload", new Derived());
+    return payload.next(0);
+}
+
+# a body local replaced by a callee called directly
+auto sub directBodyLocal(auto v) {
+    auto payload = 17;
+    replaceLocal("payload", v);
+    return payload;
+}
+
+# Replace a typed list with either a plain list of integers or a list of the wrong element type.
+# The next indexed update and append must use the installed value, or the original after a refusal.
+bool sub typedList(list replacement, bool accepted) {
+    list<int> values = (17,);
+    list<int> alias = values;
+    bool wrote = False;
+    try {
+        call_function("replaceLocal", "values", replacement);
+        wrote = True;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "RUNTIME-TYPE-ERROR") {
+            rethrow;
+        }
+    }
+    bool typed = values.fullType() == "list<int>";
+    values[0] += 2;
+    push values, 3;
+    return wrote == accepted && typed && values.fullType() == "list<int>"
+        && alias.size() == 1 && alias[0] == 17 && values.size() == 2
+        && values[0] == (accepted ? 43 : 19) && values[1] == 3;
+}
+
+# A refused write to a read-only parameter leaves the original value visible.
+bool sub readOnlyParam(const int payload) {
+    try {
+        call_function("replaceLocal", "payload", 7);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "RUNTIME-READONLY-VIOLATION") {
+            rethrow;
+        }
+        return payload == 5;
+    }
+    return False;
+}
+
+sub run(string name, code c) {
+    try {
+        printf("%s: %y\n", name, c());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s\n", name, ex.err);
+    }
+}
+
+run("optionalReceiver", auto sub () { return optionalReceiver(new Replacer()); });
+run("receiver", auto sub () { return receiver(new Replacer()); });
+run("localReceiver", \localReceiver());
+run("bodyLocal", auto sub () { return call_function("bodyLocal", "x"); });
+run("param", auto sub () { return call_function("param", "initial", 5); });
+run("objectParam", auto sub () { return call_function("objectParam", new Base()); });
+run("directBodyLocal", auto sub () { return directBodyLocal("x"); });
+run("typedListConverted", auto sub () { return call_function("typedList", (41,), True); });
+run("typedListRefused", auto sub () { return call_function("typedList", ("x",), False); });
+run("readOnlyParam", auto sub () { return call_function("readOnlyParam", 5); });

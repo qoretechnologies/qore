@@ -1338,6 +1338,65 @@ for (int i = 0; i < 1; ++i) {
             assertEq(3, getI(p));
             assertEq({"rc": NOTHING}, p.finish());
         }
+        # hit conditions for the first hits (#5568): hit n has i == n - 1, and finish() checks that the thread does
+        # not stop again before the end of the program; blanks are allowed in and around the operator
+        foreach hash<auto> c in ((
+                {"cond": "< 3", "stops": (0, 1)},
+                {"cond": "<3", "stops": (0, 1)},
+                {"cond": "<= 2", "stops": (0, 1)},
+                {"cond": "< = 2", "stops": (0, 1)},
+                {"cond": " <=1 ", "stops": (0,)},
+                {"cond": "<= 5", "stops": (0, 1, 2, 3, 4)},
+                {"cond": "< 1", "stops": ()},
+                {"cond": "<= 0", "stops": ()},
+            )) {
+            DebuggedProgram p(dpc, LoopScript);
+            on_exit p.cleanup();
+            hash<auto> bp = breakAtLoop(p, {"hitCondition": c.cond});
+            list<int> stops = ();
+            for (int j = 0; j < c.stops.size(); ++j) {
+                hash<auto> e = p.runToStop();
+                assertEq(bp.bkptid, e.bkptid, c.cond);
+                push stops, getI(p);
+            }
+            assertEq(c.stops, stops, c.cond);
+            assertEq({"rc": NOTHING}, p.finish(), c.cond);
+            # the hits are counted also when the thread does not stop
+            assertEq(5, dpc.command(sprintf("program/%d/breakpoint//list", p.pgmId))[0].hits, c.cond);
+        }
+        # a logpoint limited to its first hits logs only them, and does not stop the thread
+        foreach string cond in ("<= 2", "< 3") {
+            DebuggedProgram p(dpc, LoopScript);
+            on_exit p.cleanup();
+            dpc.getConsoleOutput();
+            breakAtLoop(p, {"hitCondition": cond, "logMessage": "i={i} total={total}"});
+            assertEq({"rc": NOTHING}, p.finish(), cond);
+            assertEq(("i=0 total=0\n", "i=1 total=0\n"), dpc.getConsoleOutput(), cond);
+        }
+        # negative: an operator without a number, a doubled or reversed operator, a negative number and a number with
+        # trailing characters are refused when they are set, and no breakpoint is created with them
+        {
+            DebuggedProgram p(dpc, LoopScript);
+            on_exit p.cleanup();
+            foreach string cond in ("<", "<=", "< =", "<<3", "=<3", "< -1", "<3x", "<= 2.5", "<>2", "< 2 3") {
+                assertThrows("BREAKPOINT-HIT-CONDITION-ERROR", "invalid hit condition", \breakAtLoop(),
+                    (p, {"hitCondition": cond}), cond);
+            }
+            assertEq((), dpc.command(sprintf("program/%d/breakpoint//list", p.pgmId)));
+            # and on an existing breakpoint, which keeps its valid hit condition
+            hash<auto> bp = breakAtLoop(p, {"hitCondition": "<= 2"});
+            string cmd = sprintf("program//breakpoint/%d/hitcondition/", bp.bkptid);
+            foreach string cond in ("<", "=<3", "< -1") {
+                assertThrows("BREAKPOINT-HIT-CONDITION-ERROR", "invalid hit condition", \dpc.command(),
+                    (cmd + "set", {"value": cond}), cond);
+            }
+            assertEq("<= 2", dpc.command(cmd + "get"));
+            p.runToStop();
+            assertEq(0, getI(p));
+            p.runToStop();
+            assertEq(1, getI(p));
+            assertEq({"rc": NOTHING}, p.finish());
+        }
         # a logpoint writes its message and does not stop the thread; an expression that raises an error when it is
         # evaluated is replaced with its error
         {

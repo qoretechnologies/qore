@@ -2302,6 +2302,7 @@ public class HttpServerTest inherits QUnit::Test {
 
         PersistentTestHandler handler();
         epServer.setHandler("persistent", "/persistent", MimeTypeHtml, handler);
+        epServer.setHandler("other", "^other", NOTHING, new OtherSessionRouteTestHandler());
         epServer.setDefaultHandler("persistent", handler);
         int epPort = epServer.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         string epUrl = "http://127.0.0.1:" + epPort;
@@ -2326,12 +2327,17 @@ public class HttpServerTest inherits QUnit::Test {
         assertEq(200, resp2.status_code, "continue should return 200");
         assertEq("continued", resp2.body, "continue body");
 
+        # A continuation without a session header stays on the thread that started the session.
+        assertTrue(exists resp1."x-thread-id", "the session start reported its dedicated thread");
+        assertEq(resp1."x-thread-id", resp2."x-thread-id");
+
         # 3. Send Qorus-Connection: End-Persistent header to end the
         #    persistent session (this is how Qorus DataStream clients signal
         #    the end of a streaming session)
         hash<auto> resp3 = client.send(NOTHING, "POST", "/persistent/continue",
             {"Qorus-Connection": "End-Persistent"});
         assertEq(200, resp3.status_code, "end-persistent should return 200");
+        assertEq("OK", resp3.body, "the server recognized the session-ending request");
 
         # 4. The connection should still be alive — make a new request on the
         #    same persistent connection.  Before the fix, the server closed
@@ -2340,6 +2346,9 @@ public class HttpServerTest inherits QUnit::Test {
         hash<auto> resp4 = client.send("normal", "POST", "/persistent/normal");
         assertEq(200, resp4.status_code, "post-end-persistent request should return 200");
         assertEq("normal", resp4.body, "post-end-persistent body");
+
+        hash<auto> other = client.send("normal", "POST", "/other/normal");
+        assertEq("other handler", other.body, "the same connection can now reach the other route");
 
         # 5. We can even start a new persistent session on the same connection
         hash<auto> resp5 = client.send("start", "POST", "/persistent/start");
@@ -4508,10 +4517,21 @@ public class HttpServerTest inherits QUnit::Test {
     }
 }
 
+#! A second route on the same HTTP/1.x connection after its session ends
+class OtherSessionRouteTestHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse({"x-thread-id": string(gettid())}, 200, "other handler");
+    }
+}
+
 #! Test handler that supports persistent connections
 class PersistentTestHandler inherits AbstractHttpRequestHandler {
     private {
         Queue close_notifications();
+    }
+
+    bool isPersistentSessionEndRequest(hash<auto> hdr) {
+        return hdr."qorus-connection" == "End-Persistent";
     }
 
     bool waitForCloseNotification(timeout wait_timeout) {

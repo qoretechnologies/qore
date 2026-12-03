@@ -59,13 +59,13 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         #! Connection options
         const ConnectionOptions = {
             "min": <ConnectionOptionInfo>{
-                "display_name": "Min Pool Size",
+                "display_name": "Min pool size",
                 "short_desc": "Minimum pool connections",
                 "type": "int",
                 "desc": "Minimum number of connections in the pool",
             },
             "max": <ConnectionOptionInfo>{
-                "display_name": "Max Pool Size",
+                "display_name": "Max pool size",
                 "short_desc": "Maximum pool connections",
                 "type": "int",
                 "desc": "Maximum number of connections in the pool",
@@ -76,6 +76,23 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
     private {
         #! The parsed datasource URL hash (without the "db://" prefix)
         hash<auto> ds_urlh;
+    }
+
+    private:internal {
+        #! The snapshot of the code that created (or deserialized) the connection, whose choice its target is
+        #! (qore#7910)
+        /** The connection's datasources are created from it (see
+            @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot"), so that code that only uses the
+            connection (that it was lent) is not recorded as the code that chose the datasource's connection
+        */
+        transient *DatasourceCreatorSnapshot creator_snapshot;
+
+        #! The datasource URL hash that creator_snapshot was taken with (qore#7910)
+        /** The snapshot is used only while ds_urlh is the same: a subclass that changes ds_urlh after the base
+            class took the snapshot takes it again with takeCreatorSnapshot(); until then, each datasource is created
+            from ds_urlh as the code that uses the connection, which never judges it less restricted
+        */
+        transient *hash<auto> creator_snapshot_urlh;
     }
 
     #! Creates the connection object from a URL
@@ -190,7 +207,11 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         @return a Datasource object
     */
     private Datasource getImpl(bool connect = True, *hash<auto> rtopts) {
-        Datasource ds(ds_urlh);
+        # created from the snapshot of the connection's creator: the code that uses the connection does not choose
+        # the datasource's connection (qore#7910)
+        Datasource ds = (creator_snapshot && ds_urlh === creator_snapshot_urlh)
+            ? creator_snapshot.newDatasource()
+            : new Datasource(ds_urlh);
         # the datasource is identified by the name of the connection, which serialized data keeps instead of its
         # credentials (qore#7016)
         ds.setConnectionName(name);
@@ -296,6 +317,26 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
     private:internal deserializeMembers(hash<auto> members) {
         checkCreator();
         self += members;
+        # the deserializing code creates the connection (qore#7910)
+        takeCreatorSnapshot();
+    }
+
+    #! Takes the snapshot of the code that creates the connection, which its datasources are created from (qore#7910)
+    /** Called when the connection is created (or deserialized); a subclass that changes the datasource URL hash in its
+        own setup calls it again at its end, as the code that creates the connection.  No driver is loaded: a
+        datasource of the connection is created when it is needed.  A connection without a datasource URL hash has no
+        snapshot: its datasources are created as the code that uses it
+
+        @since DbDataProvider 2.5
+    */
+    final private takeCreatorSnapshot() {
+        if (ds_urlh.typeCode() == NT_HASH) {
+            creator_snapshot = new DatasourceCreatorSnapshot(ds_urlh);
+            creator_snapshot_urlh = ds_urlh;
+        } else {
+            remove creator_snapshot;
+            remove creator_snapshot_urlh;
+        }
     }
 
     #! Common setup logic called from both constructors
@@ -356,6 +397,8 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         }
         # the options are normalized after the base class took its snapshot of them (qore#7327)
         takeLentTargetSnapshot();
+        # the code that creates the connection chooses its target (qore#7910)
+        takeCreatorSnapshot();
     }
 }
 }

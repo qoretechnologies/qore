@@ -641,14 +641,35 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     std::string desc_copy = desc_val.getType() == NT_STRING ? desc_str->c_str() : "";
                     action->executeError(err_copy.c_str(), desc_copy.c_str(), xsink);
                 } else {
+#ifdef DEBUG
+                    // a test has items without data, status or end dispatched before body data of a streamed
+                    // response (see dbg_http3_client_inject_bodiless_items(); qore#8179)
+                    if (!is_end && streaming_consumer && resp->getKeyValue("body").getType() == NT_BINARY
+                            && qore_dbg_h3_client_take_bodiless_items()) {
+                        for (int i = 0; i < 2; ++i) {
+                            ReferenceHolder<QoreHashNode> item(new QoreHashNode(autoTypeInfo), xsink);
+                            item->setKeyValue("stream_id", stream_id_val, xsink);
+                            item->setKeyValue("protocol", new QoreStringNode("h3"), xsink);
+                            item->setKeyValue("end_stream", false, xsink);
+                            if (!i) {
+                                item->setKeyValue("body", new BinaryNode, xsink);
+                            }
+                            action->execute(item.release(), xsink);
+                        }
+                    }
+#endif
                     action->execute(resp.release(), xsink);
                 }
                 // On end_stream for a streaming consumer (ChannelAction),
                 // close the channel so readers that call readData() again
-                // see CHANNEL-CLOSED instead of blocking forever.  H2 does
-                // this via action->complete() at the equivalent site
-                // (QC_Http2ClientPollOperationBase.qpp around line 506).
+                // find it closed and empty instead of blocking forever.  H2
+                // does this via action->complete() at the equivalent site in
+                // Http2ClientPollOperationPriv::handleReading().
                 if (is_end && action->isStreaming()) {
+#ifdef DEBUG
+                    // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                    qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
                     action->complete(xsink);
                 }
                 action->deref(xsink);
@@ -694,7 +715,8 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     }
 
     // a migration waiting for a spare connection ID is tried again once the packets read above have been
-    // processed, as they can carry the NEW_CONNECTION_ID frame that it waits for
+    // processed, as they can carry the NEW_CONNECTION_ID frame that it waits for, and once the timers and writes of
+    // the pass have run, as they issue the connection IDs of the client that replace those the server retired
     if (migration_blocked && migration_pending.load(std::memory_order_acquire)) {
         runMigrations();
     }
@@ -1386,6 +1408,10 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         }
         if (is_end) {
             if (action->isStreaming()) {
+#ifdef DEBUG
+                // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
                 action->complete(xsink);
             } else {
                 // the request is complete, so nothing sends on the stream any more; see handleReading()
@@ -1436,7 +1462,7 @@ int Http3ClientPollOperationPriv::markFrameStateCloseSent(int64_t stream_id, Exc
 }
 
 void Http3ClientPollOperationPriv::installFrameState(int64_t stream_id, Queue* msg_queue,
-        QoreValue initial, ExceptionSink* xsink) {
+        QoreValue initial, int64_t max_message_size, ExceptionSink* xsink) {
     ValueHolder initial_holder(initial, xsink);
     // Send callback runs on the I/O thread from within execute() -> feedData.
     // sendQuicClientStreamData enqueues the DATA frame; ngtcp2 flushes it in
@@ -1459,6 +1485,9 @@ void Http3ClientPollOperationPriv::installFrameState(int64_t stream_id, Queue* m
 
     auto frame_state = std::make_unique<WebSocketStreamFrameState>(
         msg_queue, std::move(send_cb), /* is_server */ false);
+    if (max_message_size > 0) {
+        frame_state->setMaxMessageSize(static_cast<size_t>(max_message_size));
+    }
 
     // Install the frame state on the existing ChannelAction under its
     // per-action mutex — see Http2 counterpart for the race-free semantics.
@@ -1758,12 +1787,14 @@ void Http3ClientPollOperationPriv::runMigrations() {
 
         AutoLocker al(migration_lock);
         if (conn_id_blocked) {
-            // the server has no spare connection ID for a new path yet: each migration retires the connection ID of
-            // the path it leaves, and an ngtcp2 server, which holds at most 8 connection IDs including the retired
+            // a side has no spare connection ID for a new path yet: each migration retires the connection ID of the
+            // path it leaves, and an ngtcp2 endpoint, which holds at most 8 connection IDs including the retired
             // ones, replaces a retired ID one PTO after it was retired, so a client can make at most 7 migrations
-            // per PTO.  The replacement arrives in a NEW_CONNECTION_ID frame, so the migration stays pending and is
-            // tried again after the next read of incoming packets (see handleReading()); its requester's timeout
-            // still applies.  ngtcp2 checks for a spare ID before it changes anything, so the attempt had no effect.
+            // per PTO.  The client waits for a spare one of the server's, which arrives in a NEW_CONNECTION_ID frame,
+            // and for the server to hold a spare one of the client's, which the client issues when it replaces one
+            // that the server retired (RFC 9000 section 5.1.1, qore#7847; see QuicSession::initiateMigration()), so
+            // the migration stays pending and is tried again after the next pass that read or wrote packets (see
+            // handleReading()); its requester's timeout still applies.  Nothing is changed by the attempt.
             assert(!mxsink);
             migration_blocked = true;
             if (req->abandoned) {
@@ -2191,8 +2222,12 @@ try {
 }
     @endcode
 
-    A migration for which the peer has provided no spare connection ID stays pending: the I/O thread tries it again
-    after each read of incoming packets, which can bring a new ID, until it is made or the timeout expires.
+    A migration is made only when both sides have a spare connection ID for the new path: the client one that the
+    server provided, and the server one of the client's to answer on it (RFC 9000 section 5.1.1, qore#7847).  A
+    migration for which one is missing stays pending: the I/O thread tries it again after each of its passes (reads
+    of incoming packets, which can bring a new ID of the server's or show which of the client's the server uses, and
+    timers and writes, which issue the client's IDs that replace those the server retired), until it is made or the
+    timeout expires.
 
     @param request_id the ID returned by @ref requestMigration()
     @param timeout_ms the maximum time to wait for the migration to start, including the wait for a spare connection
@@ -2586,12 +2621,21 @@ int Http3ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     already buffered in the channel into the decoder before publishing the
     frame state.  No caller-side pre-swap residual is needed.
 
+    The end of the stream is pushed to @a message_queue once, after the messages received before it: \c NOTHING
+    alone for a stream that the server ended with its \c FIN; for a stream that failed, an untyped hash with the keys
+    \c err and \c desc (\c QUIC-STREAM-RESET when the server reset the stream, \c HTTP3-REQUEST-REJECTED when it
+    reset it with \c H3_REQUEST_REJECTED, or an error of the connection) and then \c NOTHING.  A stream whose client
+    side is still open (an extended CONNECT tunnel, or a request whose body is streamed) and that the server resets
+    before its \c FIN, also with \c RESET_STREAM alone (without \c STOP_SENDING), ends in the same way: the client
+    resets its side of the stream with the server's error code (RFC 9114 section 4.1.1), so that the stream closes.
+
     @param stream_id the QUIC stream ID returned by submitRequestStreamingWithChannel()
     @param message_queue the Queue that will receive typed frame hashes
            ({type, data, rsv1?, rsv2?, rsv3?, code?, reason?})
     @param initial_body optional body bytes already consumed by the caller
            (the stream handle defers the body of a coalesced headers+body
            event to the next read); fed to the decoder before the drain
+    @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
 
     @throw HTTPCLIENT-STREAM-CLOSED if the stream is not found or already
            complete
@@ -2600,7 +2644,7 @@ int Http3ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     @since %Qore 3.0
 */
 nothing Http3ClientPollOperationBase::installFrameState(int stream_id,
-        Queue[Queue] message_queue, *data initial_body) [flags=NAMED_ARGS] {
+        Queue[Queue] message_queue, *data initial_body, int max_message_size = 0) [flags=NAMED_ARGS] {
     QoreValue initial;
     if (initial_body) {
         ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
@@ -2611,7 +2655,7 @@ nothing Http3ClientPollOperationBase::installFrameState(int stream_id,
         initial = h.release();
     }
     Queue* queue_ptr = message_queue.release();
-    priv->installFrameState(static_cast<int64_t>(stream_id), queue_ptr, initial, xsink);
+    priv->installFrameState(static_cast<int64_t>(stream_id), queue_ptr, initial, max_message_size, xsink);
 }
 
 //! Installs an SSE parser on an active ChannelAction stream

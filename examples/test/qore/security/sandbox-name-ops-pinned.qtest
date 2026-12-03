@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - file operations relative to directory descriptors (the *at() functions, O_NOFOLLOW)
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The name-based file operations of sandboxed code act on the path that the sandbox file-system policy checked: a
@@ -44,6 +43,7 @@ auto sub run(string op, string a, *string b) {
         case "mkdir": return mkdir(a, 0755);
         case "mkdir-parents": return mkdir(a, 0755, True);
         case "rename": rename(a, b); return 0;
+        case "rename_no_replace": rename_no_replace(a, b); return 0;
         case "chmod": return chmod(a, 0600);
         case "mkfifo": return mkfifo(a, 0600);
         case "symlink": symlink(b, a); return 0;
@@ -69,6 +69,9 @@ auto sub run(string op, string a, *string b) {
         addTestCase("rename() renames in the directory checked", \renameTest());
         addTestCase("rename() is denied if the path changes between its source and its target",
             \renameSwapBetweenTest());
+        addTestCase("rename_no_replace() renames in the directory checked", \renameNoReplaceTest());
+        addTestCase("rename_no_replace() is denied if the path changes between its source and its target",
+            \renameNoReplaceSwapBetweenTest());
         addTestCase("chmod() changes the file checked", \chmodTest());
         addTestCase("mkfifo() creates the FIFO in the directory checked", \mkfifoTest());
         addTestCase("symlink() creates the link in the directory checked", \symlinkTest());
@@ -179,6 +182,30 @@ auto sub run(string op, string a, *string b) {
         assertTrue(is_file(real + DirSep + "b"), "the file in the directory checked is renamed");
         assertTrue(is_file(outside + DirSep + "a"), "the file outside is not renamed");
         assertFalse(is_file(outside + DirSep + "b"), "no file is renamed outside");
+    }
+
+    #! as for rename(): the source and the target of rename_no_replace() are pinned in turn (qore#8069)
+    renameNoReplaceTest() {
+        writeFile(real + DirSep + "nra", "inside");
+        writeFile(outside + DirSep + "nra", "outside");
+        arm(1);
+        assertEq(0, sandbox.callFunction("run", "rename_no_replace", link + DirSep + "nra", link + DirSep + "nrb"));
+        assertTrue(is_file(real + DirSep + "nrb"), "the file in the directory checked is renamed");
+        assertTrue(is_file(outside + DirSep + "nra"), "the file outside is not renamed");
+        assertFalse(is_file(outside + DirSep + "nrb"), "no file is renamed outside");
+    }
+
+    #! as for rename(): a replacement between the pinning of the source and of the target is seen by the second one
+    renameNoReplaceSwapBetweenTest() {
+        writeFile(real + DirSep + "nra2", "inside");
+        writeFile(outside + DirSep + "nra2", "outside");
+        arm();
+        assertThrows("FILESYSTEM-ACCESS-DENIED", sub () {
+            sandbox.callFunction("run", "rename_no_replace", link + DirSep + "nra2", link + DirSep + "nrb2");
+        });
+        assertTrue(is_file(real + DirSep + "nra2"), "the file in the directory checked is not renamed");
+        assertTrue(is_file(outside + DirSep + "nra2"), "the file outside is not renamed");
+        assertFalse(is_file(outside + DirSep + "nrb2"), "no file is renamed outside");
     }
 
     chmodTest() {

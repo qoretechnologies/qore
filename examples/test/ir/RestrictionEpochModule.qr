@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a fixture of RestrictionEpochLowering.qtest (qore#7856): the epoch read by the code
+# of a user module that restricted code calls, with closures passed both ways
+%modern
+%no-child-restrictions
+%append-module-path "${SCRIPT_DIR}/RestrictionEpochModule"
+%requires RestrictionEpochTestModule
+
+const Code = "%modern
+%requires RestrictionEpochTestModule
+int sub own() { return SandboxManager::getRestrictionEpoch(); }
+int sub lib() { return RestrictionEpochTestModule::mod_epoch(); }
+int sub lib_try() { return RestrictionEpochTestModule::mod_epoch_try(); }
+int sub lib_call_own() { return RestrictionEpochTestModule::mod_call(int sub () { return SandboxManager::getRestrictionEpoch(); }); }
+int sub lib_call_lib() { return RestrictionEpochTestModule::mod_call(\\RestrictionEpochTestModule::mod_epoch()); }
+int sub holder() { RestrictionEpochTestModule::EpHolder h(); return h.check() * 10 + h.check(); }
+int sub call_host(code c) { return c(); }
+";
+
+const Restrict = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_INFO | PO_NO_TERMINAL_IO;
+
+sub run(string label, int po, *SandboxManager sm) {
+    Program p(po);
+    if (sm) {
+        p.setSandboxManager(sm);
+    }
+    p.parse(Code, "child");
+    hash<auto> r;
+    foreach string f in (("own", "lib", "lib_try", "lib_call_own", "lib_call_lib", "holder")) {
+        auto v = p.callFunction(f);
+        r{f} = f == "holder" ? v : v != 0;
+    }
+    r."host via child" = p.callFunction("call_host", \RestrictionEpochTestModule::mod_epoch()) != 0;
+    printf("%s: %y\n", label, r);
+}
+
+run("trusted", PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+run("restricted", PO_NEW_STYLE | Restrict, new SandboxManager());
+SandboxManager permissive();
+permissive.setUncontrolledApiPolicy(True);
+run("restricted permissive sm", PO_NEW_STYLE | Restrict, permissive);
+run("sm only", PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, new SandboxManager());
+printf("main lib: %y\n", RestrictionEpochTestModule::mod_epoch() != 0);

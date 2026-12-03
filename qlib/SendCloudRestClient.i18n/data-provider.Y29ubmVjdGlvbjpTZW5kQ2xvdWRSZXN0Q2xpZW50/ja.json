@@ -24,7 +24,7 @@
           "message": "SendCloud の **秘密 API キー** は、HTTP Basic 認証のパスワードとして使用されます。\n\n**API 認証情報を取得するには：**\n1. [Sendcloud パネル](https://panel.sendcloud.sc) にログインします\n2. **設定 > インテグレーション** に移動します\n3. **+ インテグレーションを追加** をクリックし、**Sendcloud API** を選択します\n4. インテグレーションを作成後、インテグレーション詳細ページに表示される **公開キー** と **秘密キー** をコピーします\n\nこの値は安全に保管してください。インテグレーション詳細ページでのみ表示されます。"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.display_name": {
-          "source": "Secret Key",
+          "source": "Secret key",
           "message": "秘密キー"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.c2VjcmV0X2tleQ.short_desc": {
@@ -36,7 +36,7 @@
           "message": "SendCloud の **公開 API キー** は、HTTP Basic 認証のユーザー名として使用されます。\n\n**API 認証情報を取得するには：**\n1. [Sendcloud パネル](https://panel.sendcloud.sc) にログインします\n2. **設定 > インテグレーション** に移動します\n3. **+ インテグレーションを追加** をクリックし、**Sendcloud API** を選択します\n4. インテグレーションを作成後、インテグレーション詳細ページに表示される **公開キー** と **秘密キー** をコピーします\n\nリクエストの認証には、公開キーと秘密キーの両方が必要です。"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.display_name": {
-          "source": "Public Key",
+          "source": "Public key",
           "message": "公開鍵"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.cHVibGljX2tleQ.short_desc": {
@@ -56,7 +56,7 @@
           "message": "この統合で使用される SendCloud API バージョンです。\n\n- `v2` — **安定版**；この統合で現在接続されている唯一のバージョンです。\n- `v3` — 将来の更新用に予約済みで、**まだ実装されていません**；選択すると、`SENDCLOUD-UNSUPPORTED-VERSION` エラーでリクエストが失敗します。"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API バージョン"
         },
         "connection.U2VuZENsb3VkUmVzdENsaWVudA.scheme.U2VuZENsb3VkUmVzdENvbm5lY3Rpb24.option.dmVyc2lvbg.short_desc": {

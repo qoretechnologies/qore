@@ -111,8 +111,13 @@ public class OnnxExporter {
         @param model_name optional model name for the ONNX graph
 
         @throw ONNX-EXPORT-ERROR if the model is not fitted or not supported
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static nothing exportToFile(object model, string path, *string model_name) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the output file %y", path));
         binary data = OnnxExporter::export(model, model_name);
         File f();
         f.open(path, O_CREAT | O_WRONLY | O_TRUNC);

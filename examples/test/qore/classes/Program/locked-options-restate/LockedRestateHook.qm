@@ -1,0 +1,33 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of locked-options-restate.qtest: holds the code that LockedRestateTighten calls when it is loaded; modules
+# are shared by the Programs of the process, so the test that sets the code and the Program that loads
+# LockedRestateTighten while its code is parsed share it (qore#8070)
+
+%modern
+
+module LockedRestateHook {
+    version = "1.0";
+    desc = "holds the code that LockedRestateTighten calls";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the code to call
+our *code locked_restate_hook_code;
+
+public namespace LockedRestateHook {
+    #! sets the code to call
+    public sub set(*code c) {
+        locked_restate_hook_code = c;
+    }
+
+    #! calls the code, if any
+    public sub call() {
+        if (locked_restate_hook_code) {
+            locked_restate_hook_code();
+        }
+    }
+}

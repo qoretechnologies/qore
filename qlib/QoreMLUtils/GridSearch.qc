@@ -273,12 +273,13 @@ public class GridSearch {
 
         # Optionally shuffle within each class
         if (do_shuffle) {
-            srand(seed > 0 ? seed : now_us().toInt());
+            # a generator of its own, seeded for reproducibility
+            MLRandom rng(seed);
             foreach string label in (class_indices.keys()) {
                 list<int> indices = class_indices{label};
                 # Fisher-Yates shuffle
                 for (int i = indices.size() - 1; i > 0; --i) {
-                    int j = rand() % (i + 1);
+                    int j = rng.next(i + 1);
                     if (j != i) {
                         int tmp = indices[i];
                         indices[i] = indices[j];

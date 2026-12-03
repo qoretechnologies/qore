@@ -2234,6 +2234,13 @@ public class QLSServer {
         if (!QLSServer::isStandaloneScript(path)) {
             return;
         }
+        # the check runs an external program with the module's access: not for code restricted from running external
+        # processes, for which the syntax errors of the syntax tree are kept (qore#6943)
+        if (SandboxManager::isLentToRestricted(DOM_EXTERNAL_PROCESS)) {
+            log(0, "WARNING: not checking %s: the calling code is restricted from the EXTERNAL_PROCESS functional "
+                "domain", path);
+            return;
+        }
         # the Windows command shell expands %name% even in quoted arguments, so such paths cannot be passed safely
         if (PlatformOS == "Windows" && (path.find("%") != -1 || getQoreExecutable().find("%") != -1)) {
             log(0, "WARNING: not checking %s: the path cannot be passed to the command shell", path);

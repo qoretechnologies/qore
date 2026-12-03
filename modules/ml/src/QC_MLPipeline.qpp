@@ -32,6 +32,10 @@
 /** MLPipeline ensures that the same data transformations are applied consistently
     during both training and prediction.
 
+    A fit, transformation, prediction or serialization of a pipeline holds the locks of all of its steps' models for
+    the whole call, so that it uses one fitted state of each step; a direct call of a step object, or a call of another
+    pipeline that shares a step object, waits for it.
+
     @par Example:
     @code{.py}
 MLPipeline p();
@@ -278,8 +282,14 @@ nothing MLPipeline::addKNNClassification(string name, object obj) {
     Use this for unsupervised estimators (KMeans, IsolationForest, etc.) or for
     transformer-only pipelines.
 
-    @throw ML-PIPELINE-ERROR pipeline has no steps or step errors
+    @throw ML-PIPELINE-ERROR pipeline has no steps, a step other than the last is an estimator, the estimator
+    requires a target, or step errors
     @throw ML-DATA-ERROR data format errors
+
+    @note The steps are fit one after the other.  A fit refused because of the order of the steps or a missing or
+    mismatched target leaves the pipeline as it was; when a step fails, the pipeline is left unfitted (the steps
+    fit before it keep their new state, and the failing step keeps its previous state), and it must be fit again
+    before it is used
 */
 nothing MLPipeline::fitMatrix(list<list<float>> matrix) {
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
@@ -295,8 +305,14 @@ nothing MLPipeline::fitMatrix(list<list<float>> matrix) {
 
     Use this for supervised estimators (LinearRegression, etc.).
 
-    @throw ML-PIPELINE-ERROR pipeline has no steps or step errors
+    @throw ML-PIPELINE-ERROR pipeline has no steps, the number of target values differs from the number of rows
+    (also when the last step does not use the target), a step other than the last is an estimator, or step errors
     @throw ML-DATA-ERROR data format errors
+
+    @note The steps are fit one after the other.  A fit refused because of the order of the steps or a missing or
+    mismatched target leaves the pipeline as it was; when a step fails, the pipeline is left unfitted (the steps
+    fit before it keep their new state, and the failing step keeps its previous state), and it must be fit again
+    before it is used
 */
 nothing MLPipeline::fitMatrixWithTarget(list<auto> matrix, list<auto> target) {
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);

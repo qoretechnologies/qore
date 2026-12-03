@@ -24,7 +24,7 @@
           "message": "Bearer 토큰 인증에 사용되는 Instantly API 키입니다.\n\n**API 키 획득 방법:**\n1. https://app.instantly.ai 에서 Instantly 계정에 로그인합니다\n2. 설정 > 통합 > API로 이동합니다\n3. 필요한 범위를 가진 새 API 키를 생성합니다\n\n**참고:** API 접근은 Growth 플랜 이상이 필요합니다"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -24,7 +24,7 @@
           "message": "Ваш ключ API EasyPost. Ключі для тестування мають префікс `EZTK...` і повертають лише симульовані дані накладної/трекерів; ключі для продакшну мають префікс `EZAK...` і списують кошти з гаманця на реальні відправлення. Отримайте ключ за адресою https://www.easypost.com/account/api-keys."
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

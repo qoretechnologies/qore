@@ -16,7 +16,7 @@
           "message": "オプションのBearerトークン。ローカルのChromaサーバーでは認証は不要です。ホストされたChroma Cloudまたはリバースプロキシデプロイの場合にのみ指定してください。"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

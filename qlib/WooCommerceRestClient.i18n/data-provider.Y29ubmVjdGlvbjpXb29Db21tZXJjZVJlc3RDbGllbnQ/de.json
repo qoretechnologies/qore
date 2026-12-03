@@ -24,8 +24,8 @@
           "message": "Der WooCommerce REST API Consumer Key, der als Benutzername für HTTP Basic Auth verwendet wird.\n\n**So erhalten Sie Ihre API-Zugangsdaten:**\n1. Melden Sie sich im WordPress-Admin-Bereich an\n2. Gehen Sie zu **WooCommerce > Einstellungen > Erweitert > REST API**\n3. Klicken Sie auf **Schlüssel hinzufügen**\n4. Geben Sie eine Beschreibung ein, wählen Sie einen Benutzer und legen Sie die Berechtigungen **Lesen/Schreiben** fest\n5. Klicken Sie auf **API-Schlüssel generieren**\n6. Kopieren Sie den **Consumer-Schlüssel** (beginnt mit `ck_`)"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.display_name": {
-          "source": "Consumer Key",
-          "message": "Consumer Key"
+          "source": "Consumer key",
+          "message": "Consumer key"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfa2V5.short_desc": {
           "source": "WooCommerce consumer key for authentication",
@@ -36,7 +36,7 @@
           "message": "Der WooCommerce REST-API-Verbraucherschlüssel, der als Passwort für HTTP Basic Auth verwendet wird.\n\n**So erhalten Sie Ihre API-Zugangsdaten:**\n1. Folgen Sie denselben Schritten wie oben für den Consumer Key\n2. Kopieren Sie den **Verbraucherschlüssel** (beginnt mit `cs_`)\n\n**Hinweis:** Der Verbraucherschlüssel wird nur einmal angezeigt, wenn er erstellt wird. Verlieren Sie ihn, müssen Sie neue Zugangsdaten generieren."
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.display_name": {
-          "source": "Consumer Secret",
+          "source": "Consumer secret",
           "message": "Verbraucherschlüssel"
         },
         "connection.V29vQ29tbWVyY2VSZXN0Q2xpZW50.scheme.V29vQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.Y29uc3VtZXJfc2VjcmV0.short_desc": {

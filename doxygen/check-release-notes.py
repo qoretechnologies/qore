@@ -40,6 +40,11 @@ SUMMARY = re.compile(r'^\s*[@\\]par\s+Release Summary\s*$')
 PAR = re.compile(r'^\s*[@\\]par\b')
 ANCHOR = re.compile(r'^\s*[@\\]anchor\s+\S+\s*$')
 BULLET = re.compile(r'^\s*[-*]\s')
+
+# the commands that are markup inside a sentence: a line that starts with one of them continues the paragraph or the
+# list item (qore#7920); any other command at the start of a line (@par, @parblock, @code, @section, @anchor, ...)
+# ends it
+INLINE_COMMAND = re.compile(r'^\s*[@\\](ref|c|a|p|e|em|b|link|endlink|tt|n|li)(?![A-Za-z0-9_])')
 VERSION = re.compile(r'^qore_(\d+)_(\d+)(?:_(\d+))?$')
 # region commands whose content is not checked for entry forms: "start": "end"
 REGIONS = {
@@ -187,12 +192,17 @@ def check_entries(name, sub_id, lines, start, stop, issues):
                        'or a "@par Title" block'))
 
 
+def is_command_line(line):
+    """True if the line starts with a command that is not inline markup (see INLINE_COMMAND)"""
+    return line.lstrip().startswith(('@', '\\')) and not INLINE_COMMAND.match(line)
+
+
 def check_lengths(name, lines, start, stop, issues):
     """Checks that no list item or paragraph of a section is longer than MAX_ENTRY_LINES lines."""
     pos = start + 1
     while pos < stop:
         line = lines[pos]
-        if not line.strip() or (line.lstrip().startswith(('@', '\\')) and not BULLET.match(line)):
+        if not line.strip() or (is_command_line(line) and not BULLET.match(line)):
             if REGION_START.search(line) and not re.match(r'\s*[@\\]parblock\b', line):
                 pos = skip_region(lines, pos, stop, [])
             else:
@@ -204,7 +214,7 @@ def check_lengths(name, lines, start, stop, issues):
         pos += 1
         # the text of an item ends at a blank line, a command, or a nested or following item
         while pos < stop and lines[pos].strip() and not BULLET.match(lines[pos]) \
-                and not lines[pos].lstrip().startswith(('@', '\\')) and (not bullet or indent(lines[pos]) > base):
+                and not is_command_line(lines[pos]) and (not bullet or indent(lines[pos]) > base):
             pos += 1
         if pos - first > MAX_ENTRY_LINES:
             what = 'list item' if bullet else 'paragraph'

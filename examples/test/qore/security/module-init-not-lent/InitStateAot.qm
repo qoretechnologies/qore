@@ -1,0 +1,63 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! a module for module-init-not-lent.qtest that the test compiles with qcc and loads by the path of the compiled
+#! module, so that it is not library code: the objects that its initialization creates are the module's state, which
+#! is not lent (qore#7870)
+
+%modern
+
+module InitStateAot {
+    version = "1.0";
+    desc = "probe of the objects that a compiled module that is not library code creates in its initialization";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        InitStateAot::AotRegistry::init();
+    };
+}
+
+public namespace InitStateAot {
+    #! an object whose method tells whether the code that calls it is restricted from the file system
+    public class AotProbe {
+        string probe() {
+            return SandboxManager::isCallerRestricted(DOM_FILESYSTEM) ? "FILESYSTEM" : "none";
+        }
+
+        #! returns the object of the namespace constant: a read in a method of a lent object, which runs the
+        #! constant's initializer if it is still pending
+        AotProbe getNs() {
+            return NsProbe;
+        }
+    }
+
+    #! created by the initializer of a namespace constant
+    public const NsProbe = new AotProbe();
+
+    #! the module's registry of objects
+    public class AotRegistry {
+        public {
+            #! created by the initializer of a static member
+            static AotProbe StaticProbe = new AotProbe();
+            #! created by the module's init closure
+            static *AotProbe InitProbe;
+        }
+
+        static init() {
+            InitProbe = new AotProbe();
+        }
+
+        static AotProbe getInit() {
+            return InitProbe;
+        }
+
+        static AotProbe getStatic() {
+            return StaticProbe;
+        }
+
+        static AotProbe getNsConst() {
+            return NsProbe;
+        }
+    }
+}

@@ -132,7 +132,7 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
     }
 
     *string getDesc() {
-        return sprintf("A2A event provider for %s", a2a.getUrl());
+        return sprintf("A2A event provider for %s", get_masked_url(a2a.getUrl()));
     }
 
     observersReady() {

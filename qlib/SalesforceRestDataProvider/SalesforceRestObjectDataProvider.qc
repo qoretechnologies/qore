@@ -171,7 +171,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
     #! Returns the data provider description
     *string getDesc() {
         return sprintf("Salesforce data provider for URL `%s` and sobject `%s`; supports a table-like record-based "
-            "interface", rest.getUrl().toString(), name);
+            "interface", rest.getSafeUrl(), name);
     }
 
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {

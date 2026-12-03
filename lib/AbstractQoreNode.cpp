@@ -115,8 +115,12 @@ static QoreValue check_background_closure_capture(QoreValue v, ExceptionSink* xs
 
     if (obj) {
         BackgroundClosureRefHolder holder(obj, xsink);
+        // the value, which the caller gave, is released as well if the object cannot be recorded (std::bad_alloc)
+        // (qore#8324)
+        ValueHolder value(v, xsink);
         background_closure_capture_helper->add(obj);
         holder.release();
+        return value.release();
     }
 
     return v;
@@ -367,6 +371,17 @@ QoreValue qore_abstract_node_ops::evalImpl(AbstractQoreNode* b, RuntimeConfig& r
     needs_deref = true;
     QoreValue rv = b->evalImpl(rc, needs_deref, xsink);
 
+    qore_type_t t = rv.getType();
+    if (t == NT_WEAKREF || t == NT_WEAKREF_HASH || t == NT_WEAKREF_LIST) {
+        bool rv_owned = needs_deref;
+        needs_deref = weak_eval_needs_deref(t, rv_owned);
+        return eval_resolve_weakref(rv, rv_owned, xsink);
+    }
+    return rv;
+}
+
+// documented in QoreMiscMembersOps.h
+QoreValue qore_abstract_node_ops::resolveEvalResult(QoreValue rv, bool& needs_deref, ExceptionSink* xsink) {
     qore_type_t t = rv.getType();
     if (t == NT_WEAKREF || t == NT_WEAKREF_HASH || t == NT_WEAKREF_LIST) {
         bool rv_owned = needs_deref;

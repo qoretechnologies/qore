@@ -24,7 +24,7 @@
           "message": "La clave de API de Katana MRP. Se envía en cada solicitud en el encabezado HTTP `Authorization: Bearer <apikey>`.\n\n**Para obtener su clave de API:**\n1. Inicie sesión en su cuenta de Katana\n2. Abra **Configuración** > **API**\n3. Haga clic en **+ Agregar nueva clave de API** y copie el valor generado\n\n**Nota:** El acceso a la API de Katana requiere el **plan Profesional** (o superior). La clave tiene acceso completo a sus datos de Katana — **manténgala segura** y no la comparta públicamente."
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.S2F0YW5hUmVzdENsaWVudA.scheme.S2F0YW5hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

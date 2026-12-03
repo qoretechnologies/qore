@@ -74,6 +74,36 @@
 
     To use this module, use \c "%requires dataframe" in your code.
 
+    @subsection dataframe_arrow_memory_pool Arrow Memory Pool
+
+    Parquet and Arrow IPC reads and writes allocate every Arrow and Parquet buffer from Arrow's default memory pool,
+    whose allocator the Arrow library chooses: the one that its build prefers (jemalloc, then mimalloc, then the
+    system allocator, of those it was built with; mimalloc in the Debian and Ubuntu packages of Arrow 23, for
+    example), or the one named by the \c ARROW_DEFAULT_MEMORY_POOL environment variable (\c "jemalloc",
+    \c "mimalloc" or \c "system"), which is read when Arrow first uses the pool.
+    @ref Qore::DataFrame::DataFrame::getArrowMemoryPoolInfo() "DataFrame::getArrowMemoryPoolInfo()" returns the
+    allocator and the allocation statistics of the pool, and
+    @ref Qore::DataFrame::DataFrame::getArrowMemoryBackends() "DataFrame::getArrowMemoryBackends()" the allocators
+    that the Arrow library supports.
+
+    mimalloc keeps the memory that Arrow frees cached for reuse instead of returning it to the operating system, so
+    the resident memory of a process stays higher after large reads and writes: with mimalloc and Arrow 23, the
+    resident memory of a process that reads, writes or exports (to Arrow IPC) a DataFrame of 2 million rows of
+    integers, floats and strings is about 100 to 200 MB higher than with the system allocator (at most about 200 MB
+    after the first exports to Arrow IPC, then about 180 MB; about 100 MB for reads and writes).  The cached memory
+    is reused: it reaches its level within the first calls and does not grow with more of them (measured over 60
+    calls each).  jemalloc, as Arrow configures it, purges freed memory with a decay time of about one second (see
+    \c arrow::jemalloc_set_decay_ms()), so it returns memory to the operating system sooner than mimalloc.  Where
+    memory is limited (in a container with a memory limit, for example), set \c ARROW_DEFAULT_MEMORY_POOL=system to
+    make Arrow use the system allocator, which returns large blocks to the operating system when they are freed.
+
+    valgrind cannot follow the memory of jemalloc or mimalloc (with mimalloc, it reports an \c Invalid \c free()
+    for each block that Arrow frees), so run code that reads or writes Parquet or Arrow IPC data under valgrind with
+    \c ARROW_DEFAULT_MEMORY_POOL=system, for example:
+    @verbatim
+ARROW_DEFAULT_MEMORY_POOL=system valgrind qore -b script.q
+    @endverbatim
+
     @section dataframeqlibmodules Qore User Modules
 
     - @ref dataproviderdataframeintro "DataProviderDataFrame" — DataProvider integration for the DataFrame module

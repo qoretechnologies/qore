@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# the fixture of RestrictionEpochLowering.qtest: SandboxManager::getRestrictionEpoch() in compiled code (qore#7856)
+
+%modern
+%no-child-restrictions
+
+#! the code of the restricted and of the trusted child Programs
+const Source = "%modern
+class Made {
+}
+
+Made sub make() {
+    return new Made();
+}
+
+int sub get_epoch() {
+    return SandboxManager::getRestrictionEpoch();
+}
+
+int sub get_epoch_try() {
+    try {
+        return SandboxManager::getRestrictionEpoch();
+    } catch (hash<ExceptionInfo> ex) {
+        return -1;
+    }
+}
+
+int sub check_epoch(object o) {
+    int epoch = -1;
+    SandboxManager::isFromRestrictedProgram(o, \\epoch);
+    return epoch;
+}
+
+int sub call_code(code c) {
+    return c();
+}
+";
+
+#! the epoch of the caller
+int sub epoch() {
+    return SandboxManager::getRestrictionEpoch();
+}
+
+#! the epoch in a try block
+int sub epochTry() {
+    try {
+        int e = SandboxManager::getRestrictionEpoch();
+        return e;
+    } catch (hash<ExceptionInfo> ex) {
+        return -1;
+    }
+}
+
+#! the epoch compared with an int, as the trust checks compare it
+bool sub sameEpoch(int kept) {
+    return kept == SandboxManager::getRestrictionEpoch();
+}
+
+#! the epoch in an expression and as a boxed value
+string sub epochValue() {
+    auto a = SandboxManager::getRestrictionEpoch();
+    softstring s = SandboxManager::getRestrictionEpoch();
+    list<int> l = (SandboxManager::getRestrictionEpoch(),);
+    return sprintf("%s %s %s %s", a.type(), s.type(), l[0].type(), (a == s.toInt() && a == l[0]) ? "same" : "differs");
+}
+
+class EpochCheck {
+    private:internal {
+        int trusted_epoch = 0;
+        *object trusted;
+    }
+
+    #! the trust check of a kept epoch (qore#7303): the object is checked only when the kept epoch is not current
+    bool check(object o) {
+        int kept = trusted_epoch;
+        if (kept && trusted === o && kept == SandboxManager::getRestrictionEpoch()) {
+            return False;
+        }
+        int epoch;
+        bool restricted = SandboxManager::isFromRestrictedProgram(o, \epoch);
+        trusted_epoch = epoch;
+        trusted = o;
+        return restricted;
+    }
+
+    int getKept() {
+        return trusted_epoch;
+    }
+}
+
+sub show(string label, auto value) {
+    printf("%s: %y\n", label, value);
+}
+
+SandboxManager permissive();
+permissive.setFilesystemDefaultPolicy(True);
+permissive.setNetworkDefaultPolicy(True);
+permissive.setUncontrolledApiPolicy(True);
+
+Program trusted(PO_NO_CHILD_PO_RESTRICTIONS);
+trusted.setSandboxManager(permissive);
+trusted.parse(Source, "trusted");
+
+Program restricted(PO_NO_CHILD_PO_RESTRICTIONS);
+restricted.setSandboxManager(new SandboxManager());
+restricted.parse(Source, "restricted");
+
+# a trusted caller: an epoch, which is the one that a check of a trusted object gives
+int e = epoch();
+show("trusted nonzero", e != 0);
+object o = trusted.callFunction("make");
+int checked;
+show("trusted object", !SandboxManager::isFromRestrictedProgram(o, \checked));
+show("check epoch is the epoch", checked == epoch());
+show("same epoch", sameEpoch(checked));
+show("try", epochTry() == checked);
+show("value", epochValue());
+
+# the kept epoch of a trust check is used while it is current
+EpochCheck ec();
+show("first check", ec.check(o));
+show("kept is the epoch", ec.getKept() == epoch());
+show("kept check", ec.check(o));
+# a change of state that can restrict code changes the epoch: the kept answer is not used
+int before = epoch();
+Program changed(PO_NO_CHILD_PO_RESTRICTIONS);
+changed.setSandboxManager(new SandboxManager());
+show("epoch changed", before != epoch());
+show("check after change", ec.check(o));
+show("kept is the new epoch", ec.getKept() == epoch());
+
+# a restricted caller gets 0, also in a try block, and no epoch from a check
+show("restricted", restricted.callFunction("get_epoch"));
+show("restricted try", restricted.callFunction("get_epoch_try"));
+show("restricted check", restricted.callFunction("check_epoch", o));
+# a restricted object
+object ro = restricted.callFunction("make");
+int rchecked = -1;
+show("restricted object", SandboxManager::isFromRestrictedProgram(ro, \rchecked));
+show("restricted object epoch", rchecked);
+show("restricted object check", ec.check(ro));
+show("kept after restricted", ec.getKept());
+show("trusted object again", ec.check(o));
+show("kept again is the epoch", ec.getKept() == epoch());
+
+# code of this Program that restricted code calls is this Program's: it gets the epoch
+show("trusted code called by restricted code", restricted.callFunction("call_code", \epoch()) == epoch());
+show("trusted closure called by restricted code",
+    restricted.callFunction("call_code", int sub () { return SandboxManager::getRestrictionEpoch(); }) == epoch());
+# the code of a trusted child Program gets the epoch
+show("trusted Program", trusted.callFunction("get_epoch") == epoch());
+show("trusted Program try", trusted.callFunction("get_epoch_try") == epoch());
+# restricted code is restricted also when trusted code calls it
+code rc = restricted.getCallReference("get_epoch");
+show("restricted code by reference", rc());
+show("restricted code called by trusted code by reference", trusted.callFunction("call_code", rc));

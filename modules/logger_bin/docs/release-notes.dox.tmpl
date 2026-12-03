@@ -53,4 +53,10 @@
     @ref Qore::Logger::LoggerLevel::getLevel() "LoggerLevel::getLevel()" and the other static methods of the class
     return) are shared by the whole process: adding a member to one raises \c SYSTEM-OBJECT-ERROR, so that no data
     passes through them from one caller to another, also between sandboxed tenants (qore#6749).
+
+    The constructors of @ref Qore::Logger::LoggerAppenderFile "LoggerAppenderFile" and its
+    @ref Qore::Logger::LoggerAppenderFile::setFileName() "setFileName()" method are in the
+    @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from the file system cannot create an
+    appender or change its file (see @ref sandbox_caller_domains;
+    <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 */

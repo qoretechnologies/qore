@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - mutual TLS on a loopback socket and access to certificate files
 # test-loopback: localhost - it checks that "http://localhost:<port>" is another credential origin than the 127.0.0.1 server at the same port, and its "rests://localhost" connections are refused or made without connecting; no client connects to localhost, and the servers listen on 127.0.0.1 with 127.0.0.1 clients
 
 # Copyright 2026 Qore Technologies, s.r.o.
@@ -533,15 +532,21 @@ class RestConnectionTlsTest inherits QUnit::Test {
             "object sub sibling(object client, string url) { return client.copyWithUrl(url); }"
             "hash<auto> sub check(object c) { object client = c.get(False);"
             " hash<auto> config = client.getHttpConfig(); hash<auto> saved = client.getConstructorOptions();"
-            " hash<SerializationInfo> state = Serializable::serializeToData(client);"
-            " hash<auto> wire = state._index{state._data._index}._class_data.\"Qore::HTTPClient\";"
-            " return {\"body\": client.restGet(\"/content\").body,"
-            " \"wire_cert\": wire.hasKey(\"ssl_cert_data\"), \"wire_key\": wire.hasKey(\"ssl_key_data\"),"
+            # the non-public state of the lent client is withheld from the restricted code (qore#7983)
+            " *hash<auto> wire; bool serialized = True;"
+            " try { hash<SerializationInfo> state = Serializable::serializeToData(client);"
+            " wire = state._index{state._data._index}._class_data.\"Qore::HTTPClient\"; }"
+            " catch (hash<ExceptionInfo> ex) {"
+            " if (ex.err != \"SERIALIZATION-ERROR\") { rethrow; } serialized = False; }"
+            " return {\"body\": client.restGet(\"/content\").body, \"serialized\": serialized,"
+            " \"wire_cert\": wire && wire.hasKey(\"ssl_cert_data\"),"
+            " \"wire_key\": wire && wire.hasKey(\"ssl_key_data\"),"
             " \"exports_cert\": config.hasKey(\"ssl_cert_data\") || saved.hasKey(\"ssl_cert_data\"),"
             " \"exports_key\": config.hasKey(\"ssl_key_data\") || saved.hasKey(\"ssl_key_data\"),"
             " \"cert_path\": saved.ssl_cert_path, \"key_path\": saved.ssl_key_path}; }", "sync-check");
         hash<auto> result = sync.callFunction("check", conn);
         assertEq("authenticated", result.body);
+        assertFalse(result.serialized);
         assertFalse(result.exports_cert);
         assertFalse(result.exports_key);
         assertFalse(result.wire_cert);

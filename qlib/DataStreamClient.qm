@@ -61,6 +61,11 @@ module DataStreamClient {
     this module, the @ref DataStreamClient::DataStreamClient "DataStreamClient" class inherits and extends RestClient
     for this reason.
 
+    When an HTTP error response is rethrown, the response status is available in \c ex.arg.status_code for both
+    server-defined errors and generic HTTP status errors. A server-defined error keeps its code and description.
+    Its hash argument keeps its fields alongside the status. A non-hash argument, or a hash with a conflicting
+    \c status_code, is available in \c ex.arg.arg.
+
     To use this module, use \c "%requires DataStreamClient" in your code.
 
     All the public symbols in the module are defined in the DataStreamClient namespace
@@ -79,7 +84,8 @@ module DataStreamClient {
     option:
     - \c "auto" (default) — tries Connect (DataStream 2.0) first, falls back to DataStream v1
     - \c "connect" — forces Connect protocol (DataStream 2.0)
-    - \c "datastream" — forces DataStream v1 chunked protocol
+    - \c "datastream" — forces DataStream v1 chunked protocol, which keeps the boundaries of the items of a stream
+      only over HTTP/1.1 (chunked transfer encoding)
 
     In \c "auto" mode, the client first attempts a Connect request over HTTP/2 (or HTTP/3 if
     configured).  If the server responds with HTTP 415 (Unsupported Media Type) or HTTP 406
@@ -150,6 +156,12 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @section datastreamclientrelnotes Release Notes
 
     @subsection datastreamclient_v1_5_1 DataStreamClient v1.5.1
+    - a server-defined error rethrown by the client carries the HTTP response status in \c ex.arg.status_code
+      and keeps its original code and description (issue #8114)
+    - @ref DataStreamClient::DataStreamClient::sendDataStream() "sendDataStream()" and
+      @ref DataStreamClient::DataStreamClient::sendAndDecodeResponse() "sendAndDecodeResponse()" return a streamed
+      response that the server marks with the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header
+      as a list of its items with every HTTP version, also of one item and of items that are lists (issue #7913)
     - reads the fields of a response from the \c "headers" key of the hash that
       @ref Qore::HTTPClient "HTTPClient" gives, or from its top level (see @ref HttpUtil::http_get_field()
       "http_get_field()") (<a href="https://github.com/qoretechnologies/qore/issues/6851">issue 6851</a>)
@@ -227,9 +239,11 @@ DataStreamClient ds({"url": "http://localhost:8001/rest"});
         - \c default_port: The default port number to connect to if none is given in the URL
         - \c headers: an optional hash of headers to send with every request, these can also be overridden in request
           method calls
-        - \c http_version: HTTP version to use (\c 'auto', \c '1.0', \c '1.1', \c '2.0', or \c '3.0'; defaults
-          to \c 'auto'); both DataStream v1 and Connect protocols work over any HTTP version — Qore's HTTPClient
-          transparently maps streaming to HTTP/2 DATA frames or HTTP/3 QUIC DATA as appropriate
+        - \c http_version: HTTP version to use (\c 'auto', \c '1.0', \c '1.1', \c '2.0' (or \c '2'), or \c '3.0' (or
+          \c '3'); defaults to \c 'auto'); with the default \c protocol (\c 'auto'), the Connect protocol is used with HTTP/2 and HTTP/3,
+          given here or negotiated, as DataStream v1 relies on HTTP/1.1 chunked transfer encoding for the boundaries of
+          the items of a stream, which HTTP/2 and HTTP/3 do not have; a server that rejects Connect is then called
+          again with DataStream v1 over HTTP/1.1
         - \c max_redirects: The maximum number of redirects before throwing an exception (the default is 5)
         - \c proxy: The proxy URL for connecting through a proxy
         - \c timeout: The timeout value in milliseconds (also can be a relative date-time value for clarity, ex:
@@ -498,7 +512,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         @param info An optional reference to an lvalue that will be used as an output variable giving a hash of request headers and other information about the HTTP request
         @param hdr any headers to be sent with the request; headers here will override default headers for the object as well
 
-        @return The headers received from the HTTP server with all key names converted to lower-case. The message body (if any) will be decoded and deserialized and assigned to the value of the \c "body" key, and the HTTP status will be assigned to the \c "status_code" key.  In the case of a chunked DataStream response, the \c "body" key will be assigned a list where each list element is the data value of the respective DataStream chunk
+        @return The headers received from the HTTP server with all key names converted to lower-case. The message body (if any) will be decoded and deserialized and assigned to the value of the \c "body" key, and the HTTP status will be assigned to the \c "status_code" key.  In the case of a chunked DataStream response, or of one that the server marks as a list (see @ref datastreamprotocolresponsetype), the \c "body" key will be assigned a list where each list element is the data value of the respective DataStream chunk
 
         @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed
         @throw HTTP-CLIENT-REDIRECT-ERROR invalid redirect location given by remote
@@ -560,7 +574,13 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         code recv_data_callback = sub (auto d) {
             if (exists d) {
                 if (chunked) {
-                    rmd += d;
+                    # the response header announces a chunked response before any data arrives: the response is a
+                    # list from its first item, as in sendAndDecodeResponse() (qore#7891)
+                    if (!rmd) {
+                        rmd = ();
+                    }
+                    # each item is an element, also an item that is a list (issue #7913)
+                    push rmd, d;
                 } else if (exists rmd) {
                     # Second data item received — switch to list accumulation mode
                     chunked = True;
@@ -583,7 +603,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         code recv_callback = sub (hash<auto> h) {
             if (h.hdr && !rhdr) {
                 rhdr = h.hdr;
-                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked") {
+                # a chunked response, or one that the server marks as a list (issue #7913), is a list
+                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr)) {
                     chunked = True;
                 } else if (h.send_aborted) {
                     send_aborted = True;
@@ -619,7 +640,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 recv_callback = sub (hash<auto> h) {
                     if (h.hdr && !rhdr) {
                         rhdr = h.hdr;
-                        if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked") {
+                        if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked"
+                                || ds_is_list_response(h.hdr)) {
                             chunked = True;
                         } else if (h.send_aborted) {
                             send_aborted = True;
@@ -641,7 +663,7 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
 
         # rethrow exceptions returned from the sender
         if (rhdr.status_code >= 300 && rmd.err && rmd.desc) {
-            throw rmd.err, rmd.desc, rmd.arg;
+            throw rmd.err, rmd.desc, ds_http_error_arg(rmd.arg, rhdr.status_code);
         }
 
         if (send_aborted) {
@@ -675,7 +697,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         @return The headers received from the HTTP server with all key names converted to lower-case. The message
         body (if any) will be decoded and deserialized and assigned to the value of the \c "body" key, and the
         HTTP status will be assigned to the \c "status_code" key.  In the case of a chunked DataStream response,
-        the \c "body" key will be assigned a list where each list element is the data value of the respective
+        or of one that the server marks as a list (see @ref datastreamprotocolresponsetype), the \c "body" key will
+        be assigned a list where each list element is the data value of the respective
         DataStream chunk
 
         @throw HTTP-CLIENT-METHOD-ERROR invalid/unknown HTTP method passed
@@ -997,15 +1020,19 @@ rest.setContentEncoding("gzip");
         if (cached_protocol) {
             return cached_protocol;
         }
-        # In auto mode, use Connect if the connection is already HTTP/2 or HTTP/3
-        if (isHttp2()) {
+        # In auto mode, use Connect if the connection is already HTTP/2 or HTTP/3, or if the HTTP version given is 2
+        # or 3, before the connection is made: DataStream v1 has no item boundaries without HTTP/1.1 chunked transfer
+        # encoding (qore#7892)
+        # the HTTP version as the HTTP client has it ("2" is "2.0"), also after a fallback set it to 1.1
+        string http_version = getHTTPVersion();
+        if (isHttp2() || http_version == "2.0" || http_version == "3.0") {
             return DataStreamProtocol::Connect;
         }
         # If not yet connected but using HTTPS with "auto" HTTP version, prefer Connect
         # because ALPN will negotiate h2; if the server rejects Connect, the fallback
         # to DataStream v1 handles it. DataStream v1 does not work over HTTP/2 because
         # HTTP/2 has no chunked transfer encoding.
-        if (effective_http_version == "auto" && getURL() =~ /^https/i) {
+        if (http_version == "auto" && getURL() =~ /^https/i) {
             return DataStreamProtocol::Connect;
         }
         return DataStreamProtocol::DataStream;
@@ -1075,7 +1102,8 @@ rest.setContentEncoding("gzip");
                     if (!rmd) {
                         rmd = ();
                     }
-                    rmd += d;
+                    # each item is an element, also an item that is a list (issue #7913)
+                    push rmd, d;
                 } else {
                     rmd = d;
                 }
@@ -1114,7 +1142,8 @@ rest.setContentEncoding("gzip");
         code recv_callback = sub (hash<auto> h) {
             if (h.hdr && !rhdr) {
                 rhdr = h.hdr;
-                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked") {
+                # a chunked response, or one that the server marks as a list (issue #7913), is a list
+                if ((h.hdr.headers ?? h.hdr)."transfer-encoding" == "chunked" || ds_is_list_response(h.hdr)) {
                     chunked = True;
                 } else if (h.send_aborted) {
                     send_aborted = True;
@@ -1195,13 +1224,14 @@ rest.setContentEncoding("gzip");
         if (rv.status_code >= 300 && !getErrorPassthru()) {
             if (rv.body.err && rv.body.desc) {
                 if (decode_errors && rv.body.arg.body) {
+                    on_error rethrow $1.err, $1.desc, ds_http_error_arg($1.arg, rv.status_code);
                     decodeError(rv.body.arg, \info);
                 }
                 # the server gives the location of the exception only with debugging enabled (qore#6780)
                 throw rv.body.err, rv.body.file
                     ? sprintf("server-side error: %s: %s", get_ex_pos(rv.body), rv.body.desc)
                     : sprintf("server-side error: %s", rv.body.desc),
-                    rv.body.arg;
+                    ds_http_error_arg(rv.body.arg, rv.status_code);
             }
             throw "DATASTREAM-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %y",
                 rhdr.status_code, rhdr.status_message), rv;

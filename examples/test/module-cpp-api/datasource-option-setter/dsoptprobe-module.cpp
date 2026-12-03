@@ -207,6 +207,20 @@ QoreHashNode* observe_choosers(const Datasource& ds, ExceptionSink* xsink) {
         e->setKeyValue("no_uncontrolled", r.hasAny(QoreParseOptions(PO_NO_UNCONTROLLED_APIS)), xsink);
         ReferenceHolder<QoreSandboxManager> policy(c.getPolicyManagerRef(i), xsink);
         e->setKeyValue("policy", static_cast<bool>(policy), xsink);
+#ifdef _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS
+        // the domains of the code that the entry acted for (qore#7910)
+        QoreParseOptions dom;
+        got = c.getCallerDomainRestrictions(i, dom);
+        assert(got);
+        e->setKeyValue("caller_no_filesystem", dom.hasAny(QoreParseOptions(PO_NO_FILESYSTEM)), xsink);
+        e->setKeyValue("caller_no_network", dom.hasAny(QoreParseOptions(PO_NO_NETWORK)), xsink);
+        e->setKeyValue("caller_no_external_process", dom.hasAny(QoreParseOptions(PO_NO_EXTERNAL_PROCESS)), xsink);
+        e->setKeyValue("caller_no_uncontrolled", dom.hasAny(QoreParseOptions(PO_NO_UNCONTROLLED_APIS)), xsink);
+        e->setKeyValue("caller_no_database", dom.hasAny(QoreParseOptions(PO_NO_DATABASE)), xsink);
+        // only restricting options are recorded: never an option that allows something
+        e->setKeyValue("caller_only_restricting",
+            !(dom & ~QoreModuleCommandRestrictions::getRestrictingOptions()), xsink);
+#endif
         entries->push(e.release(), xsink);
     }
     h->setKeyValue("allows_uncontrolled", allows, xsink);

@@ -132,8 +132,10 @@ public const DebugMcpFields = {
     "hit_condition": {
         "display_name": "Hit Condition",
         "type": AbstractDataProviderTypeMap."*string",
-        "desc": "When the breakpoint pauses a thread by the number of times that it is reached: `n` or `>= n` (from "
-            "the nth time), `== n` (only the nth time), `> n`, or `% n` (every nth time)",
+        "desc": "When the breakpoint pauses a thread, or a logpoint logs, by the number of times that it is reached: "
+            "`n` or `== n` (only the nth time), `>= n` (from the nth time), `> n` (after the nth time), `< n` or "
+            "`<= n` (only the first n - 1 or n times, as `<= 3` for a logpoint that logs only its first 3 times), or "
+            "`% n` (every nth time)",
         "example_value": ">= 3",
     },
     "log_message": {

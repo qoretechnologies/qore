@@ -1,0 +1,333 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the primary thread's stack bounds from the OS with the arguments and environment at the top of the stack
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class PrimaryStackEnvironmentTest
+
+#! the result of a run of the worker
+hashdecl WorkerResult {
+    #! the error that stopped the recursion
+    string err;
+    #! the depth that the recursion reached
+    int depth;
+}
+
+#! Tests that a stack overflow in the primary thread raises STACK-LIMIT-EXCEEDED whatever the size of the environment
+/** The arguments, the environment and the auxiliary vector of a process are at the top of the primary thread's
+    stack, and count against the stack's size limit (\c RLIMIT_STACK) from the top of the stack.  The stack limit of
+    the primary thread was the size limit below the stack position when the library initialized, so with a large
+    environment it lay past the real end of the stack, and unbounded recursion crashed the process (SIGSEGV) instead of
+    raising \c STACK-LIMIT-EXCEEDED (qore#8031).
+
+    Each run is a child process with its own stack size limit (\c ulimit) and environment: environment variables of
+    PadChunkSize bytes each.  The recursion must raise \c STACK-LIMIT-EXCEEDED, and the depth that it reaches must be
+    less with a larger environment, by about the share of the stack that the environment takes: the stack limit is
+    then derived from the real top of the stack, not from an allowance for the environment.
+*/
+class PrimaryStackEnvironmentTest inherits QUnit::Test {
+    public {
+        #! the size of each environment variable that pads the environment; below the kernel's limit of one string
+        const PadChunkSize = 64 * 1024;
+
+        #! the number of padding variables of the "600 KB" environment
+        const MediumChunks = 10;
+
+        #! the stack limit that the large environment leaves free of the limit of the arguments and the environment
+        #! (for their pointers and the trace environment of the runs)
+        const LargeArgMargin = 256 * 1024;
+
+        #! the margin that the small stack's environment leaves free of the limit of the arguments and the environment
+        const SmallArgMargin = 64 * 1024;
+
+        #! the largest stack guard of the primary thread (144 KB on x86_64 and aarch64) and the stack used before
+        #! the recursion starts, for the lower bound of the depth
+        const GuardAllowance = 256 * 1024;
+
+        #! the share of the expected depth that a run must reach at least
+        const DepthTolerance = 0.9;
+
+        #! the stack size that %Qore assumes for the primary thread if its stack has no size limit
+        const UnlimitedStackSize = 8 * 1024 * 1024;
+
+        #! the shell command that replaces \c /proc with an empty file system in a mount namespace of its own
+        const HideProc = "mount -t tmpfs none /proc";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string worker = get_script_dir() + "/primary-stack-environment-worker.q";
+        TmpDir tmp("primary-stack-env");
+        #! a file holding the value of each padding variable
+        string pad_file;
+        #! the size of the environment of the test, which the runs inherit
+        int env_size = 0;
+    }
+
+    constructor() : QUnit::Test("primary stack environment", "1.0", \ARGV) {
+        pad_file = tmp.path + "/pad";
+        File f();
+        f.open2(pad_file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(strmul("x", PadChunkSize));
+        f.close();
+        env_size = getEnvironmentSize();
+
+        addTestCase("an 8 MB stack with a large environment", \defaultStackTest());
+        addTestCase("a small stack with a large share of environment", \smallStackTest());
+        addTestCase("a stack with no size limit and a large environment", \unlimitedStackTest());
+        addTestCase("the stack's mapping cannot be read", \noProcTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (PlatformOS == "Windows") {
+            testSkip("the environment is not on the primary thread's stack on Windows");
+        }
+        if (!HAVE_MANAGE_STACK) {
+            testSkip("stack management is not available");
+        }
+    }
+
+    #! an 8 MB stack: no padding, about 600 KB, and the largest environment that the kernel accepts with some margin
+    defaultStackTest() {
+        int kib = 8192;
+        int arg_max = getArgMax(kib);
+        list<int> chunks = (0, MediumChunks);
+        int large = (min(kib * 1024 / 4, arg_max) - env_size - LargeArgMargin) / PadChunkSize;
+        if (large > MediumChunks) {
+            push chunks, large;
+        }
+        checkStack(kib.toString(), kib * 1024, chunks);
+    }
+
+    #! a 1 MB stack whose environment takes as much of it as the kernel accepts, less a margin
+    smallStackTest() {
+        int kib = 1024;
+        int arg_max = getArgMax(kib);
+        int chunks = (min(kib * 1024 / 4, arg_max) - env_size - SmallArgMargin) / PadChunkSize;
+        if (chunks < 1) {
+            testSkip(sprintf("the environment of the test (%d bytes) leaves no room for a padded environment with a "
+                "%d KB stack", env_size, kib));
+        }
+        checkStack(kib.toString(), kib * 1024, (0, chunks));
+    }
+
+    #! a stack with no size limit, for which %Qore assumes an 8 MB stack from the top of the stack
+    unlimitedStackTest() {
+        int arg_max = getArgMax("unlimited");
+        if ((MediumChunks * PadChunkSize + env_size + LargeArgMargin) > arg_max) {
+            testSkip(sprintf("the limit of the arguments and the environment (%d bytes) is too small", arg_max));
+        }
+        checkStack("unlimited", UnlimitedStackSize, (0, MediumChunks));
+    }
+
+    #! the stack limit lies at the end of the stack also when the stack's mapping cannot be read
+    /** On Linux, the top of the stack is the end of its mapping in \c /proc/self/maps; without \c /proc, it is found
+        from the program's file name at the top of the stack (\c AT_EXECFN), and the size limit below it is an
+        estimate, as the kernel's stack guard gap is not known: code runs, from a script or the command line, and a
+        stack overflow raises \c STACK-LIMIT-EXCEEDED.  The worker runs in a user and mount
+        namespace of its own (\c unshare) with an empty \c /proc; the case is skipped where the namespace cannot be
+        created, as in a container that does not allow it.
+    */
+    noProcTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("the top of the stack is taken from /proc on Linux only");
+        }
+        int rc;
+        string check = trim(backquote(sprintf("unshare -r -m sh -c %s 2>/dev/null", quote(HideProc
+            + " && ls /proc | wc -l")), \rc));
+        if (rc || check != "0") {
+            testSkip("a mount namespace with an empty /proc cannot be created");
+        }
+        int kib = 8192;
+        int arg_max = getArgMax(kib);
+        list<int> chunks = (0, MediumChunks);
+        int large = (min(kib * 1024 / 4, arg_max) - env_size - LargeArgMargin) / PadChunkSize;
+        if (large > MediumChunks) {
+            push chunks, large;
+        }
+        checkStack(kib.toString(), kib * 1024, chunks, True);
+
+        # code given on the command line runs, and a stack overflow raises STACK-LIMIT-EXCEEDED
+        string code = "int sub r(int n) { return r(n + 1) + 1; } try { r(0); } catch (hash<ExceptionInfo> ex) { " +
+            "printf(\"%s\\n\", ex.err); }";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("no /proc, qore -ne (%s)", mode);
+            string cmd = sprintf("ulimit -s %d && %s --enable-debug --exec-mode=%s -ne %s", kib, quote(qore_bin), mode,
+                quote(code));
+            hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(sprintf("unshare -r -m sh -c %s",
+                quote(HideProc + " && " + cmd)));
+            assertEq(0, rv.rc, sprintf("%s: exit status (output: %s)", label, rv.out));
+            assertEq("STACK-LIMIT-EXCEEDED\n", rv.stdout, label);
+            assertEq("", filterNoProcNotes(rv.stderr), label + ": stderr");
+        }
+    }
+
+    #! returns the size of the environment that the runs inherit, counted by a shell without reading any value
+    /** Each variable is \c "name=value" and a terminating byte (a newline in the output of \c env), and a pointer;
+        a value with a newline counts one pointer more, which only adds to the margin.
+    */
+    private int getEnvironmentSize() {
+        int rc;
+        string out = trim(backquote("env | wc -c -l", \rc));
+        *list<*string> m = (out =~ x/^([0-9]+)\s+([0-9]+)$/);
+        if (rc || !m) {
+            throw "ENV-SIZE-ERROR", sprintf("cannot count the size of the environment (rc %d): %y", rc, out);
+        }
+        return m[1].toInt() + m[0].toInt() * 8;
+    }
+
+    #! returns the limit of the arguments and the environment of a process with the given stack size limit
+    /** Skips the test case if the stack size limit cannot be set
+    */
+    private int getArgMax(softstring limit) {
+        int rc;
+        string check = trim(backquote(sprintf("ulimit -s %s && echo ok", limit), \rc));
+        if (rc || check != "ok") {
+            testSkip(sprintf("the stack size limit cannot be set to %s", limit));
+        }
+        if (PlatformOS == "Linux") {
+            # the kernel's limit: a quarter of the stack size limit, at most 6 MB and at least 128 KB (musl's getconf
+            # gives 128 KB whatever the limit)
+            int quarter = limit == "unlimited" ? 6 * 1024 * 1024 : min(limit.toInt() * 1024 / 4, 6 * 1024 * 1024);
+            return max(quarter, 128 * 1024);
+        }
+        string out = trim(backquote(sprintf("ulimit -s %s && getconf ARG_MAX 2>/dev/null", limit), \rc));
+        if (!rc && out =~ /^[0-9]+$/) {
+            return out.toInt();
+        }
+        # macOS: 1 MB
+        return 1024 * 1024;
+    }
+
+    #! runs the recursion in each execution mode with each environment, and checks the results
+    /** @param limit the stack size limit of the runs (\c ulimit -s)
+        @param size the stack size in bytes from which the primary thread's stack limit is derived
+        @param chunks the number of padding variables of each run; the first is 0
+        @param hide_proc run the worker with an empty \c /proc (see noProcTest())
+    */
+    private checkStack(string limit, int size, list<int> chunks, *bool hide_proc) {
+        assertEq(0, chunks[0]);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            *hash<WorkerResult> base;
+            foreach int n in (chunks) {
+                string label = sprintf("%s%s KB stack, %d bytes of padding (%s)", hide_proc ? "no /proc, " : "",
+                    limit, n * PadChunkSize, mode);
+                *hash<WorkerResult> r = runWorker(mode, limit, n, label, hide_proc);
+                if (!r) {
+                    continue;
+                }
+                assertEq("STACK-LIMIT-EXCEEDED", r.err, label);
+                if (!n) {
+                    base = r;
+                    continue;
+                }
+                if (!base) {
+                    continue;
+                }
+                # the environment takes stack from the recursion
+                assertLt(base.depth, r.depth, label + ": the environment reduces the depth");
+                # by about its share of the stack, so the limit lies at the end of the real stack
+                int pad = n * PadChunkSize;
+                float expected = base.depth * (size - GuardAllowance - pad) / float(size - GuardAllowance);
+                assertGe((expected * DepthTolerance).toInt(), r.depth, sprintf("%s: the depth reaches at least %d%% of "
+                    "the expected %d (base %d)", label, (DepthTolerance * 100).toInt(), expected.toInt(),
+                    base.depth));
+            }
+        }
+    }
+
+    #! runs the worker in its own process and returns its results
+    /** @param mode the execution mode
+        @param limit the stack size limit (\c ulimit -s)
+        @param chunks the number of padding variables
+        @param label the label of the assertions
+        @param hide_proc run the worker with an empty \c /proc, in a mount namespace of its own (see noProcTest())
+
+        @return the results, or @ref nothing if the run failed (with a failed assertion)
+    */
+    private *hash<WorkerResult> runWorker(string mode, string limit, int chunks, string label, *bool hide_proc) {
+        list<string> exports;
+        for (int i = 0; i < chunks; ++i) {
+            push exports, sprintf("QORE_TEST_PAD_%d=\"$P\"", i);
+        }
+        string cmd = sprintf("ulimit -s %s && P=\"$(cat %s)\"", limit, quote(pad_file));
+        if (exports) {
+            cmd += " && export " + exports.join(" ");
+        }
+        cmd += sprintf(" && %s --enable-debug --exec-mode=%s %s", quote(qore_bin), mode, quote(worker));
+        if (hide_proc) {
+            cmd = sprintf("unshare -r -m sh -c %s", quote(HideProc + " && " + cmd));
+        }
+        hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(cmd);
+        # a signal gives an exit status of 128 + the signal (SIGSEGV: 139)
+        assertEq(0, rv.rc, sprintf("%s: exit status (output: %s)", label, rv.out));
+        hash<string, string> results;
+        foreach string line in (rv.stdout.split("\n")) {
+            *list<*string> m = (line =~ x/^([^:]+): (.*)$/);
+            if (m) {
+                results{m[0]} = m[1];
+            }
+        }
+        assertEq("done", results.STATUS, sprintf("%s: the worker completed; output:\n%s", label, rv.out));
+        if (rv.rc || results.STATUS != "done") {
+            return;
+        }
+        assertEq("1", results.TID, label + ": the recursion ran in the primary thread");
+        string err = rv.stderr;
+        if (hide_proc) {
+            err = filterNoProcNotes(err);
+        }
+        assertEq("", err, label + ": stderr");
+        ExecModeHarness::check_native(rv, ExecModeHarness::NativeCheck::Jit);
+        return <WorkerResult>{
+            "err": results.ERROR,
+            "depth": results.DEPTH.toInt(),
+        };
+    }
+
+    #! returns the standard error output without the notes that a run without \c /proc gives by design
+    /** LLVM's host CPU detection reads \c /proc/cpuinfo on some platforms (aarch64) and reports
+        \c "Can't read /proc/cpuinfo: ..." when it cannot; the JIT then uses the generic CPU.  The run hides
+        \c /proc itself, so these lines are expected; any other output is still an error.
+    */
+    static string filterNoProcNotes(string err) {
+        list<string> lines = map $1, err.split("\n"), $1 !~ /^Can't read \/proc\/cpuinfo: /;
+        return lines.join("\n");
+    }
+
+    #! returns the string quoted for the shell
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

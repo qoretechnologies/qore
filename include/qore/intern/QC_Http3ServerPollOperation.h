@@ -114,6 +114,15 @@ public:
     DLLLOCAL void abort(ExceptionSink* xsink) override;
     DLLLOCAL QoreValue getOutput() const override;
 
+    //! Forwards the timeout renewal of the response that the operation sends (qore#7280)
+    /** A streamed response renews the operation's timeout with its progress while the connection's bounds are set
+        (SocketQuicSendStreamingResponsePollOperation::renewsTimeout())
+    */
+    DLLLOCAL bool renewsTimeout() override {
+        AutoLocker al(op_lock);
+        return h3_state.load(std::memory_order_acquire) == H3State::SENDING && send_op && send_op->renewsTimeout();
+    }
+
     // --- Handler-thread methods (called from Qore code under op_lock) ---
 
     //! Starts sending an HTTP/3 response
@@ -322,6 +331,10 @@ public:
     */
     DLLLOCAL int watchQuicResponseSend(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
         return qore_socket_object_private(sock_obj).watchQuicResponseSend(session_id, stream_id, xsink);
+    }
+
+    DLLLOCAL void setStreamWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size) {
+        qore_socket_object_private(sock_obj).setQuicWebSocketMessageLimit(session_id, stream_id, size);
     }
 
     //! Drops a watch added with addResponseSendWatch() whose registration with the QUIC session failed

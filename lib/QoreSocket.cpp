@@ -56,6 +56,7 @@
 #include <qore/QoreSocket.h>
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreSSLCertificate.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
 #include <qore/Transform.h>
 
 #include "qore/intern/qore_program_private.h"
@@ -86,6 +87,7 @@
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QC_SocketPollOperationBase.h"
 
 #include <ares.h>
 #ifndef _Q_WINDOWS
@@ -301,70 +303,27 @@ static QoreObject* qore_socket_new_poll_result_queue_object(Queue* queue) {
 static int qore_socket_close_private_from_controller(qore_socket_private* priv);
 
 #ifdef DEBUG
-//! set by dbg_socket_drop_network_policy(): the policy lookup of the thread finds no policy (issue #6913)
-static thread_local bool qore_socket_dbg_drop_policy = false;
-
-QoreSocketDbgDropPolicyHelper::QoreSocketDbgDropPolicyHelper() : old(qore_socket_dbg_drop_policy) {
-    qore_socket_dbg_drop_policy = true;
+QoreSandboxDbgDropPolicyHelper::QoreSandboxDbgDropPolicyHelper() : old(qore_sandbox_dbg_set_drop_policy(true)) {
 }
 
-QoreSocketDbgDropPolicyHelper::~QoreSocketDbgDropPolicyHelper() {
-    qore_socket_dbg_drop_policy = old;
+QoreSandboxDbgDropPolicyHelper::~QoreSandboxDbgDropPolicyHelper() {
+    qore_sandbox_dbg_set_drop_policy(old);
 }
 #endif
-
-//! Returns a manager that denies every network and file system access, for code whose policy cannot be resolved
-static QoreSandboxManager* qore_socket_ref_deny_all_sandbox_manager() {
-    // created once and kept for the life of the process: a manager with no rules and the default policy "deny"
-    static QoreSandboxManager* deny_all = new QoreSandboxManager();
-    deny_all->ref();
-    return deny_all;
-}
 
 //! Returns a reference to the sandbox manager whose network policy applies to the calling thread, if any
 /** Socket operations run on the async I/O controller's threads, which have no Program and therefore no sandbox, so
     every operation resolves the manager when it is created, on the thread that requests it, and keeps it for the
     checks it makes later.  A policy check honors an active policy barrier, so trusted infrastructure called with
-    SandboxManager::callWithSystemPolicy() does not inherit a sandboxed caller's network policy.
+    SandboxManager::callWithSystemPolicy() does not inherit a sandboxed caller's network policy.  The policy lookup
+    fails closed: a sandboxed Program whose policy cannot be resolved gets a manager that denies every access
+    (issues #6913, #6942)
 */
 QoreSandboxManager* qore_socket_ref_policy_sandbox_manager() {
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-    bool found = static_cast<bool>(smh);
-#ifdef DEBUG
-    if (qore_socket_dbg_drop_policy) {
-        found = false;
-    }
-#endif
-    if (!found) {
-        // fails closed in every build: code of a sandboxed Program is always governed by a network policy; a policy
-        // barrier or an applied sandbox context never lowers the sandbox of the Program that is running (see
-        // find_thread_sandbox_stack_ref_intern()), so a sandboxed Program whose policy cannot be resolved is denied
-        // network access (issue #6913)
-        // the current Program, if any: a native thread has no thread data and no Program
-        QoreProgram* pgm = qore_thread_current_program_if_any();
-        // a sandbox manager of its own or the policy manager of the code that created it; not while library code is
-        // initialized: the policy walk does not look at the Program that loads it, whose sandbox does not govern the
-        // initialization (see QoreModuleInitSandboxBarrierHelper)
-        if (pgm && qore_program_has_policy_sandbox(pgm) && !qore_module_init_library()) {
-            // a manager set by another thread since the walk: the walk finds it now
-            QoreSandboxManagerHelper again(QoreSandboxManagerHelper::Policy);
-            if (again
-#ifdef DEBUG
-                    && !qore_socket_dbg_drop_policy
-#endif
-                    ) {
-                QoreSandboxManager* sm = again.get();
-                sm->ref();
-                return sm;
-            }
-#ifdef DEBUG
-            assert(qore_socket_dbg_drop_policy && "a sandboxed Program has no network policy");
-#endif
-            return qore_socket_ref_deny_all_sandbox_manager();
-        }
+    if (!smh) {
         return nullptr;
     }
-
     QoreSandboxManager* sm = smh.get();
     sm->ref();
     return sm;
@@ -702,6 +661,20 @@ static int qore_socket_check_connect_ready(int fd) {
 #endif
 
     return qore_socket_confirm_connect(fd);
+}
+
+//! returns true if the exception in \a xsink is the error of an access to a deleted object or its private data, which
+//! the submission of the operation of a socket that another thread deletes raises (Socket::poll(), qore#7779)
+static bool qore_socket_poll_is_deleted_object_error(ExceptionSink& xsink) {
+    if (!xsink.isException()) {
+        return false;
+    }
+    // the error can be an inline short string
+    QoreStringDataHelper err(xsink.getExceptionErr());
+    if (!err) {
+        return false;
+    }
+    return !strcmp(err.c_str(), "OBJECT-ALREADY-DELETED") || !strcmp(err.c_str(), "OBJECT-INCOMPATIBLE");
 }
 
 static void qore_socket_raise_poll_result_exception(const QoreHashNode* ex, ExceptionSink* xsink) {
@@ -1341,7 +1314,7 @@ private:
 };
 
 static QoreHashNode* qore_socket_make_sockaddr_output(const struct sockaddr_storage& addr, socklen_t len,
-        const std::string& socketname, const std::string& hostname = std::string()) {
+        const std::string& socketname, const std::string& hostname = std::string(), int v6only = -1) {
     QoreHashNode* h = new QoreHashNode(autoTypeInfo);
     BinaryNode* b = new BinaryNode();
     b->append(&addr, sizeof(addr));
@@ -1352,6 +1325,9 @@ static QoreHashNode* qore_socket_make_sockaddr_output(const struct sockaddr_stor
     }
     if (!hostname.empty()) {
         h->setKeyValue("hostname", new QoreStringNode(hostname), nullptr);
+    }
+    if (v6only >= 0) {
+        h->setKeyValue("v6only", static_cast<int64>(v6only), nullptr);
     }
     return h;
 }
@@ -1384,7 +1360,7 @@ public:
             qore_socket_private* priv = qore_socket_private::get(*sock);
             int rc = action == Action::Peer
                 ? priv->getPeerSockAddr(xsink, addr, len)
-                : priv->getSocketSockAddr(xsink, addr, len);
+                : priv->getSocketSockAddr(xsink, addr, len, &v6only);
             if (rc) {
                 done = true;
                 return nullptr;
@@ -1417,7 +1393,7 @@ public:
     }
 
     DLLLOCAL virtual QoreValue getOutput() const override {
-        return success ? qore_socket_make_sockaddr_output(addr, len, socketname, hostname) : QoreValue();
+        return success ? qore_socket_make_sockaddr_output(addr, len, socketname, hostname, v6only) : QoreValue();
     }
 
     DLLLOCAL virtual const char* getStateImpl() const override {
@@ -1451,6 +1427,7 @@ private:
     socklen_t len = 0;
     std::string socketname;
     std::string hostname;
+    int v6only = -1;
     bool done = false;
     bool success = false;
 };
@@ -2018,7 +1995,8 @@ private:
     DLLLOCAL QoreHashNode* getPollInfo(ExceptionSink* xsink) const {
         ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
         info->setKeyValue("events", events, xsink);
-        info->setKeyValue("socket", sock_obj->objectRefSelf(), xsink);
+        // a socket deleted while it is polled is kept as it is: it is closed for the poll (qore#7779)
+        qore_hash_private::setKeyValueAsStored(**info, "socket", sock_obj->objectRefSelf(), xsink);
         if (*xsink) {
             return nullptr;
         }
@@ -3284,6 +3262,7 @@ public:
     }
 
     DLLLOCAL ~QoreSocketControllerAcceptPollOperation() {
+        poll_state.reset();
         discardAcceptedPollable();
     }
 
@@ -3400,8 +3379,8 @@ private:
 
     QoreSocket* sock = nullptr;
     SocketSource* source = nullptr;
-    std::unique_ptr<AbstractPollState> poll_state;
     mutable std::unique_ptr<QoreSocket> accepted_socket;
+    std::unique_ptr<AbstractPollState> poll_state;
     QoreObject* accepted_pollable_obj = nullptr;
     int state = SPS_ACCEPTING;
     bool ssl = false;
@@ -3875,8 +3854,9 @@ static QoreHashNode* qore_socket_exec_poll_operation(QoreObject* sock_obj, Abstr
     key += std::to_string(++qore_socket_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", sock_obj->objectRefSelf(), xsink);
-    info->setKeyValue("spop", op_obj->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", sock_obj->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", op_obj->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -4640,8 +4620,14 @@ static QoreHashNode* qore_socket_get_addr_info_from_output(const QoreValue outpu
         hostname = QoreStringDataHelper(hostname_value).c_str();
     }
 
+    int v6only = -1;
+    QoreValue v6only_value = h->getKeyValue("v6only");
+    if (v6only_value.getType() == NT_INT) {
+        v6only = v6only_value.getAsBigInt() ? 1 : 0;
+    }
+
     return qore_socket_private::makeAddrInfo(addr, static_cast<socklen_t>(raw_len), socketname,
-        hostname.empty() ? nullptr : hostname.c_str());
+        hostname.empty() ? nullptr : hostname.c_str(), v6only);
 }
 
 static QoreHashNode* qore_socket_exec_address_info(QoreSocket* s,
@@ -5630,7 +5616,7 @@ static QoreHashNode* qore_socket_exec_read_http_chunked_body(QoreSocket* s, int 
             "expected hash output from async chunked body read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static bool qore_socket_exec_process_sse_char_intern(qore_socket_private* priv, QoreString& str, int& eol_count,
@@ -5701,7 +5687,7 @@ static QoreHashNode* qore_socket_exec_read_server_sent_event(QoreSocket* s, cons
             "expected hash output from async SSE read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static int64 qore_socket_exec_recv_integer(QoreSocket* s, const char* meth, int len, void* targ, int timeout_ms,
@@ -6108,21 +6094,133 @@ SSLSocketHelperHelper::~SSLSocketHelperHelper() {
     ssl->deref();
 }
 
-void SSLSocketHelperHelper::error() {
-    // the socket's reference is already released if the socket was closed while the connection was set up, by
-    // another thread or by handleErrorIntern()
+void qore_socket_private::clearSsl(SSLSocketHelper* expected_ssl) {
+    if (!expected_ssl) {
+        return;
+    }
     bool release;
     {
-        qore_socket_private::CloseLockHelper cl(*s);
-        release = s->ssl.load(std::memory_order_relaxed) == ssl;
+        CloseLockHelper cl(*this);
+        release = ssl.load(std::memory_order_relaxed) == expected_ssl;
         if (release) {
-            s->ssl.store(nullptr, std::memory_order_relaxed);
+            ssl.store(nullptr, std::memory_order_relaxed);
         }
     }
     if (release) {
-        s->advanceTlsStateGen();
-        ssl->deref();
+        advanceTlsStateGen();
+        expected_ssl->deref();
     }
+}
+
+void qore_socket_private::closeIfMatchingSsl(SSLSocketHelper* expected_ssl) {
+    if (!expected_ssl) {
+        return;
+    }
+    QoreStringNode* old_ssl_err_str = nullptr;
+    QoreObject* old_remote_cert = nullptr;
+    std::shared_ptr<Http2Session> old_h2_session;
+    CloseWakes wakes;
+    std::function<void(int32_t, Http2StreamInfo*, ExceptionSink*)> old_h2_stream_complete_callback;
+    bool matched = false;
+    {
+        CloseLockHelper cl(*this);
+        if (ssl.load(std::memory_order_relaxed) != expected_ssl) {
+            return;
+        }
+        matched = true;
+        old_ssl_err_str = ssl_err_str;
+        ssl_err_str = nullptr;
+        old_remote_cert = remote_cert;
+        remote_cert = nullptr;
+        old_h2_session = h2_session.take();
+        wakes.swap(generation_wakes);
+        old_h2_stream_complete_callback.swap(h2_stream_complete_callback);
+
+        ssl.store(nullptr, std::memory_order_relaxed);
+        if (sock >= 0) {
+            ::shutdown(sock, SHUTDOWN_ARG);
+            if (!socketname.empty()) {
+                if (del) {
+                    if (socket_dirfd >= 0) {
+                        unlinkat(socket_dirfd, socket_leaf.c_str(), 0);
+                    } else {
+                        unlink(socketname.c_str());
+                    }
+                }
+                socketname.clear();
+            }
+            if (socket_dirfd >= 0) {
+                ::close(socket_dirfd);
+                socket_dirfd = -1;
+                socket_leaf.clear();
+            }
+            try {
+                do_close_event();
+            } catch (const std::bad_alloc&) {
+                // Best-effort event during rollback/destructor cleanup
+            }
+            ++connection_id;
+            close_and_reset_locked();
+        } else {
+            ++fd_generation;
+            if (socket_dirfd >= 0) {
+                ::close(socket_dirfd);
+                socket_dirfd = -1;
+                socket_leaf.clear();
+            }
+        }
+    }
+    if (matched) {
+        advanceTlsStateGen();
+        expected_ssl->deref();
+        old_h2_session.reset();
+        old_h2_stream_complete_callback = nullptr;
+        if (old_remote_cert) {
+            old_remote_cert->deref(nullptr);
+        }
+        if (old_ssl_err_str) {
+            old_ssl_err_str->deref();
+        }
+        runCloseWakes(wakes);
+        runPendingCloseWakes();
+    }
+}
+
+PendingSslHandshake::PendingSslHandshake(qore_socket_private* sock, bool close_on_clear)
+        : sock(sock), close_on_clear(close_on_clear) {
+    sock->ref();
+}
+
+PendingSslHandshake::~PendingSslHandshake() {
+    clear();
+    sock->deref();
+}
+
+void PendingSslHandshake::clear() {
+    if (ssl) {
+        SSLSocketHelper* s = ssl;
+        ssl = nullptr;
+        if (close_on_clear) {
+            sock->closeIfMatchingSsl(s);
+        } else {
+            sock->clearSsl(s);
+        }
+        s->deref();
+    }
+}
+
+void PendingSslHandshake::release() {
+    if (ssl) {
+        SSLSocketHelper* s = ssl;
+        ssl = nullptr;
+        s->deref();
+    }
+}
+
+void SSLSocketHelperHelper::error() {
+    // the socket's reference is already released if the socket was closed while the connection was set up, by
+    // another thread or by handleErrorIntern()
+    s->clearSsl(ssl);
 }
 
 SSLSocketHelper::~SSLSocketHelper() {
@@ -6144,6 +6242,7 @@ SSLSocketHelper::~SSLSocketHelper() {
 int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, QoreSSLCertificate* cert,
         QoreSSLPrivateKey* pkey) {
     SSLSocketReferenceHelper ssrh(this);
+    QoreOpenSSLErrorClearer err_clearer;
 
     assert(!ssl);
     assert(!ctx);
@@ -6206,10 +6305,8 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
         SSL_set_fd(ssl, sd);
     }
 
-#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
     // treat EOF as a normal shutdown
     SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
-#endif
 
     // set verification mode
     if (qs.ssl_verify_mode != SSL_VERIFY_NONE
@@ -6220,7 +6317,6 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
         return -1;
     }
 
-#if defined(HAVE_SSL_SET_MAX_PROTO_VERSION) && defined(TLS1_3_VERSION)
     if (qore_library_options & QLO_MINIMUM_TLS_13) {
         if (!SSL_set_min_proto_version(ssl, TLS1_3_VERSION)) {
             sslError(xsink, mname, "SSL_set_min_proto_version", true, SslCall::Setup);
@@ -6234,18 +6330,13 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
             return -1;
         }
     }
-#endif
 
     return 0;
 }
 
 int SSLSocketHelper::setClient(ExceptionSink* xsink, const char* mname, const char* sni_target_host, int sd,
         QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey) {
-#ifdef HAVE_TLS_SERVER_METHOD
     meth = TLS_client_method();
-#else
-    meth = SSLv23_client_method();
-#endif
     int rc = setIntern(xsink, mname, sd, cert, pkey);
     if (!rc && sni_target_host) {
         // issue #3053 set TLS server name for servers that require SNI
@@ -6267,16 +6358,7 @@ int SSLSocketHelper::setLayeredClient(ExceptionSink* xsink, const char* mname, c
     assert(outer_conn && outer_conn->ssl);
     // the reference is released by the destructor in any case
     outer = outer_conn;
-#ifndef HAVE_BIO_METH_NEW
-    xsink->raiseException("SOCKET-SSL-ERROR", "error in Socket::%s(): TLS connections through another TLS "
-        "connection are not supported by the OpenSSL library that Qore was built with", mname);
-    return -1;
-#else
-#ifdef HAVE_TLS_SERVER_METHOD
     meth = TLS_client_method();
-#else
-    meth = SSLv23_client_method();
-#endif
     if (setIntern(xsink, mname, QORE_INVALID_SOCKET, cert, pkey)) {
         return -1;
     }
@@ -6302,16 +6384,12 @@ int SSLSocketHelper::setLayeredClient(ExceptionSink* xsink, const char* mname, c
         }
     }
     return 0;
-#endif
 }
 
 void SSLSocketHelper::initLibrary() {
-#ifdef HAVE_BIO_METH_NEW
     getLayeredBioMethod();
-#endif
 }
 
-#ifdef HAVE_BIO_METH_NEW
 BIO_METHOD* SSLSocketHelper::getLayeredBioMethod() {
     // created once and kept for the lifetime of the process
     static BIO_METHOD* bio_meth = []() -> BIO_METHOD* {
@@ -6391,15 +6469,10 @@ int SSLSocketHelper::layeredBioCreate(BIO* bio) {
     BIO_set_init(bio, 1);
     return 1;
 }
-#endif
 
 int SSLSocketHelper::setServer(ExceptionSink* xsink, const char* mname, int sd, QoreSSLCertificate* cert,
         QoreSSLPrivateKey* pkey) {
-#ifdef HAVE_TLS_SERVER_METHOD
     meth = TLS_server_method();
-#else
-    meth = SSLv23_server_method();
-#endif
     return setIntern(xsink, mname, sd, cert, pkey);
 }
 
@@ -6423,7 +6496,7 @@ int SSLSocketHelper::setAlpnProtocols(const std::vector<std::string>& protocols)
     }
 
     // Set ALPN protocols for client
-    ERR_clear_error();
+    QoreOpenSSLErrorScope err_scope;
     if (SSL_set_alpn_protos(ssl, alpn_wire_format.data(), alpn_wire_format.size()) != 0) {
         return -1;
     }
@@ -7033,7 +7106,6 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
             SSL_CTX_set_default_verify_paths(ctx);
         }
 
-#if defined(HAVE_SSL_SET_HOSTFLAGS) && defined(HAVE_SSL_SET1_HOST)
         // issue #3808: enable hostname validation with certificate validation, otherwise all valid certificates are
         // accepted, even if the hostname does not match; see:
         // https://gist.github.com/theopolis/aeaa8e4808f6b09328dd6996a2ed6c34
@@ -7042,7 +7114,6 @@ int SSLSocketHelper::setVerifyMode(int mode, bool accept_all_certs, const std::s
             // FIXME: openssl docs do not specify what can cause the SSL_set1_host() call to fail
             printd(0, "DEBUG: SSL_set1_host() %s failed\n", target.c_str());
         }
-#endif
     }
 
     SSL_set_verify(ssl, mode, accept_all_certs ? q_ssl_verify_accept_all : q_ssl_verify_accept_default);
@@ -7170,6 +7241,13 @@ QoreDbgCaresQueryOptions qore_dbg_cares_set_query_options(const QoreDbgCaresQuer
 //! the transport of the c-ares channels made from now on that ask the servers of qore_dbg_cares_set_servers(); under
 //! qore_dbg_cares_servers_lock
 static QoreDbgCaresLocalTransport qore_dbg_cares_local_transport;
+
+//! the sends of c-ares on a TCP socket whose connection was not made yet (qore#7918)
+static std::atomic<int64> qore_dbg_cares_unconnected_sends{0};
+
+int64 qore_dbg_cares_get_unconnected_sends(bool reset) {
+    return reset ? qore_dbg_cares_unconnected_sends.exchange(0) : qore_dbg_cares_unconnected_sends.load();
+}
 
 QoreDbgCaresLocalTransport qore_dbg_cares_set_local_transport(const QoreDbgCaresLocalTransport& transport) {
     std::lock_guard<std::mutex> lg(qore_dbg_cares_servers_lock);
@@ -7370,6 +7448,16 @@ static std::string qore_cares_debug_servers(struct ares_options& options, int& o
             // a maximum TTL of 0 disables the query cache
             options.qcache_max_ttl = 0;
             optmask |= ARES_OPT_QUERY_CACHE;
+        }
+        if (opts.udp_max_queries > 0) {
+            // a new UDP socket after this many queries: a lookup's queries in sockets of their own
+            options.udp_max_queries = opts.udp_max_queries;
+            optmask |= ARES_OPT_UDP_MAX_QUERIES;
+        }
+        if (opts.use_vc) {
+            // the queries go over TCP; EDNS, which c-ares sets without flags, is kept
+            options.flags = ARES_FLAG_EDNS | ARES_FLAG_USEVC;
+            optmask |= ARES_OPT_FLAGS;
         }
     }
     return servers;
@@ -7718,6 +7806,19 @@ ares_ssize_t QoreCaresSockets::asendto(ares_socket_t sock, const void* buffer, s
     if (address) {
         return ::sendto(sock, buffer, length, flags, address, address_len);
     }
+#ifdef DEBUG
+    {
+        // a send on a TCP socket that is not writable: its connection is still being made
+        int type = 0;
+        socklen_t tlen = sizeof(type);
+        if (!getsockopt(sock, SOL_SOCKET, SO_TYPE, &type, &tlen) && type == SOCK_STREAM) {
+            struct pollfd p = {sock, POLLOUT, 0};
+            if (::poll(&p, 1, 0) == 0) {
+                ++qore_dbg_cares_unconnected_sends;
+            }
+        }
+    }
+#endif
     return ::send(sock, buffer, length, flags);
 }
 
@@ -7829,6 +7930,65 @@ static inline bool qore_cares_inject_query_loss() {
     }
 #endif
     return false;
+}
+
+//! Processes the sockets that a channel watches, and then its timeouts, once
+/** Each call of ares_process_fd() processes the timeouts of the whole channel after its socket: with a call for each
+    socket, a query whose answer waits in a socket processed later was ended as timed out when the lookup was delayed
+    past its deadline, as when the process ran late under load (qore#7915).  ares_process_fds() reads every socket
+    before it processes the timeouts.
+
+    @param channel the channel
+    @param fds the sockets that the channel watches, with the events it watches them for (SOCK_POLLIN,
+        SOCK_POLLOUT); with none, only the timeouts are processed
+*/
+static void qore_cares_process_fds(ares_channel_t* channel, const std::vector<std::pair<int, int>>& fds) {
+#if ARES_VERSION >= 0x012200
+    // c-ares is given the events of the sockets that are ready: c-ares takes a socket that it is given to write as
+    // connected (process_write()), and a TCP connection still being made would be written to (qore#7918)
+    std::vector<struct pollfd> pfds;
+    pfds.reserve(fds.size());
+    for (auto& [fd, ev] : fds) {
+        pfds.push_back({fd, static_cast<short>(((ev & SOCK_POLLIN) ? POLLIN : 0) | ((ev & SOCK_POLLOUT) ? POLLOUT : 0)),
+            0});
+    }
+    if (!pfds.empty()) {
+        int rc;
+        int tries = 0;
+        while ((rc = ::poll(pfds.data(), pfds.size(), 0)) < 0 && errno == EINTR && ++tries < 10) {
+        }
+        if (rc < 0) {
+            // the readiness is not known: the sockets watched for reading are read, which a socket with nothing to
+            // read or still connecting answers with EAGAIN, so that an answer that waits is not timed out; none is
+            // written
+            for (struct pollfd& p : pfds) {
+                p.revents = p.events & POLLIN;
+            }
+        }
+    }
+    std::vector<ares_fd_events_t> events;
+    events.reserve(pfds.size());
+    for (const struct pollfd& p : pfds) {
+        // an error or a hang-up is reported for the events that c-ares watches, so that it finds the error
+        bool failed = p.revents & (POLLERR | POLLHUP | POLLNVAL);
+        unsigned int flags = (((p.events & POLLIN) && (failed || (p.revents & POLLIN))) ? ARES_FD_EVENT_READ : 0)
+            | (((p.events & POLLOUT) && (failed || (p.revents & POLLOUT))) ? ARES_FD_EVENT_WRITE : 0);
+        if (flags) {
+            events.push_back({static_cast<ares_socket_t>(p.fd), flags});
+        }
+    }
+    ares_process_fds(channel, events.empty() ? nullptr : events.data(), events.size(), ARES_PROCESS_FLAG_NONE);
+#else
+    // c-ares before 1.34 has no ares_process_fds(); the build takes c-ares 1.34.9 or later (see
+    // cmake/third-party-sources.cmake)
+    if (fds.empty()) {
+        ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
+        return;
+    }
+    for (auto& [fd, ev] : fds) {
+        ares_process_fd(channel, (ev & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD, (ev & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD);
+    }
+#endif
 }
 
 //! Processes one poll and restarts an unfinished lookup whose query was lost.
@@ -8255,18 +8415,7 @@ void QoreCaresAddrInfoResolver::startRepeat() {
 void QoreCaresAddrInfoResolver::process(ExceptionSink* xsink) {
     std::vector<std::pair<int, int>> fds;
     getExtraFds(fds);
-    if (fds.empty()) {
-        ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
-    } else {
-        for (auto& [fd, events] : fds) {
-            ares_socket_t rfd = (events & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD;
-            ares_socket_t wfd = (events & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD;
-            ares_process_fd(channel, rfd, wfd);
-            if (done) {
-                break;
-            }
-        }
-    }
+    qore_cares_process_fds(channel, fds);
     advance();
     if (done && status != ARES_SUCCESS) {
         raiseError(xsink);
@@ -8756,7 +8905,7 @@ QoreListNode* qore_socket_resolve_addrinfo_asyncio(ExceptionSink* xsink, const c
             "expected a list from async address resolution, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreListNode>();
+    return rv.releaseAs<QoreListNode>();
 }
 
 QoreFuture* qore_socket_resolve_addrinfo_asyncio_future(ExceptionSink* xsink, const char* node, const char* service,
@@ -8816,8 +8965,9 @@ QoreFuture* qore_socket_resolve_addrinfo_asyncio_future(ExceptionSink* xsink, co
     key += std::to_string(++qore_socket_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", (*sock_obj)->objectRefSelf(), xsink);
-    info->setKeyValue("spop", (*op_obj)->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", (*sock_obj)->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", (*op_obj)->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -9014,19 +9164,7 @@ private:
     DLLLOCAL void process() {
         std::vector<std::pair<int, int>> fds;
         getExtraFds(fds);
-        if (fds.empty()) {
-            ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
-            return;
-        }
-
-        for (auto& [fd, events] : fds) {
-            ares_socket_t rfd = (events & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD;
-            ares_socket_t wfd = (events & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD;
-            ares_process_fd(channel, rfd, wfd);
-            if (done) {
-                break;
-            }
-        }
+        qore_cares_process_fds(channel, fds);
     }
 
     DLLLOCAL void complete(int new_status, struct hostent* he) {
@@ -9226,7 +9364,7 @@ QoreHashNode* qore_socket_resolve_hostbyaddr_asyncio(ExceptionSink* xsink, const
             rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 class QoreSocketControllerResolveNameInfoPollOperation : public SocketPollOperationBase {
@@ -9430,8 +9568,9 @@ QoreFuture* qore_socket_resolve_nameinfo_asyncio_future(ExceptionSink* xsink, co
     key += std::to_string(++qore_socket_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", (*sock_obj)->objectRefSelf(), xsink);
-    info->setKeyValue("spop", (*op_obj)->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", (*sock_obj)->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", (*op_obj)->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -9557,19 +9696,7 @@ int QoreCaresNameInfoResolver::start(ExceptionSink* xsink) {
 void QoreCaresNameInfoResolver::process() {
     std::vector<std::pair<int, int>> fds;
     getExtraFds(fds);
-    if (fds.empty()) {
-        ares_process_fd(channel, ARES_SOCKET_BAD, ARES_SOCKET_BAD);
-        return;
-    }
-
-    for (auto& [fd, events] : fds) {
-        ares_socket_t rfd = (events & SOCK_POLLIN) ? fd : ARES_SOCKET_BAD;
-        ares_socket_t wfd = (events & SOCK_POLLOUT) ? fd : ARES_SOCKET_BAD;
-        ares_process_fd(channel, rfd, wfd);
-        if (done) {
-            break;
-        }
-    }
+    qore_cares_process_fds(channel, fds);
 }
 
 void QoreCaresNameInfoResolver::callback(void* arg, int status, int, char* node, char*) {
@@ -9608,6 +9735,15 @@ void QoreCaresNameInfoResolver::complete(int new_status, char* node) {
 }
 
 // --- Happy Eyeballs (RFC 8305) async poll state ---
+
+#ifdef DEBUG
+QoreDbgHappyEyeballsCounters qore_dbg_he_counters;
+
+//! the index of an address family in QoreDbgHappyEyeballsCounters
+static int qore_dbg_he_family_idx(int family) {
+    return family == AF_INET6 ? 1 : 0;
+}
+#endif
 
 SocketConnectInetHappyEyeballsPollState::SocketConnectInetHappyEyeballsPollState(ExceptionSink* xsink,
         qore_socket_private* sock, const char* host, const char* service, int family, int type, int protocol,
@@ -10045,6 +10181,18 @@ int SocketConnectInetHappyEyeballsPollState::startNextConnect(ExceptionSink* xsi
             throw;
         }
 
+#ifdef DEBUG
+        {
+            int fi = qore_dbg_he_family_idx(p.family);
+            qore_dbg_he_counters.started[fi].fetch_add(1, std::memory_order_relaxed);
+            for (const auto& other : active_attempts) {
+                if (other.fd != QORE_INVALID_SOCKET) {
+                    qore_dbg_he_counters.started_while_racing[fi].fetch_add(1, std::memory_order_relaxed);
+                    break;
+                }
+            }
+        }
+#endif
         int rc;
         while (true) {
             rc = ::connect(fd, reinterpret_cast<const struct sockaddr*>(&p.addr), p.addrlen);
@@ -10120,6 +10268,16 @@ void SocketConnectInetHappyEyeballsPollState::assignWinner(ExceptionSink* xsink)
     SocketResolvedAddrInfo& wp = addrs[sorted_addrs[winner.addr_idx]];
 
 #ifdef DEBUG
+    // the other attempts still active are in progress: an attempt that failed has been given up already; they are
+    // counted once the winner is decided, also when the socket then turns out to have been closed or changed, as
+    // closeAllFds() counts no attempt after a winner (qore#7054)
+    for (size_t i = 0; i < active_attempts.size(); ++i) {
+        if ((int)i != winning_idx && active_attempts[i].fd != QORE_INVALID_SOCKET) {
+            qore_dbg_he_counters.lost_in_progress[qore_dbg_he_family_idx(
+                addrs[sorted_addrs[active_attempts[i].addr_idx]].family)].fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
     // a test closes the socket here, as another thread can after the step has checked it
     if (void (*hook)() = qore_dbg_connect_before_assign_winner.load(std::memory_order_acquire)) {
         hook();
@@ -10224,6 +10382,7 @@ void SocketConnectInetHappyEyeballsPollState::assignWinner(ExceptionSink* xsink)
 
 #ifdef DEBUG
 std::atomic<bool> qore_dbg_connect_no_immediate_check{false};
+std::atomic<bool> qore_dbg_socket_force_v6only{false};
 std::atomic<bool> qore_dbg_connect_complete_before_immediate_check{false};
 std::atomic<void (*)()> qore_dbg_connect_before_check_attempts{nullptr};
 std::atomic<void (*)()> qore_dbg_connect_after_socket_check{nullptr};
@@ -10293,6 +10452,13 @@ bool SocketConnectInetHappyEyeballsPollState::socketChanged() const {
 void SocketConnectInetHappyEyeballsPollState::closeAllFds() {
     for (auto& a : active_attempts) {
         if (a.fd != QORE_INVALID_SOCKET) {
+#ifdef DEBUG
+            // after a winner, its losers were counted when it was assigned (assignWinner())
+            if (he_state != HEBS_CONNECTED) {
+                qore_dbg_he_counters.ended_in_progress[qore_dbg_he_family_idx(
+                    addrs[sorted_addrs[a.addr_idx]].family)].fetch_add(1, std::memory_order_relaxed);
+            }
+#endif
             // Don't close the fd if the socket took it over (the socket closes it, also when it has closed it
             // already and the number can belong to another descriptor: qore#6962); the others are extra fds of the
             // operation, which an async I/O thread that has them registered closes when it has removed them
@@ -10557,10 +10723,15 @@ int SocketConnectUnixPollState::checkConnection(ExceptionSink* xsink) {
 #endif
 
 SocketConnectSslPollState::SocketConnectSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
-        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey, bool use_alpn) : sock(sock) {
+        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey, bool use_alpn) : pending_ssl(sock, false) {
     assert(sock->sock);
     assert(!sock->ssl);
     SSLSocketHelperHelper sshh(sock, true);
+    // Arm scoped pending-handshake ownership immediately after publishing sock->ssl so any subsequent
+    // error or C++ exception unwind (e.g. std::bad_alloc in do_start_ssl_event() or setAlpnProtocols())
+    // clears sock->ssl and releases the reference (qore#8305).
+    sshh.get()->ref();
+    pending_ssl.arm(sshh.get());
 
     sock->do_start_ssl_event();
     // issue #3053: send target hostname to support SNI
@@ -10569,11 +10740,11 @@ SocketConnectSslPollState::SocketConnectSslPollState(ExceptionSink* xsink, qore_
     qore_socket_private::IoUseHelper io_use(*sock);
     if (io_use.getDescriptor() == QORE_INVALID_SOCKET) {
         se_not_open("Socket", "connectSSL", xsink);
-        sshh.error();
+        pending_ssl.clear();
         return;
     }
     if (sshh.get()->setClient(xsink, "connectSsl", sni_target_host, io_use.getDescriptor(), cert, pkey)) {
-        sshh.error();
+        pending_ssl.clear();
         return;
     }
 
@@ -10584,6 +10755,8 @@ SocketConnectSslPollState::SocketConnectSslPollState(ExceptionSink* xsink, qore_
     }
 }
 
+SocketConnectSslPollState::~SocketConnectSslPollState() = default;
+
 /** returns:
     - SOCK_POLLIN = wait for read and call this again
     - SOCK_POLLOUT = wait for write and call this again
@@ -10591,17 +10764,29 @@ SocketConnectSslPollState::SocketConnectSslPollState(ExceptionSink* xsink, qore_
     - < 1 = error (exception raised)
 */
 int SocketConnectSslPollState::continuePoll(ExceptionSink* xsink) {
-    qore_socket_private::IoUseHelper io_use(*sock);
-    SSLSocketHelper* ssl = io_use.getSsl();
-    if (!ssl) {
-        se_not_open("Socket", "connectSSL", xsink);
-        return -1;
+    int rc;
+    {
+        qore_socket_private::IoUseHelper io_use(*pending_ssl.getSocket());
+        SSLSocketHelper* ssl = io_use.getSsl();
+        if (!ssl || ssl != pending_ssl.getSsl()) {
+            se_not_open("Socket", "connectSSL", xsink);
+            rc = -1;
+        } else {
+            rc = ssl->startConnect(xsink);
+        }
     }
-    return ssl->startConnect(xsink);
+    if (*xsink || rc < 0) {
+        pending_ssl.clear();
+        return rc < 0 ? rc : -1;
+    }
+    if (rc == 0) {
+        pending_ssl.release();
+    }
+    return rc;
 }
 
 SocketConnectLayeredSslPollState::SocketConnectLayeredSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
-        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey) : sock(sock) {
+        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey) : pending_ssl(sock, true) {
     assert(sock->sock);
     assert(sock->ssl);
     // the new connection takes over this reference to the connection that carries it
@@ -10610,12 +10795,11 @@ SocketConnectLayeredSslPollState::SocketConnectLayeredSslPollState(ExceptionSink
         se_not_open("Socket", "connectSSL", xsink);
         return;
     }
-    SSLSocketHelper* inner = new SSLSocketHelper(*sock);
+    qore_socket_private::SslRef inner(new SSLSocketHelper(*sock));
     const char* sni_target_host = sock->client_target.empty() ? "" : sock->client_target.c_str();
     SSLSocketHelper* outer_ssl = outer.release();
     if (inner->setLayeredClient(xsink, "connectSsl", sni_target_host, outer_ssl, cert, pkey)) {
         // the socket keeps the outer connection
-        inner->deref();
         return;
     }
     if (!sock->alpn_protocols.empty()) {
@@ -10628,11 +10812,13 @@ SocketConnectLayeredSslPollState::SocketConnectLayeredSslPollState(ExceptionSink
         qore_socket_private::CloseLockHelper cl(*sock);
         replaced = sock->ssl.load(std::memory_order_relaxed) == outer_ssl;
         if (replaced) {
-            sock->ssl.store(inner, std::memory_order_relaxed);
+            SSLSocketHelper* inner_ptr = inner.release();
+            inner_ptr->ref();
+            sock->ssl.store(inner_ptr, std::memory_order_relaxed);
+            pending_ssl.arm(inner_ptr);
         }
     }
     if (!replaced) {
-        inner->deref();
         se_not_open("Socket", "connectSSL", xsink);
         return;
     }
@@ -10641,14 +10827,28 @@ SocketConnectLayeredSslPollState::SocketConnectLayeredSslPollState(ExceptionSink
     sock->do_start_ssl_event();
 }
 
+SocketConnectLayeredSslPollState::~SocketConnectLayeredSslPollState() = default;
+
 int SocketConnectLayeredSslPollState::continuePoll(ExceptionSink* xsink) {
-    qore_socket_private::IoUseHelper io_use(*sock);
-    SSLSocketHelper* ssl = io_use.getSsl();
-    if (!ssl) {
-        se_not_open("Socket", "connectSSL", xsink);
-        return -1;
+    int rc;
+    {
+        qore_socket_private::IoUseHelper io_use(*pending_ssl.getSocket());
+        SSLSocketHelper* ssl = io_use.getSsl();
+        if (!ssl || ssl != pending_ssl.getSsl()) {
+            se_not_open("Socket", "connectSSL", xsink);
+            rc = -1;
+        } else {
+            rc = ssl->startConnect(xsink);
+        }
     }
-    return ssl->startConnect(xsink);
+    if (*xsink || rc < 0) {
+        pending_ssl.clear();
+        return rc < 0 ? rc : -1;
+    }
+    if (rc == 0) {
+        pending_ssl.release();
+    }
+    return rc;
 }
 
 bool qore_socket_errno_is_peer_close(int64 en) {
@@ -10775,22 +10975,24 @@ int SocketAcceptPollState::continuePoll(ExceptionSink* xsink) {
 }
 
 SocketAcceptSslPollState::SocketAcceptSslPollState(ExceptionSink* xsink, qore_socket_private* sock,
-        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey) : sock(sock) {
+        QoreSSLCertificate* cert, QoreSSLPrivateKey* pkey) : pending_ssl(sock, false) {
     assert(sock->sock);
     assert(!sock->ssl);
     SSLSocketHelperHelper sshh(sock, true);
+    sshh.get()->ref();
+    pending_ssl.arm(sshh.get());
 
     sock->do_start_ssl_event();
     // the descriptor given to the TLS connection is that of the open socket, not a number released by a close
     qore_socket_private::IoUseHelper io_use(*sock);
     if (io_use.getDescriptor() == QORE_INVALID_SOCKET) {
         se_not_open("Socket", "acceptSSL", xsink);
-        sshh.error();
+        pending_ssl.clear();
         return;
     }
     int rc;
     if ((rc = sshh.get()->setServer(xsink, "acceptSSL", io_use.getDescriptor(), cert, pkey))) {
-        sshh.error();
+        pending_ssl.clear();
         assert(*xsink);
         return;
     }
@@ -10801,14 +11003,28 @@ SocketAcceptSslPollState::SocketAcceptSslPollState(ExceptionSink* xsink, qore_so
     }
 }
 
+SocketAcceptSslPollState::~SocketAcceptSslPollState() = default;
+
 int SocketAcceptSslPollState::continuePoll(ExceptionSink* xsink) {
-    qore_socket_private::IoUseHelper io_use(*sock);
-    SSLSocketHelper* ssl = io_use.getSsl();
-    if (!ssl) {
-        se_not_open("Socket", "acceptSSL", xsink);
-        return -1;
+    int rc;
+    {
+        qore_socket_private::IoUseHelper io_use(*pending_ssl.getSocket());
+        SSLSocketHelper* ssl = io_use.getSsl();
+        if (!ssl || ssl != pending_ssl.getSsl()) {
+            se_not_open("Socket", "acceptSSL", xsink);
+            rc = -1;
+        } else {
+            rc = ssl->startAccept(xsink);
+        }
     }
-    return ssl->startAccept(xsink);
+    if (*xsink || rc < 0) {
+        pending_ssl.clear();
+        return rc < 0 ? rc : -1;
+    }
+    if (rc == 0) {
+        pending_ssl.release();
+    }
+    return rc;
 }
 
 SocketShutdownSslPollState::SocketShutdownSslPollState(ExceptionSink* xsink, qore_socket_private* sock)
@@ -11989,6 +12205,13 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             cancel_owner();
             return -1;
         }
+        // a socket deleted after its element was read (by the code of another element's object, or by another
+        // thread) is closed for the poll: it is reported with SOCK_POLLERR, as a socket deleted while it is polled, and
+        // is not submitted (qore#7779); one that is being deleted is closed too, as entry_closed() takes it
+        if (!poll_obj->isCurrent()) [[unlikely]] {
+            result_events[entry.index] |= SOCK_POLLERR;
+            return 0;
+        }
 
         ReferenceHolder<SocketPollOperationBase> poller(
             new QoreSocketPollListReadinessPollOperation(poll_obj, event, armed), xsink);
@@ -12015,7 +12238,9 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
         uint64_t target = target_seq++;
         QoreStringMaker key("Socket::poll:%" PRIu64 ":%zu:%" PRIu64 ":%d", seq, entry.index, target, event);
         ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-        info->setKeyValue("sock", poll_obj->objectRefSelf(), xsink);
+        // a socket deleted before its operation is submitted is kept as it is: the operation sees it closed, and the
+        // poll reports it with SOCK_POLLERR (qore#7779)
+        qore_hash_private::setKeyValueAsStored(**info, "sock", poll_obj->objectRefSelf(), xsink);
         info->setKeyValue("spop", (*op_obj)->objectRefSelf(), xsink);
         info->setKeyValue("owner", new QoreStringNode(owner.c_str()), xsink);
         info->setKeyValue("key", new QoreStringNode(key.c_str()), xsink);
@@ -12031,6 +12256,13 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
         ReferenceHolder<QoreObject> submit_rv(ctrl->submit(*ctl_obj, info.release(), false, xsink, &thread_idx),
             xsink);
         if (*xsink) {
+            // a socket deleted by another thread while its operation was submitted, which then cannot read it, is
+            // closed for the poll, as above (qore#7779): only the error of the read of the deleted socket is cleared
+            if (!poll_obj->isCurrent() && qore_socket_poll_is_deleted_object_error(*xsink)) {
+                xsink->clear();
+                result_events[entry.index] |= SOCK_POLLERR;
+                return 0;
+            }
             cancel_owner();
             return -1;
         }
@@ -12287,9 +12519,17 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
                 continue;
             }
             const QoreHashNode* orig = poll_list->retrieveEntry(idx).get<const QoreHashNode>();
+            QoreValue sock = orig->getKeyValue("socket");
+            // a socket deleted while it is polled has no entry in the result: a deleted object is no value for the
+            // type of the entry's socket member, which would refuse it (qore#7779); one that another thread is
+            // deleting has none either, as it is closed for the poll (entry_closed())
+            if (sock.getType() == NT_OBJECT && !sock.get<const QoreObject>()->isCurrent()) [[unlikely]] {
+                continue;
+            }
             ReferenceHolder<QoreHashNode> entry(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
             entry->setKeyValue("events", events, xsink);
-            entry->setKeyValue("socket", orig->getKeyValue("socket").refSelf(), xsink);
+            // stored as it is: another thread can delete it after the check above
+            qore_hash_private::setKeyValueAsStored(**entry, "socket", sock.refSelf(), xsink);
             rv->push(entry.release(), xsink);
             if (*xsink) {
                 return nullptr;
@@ -12537,6 +12777,8 @@ void SseAction::execute(QoreValue output, ExceptionSink* xsink) {
             queue->pushAndTakeRef(QoreValue());  // sentinel
             pushed = true;
         }
+        // the stream has ended for the consumer: its end, or an error that follows, adds no second sentinel
+        ended = true;
     }
 
     if (pushed) {
@@ -12891,44 +13133,6 @@ void qore_socket_ops::doException(int rc, const char* meth, int timeout_ms, Exce
     }
 }
 
-#ifndef HAVE_SSL_READ_EX
-DLLLOCAL int SSL_read_ex(SSL* ssl, void* buf, size_t num, size_t* readbytes) {
-    (*readbytes) = 0;
-    int rc = SSL_read(ssl, buf, num);
-    if (rc > 0) {
-        (*readbytes) = rc;
-        rc = 1;
-    } else {
-        rc = 0;
-    }
-    return rc;
-}
-
-DLLLOCAL int SSL_peek_ex(SSL* ssl, void* buf, size_t num, size_t* readbytes) {
-    (*readbytes) = 0;
-    int rc = SSL_peek(ssl, buf, num);
-    if (rc > 0) {
-        (*readbytes) = rc;
-        rc = 1;
-    } else {
-        rc = 0;
-    }
-    return rc;
-}
-
-DLLLOCAL int SSL_write_ex(SSL* ssl, const void* buf, size_t num, size_t* written) {
-    (*written) = 0;
-    int rc = SSL_write(ssl, buf, num);
-    if (rc > 0) {
-        (*written) = rc;
-        rc = 1;
-    } else {
-        rc = 0;
-    }
-    return rc;
-}
-#endif
-
 /**
     we assume the socket has already been put in a nonblock state
 
@@ -12948,6 +13152,7 @@ SSLSocketHelper* SSLSocketHelper::wireTls() {
 
 bool SSLSocketHelper::startStaging(ExceptionSink* xsink) {
     assert(!outer && !staged);
+    QoreOpenSSLErrorScope err_scope;
     BIO* writer = nullptr;
     BIO* network = nullptr;
     // Only the writer-to-network direction is used. The read BIO stays connected to the socket.
@@ -13015,6 +13220,7 @@ int SSLSocketHelper::drainStaged(ExceptionSink* xsink) {
             // doNonBlockingIo()), with the errno: the socket stays open, so that what the peer sent before it closed
             // or reset the connection can be read
             write_failed.store(true, std::memory_order_release);
+            ERR_clear_error();
             xsink->raiseErrnoException("SOCKET-SSL-ERROR", sock_get_error(), "could not send a buffered TLS record");
             return -1;
         }
@@ -13090,6 +13296,12 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
 #ifdef DEBUG
     bool dbg_forced_error_ssl = false;
     bool dbg_forced_want_write = false;
+    // test hook: a write waits for the socket to be readable without writing, as while the read of a partly received
+    // TLS record must be retried first (resumePendingIo()), until a read returns data (dbg_tls_write_waits_read();
+    // qore#8065)
+    if (action == WRITE && qs.dbg_tls_write_waits_read.load(std::memory_order_acquire)) {
+        return SOCK_POLLIN;
+    }
 #endif
     if (retry_events || (awaiting_drain && (*awaiting_drain || staged || outer))) {
         int rc = resumePendingIo(xsink, mname, action, real_io, awaiting_drain);
@@ -13134,6 +13346,10 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
         if (rc > 0) {
             int next_events = 0;
 #ifdef DEBUG
+            // the read has returned data: the writes held by dbg_tls_write_waits_read() go on (qore#8065)
+            if (action == READ && real_io) {
+                qs.dbg_tls_write_waits_read.store(false, std::memory_order_release);
+            }
             // Test-only hook to simulate SSL partial writes that require repeated polling.  The counts are shared by
             // every thread doing SSL I/O, so they are atomic, and they are only written while the hook is in use.
             static std::atomic<int> force_count{0};
@@ -13192,11 +13408,7 @@ int SSLSocketHelper::doNonBlockingIo(ExceptionSink* xsink, const char* mname, vo
             // queued TLS-library error runs; errno holds a stale peer-close error, which must not be taken for the
             // cause
             err = SSL_ERROR_SSL;
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
             ERR_raise(ERR_LIB_SSL, SSL_R_DECRYPTION_FAILED_OR_BAD_RECORD_MAC);
-#else
-            SSLerr(SSL_F_SSL_WRITE, SSL_R_DECRYPTION_FAILED_OR_BAD_RECORD_MAC);
-#endif
             errno = EPIPE;
         }
 #endif
@@ -16516,6 +16728,12 @@ static int qore_socket_bind_inet_resolved_direct(QoreSocket* s, const char* name
             priv->close();
             continue;
         }
+#ifdef DEBUG
+        if (ai.family == AF_INET6 && qore_dbg_socket_force_v6only.load(std::memory_order_relaxed)) {
+            int on = 1;
+            setsockopt(priv->sock, IPPROTO_IPV6, IPV6_V6ONLY, (SETSOCKOPT_ARG_4)&on, sizeof(on));
+        }
+#endif
         int prt = q_get_port_from_addr(reinterpret_cast<const struct sockaddr*>(&ai.addr));
         if (!priv->bindIntern(reinterpret_cast<struct sockaddr*>(&ai.addr), ai.addrlen, prt, reuseaddr,
                 sandbox_manager, nullptr, xsink)) {
@@ -17556,7 +17774,7 @@ QoreObject* SocketPollOperationBase::getReferencedSocketObject(ExceptionSink* xs
             v->getFullTypeName());
         return nullptr;
     }
-    return v.release().get<QoreObject>();
+    return v.releaseAs<QoreObject>();
 }
 
 //! returns the members of the operation of the object that it keeps with the operation, or nullptr (qore#6839)
@@ -17661,27 +17879,385 @@ bool SocketPollSocketOperationBase::abortNeedsClose() const {
     return true;
 }
 
-void qore_socket_poll_socket_operation_base_ops::releaseSocketClaimImpl(SocketPollSocketOperationBase* b) {
+void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase* op, bool error) {
+    // the decision and the release are made under the socket's lock, under which the operation's state changes (abort()
+    // writes it there, from any thread): the claim is released once, in the same transition as the operation's
+    // ownership bit, so that neither abort() nor deref() releases it again, which would clear the claim of a later
+    // operation on the socket; an operation that ended with an error is marked so, and is not continued again
+    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+        qore_socket_poll_socket_operation_base_ops(sock_op).releaseClaimIfEnded(error);
+    } else if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+        accept_op->releaseClaimIfEnded(error);
+    }
+}
+
+namespace {
+//! ends a step of a socket poll operation when it leaves scope (qore_socket_poll_op_continue())
+template <typename T>
+class SocketPollStepEnd {
+public:
+    SocketPollStepEnd(SocketPollOperationBase* poll_op, T& op, ExceptionSink* xsink) : poll_op(poll_op), op(op),
+            xsink(xsink), had_error(static_cast<bool>(*xsink)) {
+    }
+
+    ~SocketPollStepEnd() {
+        if (!finished) {
+            end(nullptr);
+        }
+    }
+
+    QoreHashNode* finish(QoreHashNode* rv) {
+        finished = true;
+        return end(rv);
+    }
+
+private:
+    SocketPollOperationBase* poll_op;
+    T& op;
+    ExceptionSink* xsink;
+    bool had_error;
+    bool finished = false;
+
+    //! ends the step; an operation ended or aborted while the step ran returns neither a live poll info nor a silent
+    //! completion, and an abort that waited for the step is made now (qore#8311)
+    QoreHashNode* end(QoreHashNode* rv) {
+        bool step_error = !had_error && static_cast<bool>(*xsink);
+        int outcome = op.endStep(step_error);
+        if (outcome && !step_error && !had_error) {
+            if (rv) {
+                rv->deref(xsink);
+                rv = nullptr;
+            }
+            SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+        }
+        if (outcome & QORE_POLL_STEP_ABORT) {
+#ifdef DEBUG
+            qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::AbortDeferred, poll_op);
+#endif
+            // the abort that another caller requested while the step ran; its exceptions are the step's
+            poll_op->abort(xsink);
+            op.finishAbort();
+        }
+        return rv;
+    }
+};
+
+//! makes an admitted step of @p op, whose begin and end @p ops makes
+template <typename T>
+QoreHashNode* qore_socket_poll_op_step(SocketPollOperationBase* op, T& ops, ExceptionSink* xsink, bool* rejected,
+        bool* terminal) {
+    if (int rc = ops.beginStep(xsink)) {
+        if (rejected) {
+            *rejected = true;
+        }
+        // the operation has ended (or is being aborted) and will never be continued, unlike one whose step another
+        // caller runs
+        if (terminal) {
+            *terminal = rc == QORE_POLL_BEGIN_ENDED;
+        }
+        return nullptr;
+    }
+    SocketPollStepEnd<T> end(op, ops, xsink);
+#ifdef DEBUG
+    qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::Admitted, op);
+#endif
+    if (ops.checkEnded(xsink)) {
+        return nullptr;
+    }
+#ifdef DEBUG
+    qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::Checked, op);
+#endif
+    return end.finish(op->continuePoll(xsink));
+}
+
+//! where a refused step reports, for a step nested in the step of a wrapper (a DelegatingPollOperation, a PollPipeline,
+//! also nested in each other): the refusal of the inner operation's step, and whether it is terminal, are those of the
+//! wrapper's (qore#8311)
+struct QorePollStepRefusalReport {
+    //! set to true if the step was refused
+    bool* rejected = nullptr;
+    //! set to true if the refusal is terminal (the operation ended), to false if another caller runs its step
+    bool* terminal = nullptr;
+};
+thread_local QorePollStepRefusalReport qore_poll_step_refusal_report;
+
+//! restores the outer step's report of a refusal
+class QorePollStepRefusalScope {
+public:
+    QorePollStepRefusalScope(const QorePollStepRefusalReport& report) : prev(qore_poll_step_refusal_report) {
+        qore_poll_step_refusal_report = report;
+    }
+
+    ~QorePollStepRefusalScope() {
+        qore_poll_step_refusal_report = prev;
+    }
+
+private:
+    QorePollStepRefusalReport prev;
+};
+
+//! takes an abort for the shared abort entry, or leaves it to the step that runs; see qore_socket_poll_op_abort()
+template <typename T>
+void qore_socket_poll_op_abort_intern(SocketPollOperationBase* op, T& ops, ExceptionSink* xsink) {
+    // a deferred abort is made by the step's end; a pending or running one is the same abort
+    if (ops.requestAbort() != QORE_POLL_ABORT_NOW) {
+        return;
+    }
+    op->abort(xsink);
+    ops.finishAbort();
+}
+}
+
+void qore_socket_poll_step_report_rejected(bool terminal) {
+    const QorePollStepRefusalReport& report = qore_poll_step_refusal_report;
+    if (report.rejected) {
+        *report.rejected = true;
+    }
+    if (report.terminal) {
+        *report.terminal = terminal;
+    }
+}
+
+QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink, bool* rejected,
+        bool* terminal) {
+    // a step nested in a wrapper's step reports a refusal, and whether it is terminal, to the wrapper's caller, unless
+    // the wrapper asks for them itself
+    QorePollStepRefusalReport report = qore_poll_step_refusal_report;
+    if (rejected) {
+        *rejected = false;
+        report.rejected = rejected;
+    }
+    if (terminal) {
+        *terminal = false;
+        report.terminal = terminal;
+    }
+    QorePollStepRefusalScope scope(report);
+    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+        qore_socket_poll_socket_operation_base_ops ops(*sock_op);
+        return qore_socket_poll_op_step(op, ops, xsink, report.rejected, report.terminal);
+    }
+    if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+        return qore_socket_poll_op_step(op, *accept_op, xsink, report.rejected, report.terminal);
+    }
+    return op->continuePoll(xsink);
+}
+
+void qore_socket_poll_op_abort(SocketPollOperationBase* op, ExceptionSink* xsink) {
+    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+        qore_socket_poll_socket_operation_base_ops ops(*sock_op);
+        qore_socket_poll_op_abort_intern(op, ops, xsink);
+    } else if (SocketAcceptPollSocketOperationBase* accept_op
+            = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+        qore_socket_poll_op_abort_intern(op, *accept_op, xsink);
+    } else {
+        op->abort(xsink);
+    }
+}
+
+#ifdef DEBUG
+namespace {
+//! the step holds of the tests (qore_dbg_poll_step_hold())
+struct QoreDbgPollStepHolds {
+    QoreThreadLock m;
+    QoreCondition cond;
+    //! per point: the operation armed, whether a thread is held there, whether it is released
+    const SocketPollOperationBase* armed[4] = {nullptr, nullptr, nullptr, nullptr};
+    bool held[4] = {false, false, false, false};
+    bool released[4] = {false, false, false, false};
+};
+
+QoreDbgPollStepHolds& qore_dbg_poll_step_holds() {
+    static QoreDbgPollStepHolds holds;
+    return holds;
+}
+}
+
+void qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint point, const SocketPollOperationBase* op) {
+    QoreDbgPollStepHolds& h = qore_dbg_poll_step_holds();
+    int i = static_cast<int>(point);
+    AutoLocker al(h.m);
+    if (!op || h.armed[i] != op) {
+        return;
+    }
+    // one hold per arming
+    h.armed[i] = nullptr;
+    h.held[i] = true;
+    h.cond.broadcast();
+    while (!h.released[i]) {
+        h.cond.wait(h.m);
+    }
+    h.held[i] = false;
+    h.released[i] = false;
+    h.cond.broadcast();
+}
+
+void qore_dbg_poll_step_arm(int point, const SocketPollOperationBase* op) {
+    QoreDbgPollStepHolds& h = qore_dbg_poll_step_holds();
+    AutoLocker al(h.m);
+    h.armed[point] = op;
+    h.released[point] = false;
+}
+
+bool qore_dbg_poll_step_wait_held(int point, int timeout_ms) {
+    QoreDbgPollStepHolds& h = qore_dbg_poll_step_holds();
+    AutoLocker al(h.m);
+    while (!h.held[point]) {
+        if (h.cond.wait(h.m, timeout_ms)) {
+            return h.held[point];
+        }
+    }
+    return true;
+}
+
+void qore_dbg_poll_step_release(int point) {
+    QoreDbgPollStepHolds& h = qore_dbg_poll_step_holds();
+    AutoLocker al(h.m);
+    h.armed[point] = nullptr;
+    h.released[point] = true;
+    h.cond.broadcast();
+}
+#endif
+
+void qore_socket_poll_op_end_with_error(SocketPollOperationBase* op) {
+    if (SocketPollSocketOperationBase* sock_op = dynamic_cast<SocketPollSocketOperationBase*>(op)) {
+        qore_socket_poll_socket_operation_base_ops(sock_op).endWithError();
+    } else if (SocketAcceptPollSocketOperationBase* accept_op = dynamic_cast<SocketAcceptPollSocketOperationBase*>(op)) {
+        accept_op->endWithError();
+    } else if (SocketPollOperationBase* inner = qore_delegating_poll_op_inner_base(op)) {
+        // the descriptor of a wrapper's wait is its inner operation's: the inner operation, which its caller can
+        // still reference, has ended too (qore#8311)
+        qore_socket_poll_op_end_with_error(inner);
+    } else if (SocketPollOperationBase* delegate = qore_poll_pipeline_delegate_op(op)) {
+        // likewise the caller's operation of a pipeline's delegate step
+        qore_socket_poll_op_end_with_error(delegate);
+    }
+}
+
+int qore_socket_poll_socket_operation_base_ops::beginStepImpl(SocketPollSocketOperationBase* b,
+        ExceptionSink* xsink) {
+    // a Qore-language operation has no socket of its own
+    if (!b->sock) {
+        return 0;
+    }
+    AutoLocker al(b->sock->priv->m);
+    if (b->ended_with_error || b->abort_pending) {
+        SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+        return QORE_POLL_BEGIN_ENDED;
+    }
+    if (b->step_active) {
+        SocketAcceptPollSocketOperationBase::raiseStepActive(xsink);
+        return QORE_POLL_BEGIN_BUSY;
+    }
+    b->step_active = true;
+    return 0;
+}
+
+int qore_socket_poll_socket_operation_base_ops::checkEndedImpl(SocketPollSocketOperationBase* b,
+        ExceptionSink* xsink) {
+    if (!b->sock) {
+        return 0;
+    }
+    AutoLocker al(b->sock->priv->m);
+    if (b->ended_with_error || b->abort_pending) {
+        SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+        return -1;
+    }
+    return 0;
+}
+
+int qore_socket_poll_socket_operation_base_ops::endStepImpl(SocketPollSocketOperationBase* b, bool error) {
+    if (!b->sock) {
+        return 0;
+    }
+    AutoLocker al(b->sock->priv->m);
+    b->step_active = false;
+    int outcome = 0;
+    // an abort that waits for the step releases the claim itself, and decides whether the socket is closed
+    if (error) {
+        b->ended_with_error = true;
+        if (!b->abort_pending) {
+            qore_socket_poll_claim::releaseLocked(b);
+        }
+    } else if (b->ended_with_error) {
+        if (!b->abort_pending) {
+            qore_socket_poll_claim::releaseLocked(b);
+        }
+        outcome |= QORE_POLL_STEP_ENDED;
+    } else if (!b->abort_pending && b->goalReached()) {
+        qore_socket_poll_claim::releaseLocked(b);
+    }
+    if (b->abort_pending) {
+        outcome |= QORE_POLL_STEP_ABORT;
+    }
+    return outcome;
+}
+
+int qore_socket_poll_socket_operation_base_ops::requestAbortImpl(SocketPollSocketOperationBase* b) {
+    if (!b->sock) {
+        return QORE_POLL_ABORT_NOW;
+    }
+    AutoLocker al(b->sock->priv->m);
+    if (b->abort_pending) {
+        return QORE_POLL_ABORT_COALESCED;
+    }
+    // set while the abort runs too, so that no step begins before it has ended, and no other terminal path disposes
+    // of the claim, which the abort owns: it decides whether the socket is closed
+    b->abort_pending = true;
+    return b->step_active ? QORE_POLL_ABORT_DEFERRED : QORE_POLL_ABORT_NOW;
+}
+
+void qore_socket_poll_socket_operation_base_ops::finishAbortImpl(SocketPollSocketOperationBase* b) {
+    if (!b->sock) {
+        return;
+    }
+    AutoLocker al(b->sock->priv->m);
+    // the claim that the abort did not release (it releases it with its close decision) is released now
+    qore_socket_poll_claim::releaseLocked(b);
+    b->abort_pending = false;
+    // an aborted operation has ended: its state could drive a socket that another operation owns by now
+    b->ended_with_error = true;
+}
+
+void qore_socket_poll_socket_operation_base_ops::endWithErrorImpl(SocketPollSocketOperationBase* b) {
+    if (!b->sock) {
+        return;
+    }
+    AutoLocker al(b->sock->priv->m);
+    b->ended_with_error = true;
+    // an active step's end releases the claim, and a pending abort disposes of it
+    if (!b->step_active && !b->abort_pending) {
+        qore_socket_poll_claim::releaseLocked(b);
+    }
+}
+
+void qore_socket_poll_socket_operation_base_ops::releaseClaimIfEndedImpl(SocketPollSocketOperationBase* b,
+        bool error) {
     // a Qore-language operation has no socket of its own
     if (!b->sock) {
         return;
     }
     AutoLocker al(b->sock->priv->m);
-    if (b->set_non_block) {
-        b->sock->priv->clearNonBlock(b->non_block_direction);
-        b->set_non_block = false;
+    // a step that runs in another thread decides for itself, and a pending abort disposes of the claim
+    if (b->step_active || b->abort_pending || (!error && !b->goalReached())) {
+        return;
     }
+    qore_socket_poll_claim::releaseLocked(b);
+    if (error) {
+        b->ended_with_error = true;
+    }
+}
+
+void qore_socket_poll_socket_operation_base_ops::releaseSocketClaimImpl(SocketPollSocketOperationBase* b) {
+    qore_socket_poll_claim::release(b);
 }
 
 void SocketConnectPollOperation::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
-        if (set_non_block) {
-            sock->clearNonBlock();
-        }
-        // Release poll_state before deref'ing the socket: the poll state holds a raw
-        // qore_socket_private* and may reference it during destruction (e.g.
-        // SocketConnectInetHappyEyeballsPollState::closeAllFds reads sock->sock).
+        // Release poll_state before releasing the non-block claim and deref'ing the socket:
+        // the poll state holds a raw qore_socket_private* and may clear pending TLS state
+        // or reference sock->sock during destruction.
         poll_state.reset();
+        qore_socket_poll_claim::release(this);
         sock->deref(xsink);
         delete this;
     }
@@ -17716,7 +18292,7 @@ void SocketSendPollOperation::deref(ExceptionSink* xsink) {
                     && abortNeedsClose()) {
                 abortLocked(xsink);
             } else {
-                sock->priv->clearNonBlock(NB_SEND);
+                qore_socket_poll_claim::releaseLocked(this);
             }
         }
         poll_state.reset();
@@ -17762,7 +18338,7 @@ void SocketRecvPollOperationBase::deref(ExceptionSink* xsink) {
                     && abortNeedsClose()) {
                 abortLocked(xsink);
             } else {
-                sock->priv->clearNonBlock(NB_RECV);
+                qore_socket_poll_claim::releaseLocked(this);
             }
         }
         poll_state.reset();
@@ -17799,10 +18375,8 @@ QoreValue SocketRecvPollOperationBase::getOutput() const {
 
 void SocketUpgradeClientSslPollOperation::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
-        if (set_non_block) {
-            sock->clearNonBlock();
-        }
         poll_state.reset();
+        qore_socket_poll_claim::release(this);
         sock->deref(xsink);
         delete this;
     }
@@ -18042,8 +18616,7 @@ void SocketConnectPollOperation::initLocked(ExceptionSink* xsink) {
             } else {
                 ASYNC_IO_TRACE("SocketConnectPoll: connect IMMEDIATE target='%s'\n", trace_target.c_str());
                 if (sgoal == SPG_CONNECT) {
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     connected();
                 } else {
                     assert(sgoal == SPG_CONNECT_SSL);
@@ -18054,8 +18627,7 @@ void SocketConnectPollOperation::initLocked(ExceptionSink* xsink) {
             ASYNC_IO_TRACE("SocketConnectPoll: startConnect FAILED target='%s'\n", trace_target.c_str());
         }
         if (*xsink) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
         }
     }
 }
@@ -18219,7 +18791,9 @@ QoreHashNode* SocketConnectPollOperation::continuePoll(ExceptionSink* xsink) {
         } else {
             connected();
         }
-        sock->priv->clearNonBlock();
+        // the flag and the ownership bit in one transition under the lock: a completed connect that is continued again,
+        // or released later, leaves the claim of a later operation on the socket alone (qore#8298)
+        qore_socket_poll_claim::releaseLocked(this);
     } else {
         assert(!*xsink);
     }
@@ -18332,8 +18906,7 @@ void SocketAcceptPollOperation::initLocked(ExceptionSink* xsink) {
             state = SPS_ACCEPTING;
         }
         if (*xsink) {
-            sock->priv->clearNonBlockAccept();
-            set_non_block_accept = false;
+            releaseAcceptClaimLocked();
         }
     }
     if (!*xsink && poll_state) {
@@ -18354,13 +18927,16 @@ QoreHashNode* SocketAcceptPollOperation::continuePoll(ExceptionSink* xsink) {
     }
 
     if (state == SPS_ACCEPTED) {
-        // throw an exception and exit if the object is no longer valid
+        // throw an exception and exit if the object is no longer valid; the claim on the listening socket is released
+        // once at this terminal exit (qore#8298)
         if (sock->priv->checkValid(xsink)) {
+            releaseAcceptClaimLocked();
             return nullptr;
         }
     } else {
         // throw an exception and exit if the object is no longer open or valid
         if (sock->priv->checkOpen(xsink)) {
+            releaseAcceptClaimLocked();
             return nullptr;
         }
     }
@@ -18417,8 +18993,8 @@ QoreHashNode* SocketAcceptPollOperation::continuePoll(ExceptionSink* xsink) {
         } else {
             accepted();
         }
-        sock->priv->clearNonBlockAccept();
-        set_non_block_accept = false;
+        // once: an accept that has ended (and is continued again) has released its claim already (qore#8298)
+        releaseAcceptClaimLocked();
     } else {
         assert(!*xsink);
     }
@@ -18557,8 +19133,14 @@ public:
             return;
         }
         set_non_block = true;
-        poll_state.reset(qore_start_client_tls_locked(priv, xsink, mode,
-            certificate ? certificate : priv.cert, private_key ? private_key : priv.pk));
+        try {
+            poll_state.reset(qore_start_client_tls_locked(priv, xsink, mode,
+                certificate ? certificate : priv.cert, private_key ? private_key : priv.pk));
+        } catch (...) {
+            set_non_block = false;
+            priv.clearNonBlock();
+            throw;
+        }
     }
 };
 
@@ -18596,10 +19178,15 @@ void SocketUpgradeClientSslPollOperation::initLocked(ExceptionSink* xsink) {
     if (!rc) {
         set_non_block = true;
 
-        poll_state.reset(qore_start_client_tls_locked(*sock->priv, xsink, mode, sock->priv->cert, sock->priv->pk));
-        if (*xsink) {
-            sock->priv->clearNonBlock();
+        try {
+            poll_state.reset(qore_start_client_tls_locked(*sock->priv, xsink, mode, sock->priv->cert, sock->priv->pk));
+        } catch (...) {
             set_non_block = false;
+            sock->priv->clearNonBlock();
+            throw;
+        }
+        if (*xsink) {
+            qore_socket_poll_claim::releaseLocked(this);
         }
     }
 }
@@ -18641,8 +19228,7 @@ QoreHashNode* SocketUpgradeClientSslPollOperation::continuePoll(ExceptionSink* x
     if (!rc) {
         // release the AbstractPollState value
         poll_state.reset();
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         done = true;
         return nullptr;
     }
@@ -18695,11 +19281,16 @@ void SocketUpgradeServerSslPollOperation::initLocked(ExceptionSink* xsink) {
     if (!rc) {
         set_non_block = true;
 
-        poll_state.reset(sock->priv->socket->startSslAccept(xsink, sock->priv->cert, sock->priv->pk));
+        try {
+            poll_state.reset(sock->priv->socket->startSslAccept(xsink, sock->priv->cert, sock->priv->pk));
+        } catch (...) {
+            set_non_block = false;
+            sock->priv->clearNonBlock();
+            throw;
+        }
         if (*xsink) {
             poll_state.reset();
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
         }
     }
 }
@@ -18736,8 +19327,7 @@ QoreHashNode* SocketUpgradeServerSslPollOperation::continuePoll(ExceptionSink* x
     if (!rc) {
         // release the AbstractPollState value
         poll_state.reset();
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         done = true;
         return nullptr;
     }
@@ -18794,8 +19384,7 @@ void SocketShutdownSslPollOperation::initLocked(ExceptionSink* xsink) {
         poll_state.reset(new SocketShutdownSslPollState(xsink, qore_socket_private::get(*sock->priv->socket)));
         if (*xsink) {
             poll_state.reset();
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
         }
     }
 }
@@ -18818,10 +19407,7 @@ QoreHashNode* SocketShutdownSslPollOperation::continuePoll(ExceptionSink* xsink)
         return nullptr;
     }
     if (!sock->priv->socket->isOpen() || !qore_socket_private::get(*sock->priv->socket)->hasSsl()) {
-        if (set_non_block) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
-        }
+        qore_socket_poll_claim::releaseLocked(this);
         done = true;
         return nullptr;
     }
@@ -18834,10 +19420,7 @@ QoreHashNode* SocketShutdownSslPollOperation::continuePoll(ExceptionSink* xsink)
     }
     if (!rc) {
         poll_state.reset();
-        if (set_non_block) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
-        }
+        qore_socket_poll_claim::releaseLocked(this);
         done = true;
         return nullptr;
     }
@@ -18875,10 +19458,7 @@ QoreHashNode* SocketLingeringClosePollOperation::continuePoll(ExceptionSink* xsi
     }
     if (!sock->priv->socket->isOpen()) {
         // closed by another thread
-        if (set_non_block) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
-        }
+        qore_socket_poll_claim::releaseLocked(this);
         poll_state.reset();
         phase = Phase::Closed;
         return nullptr;
@@ -18975,10 +19555,7 @@ int SocketLingeringClosePollOperation::drain() {
 
 void SocketLingeringClosePollOperation::closeSocket() {
     assert(sock->priv->m.trylock());
-    if (set_non_block) {
-        sock->priv->clearNonBlock();
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::releaseLocked(this);
     qore_socket_close_from_controller(sock->priv->socket);
     phase = Phase::Closed;
 }
@@ -19167,10 +19744,7 @@ int SocketSetupPollOperation::initLocked(ExceptionSink* xsink) {
 }
 
 void SocketSetupPollOperation::clearNonBlockLocked() {
-    if (set_non_block) {
-        sock->priv->clearNonBlock();
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::releaseLocked(this);
 }
 
 QoreHashNode* SocketSetupPollOperation::continuePoll(ExceptionSink* xsink) {
@@ -19344,21 +19918,14 @@ void SocketDataAvailablePollOperation::deref(ExceptionSink* xsink) {
 }
 
 void SocketDataAvailablePollOperation::clearNonBlock() {
-    if (set_non_block) {
-        my_socket_priv* priv = my_socket_priv::getPriv(*sock);
-        AutoLocker al(priv->m);
-        if (set_non_block) {
-            priv->clearNonBlock(NB_RECV);
-            set_non_block = false;
-        }
-    }
+    // set_non_block is tested under the socket's lock, in qore_socket_poll_claim::releaseLocked() (qore#8298)
+    my_socket_priv* priv = my_socket_priv::getPriv(*sock);
+    AutoLocker al(priv->m);
+    qore_socket_poll_claim::releaseLocked(this);
 }
 
 bool SocketDataAvailablePollOperation::complete(bool value) {
-    if (set_non_block) {
-        my_socket_priv::getPriv(*sock)->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::releaseLocked(this);
     ready = value;
     return ready;
 }
@@ -19543,8 +20110,7 @@ QoreHashNode* qore_socket_poll_events_ops::continuePollImpl(SocketSendPollOperat
         }
         // release the AbstractPollState value
         b->poll_state.reset();
-        b->sock->priv->clearNonBlock(NB_SEND);
-        b->set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(b);
         if (!*xsink) {
             b->sent = true;
         }
@@ -19663,10 +20229,7 @@ void SocketSendInputStreamPollOperation::complete(ExceptionSink* xsink) {
     }
     input_stream = nullptr;
     phase = Phase::Done;
-    if (set_non_block) {
-        sock->priv->clearNonBlock(NB_SEND);
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::releaseLocked(this);
 }
 
 bool SocketSendInputStreamPollOperation::checkTimeout(ExceptionSink* xsink) {
@@ -19951,10 +20514,7 @@ void SocketSendHttpChunkedInputStreamPollOperation::complete(ExceptionSink* xsin
     }
     input_stream = nullptr;
     phase = Phase::Done;
-    if (set_non_block) {
-        sock->priv->clearNonBlock(NB_SEND);
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::releaseLocked(this);
 }
 
 bool SocketSendHttpChunkedInputStreamPollOperation::checkTimeout(ExceptionSink* xsink) {
@@ -20253,10 +20813,7 @@ void SocketRecvOutputStreamPollOperation::complete(ExceptionSink* xsink) {
     }
     output_stream = nullptr;
     phase = Phase::Done;
-    if (set_non_block) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::releaseLocked(this);
 }
 
 bool SocketRecvOutputStreamPollOperation::checkTimeout(ExceptionSink* xsink) {
@@ -20628,8 +21185,7 @@ QoreHashNode* qore_socket_poll_events_ops::continuePollImpl(SocketRecvPollOperat
     if (*xsink || !rc) {
         // release the AbstractPollState value
         b->poll_state.reset();
-        b->sock->priv->clearNonBlock(NB_RECV);
-        b->set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(b);
         return nullptr;
     }
     if (events) {
@@ -20696,8 +21252,7 @@ int SocketRecvDataPollOperation::initPollState(ExceptionSink* xsink) {
 
     poll_state.reset(sock->priv->socket->startRecvPacket(xsink));
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
     initialized = true;
@@ -20744,8 +21299,7 @@ int SocketRecvPollOperation::initPollState(ExceptionSink* xsink) {
 
     poll_state.reset(sock->priv->socket->startRecv(xsink, size));
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
     initialized = true;
@@ -20792,8 +21346,7 @@ int SocketRecvSomePollOperation::initPollState(ExceptionSink* xsink) {
 
     poll_state.reset(sock->priv->socket->startRecvSome(xsink, this->size));
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
     initialized = true;
@@ -20842,8 +21395,7 @@ int SocketRecvUntilBytesPollOperation::initPollState(ExceptionSink* xsink) {
 
     poll_state.reset(sock->priv->socket->startRecvUntilBytes(xsink, pattern->c_str(), pattern->size()));
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
     initialized = true;
@@ -20862,8 +21414,7 @@ SocketRecvHttpLinePollOperation::SocketRecvHttpLinePollOperation(ExceptionSink* 
     AutoLocker al(this->sock->priv->m);
     if (poll_state && applyLimit(xsink)) {
         poll_state.reset();
-        this->sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
     }
 }
 
@@ -20891,8 +21442,7 @@ int SocketRecvHttpLinePollOperation::initPollState(ExceptionSink* xsink) {
         poll_state.reset();
     }
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
     initialized = true;
@@ -20948,8 +21498,7 @@ int SocketReadHttpHeaderPollOperation::initPollState(ExceptionSink* xsink) {
         poll_state.reset();
     }
     if (*xsink) {
-        sock->priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
     initialized = true;
@@ -20969,8 +21518,7 @@ QoreHashNode* SocketReadHttpHeaderPollOperation::continuePoll(ExceptionSink* xsi
             if (poll_state
                     && !static_cast<SocketRecvUntilBytesPollState*>(poll_state.get())->getBytesReceived()) {
                 poll_state.reset();
-                sock->priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 ended = true;
             }
         }
@@ -21079,10 +21627,7 @@ bool SocketReadServerSentEventPollOperation::processSseChar(ExceptionSink* xsink
         char c) {
     if (!qore_socket_exec_process_sse_char(sp, event_data, eol_count, c)) {
         if (qore_socket_check_sse_event_size(event_data, max_event_size, xsink)) {
-            if (set_non_block) {
-                my_socket_priv::getPriv(*sock)->clearNonBlock(NB_RECV);
-                set_non_block = false;
-            }
+            qore_socket_poll_claim::releaseLocked(this);
             return true;
         }
         return false;
@@ -21095,10 +21640,7 @@ bool SocketReadServerSentEventPollOperation::processSseChar(ExceptionSink* xsink
         eol_count = 0;
         return false;
     }
-    if (set_non_block) {
-        my_socket_priv::getPriv(*sock)->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::releaseLocked(this);
     if (*xsink) {
         return true;
     }
@@ -21129,10 +21671,7 @@ QoreHashNode* SocketReadServerSentEventPollOperation::continuePoll(ExceptionSink
             // decompressed data, including any left from the previous event, is processed before reading more
             int c = decoder->next(xsink);
             if (c == -2) {
-                if (set_non_block) {
-                    priv->clearNonBlock(NB_RECV);
-                    set_non_block = false;
-                }
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
             if (c >= 0) {
@@ -21148,10 +21687,7 @@ QoreHashNode* SocketReadServerSentEventPollOperation::continuePoll(ExceptionSink
                 ? priv->socket->startRecvSome(xsink, DEFAULT_SOCKET_BUFSIZE)
                 : priv->socket->startRecv(xsink, 1));
             if (*xsink || !poll_state) {
-                if (set_non_block) {
-                    priv->clearNonBlock(NB_RECV);
-                    set_non_block = false;
-                }
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
         }
@@ -21159,10 +21695,7 @@ QoreHashNode* SocketReadServerSentEventPollOperation::continuePoll(ExceptionSink
         int rc = poll_state->continuePoll(xsink);
         if (*xsink) {
             poll_state.reset();
-            if (set_non_block) {
-                priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
-            }
+            qore_socket_poll_claim::releaseLocked(this);
             return nullptr;
         }
         if (rc) {
@@ -21172,10 +21705,7 @@ QoreHashNode* SocketReadServerSentEventPollOperation::continuePoll(ExceptionSink
         SimpleRefHolder<BinaryNode> data(poll_state->takeOutput().get<BinaryNode>());
         poll_state.reset();
         if (!data || !data->size()) {
-            if (set_non_block) {
-                priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
-            }
+            qore_socket_poll_claim::releaseLocked(this);
             se_closed("Socket", "readServerSentEvent", xsink);
             return nullptr;
         }
@@ -21243,12 +21773,7 @@ void SocketReadHttpChunkedBodyPollOperation::cleanup(ExceptionSink* xsink) {
     body_bin.discard();
     body_str.discard();
     data.discard();
-    if (set_non_block) {
-        my_socket_priv* priv = my_socket_priv::getPriv(*sock);
-        AutoLocker al(priv->m);
-        priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::release(this);
     poll_state.reset();
     if (sock) {
         sock->deref(xsink);
@@ -21295,14 +21820,12 @@ void SocketReadHttpChunkedBodyPollOperation::startCurrentOp(ExceptionSink* xsink
             poll_state.reset(priv->socket->startRecv(xsink, static_cast<size_t>(current_chunk_size + 2)));
             break;
         case ChunkedBodyState::DONE:
-            priv->clearNonBlock(NB_RECV);
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
             return;
     }
 
     if (*xsink || !poll_state) {
-        priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
     }
 }
 
@@ -21504,8 +22027,7 @@ QoreHashNode* SocketReadHttpChunkedBodyPollOperation::continuePoll(ExceptionSink
             poll_rc = poll_state->continuePoll(xsink);
             if (*xsink) {
                 poll_state.reset();
-                priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 chunked_body_state = ChunkedBodyState::DONE;
                 return nullptr;
             }
@@ -21527,8 +22049,7 @@ QoreHashNode* SocketReadHttpChunkedBodyPollOperation::continuePoll(ExceptionSink
                     data = d.release();
                 }
                 poll_state.reset();
-                priv->clearNonBlock(NB_RECV);
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 if (!ok) {
                     chunked_body_state = ChunkedBodyState::DONE;
                     return nullptr;
@@ -21579,10 +22100,7 @@ void SocketReadHttpChunkedBodyPollOperation::abort(ExceptionSink* xsink) {
     // returning a desynced connection to the pool.
     bool needs_close = abortNeedsClose();
     poll_state.reset();
-    if (set_non_block) {
-        priv->clearNonBlock(NB_RECV);
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::releaseLocked(this);
     if (needs_close) {
         qore_socket_close_from_controller(priv->socket);
     }
@@ -22032,6 +22550,67 @@ void SocketReadHttpBodyPollOperation::deref(ExceptionSink* xsink) {
 
 // SocketSendAndReadHeaderPollOperation implementation
 
+#ifdef DEBUG
+//! the offset of the keep-alive idle clock from the monotonic clock in milliseconds (debug builds; qore#7855)
+static std::atomic<int64> qore_dbg_http_idle_clock_offset_ms{0};
+
+void qore_dbg_set_http_idle_clock_offset(int64 offset_ms) {
+    qore_dbg_http_idle_clock_offset_ms.store(offset_ms);
+}
+
+namespace {
+//! the idle times started after a response (debug builds; qore#7855)
+struct QoreDbgHttpIdleEntries {
+    QoreThreadLock lock;
+    QoreCondition cond;
+    int64 count = 0;
+
+    static QoreDbgHttpIdleEntries& get() {
+        static QoreDbgHttpIdleEntries state;
+        return state;
+    }
+};
+}
+
+//! counts an idle time started after a response and wakes the threads waiting for it
+static void qore_dbg_http_idle_entered() {
+    QoreDbgHttpIdleEntries& state = QoreDbgHttpIdleEntries::get();
+    AutoLocker al(state.lock);
+    ++state.count;
+    state.cond.broadcast();
+}
+
+int64 qore_dbg_http_idle_entries() {
+    QoreDbgHttpIdleEntries& state = QoreDbgHttpIdleEntries::get();
+    AutoLocker al(state.lock);
+    return state.count;
+}
+
+bool qore_dbg_wait_http_idle_entries(int64 count, int64 timeout_ms) {
+    QoreDbgHttpIdleEntries& state = QoreDbgHttpIdleEntries::get();
+    // on the monotonic clock, which the idle clock offset does not move
+    int64 deadline = q_get_monotonic_us() / 1000 + timeout_ms;
+    AutoLocker al(state.lock);
+    while (state.count < count) {
+        int64 remaining = deadline - q_get_monotonic_us() / 1000;
+        if (remaining <= 0) {
+            return false;
+        }
+        state.cond.wait(state.lock, static_cast<int>(std::min<int64>(remaining, INT_MAX)));
+    }
+    return true;
+}
+#endif
+
+int64 qore_http_idle_clock_ms() {
+    // a deadline on the monotonic clock, which a step of the system clock does not move (#6150)
+    int64 now_ms = q_get_monotonic_us() / 1000;
+#ifdef DEBUG
+    now_ms += qore_dbg_http_idle_clock_offset_ms.load();
+#endif
+    return now_ms;
+}
+
 //! Adds the time left to an idle deadline to the poll info of an operation that waits for the next request (qore#7488)
 /** The event loop then wakes the operation when the deadline passes, so that a connection that stays idle is closed at
     its TTL, not only when a request comes or when the whole operation times out (as
@@ -22045,7 +22624,7 @@ static QoreHashNode* qore_add_idle_deadline_poll_timeout(QoreHashNode* info, int
     if (info && idle_deadline_ms > 0) {
         // the idle phase closes the connection once the monotonic clock is past the deadline: the wake-up comes 1 ms
         // after it, so that the check at the wake-up sees it passed
-        int64 left_ms = idle_deadline_ms - q_get_monotonic_us() / 1000 + 1;
+        int64 left_ms = idle_deadline_ms - qore_http_idle_clock_ms() + 1;
         // a wake-up before the deadline polls again with the time then left: the controller takes an int
         if (left_ms > INT_MAX) {
             left_ms = INT_MAX;
@@ -22066,7 +22645,7 @@ SocketSendAndReadHeaderPollOperation::SocketSendAndReadHeaderPollOperation(Excep
     {
         // the idle timeout is given as a deadline; a request answered by a fast route moves it on
         // a deadline on the monotonic clock, which a step of the system clock does not move (#6150)
-        int64 now_ms = q_get_monotonic_us() / 1000;
+        int64 now_ms = qore_http_idle_clock_ms();
         idle_ttl_ms = idle_timeout_ms > now_ms ? idle_timeout_ms - now_ms : 0;
     }
     AutoLocker al(sock->priv->m);
@@ -22149,8 +22728,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
                 // the response of a fast route to a request that asked for the connection to be closed was sent: the
                 // controller closes the connection when the operation completes in this phase
                 phase = Phase::Closed;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
             return enterIdle(xsink);
@@ -22159,19 +22737,17 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
         case Phase::Idle: {
             // Check idle timeout
             // a deadline on the monotonic clock, which a step of the system clock does not move (#6150)
-            int64 now_ms = q_get_monotonic_us() / 1000;
+            int64 now_ms = qore_http_idle_clock_ms();
             if (idle_timeout_ms > 0 && now_ms > idle_timeout_ms) {
                 phase = Phase::Timeout;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
             int idle_rc = qore_socket_object_private(sock).checkIdleDataForAsyncPollLocked(xsink, true);
             if (*xsink || idle_rc < 0) {
                 phase = Phase::Closed;
                 qore_socket_close_from_controller(sock->priv->socket);
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
             if (!idle_rc) {
@@ -22181,8 +22757,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
                 int draining = sock->priv->http_draining.load(std::memory_order_acquire);
                 if (draining > 1 || (draining && responded)) {
                     phase = Phase::Closed;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
                 return qore_add_idle_deadline_poll_timeout(getSocketPollInfoHash(xsink, SOCK_POLLIN), idle_timeout_ms,
@@ -22200,8 +22775,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
             }
             if (*xsink || !poll_state) {
                 phase = Phase::Error;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
             phase = Phase::ReadingHeader;
@@ -22217,8 +22791,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
             if (*xsink) {
                 phase = Phase::Error;
                 poll_state.reset();
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
             if (rc) {
@@ -22249,8 +22822,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
                 // the buffer has been freed; the exception can be handled, and the connection is not used again
                 qore_socket_raise_recv_string_memory_error(xsink, len);
                 phase = Phase::Error;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
             nbuf[len] = '\0';
@@ -22262,8 +22834,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
                 *info, QORE_SOURCE_SOCKET), xsink);
             if (*xsink) {
                 phase = Phase::Error;
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
                 return nullptr;
             }
 
@@ -22284,8 +22855,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::continuePoll(ExceptionSink* 
             header_output->setKeyValue("info", info.release(), xsink);
 
             // Clear non-block mode now that we're done
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
 
             phase = Phase::Complete;
             return nullptr;
@@ -22427,8 +22997,7 @@ int SocketSendAndReadHeaderPollOperation::startFastSend(std::shared_ptr<const st
     if (*xsink || !poll_state) {
         fast_wire.reset();
         phase = Phase::Error;
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
     phase = Phase::Sending;
@@ -22437,8 +23006,7 @@ int SocketSendAndReadHeaderPollOperation::startFastSend(std::shared_ptr<const st
         fast_wire.reset();
         phase = Phase::Error;
         poll_state.reset();
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return -1;
     }
     if (rc) {
@@ -22451,8 +23019,7 @@ int SocketSendAndReadHeaderPollOperation::startFastSend(std::shared_ptr<const st
     if (fast_close) {
         // the controller closes the connection when the operation completes in this phase
         phase = Phase::Closed;
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         info = nullptr;
         return 1;
     }
@@ -22463,8 +23030,14 @@ int SocketSendAndReadHeaderPollOperation::startFastSend(std::shared_ptr<const st
 QoreHashNode* SocketSendAndReadHeaderPollOperation::enterIdle(ExceptionSink* xsink) {
     // The peer gets the full keep-alive interval after the last response byte.
     if (idle_ttl_ms > 0) {
-        idle_timeout_ms = q_get_monotonic_us() / 1000 + idle_ttl_ms;
+        idle_timeout_ms = qore_http_idle_clock_ms() + idle_ttl_ms;
     }
+#ifdef DEBUG
+    // an idle time after a response, not the first wait of a connection (startPollIdleAndReadHttpHeader())
+    if (size) {
+        qore_dbg_http_idle_entered();
+    }
+#endif
     responded = true;
     phase = Phase::Idle;
     // the response was sent: a draining server closes the connection unless a request has arrived already, which is
@@ -22477,8 +23050,7 @@ QoreHashNode* SocketSendAndReadHeaderPollOperation::enterIdle(ExceptionSink* xsi
             if (idle_rc < 0) {
                 qore_socket_close_from_controller(sock->priv->socket);
             }
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
             return nullptr;
         }
     }
@@ -22502,7 +23074,7 @@ SocketSendStreamAndReadHeaderPollOperation::SocketSendStreamAndReadHeaderPollOpe
           chunked_encoding(chunked),
           fused(fused),
           idle_timeout_ms(idle_timeout_ms),
-          idle_ttl_ms(std::max<int64>(0, idle_timeout_ms - q_get_monotonic_us() / 1000)), header_output(nullptr) {
+          idle_ttl_ms(std::max<int64>(0, idle_timeout_ms - qore_http_idle_clock_ms())), header_output(nullptr) {
 
     if (!is->isIoThreadSafe()) {
         xsink->raiseException("HTTP-STREAM-ERROR", "InputStream is not I/O thread safe");
@@ -22563,8 +23135,11 @@ const char* SocketSendStreamAndReadHeaderPollOperation::getStateImpl() const {
 QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::enterIdle(ExceptionSink* xsink) {
     // The peer gets the full keep-alive interval after the last response byte.
     if (idle_ttl_ms > 0) {
-        idle_timeout_ms = q_get_monotonic_us() / 1000 + idle_ttl_ms;
+        idle_timeout_ms = qore_http_idle_clock_ms() + idle_ttl_ms;
     }
+#ifdef DEBUG
+    qore_dbg_http_idle_entered();
+#endif
     phase = Phase::Idle;
     // the response was sent: a draining server closes the connection unless a request has arrived already, which is
     // then read and answered with Connection: close; the controller closes the connection when the operation
@@ -22576,8 +23151,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::enterIdle(ExceptionSin
             if (idle_rc < 0) {
                 qore_socket_close_from_controller(sock->priv->socket);
             }
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
             return nullptr;
         }
     }
@@ -22679,8 +23253,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                         return enterIdle(xsink);
                     }
                     // Non-fused: complete
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     phase = Phase::Complete;
                     return nullptr;
                 }
@@ -22746,8 +23319,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                             if (fused) {
                                 return enterIdle(xsink);
                             }
-                            sock->priv->clearNonBlock();
-                            set_non_block = false;
+                            qore_socket_poll_claim::releaseLocked(this);
                             phase = Phase::Complete;
                             return nullptr;
                         }
@@ -22799,8 +23371,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                             if (fused) {
                                 return enterIdle(xsink);
                             }
-                            sock->priv->clearNonBlock();
-                            set_non_block = false;
+                            qore_socket_poll_claim::releaseLocked(this);
                             phase = Phase::Complete;
                             return nullptr;
                         }
@@ -22832,19 +23403,17 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
             case Phase::Idle: {
                 // Check idle timeout
                 // a deadline on the monotonic clock, which a step of the system clock does not move (#6150)
-                int64 now_ms = q_get_monotonic_us() / 1000;
+                int64 now_ms = qore_http_idle_clock_ms();
                 if (idle_timeout_ms > 0 && now_ms > idle_timeout_ms) {
                     phase = Phase::Timeout;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
                 int idle_rc = qore_socket_object_private(sock).checkIdleDataForAsyncPollLocked(xsink, true);
                 if (*xsink || idle_rc < 0) {
                     phase = Phase::Closed;
                     qore_socket_close_from_controller(sock->priv->socket);
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
                 if (!idle_rc) {
@@ -22852,8 +23421,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                     // answered with Connection: close (qore#5899)
                     if (sock->priv->http_draining.load(std::memory_order_acquire)) {
                         phase = Phase::Closed;
-                        sock->priv->clearNonBlock();
-                        set_non_block = false;
+                        qore_socket_poll_claim::releaseLocked(this);
                         return nullptr;
                     }
                     return qore_add_idle_deadline_poll_timeout(getSocketPollInfoHash(xsink, SOCK_POLLIN),
@@ -22871,8 +23439,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                 }
                 if (*xsink || !poll_state) {
                     phase = Phase::Error;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
                 phase = Phase::ReadingHeader;
@@ -22888,8 +23455,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                 if (*xsink) {
                     phase = Phase::Error;
                     poll_state.reset();
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
                 if (rc) {
@@ -22909,8 +23475,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                     // the buffer has been freed; the exception can be handled, and the connection is not used again
                     qore_socket_raise_recv_string_memory_error(xsink, len);
                     phase = Phase::Error;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
                 nbuf[len] = '\0';
@@ -22924,8 +23489,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                         *info, QORE_SOURCE_SOCKET), xsink);
                 if (*xsink) {
                     phase = Phase::Error;
-                    sock->priv->clearNonBlock();
-                    set_non_block = false;
+                    qore_socket_poll_claim::releaseLocked(this);
                     return nullptr;
                 }
 
@@ -22935,8 +23499,7 @@ QoreHashNode* SocketSendStreamAndReadHeaderPollOperation::continuePollIntern(Exc
                 header_output->setKeyValue("info", info.release(), xsink);
 
                 // Clear non-block mode now that we're done
-                sock->priv->clearNonBlock();
-                set_non_block = false;
+                qore_socket_poll_claim::releaseLocked(this);
 
                 phase = Phase::Complete;
                 return nullptr;
@@ -22987,8 +23550,7 @@ SocketHttp2ServerPollOperation::SocketHttp2ServerPollOperation(ExceptionSink* xs
     } else {
         // Initialize new HTTP/2 session and store it on the socket
         if (initSession(xsink)) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
             return;
         }
     }
@@ -23047,13 +23609,7 @@ QoreHashNode* SocketHttp2ServerPollOperation::checkHeadersOnlyDispatch(bool& han
     }
     handled = true;
     h2_state = H2S_HEADERS_READY;
-    if (set_non_block) {
-        AutoLocker al(sock->priv->m);
-        if (set_non_block) {
-            set_non_block = false;
-            sock->priv->clearNonBlock();
-        }
-    }
+    qore_socket_poll_claim::release(this);
     return nullptr;
 }
 
@@ -23062,13 +23618,7 @@ static QoreHashNode* h2_with_input_stream_poll_timeout(QoreHashNode* rv, Http2Se
 
 QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
-        if (set_non_block) {
-            AutoLocker al(sock->priv->m);
-            if (set_non_block) {
-                set_non_block = false;
-                sock->priv->clearNonBlock();
-            }
-        }
+        qore_socket_poll_claim::release(this);
     };
 
     auto set_non_block_if_needed = [&]() -> bool {
@@ -23443,13 +23993,7 @@ int SocketHttp2SendResponsePollOperation::initLocked(ExceptionSink* xsink) {
 
 QoreHashNode* SocketHttp2SendResponsePollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
-        if (set_non_block) {
-            AutoLocker al(sock->priv->m);
-            if (set_non_block) {
-                set_non_block = false;
-                sock->priv->clearNonBlock();
-            }
-        }
+        qore_socket_poll_claim::release(this);
     };
 
     if (!initialized) {
@@ -23664,9 +24208,23 @@ SocketHttp2SendStreamingResponsePollOperation::~SocketHttp2SendStreamingResponse
 
 QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(ExceptionSink* xsink) {
     QoreHashNode* rv = continuePollIntern(xsink);
+    if (Http2Session* session = h2_session.get()) {
+        // the progress of the response renews the controller's timeout while the connection's bounds are set, which
+        // then bounds the time without progress, and the connection's minimum rate the progress (qore#7280)
+        checkProgress(*session);
+        // a response that is done or has failed waits for its client no more
+        if (!rv) {
+            if (*xsink) {
+                endRateWaitOnRelease();
+            } else {
+                endClientWait(*session);
+            }
+        }
+    }
     // a failed operation releases the stream in the thread that holds it, as the stream cannot be
-    // released from another thread
-    if ((*xsink) && input_stream && !need_reassign) {
+    // released from another thread; so does one that is done, which a wrapping operation can abort later from another
+    // thread (qore#7280)
+    if ((*xsink || (!rv && ss_state == SS_DONE)) && input_stream && !need_reassign) {
         // the error of the operation is reported; an error releasing the stream cannot be handled further
         ExceptionSink release_xsink;
         input_stream->unassignThread(&release_xsink);
@@ -23674,6 +24232,108 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePoll(Except
         input_stream = nullptr;
     }
     return rv;
+}
+
+// sets the poll timeout of an operation's poll info to at most the given time in milliseconds
+static void poll_info_limit_timeout(QoreHashNode& rv, int ms, ExceptionSink* xsink) {
+    QoreValue ptv = rv.getKeyValue("poll_timeout_ms");
+    if (ptv.isNullOrNothing() || ptv.getAsBigInt() > ms) {
+        rv.setKeyValue("poll_timeout_ms", static_cast<int64>(ms), xsink);
+    }
+}
+
+// a streamed response that waits for its client is bounded by the connection's minimum rate while the connection's
+// bounds are set, as the sends of handler threads (Socket::checkHttp2StreamSendRate()) and the bodies that the I/O
+// thread pumps are (qore#7280)
+QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::waitForClient(QoreHashNode* rv, Http2Session& session,
+        ExceptionSink* xsink) {
+    if (!rv || !session.hasInputStreamSendBound()) {
+        return rv;
+    }
+    rate_waiting = true;
+    // the rate of the connection is that of its bounds; the bodies that a verdict ends are ended by the connection's
+    // operation, which their bounds wake in time
+    bool verdict;
+    bool ended = session.checkStreamSendRate(stream_id, true, 0, 0, verdict);
+    if (verdict) {
+        endRateEndedBodies(session);
+    }
+    if (ended) {
+        rv->deref(xsink);
+        endForRate(session, xsink);
+        return nullptr;
+    }
+    // checked again in time without a socket event: a client that takes nothing sends nothing
+    int ms = session.getSendRateCheckIntervalMs();
+    if (ms >= 0) {
+        poll_info_limit_timeout(*rv, ms, xsink);
+    }
+    return rv;
+}
+
+bool SocketHttp2SendStreamingResponsePollOperation::endClientWait(Http2Session& session) {
+    if (!rate_waiting) {
+        return false;
+    }
+    rate_waiting = false;
+    bool verdict;
+    bool rv = session.checkStreamSendRate(stream_id, false, 0, 0, verdict);
+    if (verdict) {
+        endRateEndedBodies(session);
+    }
+    return rv;
+}
+
+void SocketHttp2SendStreamingResponsePollOperation::endRateEndedBodies(Http2Session& session) {
+    // a verdict of this operation also ends the connection's other waiting bodies, which otherwise wait for the
+    // connection's own operation: this operation runs on the I/O thread, so it resets those whose end is not in the
+    // connection's send buffer yet and sends their RST_STREAM frames at once.  A body whose end is already buffered
+    // can only be ended with the connection: it is left for the connection's operation, which ends the connection
+    // with HTTP2-SEND-BOUND-ERROR; this operation reports only its own error
+    session.endRateEndedBodiesWithoutBufferedEnd();
+    ExceptionSink send_xsink;
+    session.sendPendingData(0, &send_xsink);
+    // an error writing the frames is the connection's; it is found by its next operation
+    send_xsink.clear();
+}
+
+void SocketHttp2SendStreamingResponsePollOperation::endForRate(Http2Session& session, ExceptionSink* xsink) {
+    rate_waiting = false;
+    long long min_rate = static_cast<long long>(session.getSendMinRate());
+    qore_async_io_log(QORE_LOG_LEVEL_WARN, "HTTP/2 response on stream %d ended: the client took less than the minimum "
+        "rate of %lld bytes/s", stream_id, min_rate);
+    // the stream is reset, which releases its buffered data; the error of the reset cannot be handled further
+    ExceptionSink rst_xsink;
+    qore_socket_object_private(sock).resetHttp2StreamAsync(stream_id, NGHTTP2_CANCEL, &rst_xsink);
+    rst_xsink.clear();
+    xsink->raiseException("STREAM-SEND-TIMEOUT", "HTTP/2 stream %d: the client took less than the minimum rate of "
+        "%lld bytes/s; " QLLD " bytes of the response were read from its InputStream", stream_id, min_rate,
+        (int64)bytes_sent);
+}
+
+void SocketHttp2SendStreamingResponsePollOperation::endRateWaitOnRelease() {
+    if (rate_waiting) {
+        rate_waiting = false;
+        if (Http2Session* session = h2_session.get()) {
+            session->endStreamSendRateWait(stream_id);
+        }
+    }
+}
+
+void SocketHttp2SendStreamingResponsePollOperation::checkProgress(Http2Session& session) {
+    if (!session.hasInputStreamSendBound()) {
+        return;
+    }
+    // the bytes of the stream that nghttp2 has taken within the client's credit for it, and those read from the
+    // source: the progress of this response alone, not that of the connection's other streams, so that a stream that
+    // the client gives no credit is not kept by another one that moves (data that the client does not take is not
+    // read, as the stream's flow control holds it); a stream that is gone has made no more progress
+    int64_t taken = session.streamTakenBytes(stream_id);
+    uint64_t progress = (taken > 0 ? static_cast<uint64_t>(taken) : 0) + static_cast<uint64_t>(bytes_sent);
+    if (progress > last_progress) {
+        last_progress = progress;
+        timeout_renewal = true;
+    }
 }
 
 // a connection with a pumped response body waiting for its client is woken to check the bounds of the body even without
@@ -23701,7 +24361,18 @@ static int http2_flush_with_input(Http2Session& session, ExceptionSink* xsink) {
         xsink->raiseException("HTTP2-ERROR", "connection closed with outstanding HTTP/2 output");
         return -1;
     }
-    return rv < 0 ? -1 : write_events | (read_events ? read_events : SOCK_POLLIN);
+    if (rv < 0) {
+        return -1;
+    }
+    // output whose TLS write waited for a TLS read is written again now that the read has run, as in
+    // SocketHttp2ClientMultiplexPollOperation::continuePoll() (qore#8058)
+    if (write_events == SOCK_POLLIN) {
+        write_events = session.sendPendingData(0, xsink);
+        if (write_events <= 0) {
+            return write_events;
+        }
+    }
+    return write_events | (read_events ? read_events : SOCK_POLLIN);
 }
 
 QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(ExceptionSink* xsink) {
@@ -23715,13 +24386,7 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
     }
 
     auto clear_non_block = [&]() {
-        if (set_non_block) {
-            AutoLocker al(sock->priv->m);
-            if (set_non_block) {
-                set_non_block = false;
-                sock->priv->clearNonBlock();
-            }
-        }
+        qore_socket_poll_claim::release(this);
     };
 
     {
@@ -23805,6 +24470,12 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                         return nullptr;
                     }
                     if (poll_rv == 0) {
+                        // the response waits for its source, not for its client, which a verdict reached while it
+                        // waited for the client ends all the same (qore#7280)
+                        if (endClientWait(*session)) {
+                            endForRate(*session, xsink);
+                            return nullptr;
+                        }
                         // Stream not ready: register fd with event loop and
                         // retry reading on next continuePoll() call.
                         std::vector<std::pair<int, int>> extra_fds{{stream_fd, SOCK_POLLIN}};
@@ -23873,12 +24544,13 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                 int rv = http2_flush_with_input(*session, xsink);
                 if (*xsink) return nullptr;
 
+                // the data waits for the client to read the connection (qore#7280)
                 if (rv > 0) {
-                    return getSocketPollInfoHash(xsink, rv);
+                    return waitForClient(getSocketPollInfoHash(xsink, rv), *session, xsink);
                 }
 
                 if (session->hasPendingData()) {
-                    return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                    return waitForClient(getSocketPollInfoHash(xsink, SOCK_POLLOUT), *session, xsink);
                 }
 
                 if (session->wantWrite()) {
@@ -23900,7 +24572,8 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                     int32_t conn_window = session->getStreamRemoteWindowSize(0);
                     if ((stream_window >= 0 && stream_window == 0) || conn_window == 0) {
                         ss_state = SS_RECV_WINDOW;
-                        return getSocketPollInfoHash(xsink, SOCK_POLLIN);
+                        // the data waits for the client's credit (qore#7280)
+                        return waitForClient(getSocketPollInfoHash(xsink, SOCK_POLLIN), *session, xsink);
                     }
                 }
 
@@ -23923,8 +24596,8 @@ QoreHashNode* SocketHttp2SendStreamingResponsePollOperation::continuePollIntern(
                 int rv = session->receiveData(0, xsink, &events);
                 if (*xsink) return nullptr;
                 if (events) {
-                    // Would block - poll for read
-                    return getSocketPollInfoHash(xsink, events);
+                    // Would block - poll for read; the data waits for the client's credit (qore#7280)
+                    return waitForClient(getSocketPollInfoHash(xsink, events), *session, xsink);
                 }
                 if (rv == 1) {
                     // Peer closed connection during streaming response
@@ -24007,13 +24680,7 @@ int SocketHttp2FlushPollOperation::initLocked(ExceptionSink* xsink) {
 
 QoreHashNode* SocketHttp2FlushPollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
-        if (set_non_block) {
-            AutoLocker al(sock->priv->m);
-            if (set_non_block) {
-                set_non_block = false;
-                sock->priv->clearNonBlock();
-            }
-        }
+        qore_socket_poll_claim::release(this);
     };
 
     if (!initialized) {
@@ -24150,8 +24817,7 @@ SocketHttp2ClientMultiplexPollOperation::SocketHttp2ClientMultiplexPollOperation
     } else {
         // Initialize new HTTP/2 client session and store it on the socket
         if (initSession(xsink)) {
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
             return;
         }
     }
@@ -24248,6 +24914,64 @@ void SocketHttp2ClientMultiplexPollOperation::takeResponseHeaderEvents(
     }
 }
 
+//! Returns the response headers of an extended CONNECT tunnel as delivered for the tunnel's response header
+/** The first value of each header is given (see SocketHttp2ClientMultiplexPollOperation::continuePoll())
+*/
+static QoreHashNode* h2_connect_response_headers(const Http2StreamInfo& stream, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> hdrs(new QoreHashNode(autoTypeInfo), xsink);
+    for (auto& [k, vals] : stream.headers) {
+        if (!vals.empty()) {
+            // obs-text is given in ISO-8859-1 (qore#6554)
+            hdrs->setKeyValue(k.c_str(), qore_http_field_value_string(vals[0].data(), vals[0].size()), xsink);
+        }
+    }
+    return hdrs.release();
+}
+
+void SocketHttp2ClientMultiplexPollOperation::queueStreamingUndelivered(int32_t stream_id, ExceptionSink* xsink) {
+    assert(h2_session);
+    std::unique_ptr<Http2StreamInfo> hdr_stream;
+    std::vector<char> body;
+    if (!h2_session->takeStreamingUndelivered(stream_id, hdr_stream, body)) {
+        return;
+    }
+    // the outputs are made before they are queued, so that they are queued together and in order
+    ReferenceHolder<QoreHashNode> hdr_resp(xsink);
+    if (hdr_stream) {
+        // a headers-only event, as made by the read pass (see continuePoll())
+        hdr_resp = new QoreHashNode(autoTypeInfo);
+        hdr_resp->setKeyValue("stream_id", (int64)stream_id, xsink);
+        hdr_resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
+        if (!hdr_stream->headers.empty()) {
+            hdr_resp->setKeyValue("headers", hdr_stream->is_connect
+                ? h2_connect_response_headers(*hdr_stream, xsink)
+                : httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
+        }
+    }
+    ReferenceHolder<QoreHashNode> body_resp(xsink);
+    if (!body.empty()) {
+        // intermediate data, as delivered by the read pass: no end_stream
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(body.data(), body.size());
+        body_resp = new QoreHashNode(autoTypeInfo);
+        body_resp->setKeyValue("stream_id", (int64)stream_id, xsink);
+        body_resp->setKeyValue("body", b.release(), xsink);
+    }
+    if (*xsink) {
+        return;
+    }
+    AutoLocker al(response_lock);
+    // a reference is released only once the queue has taken it (push_back() changes nothing if it throws)
+    if (hdr_resp) {
+        completed_responses.push_back(*hdr_resp);
+        hdr_resp.release();
+    }
+    if (body_resp) {
+        completed_responses.push_back(*body_resp);
+        body_resp.release();
+    }
+}
+
 void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id, Http2StreamInfo* stream,
         ExceptionSink* xsink) {
     // Build response hash from stream info
@@ -24282,35 +25006,41 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
         return;
     }
 
+    // a streaming response that the peer reset before its END_STREAM gets what it received before the reset, ahead
+    // of the error below: the reset closes the stream in the read that received it, before the read pass delivers
+    // the stream's header and data (see continuePoll()), and the record of the closed stream, which holds them, is
+    // removed then; a stream that the peer refused was not processed (qore#8130)
+    // an extended CONNECT tunnel that is completed here has not been dispatched; its record is kept, but the read
+    // pass would deliver its header and data after the error below, which ends the tunnel's action, and the tunnel's
+    // end a second time: they are queued before the error, also for a tunnel that a GOAWAY excluded after its
+    // response header and data, which the reader of a tunnel dispatched before gets as well (qore#8139)
+    if (stream->state == Http2StreamState::Closed && !stream->end_stream_received
+            && (stream->is_connect || (stream->streaming && stream->error_code != NGHTTP2_REFUSED_STREAM))) {
+        queueStreamingUndelivered(stream_id, xsink);
+    }
+
     // If the stream was reset by the peer (RST_STREAM with non-zero error
     // code), surface it as an err/desc pair so the conn_mgr response path
     // (send_internal_conn_mgr) raises a proper exception instead of letting
     // the partial body bubble up as a successful short response (observed as
     // FUTURE-TIMEOUT with a Content-Length mismatch, because the H1 body
     // reader would otherwise spin waiting for the declared byte count).
-    if (stream->reset && stream->error_code != 0) {
-        // REFUSED_STREAM: the peer did not process the request, which can be sent again on another connection; see
-        // Http2Session::raiseStreamReset()
-        bool refused = stream->error_code == NGHTTP2_REFUSED_STREAM;
-        char errbuf[96];
-        if (refused) {
-            snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d was refused by the peer without being processed "
-                "(REFUSED_STREAM)", stream_id);
-        } else {
-            snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d reset by peer "
-                "(error_code=%u)", stream_id, stream->error_code);
+    // A stream that the peer closed with RST_STREAM(NO_ERROR) before its END_STREAM is reset as well (issue #8101);
+    // see Http2Session::getStreamEndError()
+    {
+        std::string err, desc;
+        if (Http2Session::getStreamEndError(*stream, err, desc)) {
+            response->setKeyValue("err", new QoreStringNode(err), xsink);
+            response->setKeyValue("desc", new QoreStringNode(desc), xsink);
+            response->setKeyValue("stream_id", stream_id, xsink);
+            // Also mark the stream as ended so the waiter stops polling.
+            response->setKeyValue("end_stream", true, xsink);
+            {
+                AutoLocker al(response_lock);
+                completed_responses.push_back(response.release());
+            }
+            return;
         }
-        response->setKeyValue("err", new QoreStringNode(refused ? "HTTP2-STREAM-REFUSED" : "HTTP2-STREAM-RESET"),
-            xsink);
-        response->setKeyValue("desc", new QoreStringNode(errbuf), xsink);
-        response->setKeyValue("stream_id", stream_id, xsink);
-        // Also mark the stream as ended so the waiter stops polling.
-        response->setKeyValue("end_stream", true, xsink);
-        {
-            AutoLocker al(response_lock);
-            completed_responses.push_back(response.release());
-        }
-        return;
     }
 
     response->setKeyValue("stream_id", stream_id, xsink);
@@ -24472,34 +25202,35 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                     clear_non_block();
                     return nullptr;
                 }
+                // output whose TLS write waited for a TLS read (SOCK_POLLIN: the read of a partial TLS record had to
+                // be retried first) is written again now that the read has run: the pass waits only for the socket
+                // to be readable otherwise, and nothing may come, as when the output is the window update that the
+                // peer waits for (qore#8058)
+                if (write_events == SOCK_POLLIN) {
+                    write_events = h2_session->sendPendingData(0, xsink);
+                    if (*xsink) {
+                        return nullptr;
+                    }
+                }
                 // Check for CONNECT streams that received response headers
                 // but no END_STREAM (RFC 8441: server accepts the tunnel with
                 // 200 OK, then stream stays open for bidirectional data).
                 // Deliver headers as output so the caller knows the CONNECT
                 // was accepted — without this, streaming CONNECT responses
                 // would never be visible to getOutput().
-                // NOTE: only check if there are actually CONNECT streams
-                // pending — takeHeadersReadyStreamCopy() marks the stream as
-                // dispatched, which would break normal (non-CONNECT) response
-                // processing if called unconditionally.
-                if (h2_session->hasHeadersReadyConnectStream()) {
-                    std::unique_ptr<Http2StreamInfo> hdr_stream =
-                        h2_session->takeHeadersReadyStreamCopy();
-                    if (hdr_stream && hdr_stream->is_connect) {
+                // NOTE: only a CONNECT stream is taken here: a stream marked dispatched is not completed by
+                // markStreamComplete(), so a normal response taken for a CONNECT response would never be delivered
+                // (issue #8105)
+                {
+                    std::unique_ptr<Http2StreamInfo> hdr_stream = h2_session->takeHeadersReadyConnectStreamCopy();
+                    if (hdr_stream) {
+                        assert(hdr_stream->is_connect);
                         ReferenceHolder<QoreHashNode> resp(new QoreHashNode(autoTypeInfo), xsink);
                         resp->setKeyValue("stream_id", (int64)hdr_stream->stream_id, xsink);
                         resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
                         // Copy response headers
                         if (!hdr_stream->headers.empty()) {
-                            ReferenceHolder<QoreHashNode> hdrs(new QoreHashNode(autoTypeInfo), xsink);
-                            for (auto& [k, vals] : hdr_stream->headers) {
-                                if (!vals.empty()) {
-                                    // obs-text is given in ISO-8859-1 (qore#6554)
-                                    hdrs->setKeyValue(k.c_str(),
-                                        qore_http_field_value_string(vals[0].data(), vals[0].size()), xsink);
-                                }
-                            }
-                            resp->setKeyValue("headers", hdrs.release(), xsink);
+                            resp->setKeyValue("headers", h2_connect_response_headers(*hdr_stream, xsink), xsink);
                         }
                         // NOT end_stream — the CONNECT tunnel is still open
                         // Mark the stream as streaming for subsequent data delivery
@@ -24517,7 +25248,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 // (ds_get_recv, send_internal_conn_mgr's per-chunk recv_callback, SSE
                 // parsers) see status_code + Content-Type before any body bytes.  The
                 // CONNECT handshake path above handles CONNECT streams via
-                // takeHeadersReadyStreamCopy (which flips `dispatched`); non-CONNECT
+                // takeHeadersReadyConnectStreamCopy (which flips `dispatched`); non-CONNECT
                 // streaming streams use a separate flag (`headers_streamed`) so
                 // markStreamComplete still fires on END_STREAM to deliver the
                 // terminal event with trailers.
@@ -24606,7 +25337,8 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 {
                     int32_t end_id = 0;
                     QoreHashNode* trailers_raw = nullptr;
-                    while (h2_session->takeStreamingEndStream(end_id, &trailers_raw)) {
+                    std::string end_err, end_desc;
+                    while (h2_session->takeStreamingEndStream(end_id, &trailers_raw, end_err, end_desc)) {
                         // Wrap trailers immediately so a `new` bad_alloc or any
                         // setKeyValue throw between takeStreamingEndStream and
                         // resp->setKeyValue("trailers", ...) doesn't leak it.
@@ -24615,6 +25347,12 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                         ReferenceHolder<QoreHashNode> resp(new QoreHashNode(autoTypeInfo), xsink);
                         resp->setKeyValue("stream_id", end_id, xsink);
                         resp->setKeyValue("end_stream", true, xsink);
+                        // a tunnel that the peer reset, or that a GOAWAY excluded, ends with its error, which its
+                        // action gets instead of the end of the stream (issue #8105)
+                        if (!end_err.empty()) {
+                            resp->setKeyValue("err", new QoreStringNode(end_err), xsink);
+                            resp->setKeyValue("desc", new QoreStringNode(end_desc), xsink);
+                        }
                         if (*trailers) {
                             resp->setKeyValue("trailers", trailers.release(), xsink);
                         }
@@ -24700,8 +25438,7 @@ QoreHashNode* SocketRecvFromPollOperation::continuePoll(ExceptionSink* xsink) {
         }
         // release the AbstractPollState value
         poll_state.reset();
-        sock->priv->clearNonBlock();
-        set_non_block = false;
+        qore_socket_poll_claim::releaseLocked(this);
         return nullptr;
     }
     return getSocketPollInfoHash(xsink, rc);
@@ -24737,10 +25474,7 @@ void SocketSendToPollOperation::cleanup(ExceptionSink* xsink) {
         data = nullptr;
     }
     resolver.reset();
-    if (set_non_block) {
-        sock->clearNonBlock();
-        set_non_block = false;
-    }
+    qore_socket_poll_claim::release(this);
     poll_state.reset();
     sock->deref(xsink);
 }
@@ -24865,8 +25599,7 @@ QoreHashNode* SocketSendToPollOperation::continuePoll(ExceptionSink* xsink) {
         if (*xsink || !rc) {
             // release the AbstractPollState value
             poll_state.reset();
-            sock->priv->clearNonBlock();
-            set_non_block = false;
+            qore_socket_poll_claim::releaseLocked(this);
             if (!*xsink) {
                 sent = true;
             }

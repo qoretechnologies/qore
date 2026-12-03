@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # Copyright (c) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 %modern
@@ -6,6 +7,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %exec-class PathPushResultTest
 
 #! Tests push and unshift through lvalue paths in every execution mode and in compiled code
@@ -36,13 +38,26 @@ class PathPushResultTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
+    #! runs a command in its default environment with the given prefix and checks that it succeeds; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
     private string run(list<string> args, string prefix = "") {
-        int status;
-        string output = backquote(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
-            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
-            + (map quote($1), args).join(" ") + " 2>&1", \status);
-        assertEq(0, status, output);
-        return output;
+        return runCommand(args, prefix).out;
+    }
+
+    #! runs a program like run() and checks that it writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
     }
 
     private check() {
@@ -60,16 +75,16 @@ class PathPushResultTest inherits QUnit::Test {
         writer.close();
         foreach string fixture in ((source, debugger)) {
             string label = fixture == source ? "" : "debugger ";
-            assertEq(Expected, run((qore, "--exec-mode=ast", fixture)), label + "ast");
+            assertEq(Expected, runProgram((qore, "--exec-mode=ast", fixture)), label + "ast");
             foreach string mode in (("ir", "jit", "tiered")) {
-                assertEq(Expected, run((qore, "--exec-mode=" + mode, fixture),
+                assertEq(Expected, runProgram((qore, "--exec-mode=" + mode, fixture),
                     "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "), label + mode);
             }
             foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
                 foreach string level in (("-O0", "-O3")) {
                     string executable = dir.path + "/fixture";
                     run((qcc, level, "--strip-source", "-o", executable, fixture), prefix);
-                    assertEq(Expected, run((executable,)), label + prefix + level);
+                    assertEq(Expected, runProgram((executable,)), label + prefix + level);
                 }
             }
         }

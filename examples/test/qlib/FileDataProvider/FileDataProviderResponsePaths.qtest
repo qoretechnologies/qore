@@ -1,0 +1,794 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The responses of a locked FileDataProvider, a FilesystemConnection and the exceptions chained to the errors of the
+# provider name no host directory to code restricted from external information (qore#7954): the paths are given
+# relative to the root directory of the provider, and the connection's directory is the root directory; other code
+# gets them as before.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires ConnectionProvider
+%requires FileDataProvider
+
+%exec-class FileDataProviderResponsePathsTest
+
+class FileDataProviderResponsePathsTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the symbolic links in the root directory (a listing gives their targets in "link")
+        const LinkNames = {"abs-in": True, "abs-in-link": True, "rel-in": True, "rel-out": True, "abs-out": True,
+            "rel-climb": True, "loop-climb": True, "abs-dotdot": True, "abs-via-up2-climb": True,
+            "deep-leak": True};
+
+        #! the code of the Programs that the host lends providers and connections to
+        const Source = "%modern
+%requires DataProvider
+%requires FileDataProvider
+%requires ConnectionProvider
+# makes the request with the child of a provider that the host created and returns the response or the error
+auto sub lent(AbstractDataProvider dp, string child, hash<auto> req) {
+    try {
+        return dp.getChildProviderEx(child).doRequest(req);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+# makes the request with the child of the data provider of a connection that the host created
+auto sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
+    return lent(conn.getDataProvider(), child, req);
+}
+# returns what the methods of a connection that the host created give
+hash<auto> sub conn_info(AbstractConnection conn) {
+    return {
+        \"getUrl\": conn.getUrl(),
+        \"getSafeUrl\": conn.getSafeUrl(),
+        \"getInfo\": conn.getInfo(),
+        \"getInfo-pw\": conn.getInfo({\"with_passwords\": True}),
+        \"getInfo-bool\": conn.getInfo(True),
+        \"getInfoAsData\": conn.getInfoAsData(),
+        \"getExtendedInfo\": conn.getExtendedInfo(),
+        \"getExtendedInfoAsData\": conn.getExtendedInfoAsData({\"with_passwords\": True}),
+        \"getConfigHash\": conn.getConfigHash(),
+        \"ping\": conn.ping() - \"time\",
+        # the information of the data provider and of a child names no directory either
+        \"dp-info\": conn.getDataProvider().getInfoAsData(),
+        \"dp-child-info\": conn.getDataProvider().getChildProviderEx(\"stat\").getInfoAsData(),
+    };
+}
+# returns the errors of the methods of a connection that the host created
+hash<string, string> sub conn_errors(AbstractConnection conn) {
+    hash<string, string> rv;
+    hash<string, code> calls = {
+        \"get\": sub () { conn.get(); },
+        \"ping\": sub () { conn.ping(PF_THROW_EXCEPTION); },
+        \"startPollConnect\": sub () { conn.startPollConnect(); },
+    };
+    foreach hash<auto> i in (calls.pairIterator()) {
+        try {
+            i.value();
+            rv{i.key} = \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{i.key} = ex.err + \": \" + ex.desc;
+        }
+    }
+    *hash<auto> ping = conn.ping();
+    rv.\"ping-info\" = ping.info;
+    rv.\"ping-ex\" = ping.ex.desc ?? \"\";
+    return rv;
+}
+";
+
+        #! the code of the Programs that run an operation of a provider of their own that raises chained exceptions
+        const ChainSource = "%modern
+%requires DataProvider
+%requires FileDataProvider
+class ChainProvider inherits FileDataProviderBase {
+    constructor(string root) : FileDataProviderBase(root, True) {
+    }
+    string getName() {
+        return \"chain\";
+    }
+    auto run(code op) {
+        return runConfined(op);
+    }
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{\"type\": \"ChainProvider\"};
+    }
+}
+# raises an exception when it is destroyed, which follows the exception that is being raised
+class Raiser {
+    private {
+        list<auto> ex;
+    }
+    constructor(list<auto> ex) {
+        self.ex = ex;
+    }
+    destructor() {
+        throw ex[0], ex[1], ex[2];
+    }
+}
+# returns the exception that the operation in the root directory raises, without its call stack
+hash<auto> sub chain(string root, string host_dir, bool with_root) {
+    ChainProvider p(root);
+    try {
+        p.run(sub () {
+            string dir = with_root ? host_dir : \"<none>\";
+            Raiser r2((\"CHAINED-2\", dir + \"/c2.txt: second\", (dir + \"/l.txt\", 2)));
+            Raiser r1((\"CHAINED-1\", dir + \": first\", {\"path\": dir + \"/h.txt\", \"errno\": 1}));
+            throw \"TOP-ERROR\", dir + \"/top.txt: top\", {\"path\": dir + \"/a.txt\", \"list\": (dir, 3),
+                \"hash\": {\"p\": dir + \"/b\"}};
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        list<hash<auto>> l = ();
+        *hash<auto> e = ex;
+        while (e) {
+            push l, e{\"err\", \"desc\", \"arg\"};
+            e = e.next;
+        }
+        return {\"chain\": l, \"function\": ex.callstack[0].function};
+    }
+    return {};
+}
+# raises an error, or a chained exception, whose description names the host directory and is not valid UTF-8
+hash<auto> sub chain3(string root, string host_dir, bool chained) {
+    ChainProvider p(root);
+    try {
+        p.run(sub () {
+            string bad = binary_to_string(binary(host_dir + \"/\") + parse_hex_string(\"fffe\") + binary(\" x\"),
+                \"UTF-8\");
+            if (chained) {
+                Raiser r1((\"CHAINED-1\", bad, NOTHING));
+                throw \"TOP-ERROR\", \"top\";
+            }
+            throw \"TOP-ERROR\", bad;
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        list<auto> l = ();
+        *hash<auto> e = ex;
+        while (e) {
+            push l, (e.err, binary(e.desc));
+            e = e.next;
+        }
+        return {\"chain\": l};
+    }
+    return {};
+}
+# raises an error whose description and argument name the host directory in ISO-8859-1
+hash<auto> sub chain4(string root, string host_dir, string enc = \"ISO-8859-1\", bool label_only = False) {
+    ChainProvider p(root);
+    try {
+        p.run(sub () {
+            # the text in the encoding, or its UTF-8 bytes labeled with the encoding (an even number of them for
+            # UTF-16)
+            string text;
+            if (label_only) {
+                binary b = binary(host_dir + \"/y\");
+                if ((b.size() % 2) && enc =~ /^UTF-16/) {
+                    b += binary(\"z\");
+                }
+                text = binary_to_string(b, enc);
+            } else {
+                text = convert_encoding(host_dir + \"/y\", enc);
+            }
+            throw \"TOP-ERROR\", text, {\"a\": text};
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex{\"desc\", \"arg\"};
+    }
+    return {};
+}
+# raises an error with a binary argument, a large description or a path of a directory next to the root directory
+hash<auto> sub chain5(string root, string host_dir, int which) {
+    ChainProvider p(root);
+    try {
+        p.run(sub () {
+            switch (which) {
+                case 1: throw \"TOP-ERROR\", \"binary\", {\"b\": binary(host_dir + \"/x\"), \"c\": binary(\"other\")};
+                case 2: throw \"TOP-ERROR\", (map host_dir + \"/x \" + host_dir + \" \", xrange(20000)).join(\"\");
+                case 3: throw \"TOP-ERROR\", host_dir + \"2/x\";
+            }
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex{\"desc\", \"arg\"};
+    }
+    return {};
+}
+# as chain(), but only the argument of a chained exception names the host directory
+hash<auto> sub chain2(string root, string host_dir) {
+    ChainProvider p(root);
+    try {
+        p.run(sub () {
+            Raiser r1((\"CHAINED-1\", \"no path either\", {\"files\": (host_dir + \"/x.txt\", 1)}));
+            throw \"TOP-ERROR\", \"no path\";
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        list<hash<auto>> l = ();
+        *hash<auto> e = ex;
+        while (e) {
+            push l, e{\"err\", \"desc\", \"arg\"};
+            e = e.next;
+        }
+        return {\"chain\": l, \"function\": ex.callstack[0].function};
+    }
+    return {};
+}
+";
+
+        TmpDir tmp;
+        #! the directory that holds the root directory and the files outside of it, by its real path
+        string base;
+        #! the root directory, by its real path
+        string root;
+        #! the names of the host directories above the root directory
+        hash<string, bool> host_names;
+    }
+
+    constructor() : Test("FileDataProviderResponsePathsTest", "1.0") {
+        addTestCase("responses to restricted borrowers", \restrictedTest());
+        addTestCase("responses to a borrower restricted from the file system", \noFilesystemTest());
+        addTestCase("responses to a sandboxed borrower", \sandboxedTest());
+        addTestCase("responses to unrestricted callers", \unrestrictedTest());
+        addTestCase("root directory of the file system", \fsRootTest());
+        addTestCase("connection methods for restricted borrowers", \connRestrictedTest());
+        addTestCase("connection methods for unrestricted callers", \connUnrestrictedTest());
+        addTestCase("chained exceptions", \chainTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (PlatformOS == "Windows") {
+            return;
+        }
+        tmp = new TmpDir("FileDataProviderResponsePaths-");
+        base = realpath(tmp.path);
+        root = base + "/root";
+        mkdir(root);
+        mkdir(root + "/sub");
+        mkdir(base + "/outside");
+        writeFile(root + "/in.txt", "inside");
+        writeFile(root + "/sub/f.txt", "sub");
+        writeFile(base + "/outside/secret.txt", "secret");
+        # links listed: an absolute and a relative target in the root directory, and targets outside of it
+        symlink(root + "/in.txt", root + "/abs-in");
+        symlink(base + "/root-link/in.txt", root + "/abs-in-link");
+        symlink("in.txt", root + "/rel-in");
+        symlink("../outside/secret.txt", root + "/rel-out");
+        symlink(base + "/outside/secret.txt", root + "/abs-out");
+        symlink("../in.txt", root + "/sub/rel-up");
+        # a relative target that leads above the root directory and back into it, naming the root directory
+        symlink("../root/in.txt", root + "/rel-climb");
+        # an absolute target under the root directory of a link in a subdirectory
+        symlink(root + "/in.txt", root + "/sub/abs-up");
+        # a link back to the root directory: the paths through it are deeper than their real paths
+        symlink(".", root + "/loop");
+        mkdir(root + "/sub/deep");
+        # leads above the root directory from the real directory, but not from the path through "loop"
+        symlink("../../root/in.txt", root + "/sub/deep-climb");
+        # an absolute target that does not exist outside of the root directory
+        symlink(base + "/missing/x", root + "/sub/dangling-abs");
+        # leads above the root directory through the link back to it, but not by its name
+        symlink("loop/../root/in.txt", root + "/loop-climb");
+        symlink("../loop/../root/in.txt", root + "/sub/loop-climb");
+        # absolute targets with ".." after a symbolic link, which the system resolves from the link's target
+        mkdir(root + "/a");
+        mkdir(root + "/a/b");
+        writeFile(root + "/a/x", "x");
+        symlink("../..", root + "/a/b/up2");
+        # a link to a directory, which a listing of files does not give itself
+        symlink(root + "/a/b", root + "/symdir");
+        # root/a/x, not root/x
+        symlink(root + "/symdir/../x", root + "/abs-dotdot");
+        # root/in.txt, through a/b/up2 (the root directory) and its parent
+        symlink(root + "/a/b/up2/../root/in.txt", root + "/abs-via-up2-climb");
+        symlink(root + "/a/b/up2/../../" + basename(base) + "/root/in.txt", root + "/deep-leak");
+        # the names of the host directories above the root directory, none of which a restricted caller may be given
+        # (names too short or too common to be told from other text in a response are left out)
+        map host_names{$1} = True, (dirname(root).split("/") + tmp.path.split("/")),
+            $1.size() >= 3 && !($1 =~ /^[0-9]+$/) && $1 != "tmp";
+        # a root directory whose name is not ASCII
+        mkdir(base + "/röot-é");
+        # a root directory with a name that ISO-8859-1 cannot hold
+        mkdir(base + "/rřoot-€");
+        # a root directory given by a symbolic link, whose real path differs
+        symlink(root, base + "/root-link");
+    }
+
+    setUp() {
+        if (PlatformOS == "Windows") {
+            testSkip("symbolic links");
+        }
+    }
+
+    #! code restricted from external information gets the paths relative to the root directory
+    restrictedTest() {
+        # also with a trailing directory separator
+        foreach string r in ((root, base + "/root-link", root + "/")) {
+            FileDataProvider fdp({"root": r, "lock": True});
+            FilesystemConnection conn("fs", "fs", "file://" + r);
+            foreach hash<auto> i in (Modes.pairIterator()) {
+                Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+                p.setExecMode(i.value);
+                p.parse(Source, "restricted-" + i.key);
+                string label = sprintf("%s %s", r, i.key);
+                checkRestricted(auto sub (string child, hash<auto> req) {
+                    return p.callFunction("lent", fdp, child, req);
+                }, label);
+                checkRestricted(auto sub (string child, hash<auto> req) {
+                    return p.callFunction("lent_conn", conn, child, req);
+                }, label + " conn");
+            }
+        }
+    }
+
+    #! code restricted from the file system too uses the provider that the host confined to its root
+    noFilesystemTest() {
+        foreach string r in ((root, base + "/root-link")) {
+            FileDataProvider fdp({"root": r, "lock": True});
+            FilesystemConnection conn("fs", "fs", "file://" + r);
+            foreach hash<auto> i in (Modes.pairIterator()) {
+                Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | PO_NO_FILESYSTEM);
+                p.setExecMode(i.value);
+                p.parse(Source, "no-filesystem-" + i.key);
+                string label = sprintf("%s %s no-filesystem", r, i.key);
+                checkRestricted(auto sub (string child, hash<auto> req) {
+                    return p.callFunction("lent", fdp, child, req);
+                }, label);
+                checkRestricted(auto sub (string child, hash<auto> req) {
+                    return p.callFunction("lent_conn", conn, child, req);
+                }, label + " conn");
+            }
+        }
+    }
+
+    #! sandboxed code restricted from external information; a sandbox alone does not restrict it
+    sandboxedTest() {
+        foreach string r in ((root, base + "/root-link")) {
+            FileDataProvider fdp({"root": r, "lock": True});
+            foreach hash<auto> i in (Modes.pairIterator()) {
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(False);
+                sm.addFilesystemAllowedPath(base, QSEC_ALL);
+                Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+                p.setSandboxManager(sm);
+                p.setExecMode(i.value);
+                p.parse(Source, "sandboxed-" + i.key);
+                checkRestricted(auto sub (string child, hash<auto> req) {
+                    return p.callFunction("lent", fdp, child, req);
+                }, sprintf("%s %s sandboxed", r, i.key));
+
+                SandboxManager sm2();
+                sm2.setFilesystemDefaultPolicy(False);
+                sm2.addFilesystemAllowedPath(base, QSEC_ALL);
+                Program p2(PO_NEW_STYLE);
+                p2.setSandboxManager(sm2);
+                p2.setExecMode(i.value);
+                p2.parse(Source, "sandboxed-unrestricted-" + i.key);
+                checkUnrestricted(auto sub (string child, hash<auto> req) {
+                    return p2.callFunction("lent", fdp, child, req);
+                }, r, sprintf("%s %s sandboxed, not restricted from external information", r, i.key));
+            }
+        }
+    }
+
+    #! a provider locked to the root directory of the file system gives the paths relative to it as well
+    fsRootTest() {
+        FileDataProvider fdp({"root": "/", "lock": True});
+        string rel = root.substr(1) + "/in.txt";
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            p.setExecMode(i.value);
+            p.parse(Source, "fs-root-" + i.key);
+            auto rv = p.callFunction("lent", fdp, "stat", {"path": rel});
+            assertEq(rel, rv.filepath, i.key);
+            rv = p.callFunction("lent", fdp, "stat", {"path": "."});
+            assertEq(".", rv.filepath, i.key);
+            assertEq(".", rv.name, i.key);
+            rv = p.callFunction("lent", fdp, "get", {"path": rel, "text": True});
+            assertEq({"path": rel, "data": "inside"}, rv, i.key);
+        }
+        # the host gets the absolute paths
+        assertEq(root + "/in.txt", req(fdp, "stat", {"path": rel}).filepath);
+    }
+
+    #! code that may read external information, the host's own and a borrower's, gets the responses as before
+    unrestrictedTest() {
+        foreach string r in ((root, base + "/root-link")) {
+            FileDataProvider fdp({"root": r, "lock": True});
+            FilesystemConnection conn("fs", "fs", "file://" + r);
+            checkUnrestricted(auto sub (string child, hash<auto> r0) { return req(fdp, child, r0); }, r,
+                r + " host");
+            # an unlocked provider is not changed for restricted code either
+            FileDataProvider unlocked({"root": r, "lock": False});
+            foreach hash<auto> i in (Modes.pairIterator()) {
+                Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+                p.setExecMode(i.value);
+                p.parse(Source, "unrestricted-" + i.key);
+                string label = sprintf("%s %s no-filesystem only", r, i.key);
+                checkUnrestricted(auto sub (string child, hash<auto> req) {
+                    return p.callFunction("lent", fdp, child, req);
+                }, r, label);
+                checkUnrestricted(auto sub (string child, hash<auto> req) {
+                    return p.callFunction("lent_conn", conn, child, req);
+                }, r, label + " conn");
+
+                # code restricted from external information gets the host paths of a provider that is not locked
+                Program p2(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+                p2.setExecMode(i.value);
+                p2.parse(Source, "unlocked-" + i.key);
+                label = sprintf("%s %s unlocked", r, i.key);
+                auto rv = p2.callFunction("lent", unlocked, "stat", {"path": "in.txt"});
+                assertEq(r + "/in.txt", rv.filepath, label);
+                rv = p2.callFunction("lent", unlocked, "get", {"path": r + "/in.txt"});
+                assertEq(r + "/in.txt", rv.path, label);
+            }
+        }
+    }
+
+    #! the methods of a file connection give the connection's directory as the root directory to restricted code
+    connRestrictedTest() {
+        foreach string r in ((root, base + "/root-link")) {
+            foreach string scheme in (("file", "dir")) {
+                FilesystemConnection conn("fs", "fs", scheme + "://" + r);
+                FilesystemConnection missing("fs-missing", "fs", scheme + "://" + base + "/missing");
+                foreach hash<auto> i in (Modes.pairIterator()) {
+                    foreach int po in ((PO_NO_EXTERNAL_INFO, PO_NO_EXTERNAL_INFO | PO_NO_FILESYSTEM)) {
+                        Program p(PO_NEW_STYLE | po);
+                        p.setExecMode(i.value);
+                        p.parse(Source, "conn-restricted-" + i.key);
+                        string label = sprintf("%s %s %s %s", r, scheme, i.key,
+                            (po & PO_NO_FILESYSTEM) ? "no-filesystem" : "no-external-info");
+                        hash<auto> info = p.callFunction("conn_info", conn);
+                        string url = scheme + "://";
+                        assertEq(url, info.getUrl, label);
+                        assertEq(url, info.getSafeUrl, label);
+                        foreach string k in ("getInfo", "getInfo-pw", "getInfo-bool", "getInfoAsData",
+                                "getExtendedInfo", "getExtendedInfoAsData") {
+                            assertEq(url, info{k}.url, label + " " + k);
+                            assertEq("/", info{k}.url_hash.path, label + " " + k);
+                        }
+                        assertEq(url, info.getConfigHash.url, label);
+                        assertEq(url, info.ping.url, label);
+                        assertNoHostPath(sprintf("%y", info), label);
+
+                        hash<string, string> errs = p.callFunction("conn_errors", missing);
+                        assertRegex("^UNSUPPORTED: connection \"fs-missing\" \\(" + scheme + "://\\) does not "
+                            "support the polling API$", errs.startPollConnect, label);
+                        if (!(po & PO_NO_FILESYSTEM)) {
+                            string err = sprintf("CONNECTION-ERROR: connection \"fs-missing\" (type %y) points to a "
+                                "non-existent, inaccessible, or read-only directory", scheme);
+                            assertEq(err, errs.get, label);
+                            assertEq(err, errs.ping, label);
+                            assertEq(err, errs."ping-info", label);
+                        }
+                        assertNoHostPath(sprintf("%y", errs), label);
+                        # the host's own view is not changed
+                        assertEq(scheme + "://" + r, conn.getUrl(), label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! code that may read external information gets the connection's directory as before
+    connUnrestrictedTest() {
+        FilesystemConnection conn("fs", "fs", "file://" + root);
+        FilesystemConnection missing("fs-missing", "fs", "file://" + base + "/missing");
+        string err = sprintf("CONNECTION-ERROR: connection \"fs-missing\" (type \"file\" url %y) points to "
+            "non-existent, inaccessible, or read-only directory %y", "file://" + base + "/missing",
+            base + "/missing");
+        # the host itself
+        assertEq("file://" + root, conn.getUrl());
+        assertEq("file://" + root, conn.getSafeUrl());
+        assertEq("file://" + root, conn.getInfo().url);
+        assertEq(root, conn.getInfo().url_hash.path);
+        assertEq("file://" + root, conn.getInfoAsData().url);
+        assertEq("file://" + root, conn.getConfigHash().url);
+        assertEq("file://" + root, conn.ping().url);
+        try {
+            missing.get();
+            fail("missing.get() raised no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err + ": " + ex.desc);
+        }
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.setExecMode(i.value);
+            p.parse(Source, "conn-unrestricted-" + i.key);
+            hash<auto> info = p.callFunction("conn_info", conn);
+            assertEq("file://" + root, info.getUrl, i.key);
+            assertEq("file://" + root, info.getSafeUrl, i.key);
+            foreach string k in ("getInfo", "getInfo-pw", "getInfo-bool", "getInfoAsData", "getExtendedInfo",
+                    "getExtendedInfoAsData") {
+                assertEq("file://" + root, info{k}.url, i.key + " " + k);
+                assertEq(root, info{k}.url_hash.path, i.key + " " + k);
+            }
+            assertEq("file://" + root, info.getConfigHash.url, i.key);
+            assertEq("file://" + root, info.ping.url, i.key);
+            hash<string, string> errs = p.callFunction("conn_errors", missing);
+            assertEq(sprintf("UNSUPPORTED: connection \"fs-missing\" (file://%s/missing) does not support the "
+                "polling API", base), errs.startPollConnect, i.key);
+
+            Program p2(PO_NEW_STYLE);
+            p2.setExecMode(i.value);
+            p2.parse(Source, "conn-host-" + i.key);
+            errs = p2.callFunction("conn_errors", missing);
+            assertEq(err, errs.get, i.key);
+            assertEq(err, errs.ping, i.key);
+            assertEq(err, errs."ping-info", i.key);
+        }
+    }
+
+    #! the exceptions chained to an error of an operation in the root directory name no host directory either
+    chainTest() {
+        foreach string r in ((root, base + "/root-link")) {
+            foreach hash<auto> i in (Modes.pairIterator()) {
+                string label = sprintf("%s %s", r, i.key);
+                Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+                p.setExecMode(i.value);
+                p.parse(ChainSource, "chain-" + i.key);
+                # the root as given and by its real path
+                foreach string dir in ((r, root)) {
+                    hash<auto> rv = p.callFunction("chain", r, dir, True);
+                    list<hash<auto>> l = rv.chain;
+                    assertEq(3, l.size(), label);
+                    assertEq(("TOP-ERROR", "CHAINED-1", "CHAINED-2"), (map $1.err, l), label);
+                    assertEq("top.txt: top", l[0].desc, label);
+                    assertEq({"path": "a.txt", "list": (".", 3), "hash": {"p": "b"}}, l[0].arg, label);
+                    assertEq(".: first", l[1].desc, label);
+                    assertEq({"path": "h.txt", "errno": 1}, l[1].arg, label);
+                    assertEq("c2.txt: second", l[2].desc, label);
+                    assertEq(("l.txt", 2), l[2].arg, label);
+                    assertNoHostPath(sprintf("%y", l), label);
+                    # raised again by the provider, as the chain names the root directory
+                    assertRegex("::runHidingRoot$", rv.function, label);
+                }
+                # an exception whose chain names no host directory is rethrown with its call stack
+                hash<auto> rv = p.callFunction("chain", r, root, False);
+                assertEq(3, rv.chain.size(), label);
+                assertEq("<none>/top.txt: top", rv.chain[0].desc, label);
+                assertEq("<none>: first", rv.chain[1].desc, label);
+                assertFalse(rv.function =~ /::runHidingRoot$/, label + ": " + rv.function);
+                # only a chained exception's argument names the root directory
+                rv = p.callFunction("chain2", r, root);
+                assertEq(("TOP-ERROR", "CHAINED-1"), (map $1.err, rv.chain), label);
+                assertEq("no path", rv.chain[0].desc, label);
+                assertEq("no path either", rv.chain[1].desc, label);
+                assertEq({"files": ("x.txt", 1)}, rv.chain[1].arg, label);
+                assertRegex("::runHidingRoot$", rv.function, label);
+                # a description that is not valid UTF-8 is rewritten by its bytes, and the error is kept
+                binary bad_rest = parse_hex_string("fffe") + binary(" x");
+                rv = p.callFunction("chain3", r, root, False);
+                assertEq((("TOP-ERROR", bad_rest),), rv.chain, label + " invalid UTF-8");
+                rv = p.callFunction("chain3", r, root, True);
+                assertEq((("TOP-ERROR", binary("top")), ("CHAINED-1", bad_rest)), rv.chain,
+                    label + " invalid UTF-8 chained");
+
+                # a text in another encoding, with a root directory whose name is not ASCII
+                string uroot = base + "/röot-é";
+                rv = p.callFunction("chain4", uroot, uroot);
+                assertEq("ISO-8859-1", rv.desc.encoding(), label + " ISO-8859-1");
+                assertEq("y", rv.desc, label + " ISO-8859-1");
+                assertEq({"a": "y"}, rv.arg, label + " ISO-8859-1");
+                # the UTF-8 bytes of the root directory in a text labeled ISO-8859-1
+                rv = p.callFunction("chain4", uroot, uroot, "ISO-8859-1", True);
+                assertEq(binary("y"), binary(rv.desc), label + " mislabeled");
+                assertEq(binary("y"), binary(rv.arg.a), label + " mislabeled");
+                # an encoding that is not ASCII-compatible
+                rv = p.callFunction("chain4", uroot, uroot, "UTF-16LE");
+                assertEq("UTF-16LE", rv.desc.encoding(), label + " UTF-16LE");
+                assertEq(binary(convert_encoding("y", "UTF-16LE")), binary(rv.desc), label + " UTF-16LE");
+                assertEq(binary(convert_encoding("y", "UTF-16LE")), binary(rv.arg.a), label + " UTF-16LE");
+                # UTF-8 bytes labeled UTF-16LE: not given
+                rv = p.callFunction("chain4", uroot, uroot, "UTF-16LE", True);
+                assertEq("<path not shown>", rv.desc, label + " mislabeled UTF-16LE");
+                assertEq({"a": "<path not shown>"}, rv.arg, label + " mislabeled UTF-16LE");
+                # a root directory with a name that ISO-8859-1 cannot hold, in a text labeled ISO-8859-1
+                string uroot2 = base + "/rřoot-€";
+                rv = p.callFunction("chain4", uroot2, uroot2, "ISO-8859-1", True);
+                assertEq(binary("y"), binary(rv.desc), label + " mislabeled, not in ISO-8859-1");
+                rv = p.callFunction("chain4", uroot2, uroot2, "UTF-32BE");
+                assertEq(binary(convert_encoding("y", "UTF-32BE")), binary(rv.desc), label + " UTF-32BE");
+                # a binary argument that holds the path
+                rv = p.callFunction("chain5", r, root, 1);
+                assertEq({"b": binary("<path not shown>"), "c": binary("other")}, rv.arg, label + " binary");
+                # a large text, rewritten whole
+                rv = p.callFunction("chain5", r, root, 2);
+                assertEq((map "x . ", xrange(20000)).join(""), rv.desc, label + " large text");
+                # the path of a directory next to the root directory, which names its host directory
+                rv = p.callFunction("chain5", r, root, 3);
+                assertEq("<path not shown>", rv.desc, label + " sibling");
+
+                # code that may read external information gets the exceptions as they were raised
+                Program p2(PO_NEW_STYLE);
+                p2.setExecMode(i.value);
+                p2.parse(ChainSource, "chain-unrestricted-" + i.key);
+                rv = p2.callFunction("chain", r, root, True);
+                assertEq(root + "/top.txt: top", rv.chain[0].desc, label);
+                assertEq({"path": root + "/a.txt", "list": (root, 3), "hash": {"p": root + "/b"}}, rv.chain[0].arg,
+                    label);
+                assertEq(root + ": first", rv.chain[1].desc, label);
+                assertEq({"path": root + "/h.txt", "errno": 1}, rv.chain[1].arg, label);
+                assertEq(root + "/c2.txt: second", rv.chain[2].desc, label);
+                assertEq((root + "/l.txt", 2), rv.chain[2].arg, label);
+                rv = p2.callFunction("chain4", uroot, uroot);
+                assertEq(uroot + "/y", rv.desc, label + " ISO-8859-1");
+                rv = p2.callFunction("chain5", r, root, 1);
+                assertEq({"b": binary(root + "/x"), "c": binary("other")}, rv.arg, label + " binary");
+                rv = p2.callFunction("chain5", r, root, 3);
+                assertEq(root + "2/x", rv.desc, label + " sibling");
+                rv = p2.callFunction("chain3", r, root, True);
+                assertEq((("TOP-ERROR", binary("top")), ("CHAINED-1", binary(root + "/") + bad_rest)), rv.chain,
+                    label + " invalid UTF-8 chained");
+            }
+        }
+    }
+
+    #! checks the responses given to code restricted from external information
+    private checkRestricted(code call, string label) {
+        # each request: the response expected
+        list<list<auto>> cases = (
+            ("stat", {"path": "in.txt"}, {"name": "in.txt", "filepath": "in.txt", "type": "REGULAR"}),
+            ("stat", {"path": "sub/f.txt"}, {"name": "f.txt", "filepath": "sub/f.txt"}),
+            ("stat", {"path": "sub/../in.txt"}, {"name": "in.txt", "filepath": "in.txt"}),
+            # the bare root
+            ("stat", {"path": "."}, {"name": ".", "filepath": ".", "type": "DIRECTORY"}),
+            ("stat", {"path": "sub/.."}, {"name": ".", "filepath": "."}),
+            ("stat", {"path": "abs-in", "symlink": True}, {"name": "abs-in", "filepath": "abs-in",
+                "type": "SYMBOLIC-LINK"}),
+            ("get", {"path": "in.txt", "text": True}, {"path": "in.txt", "data": "inside"}),
+            ("get", {"path": "sub/../sub/f.txt", "text": True}, {"path": "sub/f.txt", "data": "sub"}),
+            ("create", {"path": "new.txt", "data": "new"}, {"path": "new.txt"}),
+            ("mkdir", {"path": "d1/d2"}, {"path": "d1/d2", "created": True}),
+            ("mkdir", {"path": "."}, {"path": ".", "created": False}),
+            ("copy", {"source": "in.txt", "target": "copy.txt"}, {"target": "copy.txt"}),
+            # into a directory
+            ("copy", {"source": "in.txt", "target": "d1"}, {"target": "d1/in.txt"}),
+            ("move", {"source": "copy.txt", "target": "moved.txt"}, {"target": "moved.txt"}),
+            ("move", {"source": "moved.txt", "target": "d1/d2"}, {"target": "d1/d2/moved.txt"}),
+            ("delete", {"path": "new.txt"}, {"path": "new.txt"}),
+            ("delete", {"path": "d1"}, {"path": "d1"}),
+        );
+        foreach list<auto> c in (cases) {
+            auto rv = call(c[0], c[1]);
+            string what = sprintf("%s %s %y", label, c[0], c[1]);
+            # an error is reported with its text
+            if (rv.typeCode() != NT_HASH) {
+                assertEq(Type::Hash, rv.type(), what + ": " + rv);
+                continue;
+            }
+            assertEq(c[2], rv{keys c[2]}, what);
+            assertNoHostPath(sprintf("%y", rv), what);
+        }
+        # nothing is left
+        assertFalse(is_file(root + "/new.txt"), label);
+        assertFalse(exists hlstat(root + "/d1"), label);
+
+        # the listings: the targets of the links without the host directories
+        auto rv = call("list", {"path": "."});
+        hash<string, auto> links = map {$1.name: $1.link}, rv, LinkNames{$1.name};
+        # the links that lead outside of the root directory are not listed by the confinement (qore#7821)
+        assertEq({
+            "abs-in": "in.txt",
+            "abs-in-link": "in.txt",
+            "rel-in": "in.txt",
+            # listed without its target, which names the root directory
+            "rel-climb": NOTHING,
+            "loop-climb": NOTHING,
+            # absolute targets, by their real paths, relative to the link's directory
+            "abs-dotdot": "a/x",
+            "abs-via-up2-climb": "in.txt",
+            "deep-leak": "in.txt",
+        }, links, label + " list");
+        assertNoHostPath(sprintf("%y", rv), label + " list");
+        rv = call("list", {"path": "sub"});
+        hash<string, auto> sub_links = map {$1.name: $1.link}, rv,
+            $1.name =~ /^(rel-up|abs-up|deep-climb|loop-climb)$/;
+        assertEq({
+            "rel-up": "../in.txt",
+            # relative to the link's directory
+            "abs-up": "../in.txt",
+            "deep-climb": NOTHING,
+            "loop-climb": NOTHING,
+        }, sub_links, label + " list sub");
+        assertNoHostPath(sprintf("%y", rv), label + " list sub");
+        # the same directory through a link back to the root directory
+        rv = call("list", {"path": "loop/loop/sub"});
+        sub_links = map {$1.name: $1.link}, rv, $1.name =~ /^(rel-up|abs-up|deep-climb|loop-climb)$/;
+        assertEq({
+            "rel-up": "../in.txt",
+            "abs-up": "../in.txt",
+            "deep-climb": NOTHING,
+            "loop-climb": NOTHING,
+        }, sub_links, label + " list loop/loop/sub");
+        assertNoHostPath(sprintf("%y", rv), label + " list loop/loop/sub");
+        rv = call("list", {"path": "sub/.."});
+        assertEq(8, (map 1, rv, LinkNames{$1.name}).size(), label + " list bare root");
+        assertNoHostPath(sprintf("%y", rv), label + " list bare root");
+    }
+
+    #! checks the responses given to code that may read external information
+    private checkUnrestricted(code call, string prov_root, string label) {
+        # the paths that the provider normalizes the requests to
+        list<list<auto>> cases = (
+            ("stat", {"path": "in.txt"}, {"name": "in.txt", "filepath": prov_root + "/in.txt"}),
+            ("stat", {"path": "."}, {"name": basename(prov_root), "filepath": prov_root}),
+            ("get", {"path": "in.txt", "text": True}, {"path": prov_root + "/in.txt", "data": "inside"}),
+            ("create", {"path": "new.txt", "data": "new"}, {"path": prov_root + "/new.txt"}),
+            ("mkdir", {"path": "d1"}, {"path": prov_root + "/d1"}),
+            ("copy", {"source": "in.txt", "target": "copy.txt"}, {"target": prov_root + "/copy.txt"}),
+            ("move", {"source": "copy.txt", "target": "d1"}, {"target": prov_root + "/d1/copy.txt"}),
+            ("delete", {"path": "new.txt"}, {"path": prov_root + "/new.txt"}),
+            ("delete", {"path": "d1"}, {"path": prov_root + "/d1"}),
+        );
+        foreach list<auto> c in (cases) {
+            auto rv = call(c[0], c[1]);
+            string what = sprintf("%s %s %y", label, c[0], c[1]);
+            # an error is reported with its text
+            if (rv.typeCode() != NT_HASH) {
+                assertEq(Type::Hash, rv.type(), what + ": " + rv);
+                continue;
+            }
+            assertEq(c[2], rv{keys c[2]}, what);
+        }
+        assertFalse(is_file(root + "/new.txt"), label);
+        auto rv = call("list", {"path": "."});
+        hash<string, auto> links = map {$1.name: $1.link}, rv, LinkNames{$1.name};
+        assertEq({
+            "abs-in": root + "/in.txt",
+            "abs-in-link": base + "/root-link/in.txt",
+            "rel-in": "in.txt",
+            "rel-climb": "../root/in.txt",
+            "loop-climb": "loop/../root/in.txt",
+            "abs-dotdot": root + "/symdir/../x",
+            "abs-via-up2-climb": root + "/a/b/up2/../root/in.txt",
+            "deep-leak": root + "/a/b/up2/../../" + basename(base) + "/root/in.txt",
+        }, links, label + " list");
+        rv = call("list", {"path": "sub"});
+        hash<string, auto> sub_links = map {$1.name: $1.link}, rv,
+            $1.name =~ /^(rel-up|abs-up|deep-climb|loop-climb)$/;
+        assertEq({
+            "rel-up": "../in.txt",
+            "abs-up": root + "/in.txt",
+            "deep-climb": "../../root/in.txt",
+            "loop-climb": "../loop/../root/in.txt",
+        }, sub_links, label + " list sub");
+    }
+
+    #! asserts that the value names neither the root directory nor the directory that holds it
+    private assertNoHostPath(string rv, string label) {
+        assertEq(-1, rv.find(root), label + ": root");
+        assertEq(-1, rv.find(base), label + ": directory of the root");
+        assertEq(-1, rv.find(tmp.path), label + ": temporary directory");
+        # a name as a component of a path: the names in the text, delimited by other characters
+        *list<*string> names = (rv =~ x/([a-zA-Z0-9._-]+)/g);
+        assertEq((), (map $1, names, exists $1 && host_names{$1}) ?? (), label + ": host directory names");
+        # a name with other characters is looked for as it is
+        assertEq((), (map $1, keys host_names, !($1 =~ /^[a-zA-Z0-9._-]+$/) && rv.find($1) != -1) ?? (),
+            label + ": other host directory names");
+    }
+
+    #! makes a request with the given child of the provider and returns the response or the error
+    private static auto req(AbstractDataProvider dp, string child, hash<auto> req) {
+        try {
+            return dp.getChildProviderEx(child).doRequest(req);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+    }
+}

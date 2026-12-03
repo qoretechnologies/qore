@@ -264,6 +264,13 @@ Ort::MemoryInfo makeOrtMemoryInfo(const QoreBufferDeviceInfo* dev, ExceptionSink
             qore_buffer_device_kind_name(dev->kind));
         return Ort::MemoryInfo(nullptr);
     }
+    // ONNX Runtime takes a device id as an int; a negative id is the default device 0
+    if (dev->device_id > INT32_MAX) {
+        xsink->raiseException("ML-ONNX-DEVICE-MISMATCH",
+            "device buffer is on '%s' device " QLLD ", which is outside the device ids 0 to 2147483647 of ONNX "
+            "Runtime", qore_buffer_device_kind_name(dev->kind), (int64)dev->device_id);
+        return Ort::MemoryInfo(nullptr);
+    }
     int id = dev->device_id >= 0 ? static_cast<int>(dev->device_id) : 0;
     return Ort::MemoryInfo(name, OrtArenaAllocator, id, OrtMemTypeDefault);
 }
@@ -404,6 +411,11 @@ int64_t tensorShapeElementCount(const std::vector<int64_t>& shape, ExceptionSink
                 "cannot use unresolved dynamic tensor shape dimension " QLLD " for inference", (int64)dim);
             return -1;
         }
+        if (dim && total > std::numeric_limits<int64_t>::max() / dim) {
+            xsink->raiseException("ML-ONNX-INFERENCE-ERROR",
+                "the number of elements of tensor shape dimension " QLLD " overflows int64", (int64)dim);
+            return -1;
+        }
         total *= dim;
     }
     return total;
@@ -417,6 +429,10 @@ int inferValueShapeRec(QoreValue value, std::vector<int64_t>& shape, ExceptionSi
     shape.clear();
     if (value.getType() != NT_LIST) {
         return 0;
+    }
+    // each nesting level of the data is a call
+    if (q_check_stack(xsink)) {
+        return -1;
     }
 
     const QoreListNode* list = value.get<const QoreListNode>();
@@ -551,64 +567,36 @@ int bufferToUnsignedVector(const QoreBufferNode& buffer, std::vector<T>& out,
     return 0;
 }
 
-template <typename T>
-QoreValue reshapeFloatingOutput(const T* data, const std::vector<int64_t>& shape,
-        size_t& offset, const char* cancel_msg, ExceptionSink* xsink) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return static_cast<double>(data[offset++].ToFloat());
-    }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(floatTypeInfo), nullptr);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(xsink, cancel_msg)) {
-                return QoreValue();
-            }
-            list->push(static_cast<double>(data[offset++].ToFloat()), nullptr);
-        }
-        return list.release();
-    }
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, cancel_msg)) {
-            return QoreValue();
-        }
-        QoreValue value = reshapeFloatingOutput(data, inner_shape, offset, cancel_msg, xsink);
-        if (*xsink) {
-            return QoreValue();
-        }
-        list->push(value, nullptr);
-    }
-    return list.release();
-}
+//! Builds the nested lists of an output tensor from its flat data, from dimension @p depth of its shape
+/** A shape without dimensions from @p depth, or with only a last dimension of 1, gives the element itself.  Each
+    nesting level is a call, so the stack is checked once per level.
 
-template <typename T>
-QoreValue reshapeUnsignedOutput(const T* data, const std::vector<int64_t>& shape,
-        size_t& offset, const char* cancel_msg, ExceptionSink* xsink) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return uint64ToQore(static_cast<uint64_t>(data[offset++]));
+    @param leaf_type the element type of the innermost lists
+    @param make returns the element at an offset of the flat data
+*/
+template <typename F>
+QoreValue reshapeOutputLevel(const std::vector<int64_t>& shape, size_t depth, size_t& offset,
+        const QoreTypeInfo* leaf_type, const F& make, const char* cancel_msg, ExceptionSink* xsink) {
+    size_t rest = shape.size() - depth;
+    if (!rest || (rest == 1 && shape[depth] == 1)) {
+        return make(offset++);
     }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(xsink, cancel_msg)) {
-                return QoreValue();
-            }
-            list->push(uint64ToQore(static_cast<uint64_t>(data[offset++])), nullptr);
-        }
-        return list.release();
+    if (q_check_stack(xsink)) {
+        return QoreValue();
     }
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
+    int64_t dim = shape[depth];
+    ReferenceHolder<QoreListNode> list(new QoreListNode(rest == 1 ? leaf_type : autoTypeInfo), xsink);
+    for (int64_t i = 0; i < dim; ++i) {
         if (i && !(i % 100) && qore_check_cancel(xsink, cancel_msg)) {
             return QoreValue();
         }
-        QoreValue value = reshapeUnsignedOutput(data, inner_shape, offset, cancel_msg, xsink);
+        QoreValue value = rest == 1
+            ? make(offset++)
+            : reshapeOutputLevel(shape, depth + 1, offset, leaf_type, make, cancel_msg, xsink);
         if (*xsink) {
             return QoreValue();
         }
-        list->push(value, nullptr);
+        list->push(value, xsink);
     }
     return list.release();
 }
@@ -1171,7 +1159,13 @@ QoreOnnxRunOptions::QoreOnnxRunOptions(const QoreHashNode* opts, ExceptionSink* 
 
     QoreValue severity_val = opts->getKeyValue("log_severity_level");
     if (!severity_val.isNullOrNothing()) {
-        log_severity_level = static_cast<int>(severity_val.getAsBigInt());
+        int64_t severity = severity_val.getAsBigInt();
+        if (severity < INT32_MIN || severity > INT32_MAX) {
+            xsink->raiseException("ML-ONNX-RUN-OPTIONS-ERROR", "invalid log_severity_level " QLLD
+                "; must be in the range -2147483648 to 2147483647", (int64)severity);
+            return;
+        }
+        log_severity_level = static_cast<int>(severity);
         try {
             options.SetRunLogSeverityLevel(log_severity_level);
         } catch (const Ort::Exception& e) {
@@ -1183,7 +1177,13 @@ QoreOnnxRunOptions::QoreOnnxRunOptions(const QoreHashNode* opts, ExceptionSink* 
 
     QoreValue verbosity_val = opts->getKeyValue("log_verbosity_level");
     if (!verbosity_val.isNullOrNothing()) {
-        log_verbosity_level = static_cast<int>(verbosity_val.getAsBigInt());
+        int64_t verbosity = verbosity_val.getAsBigInt();
+        if (verbosity < INT32_MIN || verbosity > INT32_MAX) {
+            xsink->raiseException("ML-ONNX-RUN-OPTIONS-ERROR", "invalid log_verbosity_level " QLLD
+                "; must be in the range -2147483648 to 2147483647", (int64)verbosity);
+            return;
+        }
+        log_verbosity_level = static_cast<int>(verbosity);
         try {
             options.SetRunLogVerbosityLevel(log_verbosity_level);
         } catch (const Ort::Exception& e) {
@@ -1437,9 +1437,9 @@ void QoreOnnxModel::configureBaseSessionOptions(Ort::SessionOptions& opts,
     QoreValue intra_val = config->getKeyValue("intra_op_threads");
     if (!intra_val.isNullOrNothing()) {
         int64_t intra = intra_val.getAsBigInt();
-        if (intra < 1) {
+        if (intra < 1 || intra > INT32_MAX) {
             xsink->raiseException("ML-ONNX-ERROR",
-                "invalid intra_op_threads %lld; must be >= 1", (long long)intra);
+                "invalid intra_op_threads %lld; must be in the range 1 to 2147483647", (long long)intra);
             return;
         }
         opts.SetIntraOpNumThreads((int)intra);
@@ -1451,9 +1451,9 @@ void QoreOnnxModel::configureBaseSessionOptions(Ort::SessionOptions& opts,
     QoreValue inter_val = config->getKeyValue("inter_op_threads");
     if (!inter_val.isNullOrNothing()) {
         int64_t inter = inter_val.getAsBigInt();
-        if (inter < 0) {
+        if (inter < 0 || inter > INT32_MAX) {
             xsink->raiseException("ML-ONNX-ERROR",
-                "invalid inter_op_threads %lld; must be >= 0", (long long)inter);
+                "invalid inter_op_threads %lld; must be in the range 0 to 2147483647", (long long)inter);
             return;
         }
         opts.SetInterOpNumThreads((int)inter);
@@ -1491,7 +1491,14 @@ void QoreOnnxModel::configureBaseSessionOptions(Ort::SessionOptions& opts,
     // log_severity on session options
     QoreValue log_sev_val = config->getKeyValue("log_severity");
     if (!log_sev_val.isNullOrNothing()) {
-        opts.SetLogSeverityLevel((int)log_sev_val.getAsBigInt());
+        int64_t log_sev = log_sev_val.getAsBigInt();
+        if (log_sev < 0 || log_sev > 4) {
+            xsink->raiseException("ML-ONNX-ERROR",
+                "invalid log_severity %lld; must be 0-4 (0=verbose, 1=info, 2=warning, "
+                "3=error, 4=fatal)", (long long)log_sev);
+            return;
+        }
+        opts.SetLogSeverityLevel(static_cast<int>(log_sev));
     }
 
     QoreValue profile_prefix_val = config->getKeyValue("profile_file_prefix");
@@ -1836,10 +1843,10 @@ void QoreOnnxModel::configureDeviceBinding(const QoreHashNode* config, Exception
                     "suffix must be an integer", spec.c_str());
                 return;
             }
-            if (device_binding.device_id < 0) {
+            if (device_binding.device_id < 0 || device_binding.device_id > INT32_MAX) {
                 xsink->raiseException("ML-ONNX-DEVICE-BINDING-ERROR",
-                    "invalid device_binding.default_output_device '%s'; device id must be >= 0",
-                    spec.c_str());
+                    "invalid device_binding.default_output_device '%s'; device id must be in the range 0 to "
+                    "2147483647", spec.c_str());
                 return;
             }
         }
@@ -1876,7 +1883,8 @@ bool QoreOnnxModel::inputDeviceMatchesProvider(const QoreBufferDeviceInfo& dinfo
 }
 
 bool QoreOnnxModel::resolveOutputDeviceInfo(const QoreHashNode* device,
-        QoreBufferDeviceInfo& out, ExceptionSink* xsink) {
+        QoreBufferDeviceInfo& out, bool& provider_host, ExceptionSink* xsink) const {
+    provider_host = false;
     // explicit {kind, device_id} hash overrides policy
     if (device) {
         QoreValue kind_val = device->getKeyValue("kind");
@@ -1899,6 +1907,12 @@ bool QoreOnnxModel::resolveOutputDeviceInfo(const QoreHashNode* device,
         }
         QoreValue id_val = device->getKeyValue("device_id");
         out.device_id = id_val.isNullOrNothing() ? 0 : id_val.getAsBigInt();
+        // ONNX Runtime takes a device id as an int; a negative id is the default device 0
+        if (out.device_id > INT32_MAX) {
+            xsink->raiseException("ML-ONNX-DEVICE-BINDING-ERROR",
+                "invalid device_id " QLLD "; must be at most 2147483647", (int64)out.device_id);
+            return false;
+        }
         out.name = kind->c_str();
         return true;
     }
@@ -1938,12 +1952,13 @@ bool QoreOnnxModel::resolveOutputDeviceInfo(const QoreHashNode* device,
     // EP-acceleration providers (CoreML on macOS, OpenVINO, DirectML, WebGPU)
     // accelerate inference but manage their own opaque memory; outputs come back
     // to host transparently.  Satisfy the device_binding intent by resolving to
-    // host with a truthful counter, no fabricated transfer, no error -- this
-    // matches the design's "truthful zero-copy" principle for EP-acceleration
-    // providers that do not expose raw device pointers.
+    // host with a truthful counter (bumped by the caller for each output that it
+    // binds), no fabricated transfer, no error -- this matches the design's
+    // "truthful zero-copy" principle for EP-acceleration providers that do not
+    // expose raw device pointers.
     if (!active_provider.empty() && active_provider != "CPUExecutionProvider"
             && !providerHasRawDeviceMemory(active_provider)) {
-        db_provider_host_resolutions.fetch_add(1, std::memory_order_relaxed);
+        provider_host = true;
         return false;
     }
 
@@ -2618,6 +2633,10 @@ QoreHashNode* QoreOnnxModel::getContentIdentity(ExceptionSink* xsink) const {
 void QoreOnnxModel::flattenToFloats(const QoreValue& val, std::vector<float>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             flattenToFloats(list->retrieveEntry(i), out, xsink);
@@ -2633,6 +2652,10 @@ void QoreOnnxModel::flattenToFloats(const QoreValue& val, std::vector<float>& ou
 void QoreOnnxModel::flattenToDoubles(const QoreValue& val, std::vector<double>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             flattenToDoubles(list->retrieveEntry(i), out, xsink);
@@ -2648,6 +2671,10 @@ void QoreOnnxModel::flattenToDoubles(const QoreValue& val, std::vector<double>& 
 void QoreOnnxModel::flattenToFloat16(const QoreValue& val, std::vector<Ort::Float16_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX float16 tensor input")) {
@@ -2666,6 +2693,10 @@ void QoreOnnxModel::flattenToFloat16(const QoreValue& val, std::vector<Ort::Floa
 void QoreOnnxModel::flattenToBFloat16(const QoreValue& val, std::vector<Ort::BFloat16_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX bfloat16 tensor input")) {
@@ -2684,6 +2715,10 @@ void QoreOnnxModel::flattenToBFloat16(const QoreValue& val, std::vector<Ort::BFl
 void QoreOnnxModel::flattenToInt32(const QoreValue& val, std::vector<int32_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             flattenToInt32(list->retrieveEntry(i), out, xsink);
@@ -2692,13 +2727,23 @@ void QoreOnnxModel::flattenToInt32(const QoreValue& val, std::vector<int32_t>& o
             }
         }
     } else {
-        out.push_back((int32_t)val.getAsBigInt());
+        int64_t v = val.getAsBigInt();
+        if (v < std::numeric_limits<int32_t>::min() || v > std::numeric_limits<int32_t>::max()) {
+            xsink->raiseException("ML-ONNX-INFERENCE-ERROR",
+                "int32 tensor value " QLLD " is outside the supported range", (int64)v);
+            return;
+        }
+        out.push_back((int32_t)v);
     }
 }
 
 void QoreOnnxModel::flattenToInt16(const QoreValue& val, std::vector<int16_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX int16 tensor input")) {
@@ -2723,6 +2768,10 @@ void QoreOnnxModel::flattenToInt16(const QoreValue& val, std::vector<int16_t>& o
 void QoreOnnxModel::flattenToInt8(const QoreValue& val, std::vector<int8_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX int8 tensor input")) {
@@ -2747,6 +2796,10 @@ void QoreOnnxModel::flattenToInt8(const QoreValue& val, std::vector<int8_t>& out
 void QoreOnnxModel::flattenToUInt32(const QoreValue& val, std::vector<uint32_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX uint32 tensor input")) {
@@ -2769,6 +2822,10 @@ void QoreOnnxModel::flattenToUInt32(const QoreValue& val, std::vector<uint32_t>&
 void QoreOnnxModel::flattenToUInt16(const QoreValue& val, std::vector<uint16_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX uint16 tensor input")) {
@@ -2791,6 +2848,10 @@ void QoreOnnxModel::flattenToUInt16(const QoreValue& val, std::vector<uint16_t>&
 void QoreOnnxModel::flattenToUInt8(const QoreValue& val, std::vector<uint8_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX uint8 tensor input")) {
@@ -2813,6 +2874,10 @@ void QoreOnnxModel::flattenToUInt8(const QoreValue& val, std::vector<uint8_t>& o
 void QoreOnnxModel::flattenToInt64(const QoreValue& val, std::vector<int64_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             flattenToInt64(list->retrieveEntry(i), out, xsink);
@@ -2828,6 +2893,10 @@ void QoreOnnxModel::flattenToInt64(const QoreValue& val, std::vector<int64_t>& o
 void QoreOnnxModel::flattenToUInt64(const QoreValue& val, std::vector<uint64_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX uint64 tensor input")) {
@@ -2850,6 +2919,10 @@ void QoreOnnxModel::flattenToUInt64(const QoreValue& val, std::vector<uint64_t>&
 void QoreOnnxModel::flattenToBools(const QoreValue& val, std::vector<uint8_t>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX bool tensor input")) {
@@ -2897,6 +2970,10 @@ static int makeOrtStringTensor(OrtAllocator* allocator, const std::vector<int64_
 void QoreOnnxModel::flattenToStrings(const QoreValue& val, std::vector<std::string>& out,
         ExceptionSink* xsink) {
     if (val.getType() == NT_LIST) {
+        // each nesting level of the data is a call
+        if (q_check_stack(xsink)) {
+            return;
+        }
         const QoreListNode* list = val.get<const QoreListNode>();
         for (size_t i = 0; i < list->size(); ++i) {
             if (i && !(i % 100) && qore_check_cancel(xsink, "flattening ONNX string tensor input")) {
@@ -3679,237 +3756,6 @@ std::unique_ptr<OnnxBoundOrtValue> QoreOnnxModel::prepareOutputTensorValue(const
     return bound;
 }
 
-QoreValue QoreOnnxModel::reshapeOutput(const float* data, const std::vector<int64_t>& shape,
-        size_t& offset) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return (double)data[offset++];
-    }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(floatTypeInfo), nullptr);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            list->push((double)data[offset++], nullptr);
-        }
-        return list.release();
-    }
-    // Multi-dimensional
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
-        list->push(reshapeOutput(data, inner_shape, offset), nullptr);
-    }
-    return list.release();
-}
-
-QoreValue QoreOnnxModel::reshapeOutput(const double* data, const std::vector<int64_t>& shape,
-        size_t& offset) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return data[offset++];
-    }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(floatTypeInfo), nullptr);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            list->push(data[offset++], nullptr);
-        }
-        return list.release();
-    }
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
-        list->push(reshapeOutput(data, inner_shape, offset), nullptr);
-    }
-    return list.release();
-}
-
-QoreValue QoreOnnxModel::reshapeOutputFloat16(const Ort::Float16_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    return reshapeFloatingOutput(data, shape, offset, "reshaping ONNX float16 tensor output", xsink);
-}
-
-QoreValue QoreOnnxModel::reshapeOutputBFloat16(const Ort::BFloat16_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    return reshapeFloatingOutput(data, shape, offset, "reshaping ONNX bfloat16 tensor output", xsink);
-}
-
-QoreValue QoreOnnxModel::reshapeOutputInt32(const int32_t* data,
-        const std::vector<int64_t>& shape, size_t& offset) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return (int64_t)data[offset++];
-    }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(bigIntTypeInfo), nullptr);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            list->push((int64_t)data[offset++], nullptr);
-        }
-        return list.release();
-    }
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
-        list->push(reshapeOutputInt32(data, inner_shape, offset), nullptr);
-    }
-    return list.release();
-}
-
-QoreValue QoreOnnxModel::reshapeOutputInt16(const int16_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return (int64_t)data[offset++];
-    }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(bigIntTypeInfo), nullptr);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(xsink, "reshaping ONNX int16 tensor output")) {
-                return QoreValue();
-            }
-            list->push((int64_t)data[offset++], nullptr);
-        }
-        return list.release();
-    }
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "reshaping ONNX int16 tensor output")) {
-            return QoreValue();
-        }
-        QoreValue value = reshapeOutputInt16(data, inner_shape, offset, xsink);
-        if (*xsink) {
-            return QoreValue();
-        }
-        list->push(value, nullptr);
-    }
-    return list.release();
-}
-
-QoreValue QoreOnnxModel::reshapeOutputInt8(const int8_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return (int64_t)data[offset++];
-    }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(bigIntTypeInfo), nullptr);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(xsink, "reshaping ONNX int8 tensor output")) {
-                return QoreValue();
-            }
-            list->push((int64_t)data[offset++], nullptr);
-        }
-        return list.release();
-    }
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "reshaping ONNX int8 tensor output")) {
-            return QoreValue();
-        }
-        QoreValue value = reshapeOutputInt8(data, inner_shape, offset, xsink);
-        if (*xsink) {
-            return QoreValue();
-        }
-        list->push(value, nullptr);
-    }
-    return list.release();
-}
-
-QoreValue QoreOnnxModel::reshapeOutputUInt32(const uint32_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    return reshapeUnsignedOutput(data, shape, offset, "reshaping ONNX uint32 tensor output", xsink);
-}
-
-QoreValue QoreOnnxModel::reshapeOutputUInt16(const uint16_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    return reshapeUnsignedOutput(data, shape, offset, "reshaping ONNX uint16 tensor output", xsink);
-}
-
-QoreValue QoreOnnxModel::reshapeOutputUInt8(const uint8_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    return reshapeUnsignedOutput(data, shape, offset, "reshaping ONNX uint8 tensor output", xsink);
-}
-
-QoreValue QoreOnnxModel::reshapeOutputInt64(const int64_t* data,
-        const std::vector<int64_t>& shape, size_t& offset) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return data[offset++];
-    }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(bigIntTypeInfo), nullptr);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            list->push(data[offset++], nullptr);
-        }
-        return list.release();
-    }
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
-        list->push(reshapeOutputInt64(data, inner_shape, offset), nullptr);
-    }
-    return list.release();
-}
-
-QoreValue QoreOnnxModel::reshapeOutputUInt64(const uint64_t* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    return reshapeUnsignedOutput(data, shape, offset, "reshaping ONNX uint64 tensor output", xsink);
-}
-
-QoreValue QoreOnnxModel::reshapeOutputBool(const bool* data,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return data[offset++];
-    }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(boolTypeInfo), nullptr);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(xsink, "reshaping ONNX bool tensor output")) {
-                return QoreValue();
-            }
-            list->push(data[offset++], nullptr);
-        }
-        return list.release();
-    }
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), nullptr);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "reshaping ONNX bool tensor output")) {
-            return QoreValue();
-        }
-        QoreValue value = reshapeOutputBool(data, inner_shape, offset, xsink);
-        if (*xsink) {
-            return QoreValue();
-        }
-        list->push(value, nullptr);
-    }
-    return list.release();
-}
-
-QoreValue QoreOnnxModel::reshapeOutputString(Ort::Value& tensor,
-        const std::vector<int64_t>& shape, size_t& offset, ExceptionSink* xsink) {
-    if (shape.empty() || (shape.size() == 1 && shape[0] == 1)) {
-        return new QoreStringNode(tensor.GetStringTensorElement(offset++));
-    }
-    if (shape.size() == 1) {
-        ReferenceHolder<QoreListNode> list(new QoreListNode(stringTypeInfo), xsink);
-        for (int64_t i = 0; i < shape[0]; ++i) {
-            if (i && !(i % 100) && qore_check_cancel(xsink, "reshaping ONNX string tensor output")) {
-                return QoreValue();
-            }
-            list->push(new QoreStringNode(tensor.GetStringTensorElement(offset++)), xsink);
-        }
-        return list.release();
-    }
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), xsink);
-    std::vector<int64_t> inner_shape(shape.begin() + 1, shape.end());
-    for (int64_t i = 0; i < shape[0]; ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "reshaping ONNX string tensor output")) {
-            return QoreValue();
-        }
-        QoreValue value = reshapeOutputString(tensor, inner_shape, offset, xsink);
-        if (*xsink) {
-            return QoreValue();
-        }
-        list->push(value, xsink);
-    }
-    return list.release();
-}
-
 QoreValue QoreOnnxModel::convertOutputTensor(Ort::Value& tensor, ExceptionSink* xsink) {
     if (!tensor.IsTensor()) {
         xsink->raiseException("ML-ONNX-INFERENCE-ERROR", "output is not a tensor");
@@ -3920,62 +3766,96 @@ QoreValue QoreOnnxModel::convertOutputTensor(Ort::Value& tensor, ExceptionSink* 
     ONNXTensorElementDataType type = tensor_info.GetElementType();
     std::vector<int64_t> shape = tensor_info.GetShape();
 
+    // an output without elements has no data that bounds the lists that its shape describes
+    if (QoreTensor::checkEmptyOutput(shape, tensor_info.GetElementCount(), "ML-ONNX-INFERENCE-ERROR",
+            "the ONNX tensor output", xsink)) {
+        return QoreValue();
+    }
+
     size_t offset = 0;
     switch (type) {
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT: {
             const float* data = tensor.GetTensorData<float>();
-            return reshapeOutput(data, shape, offset);
+            return reshapeOutputLevel(shape, 0, offset, floatTypeInfo,
+                [data](size_t i) -> QoreValue { return static_cast<double>(data[i]); },
+                "reshaping ONNX float tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE: {
             const double* data = tensor.GetTensorData<double>();
-            return reshapeOutput(data, shape, offset);
+            return reshapeOutputLevel(shape, 0, offset, floatTypeInfo,
+                [data](size_t i) -> QoreValue { return data[i]; },
+                "reshaping ONNX double tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16: {
             const Ort::Float16_t* data = tensor.GetTensorData<Ort::Float16_t>();
-            return reshapeOutputFloat16(data, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, floatTypeInfo,
+                [data](size_t i) -> QoreValue { return static_cast<double>(data[i].ToFloat()); },
+                "reshaping ONNX float16 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_BFLOAT16: {
             const Ort::BFloat16_t* data = tensor.GetTensorData<Ort::BFloat16_t>();
-            return reshapeOutputBFloat16(data, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, floatTypeInfo,
+                [data](size_t i) -> QoreValue { return static_cast<double>(data[i].ToFloat()); },
+                "reshaping ONNX bfloat16 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64: {
             const int64_t* data = tensor.GetTensorData<int64_t>();
-            return reshapeOutputInt64(data, shape, offset);
+            return reshapeOutputLevel(shape, 0, offset, bigIntTypeInfo,
+                [data](size_t i) -> QoreValue { return data[i]; },
+                "reshaping ONNX int64 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT64: {
             const uint64_t* data = tensor.GetTensorData<uint64_t>();
-            return reshapeOutputUInt64(data, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, autoTypeInfo,
+                [data](size_t i) -> QoreValue { return uint64ToQore(data[i]); },
+                "reshaping ONNX uint64 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32: {
             const int32_t* data = tensor.GetTensorData<int32_t>();
-            return reshapeOutputInt32(data, shape, offset);
+            return reshapeOutputLevel(shape, 0, offset, bigIntTypeInfo,
+                [data](size_t i) -> QoreValue { return static_cast<int64_t>(data[i]); },
+                "reshaping ONNX int32 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT32: {
             const uint32_t* data = tensor.GetTensorData<uint32_t>();
-            return reshapeOutputUInt32(data, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, autoTypeInfo,
+                [data](size_t i) -> QoreValue { return uint64ToQore(static_cast<uint64_t>(data[i])); },
+                "reshaping ONNX uint32 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT16: {
             const int16_t* data = tensor.GetTensorData<int16_t>();
-            return reshapeOutputInt16(data, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, bigIntTypeInfo,
+                [data](size_t i) -> QoreValue { return static_cast<int64_t>(data[i]); },
+                "reshaping ONNX int16 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT16: {
             const uint16_t* data = tensor.GetTensorData<uint16_t>();
-            return reshapeOutputUInt16(data, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, autoTypeInfo,
+                [data](size_t i) -> QoreValue { return uint64ToQore(static_cast<uint64_t>(data[i])); },
+                "reshaping ONNX uint16 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8: {
             const int8_t* data = tensor.GetTensorData<int8_t>();
-            return reshapeOutputInt8(data, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, bigIntTypeInfo,
+                [data](size_t i) -> QoreValue { return static_cast<int64_t>(data[i]); },
+                "reshaping ONNX int8 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8: {
             const uint8_t* data = tensor.GetTensorData<uint8_t>();
-            return reshapeOutputUInt8(data, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, autoTypeInfo,
+                [data](size_t i) -> QoreValue { return uint64ToQore(static_cast<uint64_t>(data[i])); },
+                "reshaping ONNX uint8 tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL: {
             const bool* data = tensor.GetTensorData<bool>();
-            return reshapeOutputBool(data, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, boolTypeInfo,
+                [data](size_t i) -> QoreValue { return data[i]; },
+                "reshaping ONNX bool tensor output", xsink);
         }
         case ONNX_TENSOR_ELEMENT_DATA_TYPE_STRING:
-            return reshapeOutputString(tensor, shape, offset, xsink);
+            return reshapeOutputLevel(shape, 0, offset, stringTypeInfo,
+                [&tensor](size_t i) -> QoreValue { return new QoreStringNode(tensor.GetStringTensorElement(i)); },
+                "reshaping ONNX string tensor output", xsink);
         default:
             xsink->raiseException("ML-ONNX-INFERENCE-ERROR",
                 "unsupported output tensor type '%s'", elementTypeToString(type));
@@ -4547,7 +4427,12 @@ void QoreOnnxIoBinding::bindInputUnlocked(const char* name, QoreValue value, Exc
 
 void QoreOnnxIoBinding::bindInputs(const QoreHashNode* inputs, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lock(mutex);
-    clearInputsUnlocked();
+    // the new inputs replace the bound inputs only when each of them can be bound: they are prepared first, and the
+    // bound inputs are kept when an input is refused
+    std::vector<std::unique_ptr<OnnxBoundOrtValue>> n_inputs;
+    std::vector<std::string> n_names;
+    n_inputs.reserve(model->input_meta.size());
+    n_names.reserve(model->input_meta.size());
     for (const auto& meta : model->input_meta) {
         QoreValue val = inputs->getKeyValue(meta.name.c_str());
         if (val.isNullOrNothing()) {
@@ -4555,11 +4440,45 @@ void QoreOnnxIoBinding::bindInputs(const QoreHashNode* inputs, ExceptionSink* xs
                 "missing required input tensor '%s'", meta.name.c_str());
             return;
         }
-        bindInputUnlocked(meta.name.c_str(), val, xsink);
+        std::unique_ptr<OnnxBoundOrtValue> bound = model->prepareInputValue(meta, val, xsink);
         if (*xsink) {
             return;
         }
+        n_inputs.push_back(std::move(bound));
+        n_names.push_back(meta.name);
     }
+
+    // on any failure, the bound inputs are bound again, in the order in which they were bound, before the new values
+    // are released; if that fails too, no input is left bound
+    auto restore = [this]() {
+        try {
+            binding->ClearBoundInputs();
+            for (size_t j = 0; j < bound_inputs.size(); ++j) {
+                binding->BindInput(bound_input_names[j].c_str(), bound_inputs[j]->value);
+            }
+        } catch (...) {
+            clearInputsUnlocked();
+        }
+    };
+    size_t i = 0;
+    try {
+        binding->ClearBoundInputs();
+        for (; i < n_inputs.size(); ++i) {
+            binding->BindInput(n_names[i].c_str(), n_inputs[i]->value);
+        }
+    } catch (const Ort::Exception& e) {
+        restore();
+        xsink->raiseException("ML-ONNX-BINDING-ERROR",
+            "failed to bind ONNX input tensor '%s': %s", i < n_names.size() ? n_names[i].c_str() : "",
+            e.what());
+        return;
+    } catch (...) {
+        restore();
+        throw;
+    }
+    // moving the vectors cannot fail
+    bound_inputs = std::move(n_inputs);
+    bound_input_names = std::move(n_names);
 }
 
 void QoreOnnxIoBinding::bindOutput(const char* name, ExceptionSink* xsink) {
@@ -4591,6 +4510,8 @@ void QoreOnnxIoBinding::bindOutputs(ExceptionSink* xsink) {
     for (const auto& meta : model->output_meta) {
         bindOutputUnlocked(meta.name.c_str(), xsink);
         if (*xsink) {
+            // no output is left bound: a binding never runs with part of a set of outputs
+            clearOutputsUnlocked();
             return;
         }
     }
@@ -4599,32 +4520,36 @@ void QoreOnnxIoBinding::bindOutputs(ExceptionSink* xsink) {
 void QoreOnnxIoBinding::bindOutputDevice(const char* name, const QoreHashNode* device,
         ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lock(mutex);
-    bindOutputDeviceUnlocked(name, device, xsink);
+    if (bindOutputDeviceUnlocked(name, device, xsink) && !*xsink) {
+        // the output is bound to host in place of the provider's opaque memory
+        model->db_provider_host_resolutions.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
-void QoreOnnxIoBinding::bindOutputDeviceUnlocked(const char* name, const QoreHashNode* device,
+bool QoreOnnxIoBinding::bindOutputDeviceUnlocked(const char* name, const QoreHashNode* device,
         ExceptionSink* xsink) {
     const TensorMeta* meta = model->findOutputMeta(name);
     if (!meta) {
         xsink->raiseException("ML-ONNX-BINDING-ERROR",
             "unknown ONNX output tensor '%s'", name);
-        return;
+        return false;
     }
 
     QoreBufferDeviceInfo dev;
-    bool use_device = model->resolveOutputDeviceInfo(device, dev, xsink);
+    bool provider_host;
+    bool use_device = model->resolveOutputDeviceInfo(device, dev, provider_host, xsink);
     if (*xsink) {
-        return;
+        return false;
     }
     if (!use_device) {
         // policy/host-fallback selected CPU output memory
         bindOutputUnlocked(name, xsink);
-        return;
+        return provider_host && !*xsink;
     }
 
     Ort::MemoryInfo mem_info = makeOrtMemoryInfo(&dev, xsink);
     if (*xsink) {
-        return;
+        return false;
     }
     try {
         binding->BindOutput(name, mem_info);
@@ -4632,19 +4557,44 @@ void QoreOnnxIoBinding::bindOutputDeviceUnlocked(const char* name, const QoreHas
         xsink->raiseException("ML-ONNX-BINDING-ERROR",
             "failed to bind ONNX output tensor '%s' to %s device %lld: %s", name,
             qore_buffer_device_kind_name(dev.kind), (long long)dev.device_id, e.what());
-        return;
+        return false;
     }
     bound_output_names.push_back(name);
+    return false;
 }
 
 void QoreOnnxIoBinding::bindOutputsDevice(const QoreHashNode* device, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> lock(mutex);
-    clearOutputsUnlocked();
-    for (const auto& meta : model->output_meta) {
-        bindOutputDeviceUnlocked(meta.name.c_str(), device, xsink);
+    // the device is checked before the bound outputs are replaced, so that a device that is refused leaves them;
+    // this check binds no output, so it counts no provider host resolution
+    QoreBufferDeviceInfo dev;
+    bool provider_host;
+    bool use_device = model->resolveOutputDeviceInfo(device, dev, provider_host, xsink);
+    if (*xsink) {
+        return;
+    }
+    if (use_device) {
+        Ort::MemoryInfo mem_info = makeOrtMemoryInfo(&dev, xsink);
         if (*xsink) {
             return;
         }
+    }
+    clearOutputsUnlocked();
+    uint64_t provider_host_resolutions = 0;
+    for (const auto& meta : model->output_meta) {
+        if (bindOutputDeviceUnlocked(meta.name.c_str(), device, xsink)) {
+            ++provider_host_resolutions;
+        }
+        if (*xsink) {
+            // no output is left bound: a binding never runs with part of a set of outputs, and the outputs
+            // unbound again count no provider host resolution
+            clearOutputsUnlocked();
+            return;
+        }
+    }
+    // one resolution for each output bound to host in place of the provider's opaque memory
+    if (provider_host_resolutions) {
+        model->db_provider_host_resolutions.fetch_add(provider_host_resolutions, std::memory_order_relaxed);
     }
 }
 
@@ -4830,43 +4780,9 @@ QoreHashNode* QoreOnnxModel::runImpl(const QoreHashNode* inputs, bool return_ten
             }
         } else if (val.getType() == NT_BUFFER) {
             direct_buffer = val.get<const QoreBufferNode>();
-            direct_shape = meta.shape;
-            if (direct_shape.empty()) {
-                if (direct_buffer->size() != 1) {
-                    direct_shape.push_back(static_cast<int64_t>(direct_buffer->size()));
-                }
-            } else {
-                int dynamic_idx = -1;
-                int64_t known = 1;
-                for (size_t i = 0; i < direct_shape.size(); ++i) {
-                    if (direct_shape[i] == -1) {
-                        if (dynamic_idx >= 0) {
-                            xsink->raiseException("ML-ONNX-INFERENCE-ERROR",
-                                "input tensor '%s': cannot infer multiple dynamic dimensions from a flat buffer; "
-                                "wrap the buffer in ML::Tensor with an explicit shape",
-                                meta.name.c_str());
-                            return nullptr;
-                        }
-                        dynamic_idx = static_cast<int>(i);
-                    } else if (direct_shape[i] < -1) {
-                        xsink->raiseException("ML-ONNX-INFERENCE-ERROR",
-                            "input tensor '%s': unsupported negative dimension " QLLD,
-                            meta.name.c_str(), (int64)(direct_shape[i]));
-                        return nullptr;
-                    } else {
-                        known *= direct_shape[i];
-                    }
-                }
-                if (dynamic_idx >= 0) {
-                    if (!known || direct_buffer->size() % known) {
-                        xsink->raiseException("ML-ONNX-INFERENCE-ERROR",
-                            "input tensor '%s': cannot infer dynamic dimension from %zu buffer elements and known "
-                            "shape product " QLLD,
-                            meta.name.c_str(), direct_buffer->size(), (int64)known);
-                        return nullptr;
-                    }
-                    direct_shape[dynamic_idx] = static_cast<int64_t>(direct_buffer->size() / known);
-                }
+            // the shape of a flat buffer is the model's, with a dynamic dimension given by the number of elements
+            if (resolveFlatBufferShape(meta, direct_buffer->size(), direct_shape, xsink)) {
+                return nullptr;
             }
         }
 
@@ -5567,7 +5483,8 @@ void QoreOnnxSessionPool::parsePoolOptions(const QoreHashNode* pool_options,
     if (*xsink) {
         return;
     }
-    timeout_ms = getPositiveOption(pool_options, "timeout_ms", timeout_ms, true, xsink);
+    // a time in milliseconds is added to a clock in nanoseconds, whose int64 count must hold it
+    timeout_ms = getPositiveOption(pool_options, "timeout_ms", timeout_ms, true, xsink, MaxPoolWaitMs);
     if (*xsink) {
         return;
     }
@@ -5577,7 +5494,7 @@ void QoreOnnxSessionPool::parsePoolOptions(const QoreHashNode* pool_options,
         return;
     }
     dynamic_batch_wait_ms = getPositiveOption(pool_options, "dynamic_batch_wait_ms",
-        dynamic_batch_wait_ms, true, xsink);
+        dynamic_batch_wait_ms, true, xsink, MaxPoolWaitMs);
     if (*xsink) {
         return;
     }
@@ -5588,7 +5505,7 @@ void QoreOnnxSessionPool::parsePoolOptions(const QoreHashNode* pool_options,
 }
 
 int64_t QoreOnnxSessionPool::getPositiveOption(const QoreHashNode* options,
-        const char* name, int64_t current, bool allow_zero, ExceptionSink* xsink) {
+        const char* name, int64_t current, bool allow_zero, ExceptionSink* xsink, int64_t max_value) {
     if (!options) {
         return current;
     }
@@ -5603,6 +5520,11 @@ int64_t QoreOnnxSessionPool::getPositiveOption(const QoreHashNode* options,
         xsink->raiseException("ML-ONNX-POOL-ERROR",
             "invalid %s value %lld; expected %s integer", name, (long long)parsed,
             allow_zero ? "a non-negative" : "a positive");
+        return current;
+    }
+    if (parsed > max_value) {
+        xsink->raiseException("ML-ONNX-POOL-ERROR",
+            "invalid %s value %lld; must be at most %lld", name, (long long)parsed, (long long)max_value);
         return current;
     }
     return parsed;

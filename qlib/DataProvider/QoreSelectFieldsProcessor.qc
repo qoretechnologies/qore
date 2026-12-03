@@ -215,7 +215,8 @@ public class QoreSelectFieldsProcessor inherits AbstractDataProvider {
                 case DataProviderShape::RowRecords:
                     return selected.size() == 1 ? selected[0] : selected;
                 case DataProviderShape::HashOfLists:
-                    return AbstractDataProcessor::recordsToHashList(selected);
+                    # the records may have different fields; every column has one value for each record
+                    return AbstractDataProcessor::alignedRecordsToHashList(selected);
                 case DataProviderShape::DataFrameBlock:
                     return AbstractDataProcessor::getDataFrameClass().newObject(selected);
                 case DataProviderShape::BufferColumns:

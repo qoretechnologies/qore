@@ -1,0 +1,719 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Records with no fields and records with different fields on the bulk paths (qore#7980): a bulk read keeps a block
+# of records with no fields as a list of empty hashes and ends only when its source has no more records, bulk writes
+# create or upsert one record for each empty hash as the per-record path does, and the list overloads of bulk creates
+# and upserts align records with different fields
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+%requires Mapper
+
+%exec-class BulkEmptyRecordsTest
+
+#! An iterator over a fixed list of records
+class EmptyRecordListIterator inherits DataProvider::AbstractDataProviderRecordIterator {
+    private {
+        list<auto> records;
+        int pos = -1;
+    }
+
+    constructor(list<auto> records) {
+        self.records = records;
+    }
+
+    private bool nextImpl() {
+        return ++pos < records.size();
+    }
+
+    bool valid() {
+        return pos >= 0 && pos < records.size();
+    }
+
+    hash<auto> getValue() {
+        if (!valid()) {
+            throw "INVALID-ITERATOR", "the iterator is not pointing at a valid element";
+        }
+        return records[pos];
+    }
+
+    *hash<string, DataProvider::AbstractDataField> getRecordType() {
+    }
+}
+
+#! A hash-of-lists iterator that gives the given records, also records with no fields
+class RecordHashListIterator inherits HashListIterator {
+    private {
+        list<hash<auto>> records;
+        int pos = -1;
+    }
+
+    constructor(list<hash<auto>> records) : HashListIterator({}) {
+        self.records = records;
+    }
+
+    bool next() {
+        return ++pos < records.size();
+    }
+
+    bool valid() {
+        return pos >= 0 && pos < records.size();
+    }
+
+    hash<auto> getValue() {
+        if (!valid()) {
+            throw "INVALID-ITERATOR", "the iterator is not pointing at a valid element";
+        }
+        return records[pos];
+    }
+}
+
+#! The last processor of a pipeline: keeps what it is given
+class EmptyRecordSink inherits DataProvider::AbstractDataProcessor {
+    public {
+        list<auto> results = ();
+    }
+
+    private submitImpl(code enqueue, auto data) {
+        push results, data;
+    }
+
+    private bool supportsBulkApiImpl() {
+        return True;
+    }
+}
+
+#! A provider that records each write; with \a bulk it supports bulk creates and upserts
+class RecordingProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        #! the records given to createRecordImpl()
+        list<hash<auto>> created = ();
+        #! the records given to upsertRecordImpl()
+        list<hash<auto>> upserted = ();
+        #! the blocks given to createRecordsBulkImpl()
+        list<hash<auto>> bulk_created = ();
+        #! the blocks given to upsertRecordsBulkImpl()
+        list<hash<auto>> bulk_upserted = ();
+        #! the number of records written
+        int seq = 0;
+        #! the records read
+        list<auto> read_records = ();
+        #! the bulk read block size
+        int read_block_size = 2;
+    }
+
+    private {
+        bool bulk;
+    }
+
+    constructor(bool bulk, *list<auto> read_records, *int read_block_size) {
+        self.bulk = bulk;
+        if (read_records) {
+            self.read_records = read_records;
+        }
+        if (read_block_size) {
+            self.read_block_size = read_block_size;
+        }
+    }
+
+    string getName() {
+        return bulk ? "recording-bulk" : "recording";
+    }
+
+    #! Returns the records written, one at a time or in blocks, in order
+    list<hash<auto>> getWritten() {
+        list<hash<auto>> rv = created;
+        foreach hash<auto> block in (bulk_created) {
+            rv += AbstractDataProcessor::hashListToRecords(block);
+        }
+        return rv;
+    }
+
+    #! Returns the number of records written, one at a time or in blocks
+    int getWrittenCount() {
+        int count = created.size() + upserted.size();
+        foreach hash<auto> block in (bulk_created + bulk_upserted) {
+            count += AbstractDataProcessor::shapeRecordCount(block);
+        }
+        return count;
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        push created, rec;
+        return rec + {"seq": ++seq};
+    }
+
+    private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
+        push upserted, rec;
+        ++seq;
+        return UpsertResultInserted;
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        push bulk_created, recs;
+        int count = AbstractDataProcessor::shapeRecordCount(recs);
+        list<auto> seqs = ();
+        for (int i = 0; i < count; ++i) {
+            push seqs, ++seq;
+        }
+        return recs + {"seq": seqs};
+    }
+
+    private *list<string> upsertRecordsBulkImpl(hash<auto> recs, *hash<auto> upsert_options) {
+        push bulk_upserted, recs;
+        int count = AbstractDataProcessor::shapeRecordCount(recs);
+        list<string> rv = ();
+        for (int i = 0; i < count; ++i) {
+            push rv, UpsertResultInserted;
+            ++seq;
+        }
+        return rv;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return new EmptyRecordListIterator(read_records);
+    }
+
+    private AbstractDataProviderBulkRecordInterface searchRecordsBulkImpl(int block_size = 1000,
+            *hash<auto> where_cond, *hash<auto> search_options) {
+        return new DefaultBulkRecordInterface(read_block_size, searchRecordsImpl(where_cond, search_options),
+            search_options.requires_result, search_options.max_records, search_options.limit);
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "a": new QoreDataField("a", "a value", AbstractDataProviderTypeMap."*int"),
+        };
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "RecordingProvider",
+            "has_record": True,
+            "supports_read": True,
+            "supports_bulk_read": True,
+            "supports_create": True,
+            "supports_upsert": True,
+            "supports_bulk_create": bulk,
+            "supports_bulk_upsert": bulk,
+        };
+    }
+}
+
+class BulkEmptyRecordsTest inherits QUnit::Test {
+    public {
+        #! streams with records with no fields at the start, in the middle and at the end, and only such records
+        const Streams = {
+            "at the start": ({}, {}, {"a": 1}, {"a": 2}, {"a": 3}),
+            "in the middle": ({"a": 1}, {"a": 2}, {}, {}, {"a": 3}, {"a": 4}),
+            "at the end": ({"a": 1}, {"a": 2}, {}, {}),
+            "a short last block": ({"a": 1}, {}, {}),
+            "mixed in blocks": ({}, {"a": 1}, {}, {}, {}, {"a": 2}, {}),
+            "only empty records": ({}, {}, {}),
+            "one empty record": ({},),
+        };
+
+        const BlockSizes = (1, 2, 3, 100);
+
+        #! records with different fields: the field is missing last
+        const MissingLast = (
+            {"line_no": 1, "amount": 765.0},
+            {"line_no": 2, "amount": 35.0},
+            {"line_no": 3},
+        );
+    }
+
+    constructor() : Test("BulkEmptyRecordsTest", "1.0", \ARGV) {
+        addTestCase("bulk reads keep blocks of records with no fields", \bulkReadTest());
+        addTestCase("bulk read blocks of records with no fields", \bulkReadBlocksTest());
+        addTestCase("limit, max_records and requires_result count records with no fields", \bulkReadLimitTest());
+        addTestCase("the record iterator of a bulk reader gives records with no fields", \recordIteratorTest());
+        addTestCase("bulk creates of records with no fields", \bulkCreateTest());
+        addTestCase("bulk upserts of records with no fields", \bulkUpsertTest());
+        addTestCase("bulk creates and upserts from streams of records with no fields", \bulkStreamWriteTest());
+        addTestCase("the bulk inserter and upserter write records with no fields", \bulkOperationTest());
+        addTestCase("the list overloads align records with different fields", \alignedListWriteTest());
+        addTestCase("a pipeline fed by a bulk reader", \pipelineTest());
+        addTestCase("the mapper's bulk path", \mapperTest());
+        set_return_value(main());
+    }
+
+    #! Returns the fields of the record that have a value
+    private static hash<auto> present(hash<auto> rec) {
+        return map {$1.key: $1.value}, rec.pairIterator(), exists $1.value;
+    }
+
+    #! Returns the fields with a value of each record
+    private static list<hash<auto>> presentAll(list<auto> l) {
+        list<hash<auto>> rv = ();
+        foreach hash<auto> rec in (l) {
+            push rv, BulkEmptyRecordsTest::present(rec);
+        }
+        return rv;
+    }
+
+    #! Returns the records of a value: a hash-of-lists block, a list of records or a record
+    private static list<hash<auto>> toRecords(auto data) {
+        if (data.typeCode() == NT_LIST) {
+            list<hash<auto>> rv = ();
+            map rv += BulkEmptyRecordsTest::toRecords($1), data;
+            return rv;
+        }
+        if (data.typeCode() == NT_HASH && (data.firstValue().typeCode() == NT_LIST)) {
+            return cast<list<hash<auto>>>(AbstractDataProcessor::hashListToRecords(data));
+        }
+        return (data,);
+    }
+
+    #! Returns the blocks of a bulk reader given by getShapedValue()
+    private static list<auto> readShapedBlocks(AbstractDataProviderBulkRecordInterface bulk) {
+        list<auto> blocks = ();
+        while (*auto block = bulk.getShapedValue()) {
+            push blocks, block;
+        }
+        return blocks;
+    }
+
+    #! Returns a bulk reader of the records
+    private static DefaultBulkRecordInterface getReader(list<auto> records, int block_size, *bool requires_result,
+            *int max_records, *int limit) {
+        return new DefaultBulkRecordInterface(block_size, new EmptyRecordListIterator(records), requires_result,
+            max_records, limit);
+    }
+
+    bulkReadTest() {
+        foreach hash<auto> stream in (Streams.pairIterator()) {
+            foreach int block_size in (BlockSizes) {
+                string label = sprintf("%s, block size %d", stream.key, block_size);
+                DefaultBulkRecordInterface bulk = getReader(stream.value, block_size);
+                list<auto> blocks = readShapedBlocks(bulk);
+                list<hash<auto>> read = toRecords(blocks);
+                # the same records as read one at a time
+                assertEq(stream.value.size(), read.size(), label + ": the number of records");
+                assertEq(stream.value, presentAll(read), label + ": the records");
+                assertEq(stream.value.size(), bulk.getRecordCount(), label + ": the record count");
+                foreach auto block in (blocks) {
+                    if (block.typeCode() == NT_LIST) {
+                        # a block of records with no fields
+                        assertTrue(block.size() > 0, label + ": a list block has records");
+                        assertEq(0, (map 1, block, $1.typeCode() != NT_HASH || $1).size(),
+                            label + ": a list block has only empty records");
+                    } else {
+                        assertEq(DataProviderShape::HashOfLists, AbstractDataProcessor::detectShape(block), label);
+                    }
+                }
+            }
+        }
+    }
+
+    bulkReadBlocksTest() {
+        # records with no fields at the start
+        DefaultBulkRecordInterface bulk = getReader(Streams."at the start", 2);
+        assertEq(({}, {}), bulk.getShapedValue());
+        assertEq({"a": (1, 2)}, bulk.getShapedValue());
+        assertEq({"a": (3,)}, bulk.getShapedValue());
+        assertNothing(bulk.getShapedValue());
+
+        # in the middle
+        bulk = getReader(Streams."in the middle", 2);
+        assertEq({"a": (1, 2)}, bulk.getShapedValue());
+        assertEq(({}, {}), bulk.getShapedValue());
+        assertEq({"a": (3, 4)}, bulk.getShapedValue());
+        assertNothing(bulk.getShapedValue());
+
+        # at the end
+        bulk = getReader(Streams."at the end", 2);
+        assertEq({"a": (1, 2)}, bulk.getShapedValue());
+        assertEq(({}, {}), bulk.getShapedValue());
+        assertNothing(bulk.getShapedValue());
+
+        # a block with records with and without fields is aligned
+        bulk = getReader(Streams."a short last block", 2);
+        assertEq({"a": (1, NOTHING)}, bulk.getShapedValue());
+        assertEq(({},), bulk.getShapedValue());
+        assertNothing(bulk.getShapedValue());
+
+        # only records with no fields
+        bulk = getReader(Streams."only empty records", 100);
+        assertEq(({}, {}, {}), bulk.getShapedValue());
+        assertNothing(bulk.getShapedValue());
+        assertEq(3, bulk.getRecordCount());
+
+        # getValue() cannot give records with no fields as a hash of lists; it gives the blocks after them
+        bulk = getReader(Streams."in the middle", 2);
+        assertEq({"a": (1, 2)}, bulk.getValue());
+        assertEq({"a": (3, 4)}, bulk.getValue());
+        assertNothing(bulk.getValue());
+        assertEq(6, bulk.getRecordCount());
+    }
+
+    bulkReadLimitTest() {
+        # the limit counts records with no fields
+        DefaultBulkRecordInterface bulk = getReader(Streams."at the start", 2, NOTHING, NOTHING, 3);
+        list<auto> blocks = readShapedBlocks(bulk);
+        assertEq((({}, {}), {"a": (1,)}), blocks);
+        assertEq(3, bulk.getRecordCount());
+
+        bulk = getReader(Streams."only empty records", 100, NOTHING, NOTHING, 2);
+        assertEq((({}, {}),), readShapedBlocks(bulk));
+        assertEq(2, bulk.getRecordCount());
+
+        bulk = getReader(Streams."at the end", 3, NOTHING, NOTHING, 3);
+        assertEq(({"a": (1, 2, NOTHING)},), readShapedBlocks(bulk));
+
+        bulk = getReader(Streams."at the end", 2, NOTHING, NOTHING, 3);
+        assertEq(({"a": (1, 2)}, ({},)), readShapedBlocks(bulk));
+        assertEq(3, bulk.getRecordCount());
+
+        # max_records counts them too
+        foreach int block_size in (BlockSizes) {
+            string label = sprintf("block size %d", block_size);
+            bulk = getReader(Streams."only empty records", block_size, NOTHING, 2);
+            assertThrows("MAX-RECORDS-EXCEEDED", \readShapedBlocks(), (bulk,), label);
+            bulk = getReader(Streams."only empty records", block_size, NOTHING, 3);
+            assertEq(3, toRecords(readShapedBlocks(bulk)).size(), label);
+            bulk = getReader(Streams."at the end", block_size, NOTHING, 3);
+            assertThrows("MAX-RECORDS-EXCEEDED", \readShapedBlocks(), (bulk,), label);
+        }
+
+        # records with no fields are a result
+        foreach int block_size in (BlockSizes) {
+            bulk = getReader(Streams."only empty records", block_size, True);
+            assertEq(3, toRecords(readShapedBlocks(bulk)).size(), sprintf("block size %d", block_size));
+        }
+        bulk = getReader((), 2, True);
+        assertThrows("NO-DATA", \readShapedBlocks(), (bulk,));
+
+    }
+
+    recordIteratorTest() {
+        foreach hash<auto> stream in (Streams.pairIterator()) {
+            foreach int block_size in (BlockSizes) {
+                string label = sprintf("%s, block size %d", stream.key, block_size);
+                AbstractDataProviderRecordIterator i = getReader(stream.value, block_size).getRecordIterator();
+                list<hash<auto>> read = ();
+                while (i.next()) {
+                    push read, i.getValue();
+                }
+                assertEq(stream.value, presentAll(read), label);
+                assertFalse(i.valid(), label + ": the iterator is invalid at the end");
+            }
+            # a provider's record iterator over its bulk reader gives the same records
+            RecordingProvider prov(False, stream.value, 2);
+            assertEq(stream.value, presentAll(map $1, prov.searchRecordsBulk().getRecordIterator()), stream.key);
+        }
+    }
+
+    bulkCreateTest() {
+        foreach bool bulk in ((False, True)) {
+            string label = bulk ? "bulk create" : "no bulk create";
+            # one record is created for each empty hash, as by the per-record path
+            {
+                RecordingProvider prov(bulk);
+                *hash<auto> rv = prov.createRecordsBulk(({}, {}, {}));
+                assertEq(({}, {}, {}), prov.created, label + ": list");
+                assertEq((), prov.bulk_created, label + ": list: no block");
+                # one result for each record
+                assertEq({"seq": (1, 2, 3)}, rv, label + ": list: result");
+            }
+            # a single empty record in a list
+            {
+                RecordingProvider prov(bulk);
+                assertEq({"seq": (1,)}, prov.createRecordsBulk(({},)), label);
+                assertEq(({},), prov.created, label);
+            }
+            # an empty list is no records
+            {
+                RecordingProvider prov(bulk);
+                assertNothing(prov.createRecordsBulk(()), label);
+                assertEq(0, prov.getWrittenCount(), label);
+            }
+            # the shaped overloads
+            {
+                RecordingProvider prov(bulk);
+                *hash<auto> rv = prov.createRecordsShape(({}, {}), DataProviderShape::RowRecords);
+                assertEq(({}, {}), prov.created, label + ": shape");
+                assertEq({"seq": (1, 2)}, rv, label + ": shape: result");
+                list<auto> l = ({}, {});
+                rv = prov.createRecordsBulk(cast<auto>(l));
+                assertEq(4, prov.created.size(), label + ": auto");
+                assertEq({"seq": (3, 4)}, rv, label + ": auto: result");
+            }
+            # the HashListIterator overload
+            {
+                RecordingProvider prov(bulk);
+                *hash<auto> rv = prov.createRecordsBulk(new RecordHashListIterator(({}, {"a": 1}, {})));
+                assertEq(bulk ? ({"a": 1},) : (), prov.bulk_created, label + ": iterator: blocks");
+                # a record with no fields is created one at a time, also by a provider with bulk create
+                assertEq(bulk ? ({}, {}) : ({}, {"a": 1}, {}), prov.created,
+                    label + ": iterator: empty records one at a time");
+                assertEq(3, AbstractDataProcessor::shapeRecordCount(rv), label + ": iterator: result");
+                assertEq((1, 2, 3), sort(rv.seq), label + ": iterator: result");
+            }
+            # records with no fields among records with fields are rows with no value
+            {
+                RecordingProvider prov(bulk);
+                *hash<auto> rv = prov.createRecordsBulk(({"a": 1}, {}, {"a": 3}));
+                assertEq(({"a": 1}, {}, {"a": 3}), presentAll(prov.getWritten()), label + ": mixed");
+                assertEq(3, AbstractDataProcessor::shapeRecordCount(rv), label + ": mixed: result");
+            }
+        }
+    }
+
+    bulkUpsertTest() {
+        foreach bool bulk in ((False, True)) {
+            string label = bulk ? "bulk upsert" : "no bulk upsert";
+            {
+                RecordingProvider prov(bulk);
+                assertEq((UpsertResultInserted, UpsertResultInserted, UpsertResultInserted),
+                    prov.upsertRecordsBulk(({}, {}, {})), label + ": list");
+                assertEq(({}, {}, {}), prov.upserted, label + ": list");
+                assertEq((), prov.bulk_upserted, label + ": list: no block");
+            }
+            {
+                RecordingProvider prov(bulk);
+                assertEq((UpsertResultInserted, UpsertResultInserted),
+                    prov.upsertRecordsShape(({}, {}), DataProviderShape::RowRecords), label + ": shape");
+                assertEq(({}, {}), prov.upserted, label + ": shape");
+                list<auto> l = ({},);
+                assertEq((UpsertResultInserted,), prov.upsertRecordsBulk(cast<auto>(l)), label + ": auto");
+                assertEq(3, prov.upserted.size(), label + ": auto");
+            }
+            {
+                RecordingProvider prov(bulk);
+                assertEq((), prov.upsertRecordsBulk(()), label);
+                assertEq(0, prov.getWrittenCount(), label);
+            }
+            # the HashListIterator overload
+            {
+                RecordingProvider prov(bulk);
+                assertEq(3, prov.upsertRecordsBulk(new RecordHashListIterator(({}, {"a": 1}, {}))).size(),
+                    label + ": iterator");
+                assertEq(bulk ? ({}, {}) : ({}, {"a": 1}, {}), prov.upserted,
+                    label + ": iterator: empty records one at a time");
+                assertEq(3, prov.getWrittenCount(), label + ": iterator");
+            }
+            {
+                RecordingProvider prov(bulk);
+                assertEq(3, prov.upsertRecordsBulk(({}, {"a": 2}, {})).size(), label + ": mixed");
+                assertEq(3, prov.getWrittenCount(), label + ": mixed");
+            }
+        }
+    }
+
+    bulkStreamWriteTest() {
+        foreach bool bulk in ((False, True)) {
+            foreach hash<auto> stream in (Streams.pairIterator()) {
+                foreach int block_size in (BlockSizes) {
+                    string label = sprintf("%s, %s, block size %d", bulk ? "bulk" : "no bulk", stream.key,
+                        block_size);
+                    {
+                        RecordingProvider prov(bulk);
+                        *hash<auto> rv = prov.createRecordsBulk(getReader(stream.value, block_size));
+                        assertEq(stream.value.size(), prov.getWrittenCount(), label + ": create: records written");
+                        assertEq(stream.value.size(), prov.getWritten().size(), label + ": create");
+                        # one result for each record
+                        assertEq(stream.value.size(), AbstractDataProcessor::shapeRecordCount(rv),
+                            label + ": create: result");
+                        list<int> seqs = sort(rv.seq);
+                        assertEq(stream.value.size(), seqs.size(), label + ": create: result");
+                        assertEq(stream.value.size(), seqs.last(), label + ": create: result");
+                    }
+                    {
+                        RecordingProvider prov(bulk);
+                        *list<string> rv = prov.upsertRecordsBulk(getReader(stream.value, block_size));
+                        assertEq(stream.value.size(), rv.size(), label + ": upsert: result");
+                        assertEq(stream.value.size(), prov.getWrittenCount(), label + ": upsert: records written");
+                    }
+                }
+            }
+        }
+    }
+
+    bulkOperationTest() {
+        foreach bool bulk in ((False, True)) {
+            foreach hash<auto> stream in (Streams.pairIterator()) {
+                foreach int block_size in (BlockSizes) {
+                    string label = sprintf("%s, %s, block size %d", bulk ? "bulk" : "no bulk", stream.key,
+                        block_size);
+                    # one record at a time
+                    {
+                        RecordingProvider prov(bulk);
+                        AbstractDataProviderBulkOperation op = prov.getBulkInserter(block_size);
+                        map op.queueData($1), stream.value;
+                        op.flush();
+                        assertEq(stream.value, presentAll(prov.getWritten()), label + ": inserter: records");
+                        assertEq(stream.value.size(), op.getRecordCount(), label + ": inserter: record count");
+                    }
+                    # a list of records
+                    {
+                        RecordingProvider prov(bulk);
+                        AbstractDataProviderBulkOperation op = prov.getBulkInserter(block_size);
+                        op.queueData(cast<list<hash<auto>>>(stream.value));
+                        op.flush();
+                        assertEq(stream.value, presentAll(prov.getWritten()), label + ": inserter: list");
+                        assertEq(stream.value.size(), op.getRecordCount(), label + ": inserter: list: count");
+                    }
+                    # the blocks of a bulk reader
+                    {
+                        RecordingProvider prov(bulk);
+                        AbstractDataProviderBulkOperation op = prov.getBulkInserter(block_size);
+                        DefaultBulkRecordInterface reader = getReader(stream.value, 2);
+                        while (*auto block = reader.getShapedValue()) {
+                            op.queueData(block);
+                        }
+                        op.flush();
+                        assertEq(stream.value, presentAll(prov.getWritten()), label + ": inserter: blocks");
+                        assertEq(stream.value.size(), op.getRecordCount(), label + ": inserter: blocks: count");
+                    }
+                    # the upserter
+                    {
+                        RecordingProvider prov(bulk);
+                        AbstractDataProviderBulkOperation op = prov.getBulkUpserter(block_size);
+                        map op.queueData($1), stream.value;
+                        op.flush();
+                        assertEq(stream.value.size(), prov.getWrittenCount(), label + ": upserter: records");
+                        assertEq(stream.value.size(), op.getRecordCount(), label + ": upserter: record count");
+                    }
+                    {
+                        RecordingProvider prov(bulk);
+                        AbstractDataProviderBulkOperation op = prov.getBulkUpserter(block_size);
+                        DefaultBulkRecordInterface reader = getReader(stream.value, 2);
+                        while (*auto block = reader.getShapedValue()) {
+                            op.queueData(block);
+                        }
+                        op.flush();
+                        assertEq(stream.value.size(), prov.getWrittenCount(), label + ": upserter: blocks");
+                        assertEq(stream.value.size(), op.getRecordCount(), label + ": upserter: blocks: count");
+                    }
+                }
+            }
+            # records with no fields are written one at a time, also by a provider with bulk create
+            RecordingProvider prov(bulk);
+            AbstractDataProviderBulkOperation op = prov.getBulkInserter(10);
+            map op.queueData({}), xrange(3);
+            op.flush();
+            assertEq(({}, {}, {}), prov.created);
+            assertEq((), prov.bulk_created);
+            # discarded records with no fields are not written
+            op = prov.getBulkInserter(10);
+            op.queueData({});
+            op.discard();
+            op.flush();
+            assertEq(3, prov.created.size());
+        }
+    }
+
+    alignedListWriteTest() {
+        # a provider without bulk create writes each record with a value for each field
+        {
+            RecordingProvider prov(False);
+            *hash<auto> rv = prov.createRecordsBulk(MissingLast);
+            assertEq(({"line_no": 1, "amount": 765.0}, {"line_no": 2, "amount": 35.0},
+                {"line_no": 3, "amount": NOTHING}), prov.created);
+            assertEq({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING), "seq": (1, 2, 3)}, rv);
+        }
+        # a provider with bulk create gets an aligned block
+        {
+            RecordingProvider prov(True);
+            prov.createRecordsBulk(MissingLast);
+            assertEq(({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING)},), prov.bulk_created);
+            prov.upsertRecordsBulk(MissingLast);
+            assertEq(({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING)},), prov.bulk_upserted);
+            # the shaped overloads align as well
+            prov.createRecordsShape(MissingLast, DataProviderShape::RowRecords);
+            assertEq({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING)}, prov.bulk_created[1]);
+            prov.upsertRecordsShape(MissingLast, DataProviderShape::RowRecords);
+            assertEq({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING)}, prov.bulk_upserted[1]);
+        }
+        # the field missing first, and a list value is one value
+        {
+            RecordingProvider prov(False);
+            assertEq(3, prov.upsertRecordsBulk(({"id": 1}, {"id": 2, "tags": ("a", "b")}, {"tags": ()})).size());
+            assertEq(({"id": 1, "tags": NOTHING}, {"id": 2, "tags": ("a", "b")}, {"id": NOTHING, "tags": ()}),
+                prov.upserted);
+        }
+        # values that are not hashes are still refused, before any record is written
+        {
+            RecordingProvider prov(False);
+            assertThrows("CREATE-RECORD-ERROR", "Each record must be a hash", \prov.createRecordsBulk(),
+                (({"a": 1}, 1),));
+            assertThrows("UPSERT-RECORD-ERROR", "Each record to upsert must be a hash", \prov.upsertRecordsBulk(),
+                (({"a": 1}, "x"),));
+            assertEq(0, prov.getWrittenCount());
+        }
+    }
+
+    #! Returns the records that a pipeline gives
+    private list<hash<auto>> runPipeline(*code make_processor, list<auto> records, *int block_size) {
+        EmptyRecordSink sink();
+        DataProviderPipeline pipeline();
+        if (make_processor) {
+            pipeline.append(make_processor());
+        }
+        pipeline.append(sink);
+        if (block_size) {
+            pipeline.submit(getReader(records, block_size));
+        } else {
+            map pipeline.submit($1), records;
+        }
+        pipeline.waitDone();
+        return toRecords(sink.results);
+    }
+
+    pipelineTest() {
+        hash<string, *code> processors = {
+            "no processor": NOTHING,
+            "set fields": AbstractDataProcessor sub () {
+                return new QoreSetFieldsProcessor({"fields": {"source": "bulk"}});
+            },
+            "filter": AbstractDataProcessor sub () {
+                return new QoreFilterRecordsProcessor({"dpql_where": "!exists @a"});
+            },
+            "mapper": AbstractDataProcessor sub () {
+                return new Mapper({"n": "a", "k": {"constant": 1}});
+            },
+        };
+        foreach hash<auto> stream in (Streams.pairIterator()) {
+            foreach hash<auto> proc in (processors.pairIterator()) {
+                list<hash<auto>> by_record = presentAll(runPipeline(proc.value, stream.value));
+                foreach int block_size in (BlockSizes) {
+                    string label = sprintf("%s, %s, block size %d", stream.key, proc.key, block_size);
+                    assertEq(by_record, presentAll(runPipeline(proc.value, stream.value, block_size)), label);
+                }
+            }
+        }
+        # every record gets the field set
+        assertEq(({"source": "bulk"}, {"source": "bulk"}, {"source": "bulk"}),
+            runPipeline(processors."set fields", Streams."only empty records", 2));
+    }
+
+    mapperTest() {
+        foreach hash<auto> stream in (Streams.pairIterator()) {
+            foreach int block_size in (BlockSizes) {
+                string label = sprintf("%s, block size %d", stream.key, block_size);
+                # the records mapped one at a time
+                list<hash<auto>> by_record = ();
+                foreach hash<auto> rec in (stream.value) {
+                    push by_record, {"n": rec.a, "k": 1};
+                }
+                RecordingProvider input(False, stream.value, block_size);
+                Mapper mapper({"n": "a", "k": {"constant": 1}}, {"input_provider": input});
+                assertEq(presentAll(by_record), presentAll(mapper.mapAutoInput() ?? ()), label + ": mapAutoInput");
+
+                # bulk read and bulk write
+                RecordingProvider output(True);
+                mapper = new Mapper({"a": "a"}, {"input_provider": input, "output_provider": output,
+                    "output_provider_bulk": True});
+                mapper.runAutonomous();
+                assertEq(stream.value, presentAll(output.getWritten()), label + ": runAutonomous");
+            }
+        }
+    }
+}

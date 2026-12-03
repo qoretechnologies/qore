@@ -195,6 +195,68 @@ cache. It holds the object's class, the class context and the dispatch epoch, an
   - it covers compiled code only. The AST interpreter, writes through other paths and reflection still use `find()`;
   - concurrent first fills from several threads need atomics, as `method_dispatch_cache` has.
 
+### Option B as implemented (#7856)
+
+JIT and AOT code read a member of self with `qore_rt_load_self_member_cached()` (and
+`qore_rt_load_self_member_for_call_cached()`), which `QoreIRToLLVM::emitLoadSelfMember()` emits with a cache of the
+site (`QoreSelfMemberSiteCache` in `include/qore/intern/JITRuntime.h`):
+
+- **Storage:** a zero-initialized internal LLVM global of the module (`[N x i64]`), in the writable data of the JIT
+  module or of the AOT image. It needs no slot in `QoreAOTContext` and no AOT format change; the AOT runtime identity
+  changes by itself with the new runtime function.
+- **Entries:** four, each published with a sequence lock (odd while written). An entry is keyed by the instance serial
+  of the object's class and of the class context (`qore_class_private::getInstanceSerial()`), which no other class
+  ever has: an entry never matches a class created at the address of a destroyed one, nor a class of another Program
+  that runs the same image. A miss with all entries taken replaces them in turn.
+- **What is cached:** the class context of the member's data (`runtimeGetMemberContext()`) and the hash of the name.
+  An entry is made only for a member that the object's class declares, with the member maps of both classes frozen,
+  so the member gate is never needed for it (the gate reads only undeclared members).
+- **What is not cached:** the accessor member test, the read lock, the deleted object check and the lookup are made at
+  each read, by `getReferencedMemberNoMethodResolvedPrehashed()`.
+- The IR interpreter and the AST interpreter keep `getReferencedMemberForSelf()`.
+- `QORE_DISABLE_IR_SELF_MEMBER_SITE_CACHE=1` makes code generation emit the uncached call.
+
+A store of the value of a member of self to a local of the identical type skips its coercion when the type is one that
+an assignment leaves such a value unchanged with (`qore_ir_store_type_is_exact()`): the or-nothing forms of `object`,
+of a hashdecl type and of a complex hash or list type, without a type parameter and not a soft list. A class type is
+not one, as its assignment checks the access of the object's class from the class context. The lowering gives the
+value `QoreIRValueFacts::exact_lvalue_type`, which only the store reads; a plain store (not weak, opaque or the variable
+of a foreach loop) then takes the no-coerce assignment, as a store of a fresh container of the local's exact type does.
+`QORE_DISABLE_IR_EXACT_SELF_MEMBER_STORE=1` disables it. Tests: `examples/test/ir/SelfMemberSiteCache.qtest`.
+
+### Reads made only for a comparison, and repeated reads (#8233)
+
+`QoreIRToLLVM::findComparedMemberReads()` finds, in each block, the reads of members whose value only one comparison
+uses; JIT and AOT code then take no reference for them:
+
+- **A member of self read by a hard comparison.** A `LoadSelfMember` (not the invoke of a try block) that is the right
+  operand of the `EqHard` or `NeHard` that immediately follows it, its only use, is read by the comparison:
+  `qore_rt_self_member_cached_hard_eq()` resolves the member with the site cache and compares the stored value under
+  the object's read lock (`qore_object_private::compareMemberBitsResolvedPrehashed()`).  A value with the same bits
+  as the left operand that is no float (NaN) and no value that a read evaluates (a weak reference, a reference) is
+  identical without a reference; any other value is read with a reference, evaluated as a read evaluates it and
+  compared with `isEqualHard()`, the left operand first, as the native code of a hard comparison compares it.  Nothing
+  runs between the read and the comparison, so the order of evaluation, the exceptions (raised where the read was) and
+  what a concurrent writer can be seen to do are those of the separate read.
+- **A hashdecl member of a local read by a comparison.** A constant-key `HashKeyAccess` of a `LoadLocal` (of a local
+  that only the frame writes: no reference, closure, weak or reference-flag local) whose only use is a comparison that
+  does not consume its operands (`EqHard`, `NeHard`, `EqAny`, `NeAny`, `EqInt`, `NeInt`), with only `LoadLocal`,
+  constants, the read of the restriction epoch or the fused read of the comparison's member of self between them, so
+  that no Qore code runs and no local is written until the comparison.  AOT code reads such a member of a hashdecl by
+  its slot without a reference (`qore_rt_hashdecl_member_peek_slot()`) when the member's type admits no list or hash:
+  a weak reference to an object reads as its object, which the weak reference keeps allocated, and a weak reference to
+  a list or a hash, which a read gives with a reference of its own, cannot be held.  The member found by the slot is
+  identified by the length and bytes of its key; a hash whose layout changed is read by key.
+- **The same member of self read again.** A `LoadSelfMember` of a member that the class of the method declares (so no
+  member gate and no accessor runs for it), read the same way as an earlier one of the block, with only instructions
+  between them that run no Qore code and write nothing (`LoadLocal`, constants, `ToBool`, `Not`, the comparisons above
+  and the read of the restriction epoch), takes the earlier value with a reference of its own (`qore_rt_refself()`).
+  A shared read is not fused.
+
+The object's members are kept in a hash, so a read is a lookup of a key under the read lock; a load at a fixed slot
+would need slot-indexed object storage (see "Not in scope" below).  `QORE_DISABLE_COMPARED_MEMBER_READS=1` disables all
+three.  Tests: `examples/test/ir/ComparedMemberReads.qtest`.
+
 ## Recommendation
 
 **Do A first, as #6272.**

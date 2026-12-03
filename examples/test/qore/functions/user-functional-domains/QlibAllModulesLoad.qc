@@ -5,22 +5,30 @@
 # The cases of the QlibAllModulesLoad-<n>.qtest tests: each runs one part of them, so that each takes a short time,
 # and together they run every case (see addPartCase())
 
-#! Every qlib module loads first in a restricted Program, except the modules that are not meant for it
-/** Part 1 (#5803): a Program restricted with \c PO_NO_PROCESS_CONTROL and \c PO_NO_THREAD_CONTROL, like a Qorus
-    interface, can load a qlib module only if the module declares the functional domains its own code uses in its
-    module header.  The modules that are not meant for restricted Programs (servers, the debugger, the language server,
+#! Every qlib module declares the functional domains that its own code uses, except the modules that are not meant
+#! for restricted Programs
+/** A library module is parsed with its own options, whatever Program loads it (qore#6874), so each module is loaded
+    with the restrictions added to its own options by a module parse option mask (load_module_masked()), which the
+    domains that its header declares remove as before; a module that uses a domain that it does not declare is refused
+    then.
+
+    Part 1 (#5803): with \c PO_NO_PROCESS_CONTROL and \c PO_NO_THREAD_CONTROL, as a Qorus interface has, a qlib
+    module loads only if it declares the functional domains its own code uses in its module header.  The modules that are not meant for restricted Programs (servers, the debugger, the language server,
     the REPL and the modules built on them) stay undeclared; see design/user-functional-domains.md.  Both sides are
     checked, so a new qlib module that needs a domain but does not declare it fails here, and so does a refused module
     that was changed to load without an entry in the list.
 
-    Part 2 (#6438): a Program restricted with \c PO_NO_TERMINAL_IO can load every qlib module first, except the
-    modules that are terminal modules by design (QUnit, TerminalFormat): a library module must not call a terminal I/O
+    Part 2 (#6438): with \c PO_NO_TERMINAL_IO every qlib module loads, except the modules that are terminal modules
+    by design (QUnit, TerminalFormat, and the debugger and language server modules whose own code uses the members
+    that declare terminal I/O, the capture of the process's output and the language server's transport, or that
+    require such a module, qore#8205):
+    a library module must not call a terminal I/O
     function, which such a Program refuses at parse time, anywhere in its code, but write to the \c stdout or
     \c stderr constants, which need terminal I/O only when they are written.  So a new qlib module that calls
     \c printf() fails here, and so does a terminal module that was changed to load without terminal I/O.
 
-    A module that does not load for another reason (a missing binary module) is skipped.  A module that a Program has
-    loaded is not checked again when another Program loads it, so each module is loaded in a child process of its own.
+    A module that does not load for another reason (a missing binary module) is skipped.  A module that is loaded
+    already is not parsed again, so each module is loaded in a child process of its own.
 */
 class QlibAllModulesLoadBase inherits QUnit::Test {
     private {
@@ -39,19 +47,22 @@ class QlibAllModulesLoadBase inherits QUnit::Test {
             "QLS", "QoreRepl", "DebugUtil", "DebugCmdLine", "DebugLinenoiseCmdLine", "DebugProgramControl",
             "DebugHandler", "DebugMcpServer", "VscDebugAdapter", "HttpServer", "HttpServerAsyncIo", "MllpUtil",
             "A2aServerHandler", "GraphQLHandler", "McpServerHandler", "ServerSentEventHandler", "UrlDownloader",
-            "QoreMLUtils",
         );
 
         #! the terminal modules, which a Program without terminal I/O cannot load
-        const TerminalModules = ("QUnit", "TerminalFormat");
+        /** The debugger's program control (and DebugHandler and DebugMcpServer, which require it) and the debug
+            adapter capture the process's output, and the language server's transport is the process's standard input
+            and output (members that declare TERMINAL_IO, qore#8205)
+        */
+        const TerminalModules = ("QUnit", "TerminalFormat", "DebugProgramControl", "DebugHandler", "DebugMcpServer",
+            "VscDebugAdapter", "QLS");
 
-        #! the child script: loads the module in a Program restricted with the given options and prints \c "loaded"
-        #! or the error
+        #! the child script: loads the module with the given restrictions added to its own options and prints
+        #! \c "loaded" or the error
         const ChildScript = "%%new-style
 %%strict-args
-Program p(%s | PO_NEW_STYLE);
 try {
-    p.parse(\"%%requires \" + ARGV[0] + \"\\n\", \"restricted\");
+    load_module_masked(ARGV[0], 0, %s);
     printf(\"loaded\\n\");
 } catch (hash<ExceptionInfo> ex) {
     printf(\"%%s: %%s\\n\", ex.err, ex.desc);
@@ -100,8 +111,8 @@ try {
         return rv;
     }
 
-    #! loads all modules in parallel, each first in a process of its own in a Program restricted with the given
-    #! options, and returns the first output line by module
+    #! loads all modules in parallel, each in a process of its own with the given restrictions added to its options,
+    #! and returns the first output line by module
     private hash<string, string> loadAll(list<string> mods, string options) {
         string script = tmp.path + "/restricted.q";
         File f();

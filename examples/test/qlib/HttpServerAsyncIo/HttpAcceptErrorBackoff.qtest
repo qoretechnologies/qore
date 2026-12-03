@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerAsyncIo
+
+%exec-class HttpAcceptErrorBackoffTest
+
+#! The delay before an accept operation is submitted again after an accept error (qore#8029)
+class HttpAcceptErrorBackoffTest inherits QUnit::Test {
+    constructor() : Test("HttpAcceptErrorBackoffTest", "1.0") {
+        addTestCase("the first error of a series is retried at once", \firstErrorTest());
+        addTestCase("each further error doubles the delay up to the maximum", \doublingTest());
+        addTestCase("the delay does not overflow with many errors", \manyErrorsTest());
+        addTestCase("an accept operation that completes ends the series", \successTest());
+        addTestCase("listeners are independent", \independentTest());
+        addTestCase("a forgotten listener starts a new series", \forgetTest());
+        set_return_value(main());
+    }
+
+    firstErrorTest() {
+        HttpAcceptErrorBackoff b();
+        assertEq(0, b.getErrors("l"));
+        assertEq(0, b.error("l"), "the first error is retried at once");
+        assertEq(1, b.getErrors("l"));
+        # the first retry delay is the second error's
+        assertEq(HttpAcceptErrorBackoff::FirstDelay.durationMilliseconds(), b.error("l"));
+        assertEq(2, b.getErrors("l"));
+    }
+
+    doublingTest() {
+        HttpAcceptErrorBackoff b();
+        int first = HttpAcceptErrorBackoff::FirstDelay.durationMilliseconds();
+        int max = HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds();
+        assertEq(0, b.error("l"));
+        int expected = first;
+        int steps = 0;
+        while (expected < max) {
+            assertEq(expected, b.error("l"), "delay " + steps.toString());
+            expected *= 2;
+            ++steps;
+        }
+        assertTrue(steps > 3, "the maximum is reached after several errors");
+        # at and past the maximum the delay stays
+        assertEq(max, b.error("l"), "the maximum");
+        assertEq(max, b.error("l"), "the maximum stays");
+        assertEq(max, b.error("l"), "the maximum stays");
+    }
+
+    manyErrorsTest() {
+        HttpAcceptErrorBackoff b();
+        int max = HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds();
+        int last;
+        for (int i = 0; i < 100000; ++i) {
+            last = b.error("l");
+            assertTrue(last >= 0 && last <= max, "the delay is within its bounds");
+            if (last < 0 || last > max) {
+                break;
+            }
+        }
+        assertEq(max, last, "after many errors the delay is the maximum");
+        assertEq(100000, b.getErrors("l"));
+    }
+
+    successTest() {
+        HttpAcceptErrorBackoff b();
+        # a success with no error before it ends nothing
+        assertFalse(b.success("l"), "no series");
+        # a series of one error, which was retried at once, is not a delayed series
+        b.error("l");
+        assertFalse(b.success("l"), "a series that was not delayed");
+        assertEq(0, b.getErrors("l"));
+        # a delayed series ends once
+        b.error("l");
+        b.error("l");
+        b.error("l");
+        assertTrue(b.success("l"), "a delayed series ended");
+        assertFalse(b.success("l"), "ended once");
+        assertEq(0, b.getErrors("l"));
+        # and the next error starts a new series: retried at once
+        assertEq(0, b.error("l"));
+    }
+
+    independentTest() {
+        HttpAcceptErrorBackoff b();
+        b.error("a");
+        b.error("a");
+        b.error("a");
+        assertEq(0, b.error("b"), "another listener's first error");
+        assertEq(3, b.getErrors("a"));
+        assertEq(1, b.getErrors("b"));
+        assertTrue(b.success("a"));
+        assertEq(1, b.getErrors("b"), "the success of one listener leaves the other's series");
+    }
+
+    forgetTest() {
+        HttpAcceptErrorBackoff b();
+        b.error("l");
+        b.error("l");
+        b.forget("l");
+        assertEq(0, b.getErrors("l"));
+        assertEq(0, b.error("l"), "a series after forget() starts again");
+        # forgetting an unknown listener is harmless
+        b.forget("unknown");
+    }
+}

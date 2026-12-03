@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - the native checks, the language checks and the counted loops run in child processes
-# test-platform: macos - threads that read one string at once publish its ASCII prefix cache with relaxed atomics
 
 %modern
 %no-child-restrictions

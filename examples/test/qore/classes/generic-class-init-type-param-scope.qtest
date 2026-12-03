@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-platform: macos - JIT and AOT code for generic classes initialized while generic code is parsed
 
 %modern
 
@@ -49,6 +48,7 @@ class GenericClassInitTypeParamScopeTest inherits QUnit::Test {
             "constant": "constants: 14\n",
             "typedef": "function: 7\nmethod: 7\nRUNTIME-TYPE-ERROR\n",
             "default-arg": "default arguments: 14\n",
+            "inherited-default": "namespace: B::X A::X\nRUNTIME-TYPE-ERROR\ngeneric: key A::X\nRUNTIME-TYPE-ERROR\n",
             "hashdecl-parent": "inherited: 6\nRUNTIME-TYPE-ERROR\n",
             # declarations that name an undeclared type T are parse errors
             "undeclared": "hashdecl: PARSE-EXCEPTION: reference to undefined type 'T'\n"

@@ -24,7 +24,8 @@
 
 #! the expected call stack frames of call-site-frames-script.q
 /** Each frame of called code is located at its call expression, with its lines and 0-based byte columns, also in a
-    statement of more than one line and after a call in an operand that is not evaluated
+    statement of more than one line and after a call in an operand that is not evaluated; a frame of code called
+    without a call expression (a memberGate() method) is located at its statement
 */
 class CallSiteFrames {
     public {
@@ -70,6 +71,9 @@ class CallSiteFrames {
             "g: g 58-58 4-11",
             "takes: takes 58-58 16-33",
             "g: g 58-58 14-34",
+            # "r = 1 +\n    gt.zz;": the frame of the memberGate() method, which the member access calls without a
+            # call expression, is located at the statement in every execution mode (issue 5746)
+            "member gate: G::memberGate 62-63 0-9",
         );
     }
 

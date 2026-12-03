@@ -848,7 +848,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         r = dap.request("continue", {"threadId": tid});
         assertTrue(r.success, r.message);
         dap.waitForEvent("terminated");
-        assertEq(("caught TEST-ERROR\n",), dap.getOutput("stdout"));
+        assertEq("caught TEST-ERROR\n", dap.getOutput("stdout").join(""));
         assertEq((), dap.getEvents("stopped"));
         r = dap.request("disconnect");
         assertTrue(r.success, r.message);
@@ -944,7 +944,7 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertTrue(r.success, r.message);
 
         dap.waitForEvent("terminated");
-        assertEq(("caught TEST-ERROR\n",), dap.getOutput("stdout"));
+        assertEq("caught TEST-ERROR\n", dap.getOutput("stdout").join(""));
         assertEq((), dap.getEvents("stopped"));
         r = dap.request("disconnect");
         assertTrue(r.success, r.message);
@@ -1671,9 +1671,13 @@ public class VscDebugAdapterTest inherits QUnit::Test {
     hitConditionTest() {
         TmpDir tmp("qore-vda-test-");
         string path = writeProgram(tmp, DataProgram);
-        # blanks are allowed also between the characters of an operator
+        # blanks are allowed also between the characters of an operator; i is 0 to 4 at the five hits of line 13, and
+        # < and <= stop only at the first hits (#5568)
         foreach hash<auto> i in ({"cond": ">= 4", "values": ("3", "4")}, {"cond": "%2", "values": ("1", "3")},
-                {"cond": "2", "values": ("1",)}, {"cond": "> = 4", "values": ("3", "4")}) {
+                {"cond": "2", "values": ("1",)}, {"cond": "> = 4", "values": ("3", "4")},
+                {"cond": "< 3", "values": ("0", "1")}, {"cond": "<= 2", "values": ("0", "1")},
+                {"cond": "< = 3", "values": ("0", "1", "2")},
+                {"cond": "<=1", "values": ("0",)}) {
             Process proc = startAdapter();
             on_exit if (proc.running()) {
                 proc.terminate();
@@ -1707,13 +1711,16 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         DapClient dap(proc);
         launch(dap, {"program": path, "stopOnEntry": False});
         hash<auto> r = dap.request("setBreakpoints", {"source": {"path": path}, "breakpoints": (
-            {"line": 13, "hitCondition": "often"},
+            {"line": 13, "hitCondition": "often"}, {"line": 13, "hitCondition": "<"},
+            {"line": 13, "hitCondition": "=<3"}, {"line": 13, "hitCondition": "< -1"},
         )});
         assertTrue(r.success, r.message);
-        assertFalse(r.body.breakpoints[0].verified);
+        assertEq((False, False, False, False), map $1.verified, r.body.breakpoints);
         # the IDE shows the reason in plain words, without the code of the error
         assertEq("invalid hit condition \"often\"; give a number, optionally after ==, >, >=, <, <= or %",
             r.body.breakpoints[0].message);
+        assertEq("invalid hit condition \"=<3\"; give a number, optionally after ==, >, >=, <, <= or %",
+            r.body.breakpoints[2].message);
         r = dap.request("configurationDone");
         assertTrue(r.success, r.message);
         # no breakpoint was left set: the program runs to its end
@@ -1751,6 +1758,29 @@ public class VscDebugAdapterTest inherits QUnit::Test {
         assertTrue(r.success, r.message);
         proc.closeStdin();
         assertTrue(proc.wait(30s), "the adapter ends");
+
+        # a logpoint with a hit condition logs only its first hits and does not stop the thread (#5568)
+        foreach string cond in ("<= 2", "< 3") {
+            proc = startAdapter();
+            dap = new DapClient(proc);
+            launch(dap, {"program": path, "stopOnEntry": False});
+            r = dap.request("setBreakpoints", {"source": {"path": path}, "breakpoints": (
+                {"line": 13, "logMessage": "first i={i} total={total}", "hitCondition": cond},
+            )});
+            assertTrue(r.success, r.message);
+            assertTrue(r.body.breakpoints[0].verified, cond);
+            r = dap.request("configurationDone");
+            assertTrue(r.success, r.message);
+            dap.waitForEvent("terminated");
+            assertEq((), dap.getEvents("stopped"), cond);
+            assertEq(("first i=0 total=0\n", "first i=1 total=0\n"),
+                (select dap.getOutput("console"), $1 =~ /^first /), cond);
+            assertEq(("r: 10\n",), dap.getOutput("stdout"), cond);
+            r = dap.request("disconnect");
+            assertTrue(r.success, r.message);
+            proc.closeStdin();
+            assertTrue(proc.wait(30s), "the adapter ends");
+        }
     }
 
     conditionalStepTest() {

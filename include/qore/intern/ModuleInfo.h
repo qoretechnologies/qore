@@ -244,6 +244,19 @@ public:
         return filename;
     }
 
+    //! Returns the requests of the failed %try-module directives that an AOT module (qmod) was compiled with, those
+    //! of the modules it requires included (QoreAOTModuleFileInfo); empty for a module loaded from its source
+    /** The module of a qmod that requires the module is compiled with them too (qore#6157)
+    */
+    DLLLOCAL const std::vector<std::string>& getUnavailableOptionalModules() const {
+        return unavailable_optional_modules;
+    }
+
+    //! Sets the requests of the failed %try-module directives that an AOT module was compiled with (qore#6157)
+    DLLLOCAL void setUnavailableOptionalModules(const std::vector<std::string>& specs) {
+        unavailable_optional_modules = specs;
+    }
+
     DLLLOCAL const char* getDesc() const {
         return desc.c_str();
     }
@@ -441,6 +454,9 @@ public:
     }
 
 protected:
+    //! the requests of the failed %try-module directives that an AOT module was compiled with (qore#6157)
+    std::vector<std::string> unavailable_optional_modules;
+
     QoreString filename,
         name,
         desc,
@@ -745,6 +761,12 @@ struct QoreModuleFoundIn {
     //! library code keeps the path that it was found by only then; otherwise it keeps the canonical path judged, so
     //! that no later change of a link in a path that a Program chose can lead its reads elsewhere (qore#7319)
     bool process_path = false;
+    //! true if \a dir is a directory that code that is not trusted added to the module path of the Program whose
+    //! search found the module (see qore_program_private::tenant_module_paths): never a directory of library code,
+    //! wherever it points (qore#7908); false for such a directory that is also a directory of the process-wide module
+    //! path by the same spelling (\a process_path), when it is the directory of library code in which the name is
+    //! found first: the module found is then the library module of the name, which every other user gets
+    bool tenant_path = false;
 };
 
 class QoreModuleManager {
@@ -1002,13 +1024,27 @@ public:
     /** Looks in each directory of library code (see isTrustedModulePath()) for every form that the module search
         loads a module from: binary modules for the active API versions and AOT modules, flat and in a split module
         directory, source modules and separated module directories
+
+        @param name the module's name
+        @param dir if not null, receives the directory of library code in which the module was found, as recorded
+        (see TrustedModuleDir)
+        @param as_search true to find the module that the module search loads (an AOT module as
+        qore_find_build_qmod() finds it), so that the directory is the one that the search finds the name in first;
+        false (the default) to find also the files that the search skips, so that a check of a library module's name
+        fails closed
     */
-    DLLLOCAL std::string findTrustedModule(const char* name) const;
+    DLLLOCAL std::string findTrustedModule(const char* name, std::string* dir = nullptr, bool as_search = false)
+            const;
 
     //! Checks a load of a module that is not in the process-wide module path for code that is not trusted
     /** Sandboxed code, and code whose parse options restrict a functional domain, may not load a module by path, or
         through module paths that its Program added, under the name of a module in the process-wide module path:
         feature names are process-wide, so such a module would replace the library module for every later user.
+        Trusted code that parses code in a Program of such code, or loads a module into it, is the loader (see
+        qore_caller_is_untrusted_module_loader()), but a module that the search for a name finds in a directory that
+        code that is not trusted added to the module path (\a found_in, QoreModuleFoundIn::tenant_path) is that code's
+        choice: it cannot have the name of a library module either, and with a name of its own it is recorded as
+        chosen by the target Program (qore#7908).
 
         @param path the module's file
         @param feature the module's feature name
@@ -1019,12 +1055,13 @@ public:
         @param owner_pgm_id set to the ID of the Program of that code if it has no sandbox
         @param kind the kind of load: a load into a Program container of that code that is not private cannot have
         the name of a library module either; a private one has a name of its own
+        @param found_in where the module search found the module, if it searched for it by its name
 
         @return 0 if the load is allowed, -1 if \c LOAD-MODULE-ERROR was raised
     */
     DLLLOCAL int checkShadowingLoad(ExceptionSink& xsink, const char* path, const char* feature, bool trusted,
             bool& tenant_chosen, QoreSandboxManager*& owner, qore_program_id_t& owner_pgm_id,
-            qore_shadow_load_e kind = QSL_LOAD) const;
+            qore_shadow_load_e kind = QSL_LOAD, const QoreModuleFoundIn* found_in = nullptr) const;
 
     //! Returns true if the code running on the current thread may use a module that code that is not trusted chose
     /** Only code that is not trusted, with the same sandbox as the code that loaded the module, or, if that code has
@@ -1586,6 +1623,13 @@ protected:
     // set of user modules with no dependencies
     strset_t umset;
 
+    //! modules currently being deleted, already deleted, or reloaded once during process teardown (delUser()/cleanup());
+    //! protected by mutex. Refuses reloading a module while its deletion is still in progress and bounds reloads of
+    //! already-deleted module names to at most once per teardown (qore#5578).
+    strset_t teardown_deleting;
+    strset_t teardown_deleted;
+    strset_t teardown_reloaded;
+
     // list of module directories
     UniqueDirectoryList moduleDirList;
 
@@ -1642,6 +1686,23 @@ protected:
             qore_binary_module_desc_t mod_desc = nullptr, bool source_available = false,
             ExceptionSink* wsink = nullptr, int warning_mask = 0, const char* found_path = nullptr,
             const QoreModuleFoundIn* found_in = nullptr);
+
+    //! Loads a binary module from a file; see loadBinaryModuleFromPath()
+    /** @param variant_missing the modules that cannot be loaded when the file is an optional-module variant of the
+        module (qore#7005): the variant must have been compiled without exactly these modules
+        @param failed_dep set to the module that the module requires and that could not be loaded, if that is why it
+        is not loaded
+    */
+    DLLLOCAL QoreAbstractModule* loadBinaryModuleFromPathIntern(ExceptionSink& xsink, const char* path,
+            const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm, unsigned load_opt,
+            qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink, int warning_mask,
+            const char* found_path, const QoreModuleFoundIn* found_in, const std::set<std::string>* variant_missing,
+            std::string* failed_dep);
+
+    //! Returns the path of the optional-module variant of a binary module compiled without the given modules
+    /** \c <module>.without-<name>[-<name>...].qmod beside the module, with the names sorted (qore#7005)
+    */
+    DLLLOCAL static std::string optionalModuleVariantPath(const char* path, const std::set<std::string>& missing);
 
     //! Returns the first module request that can be loaded now, from the %try-module requests that failed
     /** Each module is loaded if possible, as a %try-module directive in the source module would; the module
@@ -1706,13 +1767,18 @@ protected:
         @param restricted_dom the domains that the module restricts itself, which a relief in effect from a module
         loading it does not cover for its dependencies
 
+        @param module_path the path of the AOT module's file: a dependency that the module requires by a relative path
+        is found from the module's directory, as its source finds it (qore#6874); nullptr for a statically linked
+        module, which has no file, whose dependencies are found as before
+
         If an entry of \a restrictions has QMDR_INEXACT, no dependency is relieved: \a relief_dom is ignored, and
         no relief in effect from a module loading this one applies to its dependencies (qore#6386)
     */
-    DLLLOCAL int loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
+    DLLLOCAL int loadAOTBinaryModuleDependencies(ExceptionSink& xsink, const char* module_path,
             const std::vector<std::string>& dependencies, QoreProgram* path_pgm,
             const std::vector<QoreModuleDependencyRestriction>* restrictions = nullptr, int64 relief_dom = 0,
-            const std::vector<std::string>* post_header_dependencies = nullptr, int64 restricted_dom = 0);
+            const std::vector<std::string>* post_header_dependencies = nullptr, int64 restricted_dom = 0,
+            std::string* failed_dep = nullptr);
 
     DLLLOCAL QoreAbstractModule* loadUserModuleFromPath(ExceptionSink& xsink, ExceptionSink& wsink, const char* path,
             const char* feature = nullptr, QoreProgram* tpgm = nullptr, bool reexport = false,

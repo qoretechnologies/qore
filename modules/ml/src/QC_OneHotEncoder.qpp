@@ -16,6 +16,11 @@
 /** Converts integer-encoded categorical features to binary columns.
     Each unique value becomes its own column with 0/1 values.
 
+    A category must be an integer value in the range of a 32-bit signed integer; a value that is not a number, that
+    is infinite, that has a fractional part or that is out of that range is refused with
+    \c ML-ONE-HOT-ENCODER-ERROR by the fit and transform methods.  A category of the input of a transform method
+    that the encoder did not see when it was fitted has all of its output columns set to 0.
+
     @par Example:
     @code{.py}
     %requires ml
@@ -55,6 +60,9 @@ OneHotEncoder::copy() {
 
 //! Fits the encoder on a numeric matrix (learns unique categories per column)
 /** @param matrix list of row lists with integer-encoded categorical values
+
+    @throw ML-ONE-HOT-ENCODER-ERROR the data is empty, or a value is not an integer value in the range of a 32-bit
+    signed integer
 */
 nothing OneHotEncoder::fitMatrix(list<list<float>> matrix) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
@@ -65,6 +73,9 @@ nothing OneHotEncoder::fitMatrix(list<list<float>> matrix) {
 //! Transforms integer-encoded features to one-hot binary columns
 /** @param matrix list of row lists
     @return list of row lists with binary columns
+
+    @throw ML-ONE-HOT-ENCODER-ERROR not fitted, the number of columns differs from the number of features, a value
+    is not an integer value in the range of a 32-bit signed integer, or not enough memory for the output
 */
 list<auto> OneHotEncoder::transformMatrix(list<list<float>> matrix) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
@@ -86,6 +97,9 @@ list<auto> OneHotEncoder::transformMatrix(list<list<float>> matrix) {
 //! Fits and transforms in one step
 /** @param matrix list of row lists
     @return list of row lists with binary columns
+
+    @throw ML-ONE-HOT-ENCODER-ERROR the data is empty, or a value is not an integer value in the range of a 32-bit
+    signed integer
 */
 list<auto> OneHotEncoder::fitTransformMatrix(list<list<float>> matrix) {
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);

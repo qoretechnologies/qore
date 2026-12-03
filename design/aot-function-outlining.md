@@ -50,10 +50,11 @@ This generalizes the existing Phase 1.5 init-expression outliner
 
 ## Design decisions
 
-1. **AOT-only pass.** Runs in `compileNamespaceFunctions` for both the
+1. **AOT pass, and the JIT's split.** Runs in `compileNamespaceFunctions` for both the
    function-variant and method-variant paths, after `tryLowerFunction`
-   produced the IR. JIT/interpreter/tiered execution never see outlined
-   IR. Not run in `metadata_only` mode (helpers are internal to the
+   produced the IR. The interpreter never sees outlined IR; the JIT
+   sees it only in the private copies that it splits (see "The JIT's
+   split" below). Not run in `metadata_only` mode (helpers are internal to the
    object file; metadata declares only the coordinator).
 2. **Slot map from the original.** `buildAOTSlotMap` runs on the
    *un-outlined* function before the transform. Outlining only moves
@@ -258,6 +259,17 @@ This generalizes the existing Phase 1.5 init-expression outliner
    storage of the local before the call, and the value that the handler
    replaces is released at the assignment (qore#6545).  Closure-use
    locals are left out, as their values are not in reload storage.
+   The release and the reload are code at each call, for each local
+   that the helper can write: in a coordinator with many calls and many
+   shared locals, that code grew with their product (about 1800 LLVM
+   instructions for each call with 100 shared locals), and kept the
+   coordinator of a very large function over the JIT's LLVM budget.  The
+   calls count in the estimate of `shouldUseObeTables()` (18
+   instructions for each written shared local of each call, with the
+   handlers), so such a coordinator uses the table-driven release and
+   reload of the handlers' places (`releaseLocalReloadStorageViaTable()`,
+   one reload call for each call site; qore#6110), whose code is
+   constant at each call (qore#7994).
 8. **Self-recursive fast entry.** When the outliner fires, the
    Approach-B fast entry is skipped: fast-entry mode passes params as
    LLVM arguments (not TLS), which helpers cannot see, and a
@@ -297,9 +309,10 @@ This generalizes the existing Phase 1.5 init-expression outliner
    request of its step events (`QoreIRBasicBlock::debug_flow`, see
    design/debug-flow-edges.md).  AOT native code takes none of them: it
    makes no step events (`emitDebugStepHook()` emits nothing in AOT
-   mode) and its lowering drops the path blocks.  Outlined code is AOT
+   mode) and its lowering drops the path blocks.  Outlined code is
    native code only: the IR interpreter rejects `CallAOTHelper`, the
-   JIT never sees outlined IR, and `undo()` restores the function before
+   JIT splits only private copies without such paths (the split refuses
+   a function with `debug_flow` blocks), and `undo()` restores the function before
    its debug IR is serialized, so a qcc program under a debugger runs
    the un-outlined debug IR, paths included, in the IR interpreter.  So
    no helper can ever see a request, and the outlined call needs no
@@ -325,6 +338,48 @@ This generalizes the existing Phase 1.5 init-expression outliner
    same function compiled with outlining off, whose debug IR is not
    the same for that reason alone.
 
+## The JIT's split
+
+The JIT splits a function that it would otherwise keep on the IR tier
+(qore#6379): `qore_jit_split_function()` runs the outliner on a private
+copy of the function's IR (lowered by `attemptJITCompilation()` on the
+calling thread, without LICM, as the body that native code is compiled
+from), commits it instead of undoing it, and the coordinator and its
+helpers are lowered as LLVM functions of one module.
+
+- **Trigger.** A function over `QORE_JIT_MAX_IR_INSTRUCTIONS` or
+  `QORE_JIT_MAX_HANDLER_COST` (`jit_split_candidate()`), decided before
+  lowering.  A function under them whose whole lowered code, or that of
+  its batch with its callees, is over
+  `QORE_JIT_MAX_LLVM_INSTRUCTIONS`, known only after lowering, is split
+  at its next promotion attempt (qore#7994): the background thread
+  that holds the claim (`jit_compile_state` 1) sets `jit_split_next`
+  and only then releases the claim (0) instead of failing it (2)
+  (`UserVariantBase::retryJITCompilationSplit()`, with a compare-exchange:
+  a function that another function's batch promoted meanwhile is not
+  released); the next attempt is claimed by one thread with the same
+  compare-exchange and takes the split path, compiled alone.  The
+  release happens once (a debug check), and a failure
+  of the split's compile, or a split that cannot be lowered, fails the
+  variant as before: one more lowering at most.  A variant marked so is
+  no callee of a batch either.
+- **Entry locals.** The wrapper of the native code (`evalTiered()`,
+  `execJITWithDeopt()`) instantiates the published IR's
+  `ast_visible_body_locals`; the private copy, optimized apart, can
+  classify a local otherwise, and the split moves shared locals out of
+  IR storage.  The coordinator instantiates at its entry, and
+  uninstantiates at its exits, every body local that the split code
+  reads as pre-instantiated and the wrapper does not instantiate
+  (`jit_entry_runtime_locals`), taken from the wrapper's own list
+  (`jit_wrapper_body_locals`, copied to the private copy); a debug
+  check asserts that each such local of the coordinator and of every
+  helper is instantiated by exactly one of the two (qore#7994).
+- **Coordinator size.** The calls of the helpers use the table-driven
+  release and reload of their shared locals over the table budget (see
+  item 7), so the coordinator grows little with the function: about
+  200 LLVM instructions from 100 to 200 catch blocks of the #6409
+  shape with 100 locals, 7265 before (qore#7994).
+
 ## Correctness invariants
 
 - Normal fallthrough through an outlined region is indistinguishable
@@ -340,7 +395,14 @@ This generalizes the existing Phase 1.5 init-expression outliner
   too, qore#6651), releases its locals in their declaration
   order (the coordinator's `all_body_locals` order), and an exception in
   it whose handler's temp scope is the coordinator's leaves every temp
-  scope of the helper.  An exit of the helper on an exception returns
+  scope of the helper.  A handler scope is the coordinator's when a
+  `PushTempMark` of the coordinator (`value_facts_owner`) opens it
+  (`QoreIRToLLVM::isCoordinatorTempScope()`): the handler of the body of
+  a functional operator that runs with its implicit arguments records a
+  scope that no mark opens, and an exception there releases only the
+  raising instruction's own scope, as in the function, so that the
+  implicit arguments are restored and the element is released before
+  the operator's partial result (qore#6379).  An exit of the helper on an exception returns
   the value of a return of the helper that the exception interrupted
   (`outline_held_return`) instead of releasing it, and the coordinator
   holds the call's result as the value of its own return until after

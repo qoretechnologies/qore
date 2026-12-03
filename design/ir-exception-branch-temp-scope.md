@@ -118,6 +118,14 @@ its own instructions (hash key and list index stores, lvalue paths) through it t
   `RefForeach*`, `Summarize`, `TypedForeachNext*`, `ScopeExit`, `Decref`);
 - the stores that raise and branch (`StoreLocal`, `StoreClosure`, `StoreGlobal`, `StoreThreadLocal`,
   `HashKeyStore*`, `ListIndexStore`, `ListSetValue`, the `Map*` / `Select*` hash operations, `CallClosureDirect`);
+- the comparisons (`Eq*`, `Ne*`, `Lt*`, `Le*`, `Gt*`, `Ge*`, `Cmp*`, `EqHard`, `NeHard` and the plugin comparisons)
+  and the constant-key member reads (`HashKeyAccess`, `HashKeyAccessHash`, `HashKeyAccessHashGuarded`) that a try
+  block lowers as their plain instructions with the block's handler as their exception target rather than as
+  invokes, so that native code keeps their inline paths, native boolean results and the slot access of the members
+  of a hashdecl (`QoreIRLowering::lowerBinaryOpOrInvoke()`, `lowerHashObjectDereference()`,
+  `qore_ir_comparison_takes_exception_target()`; qore#7904).  Native code branches with the exception check of each
+  instruction (`emitExceptionCheck()`, or `emitExceptionCheckIfNothing()` on a slow path), which drains the same
+  temporaries on the way to the handler as the landing pad of an invoke;
 - `CheckException`, which a block with local variables emits at its end and which is the in-frame branch for
   anything raised while those variables are released;
 - the `LValuePath*` family and `Sprintf`, which drained the whole frame (`cleanupValues()`) before an in-frame

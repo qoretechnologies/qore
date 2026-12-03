@@ -63,6 +63,7 @@ class ThreadLifecycleEventsTest inherits QUnit::Test {
         addTestCase("cancellation requested once", \cancellationOnce());
         addTestCase("cancellation wave", \cancellationWave());
         addTestCase("cancellation scoped to another Program", \cancellationOtherProgram());
+        addTestCase("cancellation after one scoped to another Program", \cancellationAfterOtherProgram());
         addTestCase("thread exit", \threadExit());
         addTestCase("start failure", \startFailure());
         addTestCase("cleanup error", \cleanupError());
@@ -357,6 +358,45 @@ class ThreadLifecycleEventsTest inherits QUnit::Test {
         list<hash<ProgramThreadEvent>> l = until(q, "FINISHED", tid);
         assertEq(("STARTED", "FINISHED"), (map $1.event, l));
         assertEq("CANCELLED", l[1].outcome);
+    }
+
+    cancellationAfterOtherProgram() {
+        # a request scoped to another Program that is pending does not make a request that applies to the thread's
+        # Program a repeat: that one is published (issue #7943); the thread defers cancellation while it waits, so the
+        # requests stay pending
+        Program pgm = makeProgram("int sub run() { return background sub () { defer_thread_cancel(sub () { "
+            "entered.dec(); gate.waitForZero(); }); clear_thread_cancel(); }(); }", 1, 1);
+        # the sandboxed requester sees the thread only if it belongs to its tenant (qore#6750): the thread's Program
+        # is governed by a sandbox of the same isolation domain that allows uncontrolled APIs
+        SandboxManager pgm_sm();
+        pgm_sm.setUncontrolledApiPolicy(True);
+        pgm_sm.setIsolationDomain("thread-lifecycle-other-program");
+        pgm.setSandboxManager(pgm_sm);
+        SandboxManager sm();
+        sm.setIsolationDomain("thread-lifecycle-other-program");
+        Program sandboxed(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        sandboxed.setSandboxManager(sm);
+        sandboxed.parse("bool sub do_cancel(int tid, string reason) { return cancel_thread(tid, reason); }",
+            "sandboxed");
+        Queue q();
+        pgm.subscribeThreadEvents(q);
+        int tid = pgm.callFunction("run");
+        Counter entered = pgm.getGlobalVariable("entered");
+        Counter gate = pgm.getGlobalVariable("gate");
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        entered.waitForZero();
+        # scoped to the sandboxed Program, which the thread never runs: not published
+        assertTrue(sandboxed.callFunction("do_cancel", tid, "sandboxed"));
+        assertTrue(pgm.cancelThread(tid, "own"));
+        # a repeat of a request that applies to the thread's Program: not published
+        assertTrue(cancel_thread(tid, "host"));
+        gate.dec();
+        list<hash<ProgramThreadEvent>> l = until(q, "FINISHED", tid);
+        assertEq(("STARTED", "CANCEL_REQUESTED", "FINISHED"), (map $1.event, l));
+        assertEq("own", l[1].cancel_reason);
+        assertEq("COMPLETED", l[2].outcome);
     }
 
     threadExit() {

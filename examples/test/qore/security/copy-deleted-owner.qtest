@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+
+# the "restrictedbuiltinprobe" test module (module-cpp-api/restricted-builtin-class/restrictedbuiltinprobe-module.cpp)
+# is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class CopyDeletedOwnerTest
+
+#! A copy of an object is decided as a direct call of a method through the object (qore#8108)
+/** Once the %Program that owns the class of an object has been deleted, a direct call of a method through the object
+    is refused with \c PROGRAM-ERROR.  A copy of the object is refused in the same way, for builtin classes that the
+    %Program owns through its namespace (added at run time, as the classes of language bridge modules are; the
+    "restrictedbuiltinprobe" test module) with and without a functional domain, with and without a copy method, and
+    inheriting a builtin class that no %Program owns, and for user classes with and without a copy method: whether the
+    copy is made directly, through an untyped value or a hash member, with <tt>call_object_method()</tt> or
+    <tt>call_object_method_args()</tt>, with the copy method of the class or its variant or the copy method of its
+    base class through the reflection API or with the copy call of the public C++ API.  The controls: the copies while
+    the owner exists, those of objects of a %Program that still exists, and the copies that the owner's own code makes
+    while the owner is being deleted, as it can call their methods then.  The checks are in
+    copy-deleted-owner/copy-deleted-owner-worker.q, which is run in each execution mode.
+*/
+class CopyDeletedOwnerTest inherits QUnit::Test {
+    public {
+        #! the builtin classes of the owner and if they have a copy method
+        const BuiltinClasses = (
+            ("Owned", True),
+            ("CopyFs", True),
+            ("CopyPlain", True),
+            ("CopyFsNone", False),
+            ("CopyNone", False),
+            ("Derived", True),
+        );
+
+        #! the ways that the worker copies an object
+        const Paths = ("direct", "auto", "hash-member", "call-object-method", "call-object-method-args", "api");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string worker = get_script_dir() + DirSep + "copy-deleted-owner" + DirSep + "copy-deleted-owner-worker.q";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("CopyDeletedOwnerTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    #! returns the cases of one run of the worker's check_copies()
+    private static list<string> copyCases(string prefix) {
+        list<string> rv;
+        foreach list<auto> c in (BuiltinClasses) {
+            rv += map prefix + "-" + c[0] + "-" + $1, Paths;
+            if (c[1]) {
+                rv += prefix + "-" + c[0] + "-reflection";
+                # the worker checks the variant of the copy method only for classes without a functional domain
+                if (c[0] != "CopyFs") {
+                    rv += prefix + "-" + c[0] + "-reflection-variant";
+                }
+            }
+        }
+        rv += prefix + "-Derived-reflection-base";
+        rv += (prefix + "-UserNoCopy-direct", prefix + "-UserCopy-direct", prefix + "-UserCopy-reflection",
+            prefix + "-UserCopy-reflection-variant");
+        return rv;
+    }
+
+    #! returns the cases of the worker, in the order it runs them
+    private static list<string> cases() {
+        list<string> rv;
+        foreach string n in ("restricted", "unrestricted") {
+            rv += copyCases(n + "-live");
+            rv += (n + "-live-method", n + "-direct-method", n + "-user-direct-method");
+            rv += copyCases(n + "-deleted");
+        }
+        rv += ("scope-direct-method", "scope-copy", "scope-user-copy");
+        rv += ("teardown-count", "teardown-user-copy", "teardown-builtin-copy");
+        rv += copyCases("other-live");
+        return rv;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected output of the worker
+    private static string expected() {
+        return (map $1 + "=ok\n", cases()).join("");
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # the worker's own code runs with the execution mode, and the Programs that it creates with its argument
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker) + " " + mode), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered"), ExecModeHarness::IRTierName);
+    }
+}

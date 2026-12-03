@@ -15,7 +15,7 @@
 
 %exec-class UnionComparisonsPart2
 
-#! runs part 2 of 4 of the cases of UnionComparisonsBase: the union cases as AOT executables
+#! runs part 2 of 6 of the cases of UnionComparisonsBase: the union cases as AOT executables
 class UnionComparisonsPart2 inherits UnionComparisonsBase {
     constructor() : UnionComparisonsBase("UnionComparisonsPart2", 2) {
     }

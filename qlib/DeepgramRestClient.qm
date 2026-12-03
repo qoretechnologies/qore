@@ -196,7 +196,7 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Deepgram API key (sent as Authorization: Token header)",
                     "type": "string",
                     "desc": "The Deepgram API key — sent as the `Authorization: Token <key>` "

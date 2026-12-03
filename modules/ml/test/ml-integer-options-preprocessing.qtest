@@ -1,0 +1,35 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlIntegerOptionsPreprocessingTest
+
+#! The integer options of the preprocessing models are checked against the range that the models support
+/** (qore#7853)
+*/
+class MlIntegerOptionsPreprocessingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml integer options: preprocessing", "1.0", \ARGV) {
+        addTestCase("PolynomialFeatures refuses a degree beyond the range of a 32-bit integer",
+            \polynomialFeaturesDegreeTest());
+        set_return_value(main());
+    }
+
+    polynomialFeaturesDegreeTest() {
+        foreach int degree in ((0x100000002, -0xfffffffe, 0x100000000, 0x80000000, 0, -1)) {
+            assertThrows("ML-POLYNOMIAL-FEATURES-ERROR", sub () { new ML::PolynomialFeatures({"degree": degree}); },
+                NOTHING, sprintf("degree %d", degree));
+        }
+        # the limits of the range are accepted
+        ML::PolynomialFeatures pf({"degree": 1});
+        assertEq(((2.0, 3.0),), pf.fitTransformMatrix(((2.0, 3.0),)));
+        pf = new ML::PolynomialFeatures({"degree": 2147483647, "interaction_only": True});
+        assertEq(((2.0, 3.0, 6.0),), pf.fitTransformMatrix(((2.0, 3.0),)));
+    }
+}

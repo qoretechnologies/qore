@@ -1,0 +1,498 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs a fixture that sets its own execution mode
+# test-platform: macos - the stack bounds of the thread that initializes the library, from the OS, in an embedding
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../QoreBuildTree.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class PrimaryStackEmbeddingTest
+
+#! the result of a run of the fixture
+hashdecl EmbeddingResult {
+    #! q_thread_stack_remaining() when the library had initialized
+    int remaining;
+    #! the error that stopped the recursion, or the error of the parse with "PARSE: " before it
+    string err;
+    #! the depth that the recursion reached
+    int depth;
+    #! the output of the run
+    string out;
+    #! the other lines of the output, by their label
+    hash<string, string> lines;
+}
+
+#! Tests the stack limit of the thread that initializes the library in a program that embeds it (qore#8031)
+/** The stack limit of the thread that initializes the library is derived only from bounds of its stack that are
+    verified: the top of the main thread's stack and the room below it, from its mapping and the kernel's stack guard
+    gap (its command line); without \c /proc, an estimate: the size limit below the program's file name at the top
+    of the stack, bounded by a mapping found below the stack; the bounds that a thread's
+    attributes give for another thread, whose stack can be storage that the program provides in a mapping that has no
+    mapping right below it.  Where the stack cannot grow any more, the stack is exhausted: the library initializes,
+    and the code that the thread runs fails with a stack error.  The fixture initializes the library:
+    - deep in native frames of the main thread
+    - there, after it lowered the stack size limit below the depth (an exhausted stack)
+    - after it lowered the stack size limit to 0
+    - with a mapping below the main thread's stack, within the stack size limit
+    - in a thread whose stack is storage of the program with an unmapped gap below it
+    and runs unbounded recursion, which must raise a stack error, not crash; each case on the main thread also runs
+    with an empty \c /proc where a mount namespace of its own can be created.  It also checks that
+    q_thread_stack_remaining() gives 0, not a wrapped value, past the stack limit.
+*/
+class PrimaryStackEmbeddingTest inherits QUnit::Test {
+    public {
+        #! the depth in KB at which the fixture initializes the library in the deep cases
+        const DeepKb = 2048;
+
+        #! the stack size limit in KB of the runs (\c ulimit -s)
+        const StackKb = 8192;
+
+        #! the stack size limit in KB below the depth of DeepKb that the exhausted case sets
+        const ExhaustedLimitKb = 1984;
+
+        #! the distance in KB below the top of the stack of the mapping of the mapping-below case
+        const MappingBelowKb = 4096;
+
+        #! the size in KB of the thread's stack storage, and of the gap below it, of the thread-storage case
+        const StorageKb = 2048;
+        const HoleKb = 8192;
+
+        #! the most that q_thread_stack_remaining() may give in the caller of the initialization on an exhausted stack
+        const ExhaustedRemainingMax = 16 * 1024;
+
+        #! the stack that the mapping-below case may have used, or that the stack guard takes, below the room that the
+        #! gap leaves above the mapping
+        const GrowthMargin = 512 * 1024;
+
+        #! the least of the main thread's stack that is mapped when the library initializes (the kernel maps 128 KB
+        #! below the arguments and the environment)
+        const MappedStackMin = 128 * 1024;
+
+        #! the most that q_thread_stack_remaining() may give when only the mapped part of the stack is used
+        const KnownGapRemainingMax = 512 * 1024;
+
+        #! the errors that the recursion, or the parse of its code, fails with on a stack that is exhausted
+        const StackError = "^(PARSE: )?(PARSE-STACK-LIMIT-EXCEEDED|STACK-LIMIT-EXCEEDED)$";
+
+        #! the shell command that replaces \c /proc with an empty file system in a mount namespace of its own
+        const HideProc = "mount -t tmpfs none /proc";
+
+        #! the stack guard gap in pages of the kernel command line that the known-gap case gives without the mappings:
+        #! 16 MB with 4 KB pages, more than the distance of the mapping below the stack
+        const LargeGapPages = 4096;
+
+        #! the shell command that gives an empty file system with only a kernel command line as \c /proc: the
+        #! mappings of the process cannot be read, and the stack guard gap is LargeGapPages (the kernel's own gap is
+        #! not changed: only the stack limit that the library derives is checked)
+        const CmdlineOnlyProc = "mount -t tmpfs none /proc && echo 'ro stack_guard_gap=" + LargeGapPages
+            + "' > /proc/cmdline";
+
+        #! the shell command that gives a \c /proc of a PID namespace of its own whose kernel command line is empty:
+        #! the mappings can be read, and the stack guard gap is not known
+        const MapsOnlyProc = "mount -t proc proc /proc && mount --bind /dev/null /proc/cmdline";
+    }
+
+    private {
+        TmpDir tmp("primary-stack-embedding");
+        string exe;
+        string libdir;
+        *string compile_error;
+        bool can_hide_proc = False;
+        bool can_hide_cmdline = False;
+        bool can_write_cmdline = False;
+    }
+
+    constructor() : QUnit::Test("primary stack embedding", "1.0", \ARGV) {
+        exe = tmp.path + "/primary-stack-embedding";
+        addTestCase("deep native frames", \deepTest());
+        addTestCase("an exhausted stack", \exhaustedTest());
+        addTestCase("a mapping below the stack", \mappingBelowTest());
+        addTestCase("a stack size limit of 0", \zeroLimitTest());
+        addTestCase("a known stack guard gap without the mappings", \knownGapNoMapsTest());
+        addTestCase("the mappings without the stack guard gap", \mapsNoGapTest());
+        addTestCase("a thread with stack storage of the program", \threadStorageTest());
+        addTestCase("q_thread_stack_remaining() past the limit", \saturateTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (PlatformOS == "Windows" || !Option::HAVE_STACK_GUARD) {
+            return;
+        }
+        *string dir = QoreBuildTree::build_dir();
+        if (!dir) {
+            compile_error = QoreBuildTree::no_build_dir_message();
+            return;
+        }
+        libdir = dir;
+        string root = QoreBuildTree::source_dir(libdir) ?? realpath(get_script_dir() + "/../../../../..");
+        list<string> args = ("c++", "-std=c++17", "-pthread", "-g", "-O2", "-I" + root + "/include",
+            "-I" + libdir + "/include", get_script_dir() + "/primary_stack_embedding.cpp", "-L" + libdir,
+            "-Wl,-rpath," + libdir, "-lqore", "-o", exe);
+        *list<*string> target = (Qore::CFLAGS =~ x/(-mmacosx-version-min=\S+)/);
+        if (target) {
+            push args, target[0];
+        }
+        # a sanitizer build of libqore needs the same sanitizer in the fixture (qore#6587)
+        args += QoreBuildTree::sanitizer_flags(libdir);
+        int status;
+        string output = backquote((map quote($1), args).join(" ") + " 2>&1", \status);
+        if (status) {
+            compile_error = output;
+        }
+        if (PlatformOS == "Linux") {
+            string check = trim(backquote(sprintf("unshare -r -m sh -c %s 2>/dev/null", quote(HideProc
+                + " && ls /proc | wc -l")), \status));
+            can_hide_proc = !status && check == "0";
+            check = trim(backquote(sprintf("unshare -r -m sh -c %s 2>/dev/null", quote(CmdlineOnlyProc
+                + " && cat /proc/cmdline")), \status));
+            can_write_cmdline = !status && check == sprintf("ro stack_guard_gap=%d", LargeGapPages);
+            check = trim(backquote(sprintf("unshare -r -m -p -f sh -c %s 2>/dev/null", quote(MapsOnlyProc
+                + " && wc -c < /proc/cmdline && test -r /proc/self/maps && echo maps")), \status));
+            can_hide_cmdline = !status && check == "0\nmaps";
+        }
+    }
+
+    setUp() {
+        if (PlatformOS == "Windows") {
+            testSkip("the stack of the thread that initializes the library is not managed so on Windows");
+        }
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("runtime built without native stack protection");
+        }
+        if (compile_error) {
+            fail("the fixture cannot be built: " + compile_error);
+        }
+        int rc;
+        string check = trim(backquote(sprintf("ulimit -s %d && echo ok", StackKb), \rc));
+        if (rc || check != "ok") {
+            testSkip(sprintf("the stack size limit cannot be set to %d KB", StackKb));
+        }
+    }
+
+    #! the library initializes deep in native frames: the recursion has the rest of the stack
+    deepTest() {
+        foreach bool hide_proc in (procVariants()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("deep%s (%s)", hide_proc ? ", no /proc" : "", mode);
+                *hash<EmbeddingResult> shallow = run(mode, "deep 0", label + ", shallow", hide_proc);
+                *hash<EmbeddingResult> deep = run(mode, "deep " + DeepKb, label, hide_proc);
+                if (!shallow || !deep) {
+                    continue;
+                }
+                # the native frames really take the stack: each frame takes at least its buffer
+                assertGe(DeepKb * 1024, deep.lines.DESCENT.toInt(), label + ": descent");
+                assertEq("STACK-LIMIT-EXCEEDED", shallow.err, label + ", shallow");
+                assertEq("STACK-LIMIT-EXCEEDED", deep.err, label);
+                # the native frames take their share of the stack
+                assertLt(shallow.remaining - (DeepKb - 64) * 1024, deep.remaining, label + ": remaining");
+                assertLt(shallow.depth, deep.depth, label + ": depth");
+            }
+        }
+    }
+
+    #! the stack size limit is below the depth where the library initializes: no stack is left, and the recursion,
+    #! or the parse of its code, fails with a stack error; the library initializes
+    exhaustedTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("the stack size limit of a running process is enforced from the top of the stack on Linux only");
+        }
+        foreach bool hide_proc in (procVariants()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("exhausted%s (%s)", hide_proc ? ", no /proc" : "", mode);
+                *hash<EmbeddingResult> r = run(mode, sprintf("exhausted %d %d", DeepKb, ExhaustedLimitKb), label,
+                    hide_proc);
+                if (!r) {
+                    continue;
+                }
+                # the stack limit is at the position where the library's data of the thread was created, a few frames
+                # below the caller of the initialization
+                assertLt(ExhaustedRemainingMax, r.remaining, label + ": remaining");
+                assertRegex(StackError, r.err, label);
+            }
+        }
+    }
+
+    #! the kernel's command line is readable, but the mappings are not: a mapping found below the stack limits the
+    #! stack by the known gap (16 MB here, more than the distance of the mapping), so only the mapped part of the stack
+    #! is used, and the code fails with a stack error
+    knownGapNoMapsTest() {
+        if (!can_write_cmdline) {
+            testSkip("a mount namespace with a /proc that has only a kernel command line cannot be created");
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("known gap, no mappings (%s)", mode);
+            *hash<EmbeddingResult> r = runIn(mode, "mapping-below " + MappingBelowKb, label, "-r -m",
+                CmdlineOnlyProc);
+            if (r) {
+                assertLt(KnownGapRemainingMax, r.remaining, label + ": remaining");
+                assertRegex(StackError, r.err, label);
+            }
+            # without a mapping below, the size limit
+            label = sprintf("known gap, no mappings, no mapping below (%s)", mode);
+            r = runIn(mode, "deep 0", label, "-r -m", CmdlineOnlyProc);
+            if (r) {
+                assertEq("STACK-LIMIT-EXCEEDED", r.err, label);
+                assertGt(StackKb * 1024 / 2, r.remaining, label + ": remaining");
+            }
+        }
+    }
+
+    #! the mappings are readable, but the kernel's command line is empty: the stack's growth down to the mapping
+    #! below it is a bounded estimate (the default gap of 256 native pages, as the mapping is 4 MB below the top; see
+    #! checkMappingBelow())
+    mapsNoGapTest() {
+        if (!can_hide_cmdline) {
+            testSkip("a PID and mount namespace with an empty kernel command line cannot be created");
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("mappings, no gap (%s)", mode);
+            *hash<EmbeddingResult> r = runIn(mode, "mapping-below " + MappingBelowKb, label, "-r -m -p -f",
+                MapsOnlyProc);
+            if (!r) {
+                continue;
+            }
+            checkMappingBelow(r, label);
+        }
+    }
+
+    #! a stack size limit of 0: the stack cannot grow, so it is exhausted, and the library initializes
+    zeroLimitTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("the stack size limit of a running process is enforced from the top of the stack on Linux only");
+        }
+        foreach bool hide_proc in (procVariants()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("zero limit%s (%s)", hide_proc ? ", no /proc" : "", mode);
+                *hash<EmbeddingResult> r = run(mode, "exhausted 0 0", label, hide_proc);
+                if (!r) {
+                    continue;
+                }
+                assertLt(ExhaustedRemainingMax, r.remaining, label + ": remaining");
+                assertRegex(StackError, r.err, label);
+            }
+        }
+    }
+
+    #! a mapping lies below the main thread's stack, within the stack size limit: the stack limit is above it
+    mappingBelowTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("Linux only");
+        }
+        foreach bool hide_proc in (procVariants()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("mapping below%s (%s)", hide_proc ? ", no /proc" : "", mode);
+                *hash<EmbeddingResult> r = run(mode, "mapping-below " + MappingBelowKb, label, hide_proc);
+                if (!r) {
+                    continue;
+                }
+                # with /proc, the kernel's gap is known; without it, the gap is estimated
+                checkMappingBelow(r, label, hide_proc ? NOTHING : hostGapPages());
+            }
+        }
+    }
+
+    #! checks the result of the mapping-below case, whose mapping is MappingBelowKb below the top of the stack
+    /** The stack guard gap below the stack is the kernel's: \c stack_guard_gap= of its command line in native pages,
+        256 pages by default (1 MB with 4 KB pages, 4 MB with 16 KB pages, 16 MB with 64 KB pages) where it is known;
+        else the bounded estimate, at least 256 native pages (an eighth of the distance, the other bound, is less
+        here).  Where the gap reaches the stack, only the mapped part of the stack is usable, and the code fails with
+        a stack error; else the stack can grow down to the gap above the mapping.  The page size is the fixture's
+        (\c sysconf(_SC_PAGESIZE))
+
+        @param r the result
+        @param label the label of the assertions
+        @param known_gap_pages the kernel's stack guard gap in pages where the library knows it, else NOTHING
+    */
+    private checkMappingBelow(hash<EmbeddingResult> r, string label, *int known_gap_pages) {
+        int page = r.lines.PAGE.toInt();
+        assertGt(0, page, label + ": the page size");
+        int distance = MappingBelowKb * 1024;
+        int gap = (known_gap_pages ?? 256) * page;
+        # the gap reaches the stack where it covers the distance less the mapped page and the mapped part of the stack
+        if (gap >= distance - page - MappedStackMin) {
+            assertRegex(StackError, r.err, label);
+            assertLt(KnownGapRemainingMax, r.remaining, label + ": remaining (the mapped part of the stack)");
+            return;
+        }
+        assertEq("STACK-LIMIT-EXCEEDED", r.err, label);
+        # less than the distance of the mapping less the gap is left
+        assertLt(distance - gap, r.remaining, label + ": remaining");
+        # but more than the mapped part of the stack: the stack can grow down to the gap
+        assertGt(distance - gap - GrowthMargin, r.remaining, label + ": remaining");
+    }
+
+    #! returns the stack guard gap in pages of the kernel's command line (\c stack_guard_gap=, the last valid value),
+    #! or 256, the kernel's default
+    /** Parses the command line as the kernel and the library (q_linux_stack_guard_gap_from_cmdline()) do: arguments
+        are separated by whitespace outside double quotes, the quotes are removed, parsing stops at \c "--", and a value
+        with a character that is not a digit is ignored (an empty value is 0)
+    */
+    private int hostGapPages() {
+        int pages = 256;
+        *string cmdline;
+        try {
+            cmdline = ReadOnlyFile::readTextFile("/proc/cmdline");
+        } catch (hash<ExceptionInfo> ex) {
+            return pages;
+        }
+        foreach string arg in (HostCmdlineArgs(cmdline ?? "")) {
+            if (arg == "--") {
+                break;
+            }
+            *list<*string> m = (arg =~ x/^stack_guard_gap=([0-9]*)$/);
+            if (m) {
+                pages = (m[0] ?? "").toInt();
+            }
+        }
+        return pages;
+    }
+
+    #! splits a kernel command line into its arguments as the kernel does
+    static list<string> HostCmdlineArgs(string cmdline) {
+        list<string> rv = ();
+        *string arg;
+        bool in_quote = False;
+        for (int i = 0; i < cmdline.length(); ++i) {
+            string c = cmdline[i];
+            if (c == "\"") {
+                in_quote = !in_quote;
+                arg += "";
+                continue;
+            }
+            if (!in_quote && c =~ /^\s$/) {
+                if (exists arg) {
+                    push rv, arg;
+                    remove arg;
+                }
+                continue;
+            }
+            arg += c;
+        }
+        if (exists arg) {
+            push rv, arg;
+        }
+        return rv;
+    }
+
+    #! a thread whose stack is storage of the program, with no mapping right below it, initializes the library: the
+    #! stack limit is in the storage
+    threadStorageTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("thread storage (%s)", mode);
+            *hash<EmbeddingResult> r = run(mode, sprintf("thread-storage %d %d", StorageKb, HoleKb), label);
+            if (!r) {
+                continue;
+            }
+            assertEq("STACK-LIMIT-EXCEEDED", r.err, label);
+            assertLt(StorageKb * 1024, r.remaining, label + ": remaining");
+            assertGt(0, r.remaining, label + ": remaining");
+        }
+    }
+
+    #! q_thread_stack_remaining() gives 0 past the stack limit
+    saturateTest() {
+        *hash<EmbeddingResult> r = run("ast", "saturate", "saturate");
+        if (r) {
+            # the frames go past the limit
+            assertGt(r.remaining, r.lines.DESCENT.toInt(), "saturate: descent");
+            assertEq("0", r.lines.SATURATED, "saturated");
+        }
+    }
+
+    #! returns the /proc variants of a case: with /proc, and without where it can be hidden
+    private list<bool> procVariants() {
+        return can_hide_proc ? (False, True) : (False,);
+    }
+
+    #! runs the fixture with the stack size limit of the test, and returns its results
+    /** @return the results, or @ref nothing if the run failed (with a failed assertion) or was skipped
+    */
+    private *hash<EmbeddingResult> run(string mode, string args, string label, *bool hide_proc) {
+        return runIn(mode, args, label, hide_proc ? "-r -m" : NOTHING, hide_proc ? HideProc : NOTHING);
+    }
+
+    #! runs the fixture, in namespaces of its own (\c unshare with the given options) set up with the given command if
+    #! any, and returns its results
+    private *hash<EmbeddingResult> runIn(string mode, string args, string label, *string unshare_opts,
+            *string setup) {
+        string cmd = sprintf("ulimit -s %d && LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s %s %s", StackKb,
+            quote(libdir), quote(libdir), quote(exe), mode, args);
+        if (unshare_opts) {
+            cmd = sprintf("unshare %s sh -c %s", unshare_opts, quote((setup ? setup + " && " : "") + cmd));
+        }
+        hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(cmd);
+        # a signal gives an exit status of 128 + the signal (SIGSEGV: 139)
+        assertEq(0, rv.rc, sprintf("%s: exit status (output: %s)", label, rv.out));
+        hash<string, string> lines;
+        foreach string line in (rv.stdout.split("\n")) {
+            *list<*string> m = (line =~ x/^([^:]+): (.*)$/);
+            if (m) {
+                lines{m[0]} = m[1];
+            }
+        }
+        if (lines.SKIP) {
+            testSkip(sprintf("%s: %s", label, lines.SKIP));
+        }
+        assertEq("done", lines.STATUS, sprintf("%s: the fixture completed; output:\n%s", label, rv.out));
+        if (rv.rc || lines.STATUS != "done") {
+            return;
+        }
+        string err;
+        int depth = 0;
+        if (exists lines.PARSE) {
+            err = "PARSE: " + lines.PARSE;
+        } else if (exists lines.RESULT) {
+            *list<*string> m = (lines.RESULT =~ x/^(\S+) ([0-9]+)$/);
+            assertEq(2, m.size(), sprintf("%s: the result; output:\n%s", label, rv.out));
+            if (m.size() != 2) {
+                return;
+            }
+            err = m[0];
+            depth = m[1].toInt();
+        } else {
+            # the saturate case runs no recursion
+            err = "";
+        }
+        return <EmbeddingResult>{
+            "remaining": lines.REMAINING.toInt(),
+            "err": err,
+            "depth": depth,
+            "out": rv.out,
+            "lines": lines,
+        };
+    }
+
+    #! returns the string quoted for the shell
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

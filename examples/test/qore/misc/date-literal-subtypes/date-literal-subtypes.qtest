@@ -2,12 +2,11 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: parent - the parse errors are checked in Programs of its own process; the fixture runs in children
-# test-platform: macos - AOT compilation of date literals of both subtypes with qcc
 
 %modern
 %no-child-restrictions
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires ../../../TestInterpreter.qm
 %requires FsUtil

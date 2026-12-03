@@ -16,7 +16,7 @@
           "message": "Token Bearer. Per Milvus locale, si tratta del combo di autenticazione `<user>:<password>`; per Zilliz Cloud, si tratta della chiave API del cluster."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

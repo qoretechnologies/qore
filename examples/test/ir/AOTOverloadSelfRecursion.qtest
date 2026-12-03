@@ -1,11 +1,24 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
 %no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+# the test's files are in a temporary directory of its own, which is removed also when a check fails, as exit()
+# runs no destructors (qore#7817)
+TmpDir tmp("qore-aot-overload-self-recursion-");
+
+sub test_exit(int rc) {
+    remove_tree(tmp.path);
+    exit(rc);
+}
 
 string qore_bin = TestInterpreter::qore_interpreter();
 string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
@@ -13,7 +26,7 @@ string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
     "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
 trim timeout_cmd;
 
-string root = "/tmp/qore-aot-overload-self-recursion-" + string(getpid());
+string root = tmp.path + "/overload-self-recursion";
 mkdir(root);
 on_exit {
     foreach string name in (("direct.qr", "global-method.qr", "direct-aot", "global-method-aot")) {
@@ -29,9 +42,12 @@ string sub shellQuote(string value) {
     return "'" + replace(value, "'", "'\"'\"'") + "'";
 }
 
+#! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of the
+#! module loader and the native compilation trace, which are not output of the command, and its exit status
 string sub runCommand(string cmd) {
     string prefix = timeout_cmd.val() ? timeout_cmd + " 20s " : "";
-    return backquote(prefix + cmd + " 2>&1; echo EXIT=$?");
+    hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + cmd, NOTHING, "QORE_JIT_TIMING=1");
+    return r.out + sprintf("EXIT=%d\n", r.rc);
 }
 
 string sub writeScript(string name, string code) {

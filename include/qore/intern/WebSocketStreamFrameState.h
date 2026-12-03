@@ -34,6 +34,7 @@
 
 #include <qore/WebSocketFrameCodec.h>
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -151,7 +152,9 @@ public:
     /** Defaults to @ref WS_DEFAULT_MAX_FRAME_SIZE.  When exceeded, the
         state machine transitions to error and sends a close with code 1009.
     */
-    DLLLOCAL void setMaxMessageSize(size_t size) { max_message_size = size; }
+    DLLLOCAL void setMaxMessageSize(size_t size) {
+        message_limit.store(size ? size : WS_DEFAULT_MAX_FRAME_SIZE, std::memory_order_relaxed);
+    }
 
     //! Encodes and enqueues (via send callback) a text message from the caller
     /** Thread-safe: uses the send callback which the caller must make
@@ -243,7 +246,7 @@ private:
     //! (qore#6810)
     uint8_t message_rsv = 0;
 
-    size_t max_message_size = WS_DEFAULT_MAX_FRAME_SIZE;
+    std::atomic<size_t> message_limit{WS_DEFAULT_MAX_FRAME_SIZE};
     int messages_pushed = 0;
 
     bool peer_closed = false;
@@ -259,7 +262,7 @@ private:
 
     //! Handles a single decoded frame (control frames handled here;
     //! data frames passed to reassembler)
-    DLLLOCAL void handleFrame(WsFrame& frame);
+    DLLLOCAL void handleFrame(WsFrame& frame, size_t max_message_size);
 
     //! Pushes a message hash {type, data, rsv1?, rsv2?, rsv3?, rsv_bits?, code?, reason?} to msg_queue
     /** For Text/Binary messages the rsv1/rsv2/rsv3 keys carry the RSV bits

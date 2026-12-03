@@ -60,6 +60,13 @@ module PgsqlSqlUtilBase {
 
     All the public symbols in the module are defined in the PgsqlSqlUtilBase namespace
 
+    @section pgsql_array_column_values Array column values
+
+    With the native \c pgsql driver, give a single array column its list of elements. Each array in the row has
+    its own length. For example, <tt>{"id": 1, "tags": (2, 3), "flags": ()}</tt> writes an empty array in
+    \c flags. Use \c NULL for a SQL null. Inserts, updates and upserts bind each list in the type of its column.
+    A select-first upsert compares the stored array with the input converted by PostgreSQL.
+
     @section pgsql_schema_scope Schema Scope of Object Names
 
     PostgreSQL resolves an object name without a schema against the connection's \c search_path.  This module
@@ -1423,6 +1430,9 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
     public {
         #! byte size of the column
         int byte_size;
+
+        #! PostgreSQL's SQL type name for an array bind, including numeric or temporal precision
+        *string array_bind_type;
 
         #! A number constant read from the server: its value without the quotes of a negative number, and its type
         const NumberConstantRegex = "^'?([^':]*)'?::(smallint|integer|bigint|numeric|real|double precision)$";
@@ -4445,23 +4455,26 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     private hash<auto> getInsertSqlAndArgs(hash<auto> row) {
         # check if this is a bulk insert (a list for a column that is not an array column, or a list of lists for an
         # array column) (issue #6695); a row without a list is not
-        bool is_bulk = False;
+        bool has_list;
         foreach auto v in (row.iterator()) {
             if (v.typeCode() == NT_LIST) {
-                is_bulk = isBulkInsertRow(row);
+                has_list = True;
                 break;
             }
         }
-
+        if (!has_list) {
+            return AbstractTable::getInsertSqlAndArgs(row);
+        }
+        bool is_bulk = isBulkInsertRow(row);
         if (!is_bulk || !hasPgsqlArrayBind()) {
             # the default SQL for single-row inserts or drivers without native typed-array binds
-            return AbstractTable::getInsertSqlAndArgs(row);
+            return AbstractTable::getInsertSqlAndArgs(bindArrayColumns(row, is_bulk));
         }
         # unnest() expands all dimensions of an array: a row of list values with a value of an array column is
         # inserted row by row with the default SQL (issue #6695)
         if (hasArrayColumnValue(row)) {
             checkBulkInsertRow(row);
-            return AbstractTable::getInsertSqlAndArgs(row) + {"row_by_row": True};
+            return AbstractTable::getInsertSqlAndArgs(bindArrayColumns(row, True)) + {"row_by_row": True};
         }
 
         # ensure columns are loaded
@@ -4578,12 +4591,16 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         @param column the name of the column
 
-        @return \c "%v::json" or \c "%v::jsonb" for a \c json or \c jsonb column, otherwise \c "%v"
+        @return a placeholder cast to the column type for JSON columns and native PostgreSQL array columns,
+        otherwise \c "%v"
 
         @since PgsqlSqlUtilBase 1.19
     */
     private string getColumnValuePlaceholder(string column) {
-        *AbstractColumn c = columns{column};
+        *PgsqlColumn c = columns{column};
+        if (c && c.array_bind_type && ds.getDriverName() == "pgsql") {
+            return "%v::" + c.array_bind_type;
+        }
         if (c && JsonTypes{c.native_type}) {
             return "%v::" + c.native_type;
         }
@@ -4977,7 +4994,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     */
     code getUpsertClosure(hash<auto> row, int upsert_strategy = UpsertAuto, *hash<auto> opt) {
         # a row of list values (bulk DML) is upserted row by row (issue #6691)
-        return getUpsertRowsClosure(row, getPgsqlUpsertClosure(getBulkUpsertExampleRow(row), upsert_strategy, opt));
+        code upsert = getPgsqlUpsertClosure(getBulkUpsertExampleRow(row), upsert_strategy, opt);
+        if (ds.getDriverName() == "pgsql" && hasArrayColumnValue(row)) {
+            return getUpsertRowsClosure(row, int sub (hash<auto> r) { return upsert(bindArrayColumns(r)); });
+        }
+        return getUpsertRowsClosure(row, upsert);
     }
 
     #! returns @ref True "True" if the row is a row of list values (bulk DML)
@@ -5009,6 +5030,52 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     private bool isArrayColumn(Columns cols, string col) {
         *AbstractColumn c = cols{col} ?? cols{col.lwr()};
         return c && c.native_type == "ARRAY";
+    }
+
+    # A list for an array column is one SQL value. Plain lists are reserved for the driver's equal-length bulk binds.
+    private hash<auto> bindArrayColumns(hash<auto> row, bool bulk = False) {
+        if (ds.getDriverName() != "pgsql") {
+            return row;
+        }
+        *hash<auto> bound;
+        foreach hash<auto> i in (row.pairIterator()) {
+            if (i.value.typeCode() == NT_LIST && isArrayColumn(describe(), i.key)) {
+                if (!exists bound) {
+                    # A caller's hash can have a narrower value type (for example, hash<string, list>).
+                    bound = {};
+                    bound += row;
+                }
+                bound{i.key} = bulk ? (map $1.typeCode() == NT_LIST ? bindArrayValue($1) : $1, i.value)
+                    : bindArrayValue(i.value);
+            }
+        }
+        return bound ?? row;
+    }
+
+    private auto bindArrayValue(list<auto> value) {
+        if (!hasPgsqlArrayBind()) {
+            throw "BIND-ERROR", sprintf("%s: binding an array column requires a pgsql driver with array bind support",
+                getDesc());
+        }
+        # The SQL placeholder supplies the array type. Older pgsql drivers can bind an explicitly wrapped
+        # empty list as NULL; the empty PostgreSQL array literal also works with those drivers.
+        return value.empty() ? "{}" : {"^pgarray^": True, "^value^": value};
+    }
+
+    #! Generates a single-row update with PostgreSQL array values bound independently of their lengths
+    hash<SqlCommandInfo> getUpdateSql(hash<auto> set, *hash<auto> cond) {
+        return AbstractTable::getUpdateSql(bindArrayColumns(set), cond);
+    }
+
+    private *string getWhereColumnComparisonIntern(reference<hash<QueryInfo>> info, string cn, string column_name,
+            *string cprefix, string op, auto arg) {
+        if (arg.typeCode() == NT_LIST && op == OP_EQ && ds.getDriverName() == "pgsql") {
+            *PgsqlColumn col = getWhereColumnIntern(info, column_name, cprefix);
+            if (col && col.array_bind_type) {
+                push info.args, bindArrayValue(arg);
+                return cn + " = %v::" + col.array_bind_type;
+            }
+        }
     }
 
     #! returns @ref True "True" if the row has a value of an array column (issue #6695)
@@ -5116,8 +5183,18 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                     return getUpsertInsertFirst(cols, row, opt);
                 }
 
-            case UpsertSelectFirst:
-                return getUpsertSelectFirst(cols, row, opt);
+            case UpsertSelectFirst: {
+                hash<string, string> compare_sql;
+                if (ds.getDriverName() == "pgsql") {
+                    foreach string k in (getUpsertUpdateColumns(row, cols, opt)) {
+                        *PgsqlColumn col = columns{k};
+                        if (col && col.array_bind_type) {
+                            compare_sql{k} = getColumnValuePlaceholder(k);
+                        }
+                    }
+                }
+                return getUpsertSelectFirst(cols, row, opt, compare_sql);
+            }
 
             case UpsertInsertOnly:
                 return getUpsertInsertOnly(cols, row, opt);
@@ -5371,7 +5448,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "else case when t.typelem <> 0 and t.typlen = -1 then 'ARRAY' "
             "when nt.nspname = 'pg_catalog' then pg_catalog.format_type(a.atttypid, null) "
             "else 'USER-DEFINED' end end as data_type, "
-            "coalesce(bt.typname, t.typname) as udt_name, "
+            "coalesce(bt.typname, t.typname) as udt_name, pg_catalog.format_type(a.atttypid, "
+            "case when t.typname in ('_numeric','_timestamp','_timestamptz','_time','_timetz','_interval') "
+            "then a.atttypmod end) as bind_type, "
             "information_schema._pg_char_max_length(information_schema._pg_truetypid(a.*, t.*), "
             "information_schema._pg_truetypmod(a.*, t.*)) as character_maximum_length, "
             "information_schema._pg_char_octet_length(information_schema._pg_truetypid(a.*, t.*), "
@@ -5446,7 +5525,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "then owned.oid::regclass::text end as serial_sequence, "
             "character_maximum_length, "
             "character_octet_length, numeric_precision, numeric_scale, datetime_precision, "
-            "pa.atttypmod, is_nullable, "
+            "pa.atttypmod, case when c.data_type = 'ARRAY' then pg_catalog.format_type(pa.atttypid, "
+            "case when c.udt_name in ('_numeric','_timestamp','_timestamptz','_time','_timetz','_interval') "
+            "then pa.atttypmod end) end as bind_type, is_nullable, "
             "column_default, description from information_schema.columns c "
             "join (select rc.oid as relid, rn.nspname as schemaname, rc.relname as relname "
             "from pg_catalog.pg_class rc join pg_catalog.pg_namespace rn on (rn.oid = rc.relnamespace) "
@@ -5519,6 +5600,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 c = new PgsqlColumn(row.column_name, row.data_type, th.qore, exists size ? size : 0,
                     row.is_nullable == "YES", defval, row.description ? row.description : NOTHING,
                     row.character_octet_length, NOTHING);
+            }
+            if (row.data_type == "ARRAY") {
+                c.array_bind_type = row.bind_type;
             }
             if (row.identity_generation.val() || row.serial_sequence.val()) {
                 if (!pg10) {

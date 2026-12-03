@@ -16,7 +16,7 @@
 
 %exec-class UndefinedArithmeticPart2
 
-#! runs part 2 of 3 of the cases of UndefinedArithmeticBase: the qcc executables
+#! runs part 2 of 5 of the cases of UndefinedArithmeticBase: the qcc executables
 class UndefinedArithmeticPart2 inherits UndefinedArithmeticBase {
     constructor() : UndefinedArithmeticBase("UndefinedArithmeticPart2", 2) {
     }

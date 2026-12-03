@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Http2ClientDrainFailurePollInfo.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#7846: a read pass of an HTTP/2 client connection that failed after its step had returned a
+    poll info (the drain of the stream queues reads a stream's data from a connection that an abort() on another
+    thread closed after the step) ended the pass without returning or releasing the poll info: the hash and the
+    Socket object that it references leaked (seen under valgrind in Http2ClientAbortDataReady.qtest, under load).
+    The pass now releases it.
+
+    The test holds the drain at its read of the stream's data until the abort() has closed the connection (a debug
+    build's hook), so that the read fails, and checks that the pass released its poll info.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http2ClientDrainFailurePollInfoTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! Hands the test each response stream that the server sets up, so that the test writes to it directly
+class PushHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        #! receives {sock, stream_id, wake} for each stream
+        Queue streams();
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none", "heartbeat": 0}) {
+    }
+
+    HttpServerAsyncIo::Http2SseStream setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int stream_id, *code<nothing()> wake_callback) {
+        HttpServerAsyncIo::Http2SseStream rv = ServerSentEventHandler::setupAsyncSseConnectionHttp2(sock, cx, hdr,
+            cid, stream_id, wake_callback);
+        streams.push({"sock": sock, "stream_id": stream_id, "wake": wake_callback});
+        return rv;
+    }
+}
+
+class Http2ClientDrainFailurePollInfoTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        PushHandler handler();
+        int port;
+    }
+
+    constructor() : QUnit::Test("Http2ClientDrainFailurePollInfo", "1.0") {
+        addTestCase("a read pass whose stream queue drain fails releases its poll info",
+            \testDrainFailureReleasesPollInfo());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"debug": False});
+        server.setDefaultHandler("sse", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    testDrainFailureReleasesPollInfo() {
+        # the debug hook is registered only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_h2_client_hold_drain_read()");
+        }
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/", port));
+        hash<auto> h = stream.submitAsync("GET", "/", {"Accept": "text/event-stream"});
+        hash<auto> st = handler.streams.get(HangGuard);
+        assertEq("hash", st.type(), "the server set up the stream");
+        HttpClientIo::Http2ClientConnection conn = cast<HttpClientIo::Http2ClientConnection>(stream.getConnection());
+        on_exit conn.getPollOperation().abort();
+        # the stream's listener: each read pass of the I/O thread drains the stream's data into it
+        Queue q();
+        conn.registerStreamQueue(h.stream_id, q);
+
+        # the registration is applied once the listener has data
+        sendData(st, 0);
+        auto v = q.get(HangGuard);
+        assertEq(Type::Binary, v.type(), "the listener gets the stream's data");
+
+        # the hook is disarmed in every case, which also lets a drain that it holds go on
+        on_exit call_function("dbg_h2_client_hold_drain_read", False);
+        # the next read pass whose step returns a poll info holds its drain at the read of the stream's data; the
+        # server's data makes a read pass
+        call_function("dbg_h2_client_hold_drain_read", True);
+        sendData(st, 1);
+        assertTrue(call_function("dbg_h2_client_wait_drain_read_held", HangGuard.durationMilliseconds()),
+            "the drain is held at the read of the stream's data");
+
+        # the abort closes the connection, and the held drain goes on: its read fails, which ends the pass
+        conn.getPollOperation().abort();
+        assertEq("released", call_function("dbg_h2_client_wait_drain_read_pass", HangGuard.durationMilliseconds()),
+            "the pass that failed released the poll info of its step");
+
+        assertTrue(conn.getPollOperation().isClosed(), "the operation is closed");
+        # the request fails with the abort
+        *string err;
+        try {
+            h.future.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("HTTP2-ABORT", err, "the request fails with the abort");
+    }
+
+    #! Sends an event on the server's stream
+    private sendData(hash<auto> st, int n) {
+        st.sock.sendHttp2StreamData(st.stream_id, binary(sprintf("data: %d\n\n", n)), False);
+        if (st.wake) {
+            st.wake();
+        }
+    }
+}

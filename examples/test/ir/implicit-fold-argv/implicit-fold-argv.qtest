@@ -1,0 +1,195 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ImplicitFoldArgvTest
+
+#! issue #5809: the (accumulator, element) argument lists of foldl and foldr bodies are reused, with the AST semantics
+/** The compiled modes built a list for the implicit arguments of each element of a foldl or foldr whose body reads them
+    at run time; they now set the accumulator and the element in one of the thread's spare lists (qore#5694).  A body
+    that keeps <tt>$$</tt> keeps its list, with its values; the accumulator and the element are released at the end of
+    their element, as the AST interpreter releases them; an exception releases them and restores the arguments of the
+    enclosing code; nested folds and other threads use lists of their own.  The destructors of the released values run
+    folds, maps and selects while the list is released, also at depth 2, with every spare list in use, and raising an
+    exception.
+
+    implicit-fold-argv.q runs each case and logs the release of every object, the values that the bodies see and keep,
+    and the objects that were not released exactly once when the case returned.  Its output with the AST interpreter
+    is checked, and it must be the same in every other execution mode, on the IR tier and as AOT executables compiled
+    with -O0 and -O3.  implicit-fold-argv-dtor.q runs folds with ImplicitFoldArgvDtor compiled as an AOT module, whose
+    destructors run folds and set no argument context of their own, in every execution mode.
+*/
+class ImplicitFoldArgvTest inherits QUnit::Test {
+    public {
+        #! lines of the output of the AST interpreter that decide the issue
+        const AstLines = (
+            "basic: foldl 10 10; foldr 10 10; argv 16; hash 10; after",
+            "accumulators: released a1; released a2; released a1+a2; released a3;"
+                " released a1+a2+a3; released a4; result a1+a2+a3+a4; released a1+a2+a3+a4;"
+                " released b3+b2; released b1; released b2; released b3; result b3+b2+b1;"
+                " released b3+b2+b1; after",
+            "keep_argv: kept 6 [1, 2, 3, 3]; shared [[h1,h2],[h2,h3]] h3; released h1;"
+                " released h2; released h3; after",
+            "nested: nested 66; nested_keep 10 [10, 20, 30, 10, 20, 30]; after",
+            "raises: released r1; released r2; released r3; catch BODY r3 argv [\"b\"];"
+                " again 3 argv [\"b\"]; after",
+            "raises_no_handler: released n1; released n2; catch BODY; after",
+            "reenter: released e1 6 6 6 [2, 4] [2, 3] \"\";"
+                " released e2 6 6 6 [2, 4] [2, 3] \"\"; reenter e3; released e3 6 6 6 [2, 4] [2, 3] \"\"; after",
+            "reenter_depth2: released d111 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d112 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d113 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d11 6 6 6 [2, 4] [2, 3] \"d113\";"
+                " released d121 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d122 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d123 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d12 6 6 6 [2, 4] [2, 3] \"d123\";"
+                " released d131 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d132 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d133 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d13 6 6 6 [2, 4] [2, 3] \"d133\";"
+                " released d1 6 6 6 [2, 4] [2, 3] \"d13\"; depth2 d2;"
+                " released d211 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d212 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d213 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d21 6 6 6 [2, 4] [2, 3] \"d213\";"
+                " released d221 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d222 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d223 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d22 6 6 6 [2, 4] [2, 3] \"d223\";"
+                " released d231 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d232 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d233 6 6 6 [2, 4] [2, 3] \"\";"
+                " released d23 6 6 6 [2, 4] [2, 3] \"d233\"; released d2 6 6 6 [2, 4] [2, 3] \"d23\"; after",
+            "pool_full: pool_full 7; released p1 6 6 6 [2, 4] [2, 3] \"\"; pool_full2 p2;"
+                " released p2 6 6 6 [2, 4] [2, 3] \"\"; after",
+            "dtor_raises: released t1 6 6 6 [2, 4] [2, 3] \"\";"
+                " released t2 6 6 6 [2, 4] [2, 3] \"\"; released t3 6 6 6 [2, 4] [2, 3] \"\";"
+                " catch DTOR t2; again 6; after",
+            "thread: thread 7; after",
+            "hash_map: hash_map {a: 1, b: 1}; after",
+        );
+
+        #! the lines of implicit-fold-argv-dtor.q with the source module and the AST interpreter
+        const DtorLines = (
+            "foldl: released f1 6 6 -; released f2 6 6 -; foldl f3; released f3 6 6 -",
+            "foldl_ctx: released c1 6 6 -; released c2 6 6 -; foldl_ctx c3; released c3 6 6 -",
+            "depth2: released d1aa 6 6 -; released d1a 6 6 d1ab; released d1ab 6 6 -;"
+                " released d1 6 6 d1b; released d1ba 6 6 -; released d1b 6 6 d1bb;"
+                " released d1bb 6 6 -; depth2 d2; released d2aa 6 6 -;"
+                " released d2a 6 6 d2ab; released d2ab 6 6 -; released d2 6 6 d2b;"
+                " released d2ba 6 6 -; released d2b 6 6 d2bb; released d2bb 6 6 -",
+            "map: released m1 6 6 -; released m2 6 6 -; map [\"m1\", \"m2\"]",
+            "call: call 1; released arg 6 6 -",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("implicit fold argv", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/implicit-fold-argv.q";
+
+        addTestCase("AST interpreter", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executable -O0", \aotTest(), "-O0");
+        addTestCase("AOT executable -O3", \aotTest(), "-O3");
+        addTestCase("AOT module destructors", \aotModuleDestructorTest());
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter, which the other modes must give
+    private astTest() {
+        string out = ast();
+        list<string> lines = select out.split("\n"), $1;
+        foreach string line in (AstLines) {
+            assertTrue(inlist(line, lines), line);
+        }
+        # no object outlives its case or is released twice in the AST interpreter
+        assertEq(-1, out.find("ERROR:"));
+        # every case runs three times
+        assertEq(3 * AstLines.size(), lines.size());
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = ast();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script)), mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin, script)),
+            ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
+    private aotTest(string opt) {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("implicit-fold-argv-aot-");
+        string exe = dir.path + "/implicit-fold-argv";
+        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+        assertTrue(is_file(exe), "qcc " + opt + " compiles the script: " + out);
+        assertEq(ast(), ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+    }
+
+    #! returns the output of the script with the AST interpreter
+    private string ast() {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script));
+    }
+
+    #! runs implicit-fold-argv-dtor.q with ImplicitFoldArgvDtor compiled as an AOT module in every execution mode
+    /** The module's destructors read no implicit argument, so their native code sets no argument context of its own:
+        they run while the list of implicit arguments that holds their object is released by the AST interpreter (a
+        fold, a map or the arguments of a call), by the IR interpreter or by native code, and their folds save the
+        thread's current arguments with a reference of their own.  The list must no longer be the
+        current arguments when its release starts, or the reference raised its count from 0 and freed it a second
+        time while its free ran (an assertion in a debug build).  The output must be that of the source module with
+        the AST interpreter.
+    */
+    private aotModuleDestructorTest() {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string dir = get_script_dir();
+        string dtor_script = dir + "/implicit-fold-argv-dtor.q";
+        string exp = ExecModeHarness::run(sprintf("%s QORE_MODULE_DIR=%s %s --exec-mode=ast %s", env, dir, qore_bin,
+            dtor_script));
+        list<string> lines = select exp.split("\n"), $1;
+        foreach string line in (DtorLines) {
+            assertTrue(inlist(line, lines), line);
+        }
+        assertEq(3 * DtorLines.size(), lines.size());
+
+        TmpDir tmp("implicit-fold-argv-dtor-");
+        string qmod = tmp.path + "/ImplicitFoldArgvDtor.qmod";
+        string out = ExecModeHarness::run_any(sprintf("%s %s -m -o %s %s/ImplicitFoldArgvDtor.qm", env, qcc_bin,
+            qmod, dir));
+        assertTrue(is_file(qmod), "qcc -m compiles the module: " + out);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(exp, ExecModeHarness::run(sprintf("%s QORE_MODULE_DIR=%s %s --exec-mode=%s %s", env, tmp.path,
+                qore_bin, mode, dtor_script)), "AOT module, " + mode);
+        }
+    }
+}

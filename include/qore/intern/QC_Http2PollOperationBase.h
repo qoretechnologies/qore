@@ -107,6 +107,15 @@ public:
     //! Drives the state machine: delegates to inner ops, transitions on completion
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
 
+    //! Forwards the timeout renewal of the response that the operation sends (qore#7280)
+    /** A streamed response renews the operation's timeout with its progress while the connection's bounds are set
+        (SocketHttp2SendStreamingResponsePollOperation::renewsTimeout())
+    */
+    DLLLOCAL bool renewsTimeout() override {
+        AutoLocker al(op_lock);
+        return h2_state == H2ServerState::SENDING && current_op && current_op->renewsTimeout();
+    }
+
     //! Aborts the operation: aborts inner op, transitions to CLOSED
     DLLLOCAL void abort(ExceptionSink* xsink) override;
 
@@ -334,6 +343,8 @@ public:
     DLLLOCAL void registerStreamFrameState(int32_t stream_id, Queue* queue,
         QoreObject* queue_obj);
 
+    DLLLOCAL void setStreamWebSocketMessageLimit(int32_t stream_id, size_t size);
+
     //! Binds a Queue to receive the persistent-session close signal for this connection
     /** HTTP/2 has one persistent session per TCP connection.  When the peer
         resets a stream on a still-open connection (e.g. a timed-out request),
@@ -558,7 +569,57 @@ private:
     /** @return poll info hash if more polling needed, nullptr if done
     */
     DLLLOCAL QoreHashNode* continueSendPoll(ExceptionSink* xsink);
+
+#ifdef DEBUG
+    //! The poll info of the read pass in progress, not referenced; the I/O thread only, with op_lock held
+    /** Read by the dbg_h2_server_fail_drain_read() test hook (see dbgFailDrainRead())
+    */
+    const QoreHashNode* dbg_pass_poll_info = nullptr;
+
+    //! The poll info of the pass whose drain read the test hook failed, referenced; with op_lock held
+    QoreHashNode* dbg_drain_read_pass_info = nullptr;
+
+    //! Fails the stream queue drain's read of a stream's data when the dbg_h2_server_fail_drain_read() hook is armed
+    /** Called after a read that has the stream's data; the read fails only in a pass whose step returned a poll info,
+        and a pass without data for the stream (one that only flushed a response, for example) leaves the hook armed,
+        so that the read that fails is the one of the data that the test sends (issue #8112); the hook then takes a
+        reference to the poll info, which shows at the end of the pass whether the pass released its own (see
+        dbgFinishDrainReadPass())
+
+        @return true if the read fails (an exception was raised in \a xsink)
+    */
+    DLLLOCAL bool dbgFailDrainRead(ExceptionSink* xsink);
+
+    //! Reports the end of a read pass whose drain read the test hook failed: whether it released, returned or leaked
+    //! its poll info
+    /** @param rv the poll info that the pass returns
+        @param xsink for releasing the hook's reference
+    */
+    DLLLOCAL void dbgFinishDrainReadPass(const QoreHashNode* rv, ExceptionSink* xsink);
+#endif
 };
+
+#ifdef DEBUG
+//! Debug-only: arms or disarms the failure of an HTTP/2 server connection's stream queue drain at its read of a stream
+//! (issue #7846)
+/** Called by the dbg_h2_server_fail_drain_read() test hook.  When armed, the stream queue drain of the next read pass
+    of an HTTP/2 server connection whose step returned a poll info fails its first read of a stream's data, as when
+    the connection's HTTP/2 session is gone; qore_dbg_h2_server_wait_drain_read_pass() then reports what the pass did
+    with its poll info.
+
+    @param arm true to arm the hook, false to disarm it
+*/
+DLLLOCAL void qore_dbg_h2_server_fail_drain_read(bool arm);
+
+//! Debug-only: waits until the read pass whose drain read dbg_h2_server_fail_drain_read() failed has ended
+/** @param timeout_ms the maximum time to wait
+
+    @return what the pass did with the poll info of its step: \c "released" (it ended without returning it and
+    released it), \c "returned" (it returned it for the next wait), \c "leaked" (it ended without returning or
+    releasing it), or @ref nullptr if the wait timed out
+*/
+DLLLOCAL const char* qore_dbg_h2_server_wait_drain_read_pass(int64_t timeout_ms);
+#endif
 
 DLLLOCAL QoreClass* initHttp2PollOperationBaseClass(QoreNamespace& qorens);
 

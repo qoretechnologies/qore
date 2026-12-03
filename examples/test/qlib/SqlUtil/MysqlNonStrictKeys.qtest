@@ -63,6 +63,7 @@ class MysqlNonStrictKeysTest inherits QUnit::Test {
         addTestCase("non-strict SQL mode", \nonStrictTest());
         addTestCase("non-strict SQL mode: composite key", \compositeTest());
         addTestCase("strict SQL mode", \strictTest());
+        addTestCase("unsigned bigint keys (issue 6696)", \unsignedBigintTest());
         set_return_value(main());
     }
 
@@ -191,6 +192,63 @@ class MysqlNonStrictKeysTest inherits QUnit::Test {
         t.insert({"k": 2147483647, "v": 1});
         assertEq(AbstractTable::UR_Unchanged, t.upsert({"k": 9999999999, "v": 2}, AbstractTable::UpsertUpdateOnly));
         assertEq(1, t.selectRow().v.toInt(), "the row of the nearest value is not updated");
+    }
+
+    # MySQL 8 and MariaDB store the last double below 2^64 differently (issue #6696).
+    unsignedBigintTest() {
+        Datasource d = getDs();
+        bool mysql8 = d.getServerVersion() >= 80000 && d.getServerVersion() < 100000;
+        const number Max = 18446744073709551615n;
+        d.exec("create table mnsk_u64 (k bigint unsigned primary key, v int)");
+        d.commit();
+        on_exit {
+            d.rollback();
+            d.exec("drop table mnsk_u64");
+            d.exec("set session sql_mode = default");
+            d.commit();
+        }
+        foreach string mode in ("STRICT_ALL_TABLES", "") {
+            d.exec("set session sql_mode = %v", mode);
+            AbstractTable t = new Table(d, "mnsk_u64").getTable();
+            foreach list c in (
+                (9223372036854775807, 9223372036854775807),
+                (9223372036854774784.0, 9223372036854774784),
+                (9223372036854775808.0, 9223372036854775808n),
+                (9223372036854777856.0, 9223372036854777856n),
+                (1e19, 10000000000000000000n),
+                (18446744073709547520.0, 18446744073709547520n),
+                (18446744073709549568.0, mysql8 ? (mode ? NOTHING : Max) : 18446744073709549568n),
+                (Max, Max), ("18446744073709551615", Max),
+                (18446744073709551616.0, mode ? NOTHING : Max),
+                (18446744073709555712.0, mode ? NOTHING : Max)
+            ) {
+                auto key = c[0];
+                auto expected = c[1];
+                string desc = sprintf("mode '%s', key %s (%s)", mode, key.toString(), key.type());
+                t.del();
+                if (!exists expected) {
+                    # Out-of-range double: a strict upsert must not update the closest representable keys.
+                    t.insert({"k": Max, "v": 1});
+                    t.insert({"k": 18446744073709549568n, "v": 1});
+                    t.insert({"k": 9223372036854775808n, "v": 1});
+                    assertEq(AbstractTable::UR_Unchanged, t.upsert({"k": key, "v": 2},
+                        AbstractTable::UpsertUpdateOnly), desc);
+                    assertThrows("DBI:MYSQL:ERROR", "Out of range", \t.insert(), {"k": key, "v": 2});
+                    continue;
+                }
+                t.insert({"k": key, "v": 1});
+                assertEq(expected, t.selectRow().k, desc + ": stored key");
+                auto other = expected == 9223372036854775808n ? 9223372036854777856n : 9223372036854775808n;
+                t.insert({"k": other, "v": 7});
+                t.upsert({"k": key, "v": 2}, AbstractTable::UpsertUpdateOnly);
+                assertEq(expected, t.selectRow({"where": {"v": 2}}).k, desc + ": updated key");
+                hash counts = t.upsertFromIterator(({"k": key, "v": 3},).iterator(), AbstractTable::UpsertSelectFirst,
+                    {"delete_others": True});
+                assertEq(1, counts.deleted, desc + ": deletes only the other key");
+                assertEq(1, t.rowCount(), desc);
+                assertEq(expected, t.selectRow().k, desc + ": retained key");
+            }
+        }
     }
 
     private Datasource getDs() {

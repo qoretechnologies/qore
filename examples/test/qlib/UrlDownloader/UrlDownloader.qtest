@@ -549,6 +549,59 @@ public class UrlDownloaderTest inherits QUnit::Test {
         assertThrows("DOWNLOAD-CANCELLED", \dl.download(), url + "/hold");
         assertFalse(thread_cancelled());
 
+        # the download's cancellation withdraws only its own request: a cancellation of the thread by another
+        # requester, made during the download, stays pending (issue #7941)
+        dl = getDownloader("1.1", {"output": out});
+        Queue res();
+        int dtid = background sub () {
+            hash<auto> r;
+            try {
+                dl.download(url + "/hold");
+                r.err = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = ex.err;
+            }
+            r.pending = thread_cancelled();
+            clear_thread_cancel();
+            res.push(r);
+        }();
+        handler.hold_reached.get();
+        cancel_thread(dtid, "another requester");
+        dl.cancel();
+        hash<auto> r = res.get(60s);
+        # the server's handler of this request waits for a release of its own
+        handler.hold_release.push(True);
+        assertEq("DOWNLOAD-CANCELLED", r.err);
+        assertTrue(r.pending, "the request of the other requester is still pending");
+
+        # a download that cannot create its cancellation scope (the thread has the most scopes it can have) does not
+        # start and leaves the downloader usable
+        dl = getDownloader("1.1", {"output": out});
+        {
+            list<CancellationScope> scopes = ();
+            try {
+                while (True) {
+                    scopes += new CancellationScope();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CANCELLATION-SCOPE-ERROR", ex.err);
+            }
+            assertThrows("DOWNLOAD-ERROR", "cannot start", \dl.download(), url + "/file");
+        }
+        assertTrue(dl.download(url + "/file").complete);
+
+        # code that may not control threads can cancel a download: the downloader's code requests its scope
+        dl = getDownloader("1.1", {"output": out});
+        Program restricted(PO_NO_THREAD_CONTROL | PO_NEW_STYLE);
+        restricted.parse("sub cancel_it(object dl) { dl.cancel(); }", "restricted-cancel");
+        background sub () {
+            handler.hold_reached.get();
+            restricted.callFunction("cancel_it", dl);
+        }();
+        assertThrows("DOWNLOAD-CANCELLED", \dl.download(), url + "/hold");
+        handler.hold_release.push(True);
+        assertFalse(thread_cancelled());
+
         # a blocking operation in this thread is not interrupted after the cancellation
         Queue q();
         q.push(1);

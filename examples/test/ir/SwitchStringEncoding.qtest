@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # test-platform: macos - native qcc linking and iconv conversion of tagged source and switch values
 # Copyright (c) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
@@ -15,6 +16,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 %exec-class SwitchStringEncodingTest
 
@@ -42,17 +44,30 @@ class SwitchStringEncodingTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
+    #! runs a command in its default environment with the given prefix and checks its exit status; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
     private string run(list<string> args, string prefix = "", bool expect_error = False) {
-        int status;
-        string output = backquote(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
-            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
-            + (map quote($1), args).join(" ") + " 2>&1", \status);
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
         if (expect_error) {
-            assertTrue(status != 0, output);
+            assertTrue(r.rc != 0, r.out);
         } else {
-            assertEq(0, status, output);
+            assertEq(0, r.rc, r.out);
         }
-        return output;
+        return r.out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix) {
+        return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH="
+            + quote(libdir) + " " + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
     }
 
     regexEncodings() {
@@ -61,13 +76,13 @@ class SwitchStringEncodingTest inherits QUnit::Test {
         foreach string charset in ("ISO-8859-1", "UTF-8") {
             string env = "QORE_CHARSET=" + charset + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ";
             foreach string mode in ("ast", "ir", "jit", "tiered") {
-                assertEq(expected, run((qore, "-b", "--exec-mode=" + mode, probe), env), mode);
+                assertEq(expected, runProgram((qore, "-b", "--exec-mode=" + mode, probe), env), mode);
             }
             foreach string opt in ("-O0", "-O3") {
                 TmpDir tmp("qore-regex-result-encoding-");
                 string exe = tmp.path + "/probe";
                 run((qcc, opt, "-o", exe, probe), env);
-                assertEq(expected, run((exe, "-b"), env), opt);
+                assertEq(expected, runProgram((exe, "-b"), env), opt);
             }
         }
     }
@@ -81,7 +96,7 @@ class SwitchStringEncodingTest inherits QUnit::Test {
         string latin = "QORE_CHARSET=ISO-8859-1 ";
         string tiers = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ";
         foreach string mode in ("ast", "ir", "jit", "tiered") {
-            assertEq(out, run((qore, "-b", "--exec-mode=" + mode, probe), latin + tiers), mode);
+            assertEq(out, runProgram((qore, "-b", "--exec-mode=" + mode, probe), latin + tiers), mode);
         }
         foreach string opt in ("-O0", "-O3") {
             TmpDir tmp("qore-source-literal-encoding-");
@@ -89,12 +104,13 @@ class SwitchStringEncodingTest inherits QUnit::Test {
             run((qcc, opt, "-o", tmp.path + "/SourceText.qmod", dir + "/SourceText.qm"), "QORE_CHARSET=UTF-8 ");
             string caller = tmp.path + "/module-probe.q";
             copy_file(dir + "/module-probe.q", caller);
-            assertEq(module_out, run((qore, "-b", "--exec-mode=ast", caller), latin + module_env), opt + " module");
+            assertEq(module_out, runProgram((qore, "-b", "--exec-mode=ast", caller), latin + module_env),
+                opt + " module");
             string exe = tmp.path + "/image";
             run((qcc, opt, "-o", exe, caller), "QORE_CHARSET=UTF-8 " + module_env);
-            assertEq(module_out, run((exe, "-b"), latin + module_env), opt + " compiled module caller");
+            assertEq(module_out, runProgram((exe, "-b"), latin + module_env), opt + " compiled module caller");
             run((qcc, opt, "-o", exe, probe), "QORE_CHARSET=UTF-8 ");
-            assertEq(out, run((exe, "-b"), latin), opt + " tagged parser input");
+            assertEq(out, runProgram((exe, "-b"), latin), opt + " tagged parser input");
         }
     }
 
@@ -130,7 +146,7 @@ class SwitchStringEncodingTest inherits QUnit::Test {
                 foreach string opt in ("-O0", "-O3") {
                     string exe = dir.path + "/image";
                     run((qcc, opt, "-o", exe, path));
-                    assertEq("UTF-8 1\n", run((exe, "-b"), "QORE_CHARSET=ISO-8859-1 "), opt + " image");
+                    assertEq("UTF-8 1\n", runProgram((exe, "-b"), "QORE_CHARSET=ISO-8859-1 "), opt + " image");
                 }
             }
         }
@@ -254,7 +270,7 @@ class SwitchStringEncodingTest inherits QUnit::Test {
 
     private string getExpected() {
         if (!expected) {
-            expected = run((qore, "--exec-mode=ast", source));
+            expected = runProgram((qore, "--exec-mode=ast", source));
         }
         return expected;
     }
@@ -345,7 +361,7 @@ class SwitchStringEncodingTest inherits QUnit::Test {
         foreach string mode in (("ir", "jit", "tiered")) {
             foreach string control in (("", "QORE_JIT_SYNC_COMPILE=1 ",
                     "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ")) {
-                assertEq(exp, run((qore, "--exec-mode=" + mode, source), control), control + mode);
+                assertEq(exp, runProgram((qore, "--exec-mode=" + mode, source), control), control + mode);
             }
         }
     }
@@ -358,7 +374,7 @@ class SwitchStringEncodingTest inherits QUnit::Test {
             foreach string level in (("-O0", "-O3")) {
                 string executable = dir.path + "/fixture";
                 run((qcc, level, "-o", executable, source), prefix);
-                assertEq(exp, run((executable,)), prefix + level);
+                assertEq(exp, runProgram((executable,)), prefix + level);
             }
         }
     }

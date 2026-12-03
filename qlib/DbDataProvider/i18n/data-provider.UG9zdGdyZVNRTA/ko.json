@@ -8,7 +8,7 @@
           "message": "연결에 사용할 문자 집합 (예: utf8)"
         },
         "app.UG9zdGdyZVNRTA.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "문자 집합"
         },
         "app.UG9zdGdyZVNRTA.connection.option.Y2hhcnNldA.short_desc": {
@@ -20,7 +20,7 @@
           "message": "JDBC 드라이버 JAR 파일(들)의 경로"
         },
         "app.UG9zdGdyZVNRTA.connection.option.Y2xhc3NwYXRo.display_name": {
-          "source": "JDBC Classpath",
+          "source": "JDBC classpath",
           "message": "JDBC 클래스패스"
         },
         "app.UG9zdGdyZVNRTA.connection.option.Y2xhc3NwYXRo.short_desc": {
@@ -92,7 +92,7 @@
           "message": "풀에 있는 최대 연결 수"
         },
         "app.UG9zdGdyZVNRTA.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "최대 풀 크기"
         },
         "app.UG9zdGdyZVNRTA.connection.option.bWF4.short_desc": {
@@ -104,7 +104,7 @@
           "message": "풀의 최소 연결 수"
         },
         "app.UG9zdGdyZVNRTA.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "최소 풀 크기"
         },
         "app.UG9zdGdyZVNRTA.connection.option.bWlu.short_desc": {

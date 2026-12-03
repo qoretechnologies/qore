@@ -1,0 +1,137 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+%requires QoreOnnxExport
+
+%exec-class MlIntegerOptionsCoreTest
+
+#! Integer options of Tensor and the ONNX classes are checked against the range that they support (qore#7853)
+/** A value outside the range of the C++ type that ONNX Runtime or a device runtime takes is refused, instead of
+    being converted to another value in that range.
+*/
+class MlIntegerOptionsCoreTest inherits QUnit::Test {
+    #! 2^32 + 2: converted to a 32-bit int, it is 2
+    const Above = 0x100000002;
+
+    #! -(2^32 - 2): converted to a 32-bit int, it is 2
+    const Below = -0xfffffffe;
+
+    constructor() : QUnit::Test("ml integer options: tensors and ONNX", "1.0", \ARGV) {
+        addTestCase("Tensor toDevice refuses a device id beyond the range of a device runtime's int",
+            \tensorDeviceIdTest());
+        addTestCase("OnnxRunOptions refuses log levels beyond the range of int", \runOptionsLogLevelTest());
+        addTestCase("OnnxModel refuses thread counts beyond the range of int", \threadCountTest());
+        addTestCase("OnnxModel refuses an output device id beyond the range of int", \outputDeviceIdTest());
+        addTestCase("OnnxSessionPool refuses wait times beyond the range of its clock", \poolWaitTest());
+        set_return_value(main());
+    }
+
+    tensorDeviceIdTest() {
+        ML::Tensor t(data: (1.0, 2.0), dtype: "float32");
+        assertThrows("ML-TENSOR-DEVICE-ERROR", "device_id must be in the range", \t.toDevice(), ("cuda", Above));
+        assertThrows("ML-TENSOR-DEVICE-ERROR", "device_id must be in the range", \t.toDevice(), ("cuda", Below));
+    }
+
+    runOptionsLogLevelTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        # values in the range are taken
+        ML::OnnxRunOptions ok({"log_severity_level": 2, "log_verbosity_level": 0});
+        assertEq(2, ok.getInfo().log_severity_level);
+
+        foreach int v in ((Above, Below)) {
+            assertThrows("ML-ONNX-RUN-OPTIONS-ERROR", "log_severity_level", sub () {
+                ML::OnnxRunOptions opts({"log_severity_level": v});
+            });
+            assertThrows("ML-ONNX-RUN-OPTIONS-ERROR", "log_verbosity_level", sub () {
+                ML::OnnxRunOptions opts({"log_verbosity_level": v});
+            });
+        }
+    }
+
+    threadCountTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        binary model = identityModel();
+        # values in the range are taken
+        ML::OnnxModel ok(model, <ML::OnnxSessionConfig>{"providers": (), "intra_op_threads": 2,
+            "inter_op_threads": 1});
+        assertTrue(ok.isLoaded());
+
+        assertThrows("ML-ONNX-ERROR", "intra_op_threads", sub () {
+            ML::OnnxModel m(model, <ML::OnnxSessionConfig>{"providers": (), "intra_op_threads": Above});
+        });
+        assertThrows("ML-ONNX-ERROR", "inter_op_threads", sub () {
+            ML::OnnxModel m(model, <ML::OnnxSessionConfig>{"providers": (), "inter_op_threads": Above});
+        });
+    }
+
+    outputDeviceIdTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        binary model = identityModel();
+        assertThrows("ML-ONNX-DEVICE-BINDING-ERROR", "device id must be in the range", sub () {
+            ML::OnnxModel m(model, <ML::OnnxSessionConfig>{
+                "providers": (),
+                "device_binding": <ML::OnnxDeviceBindingConfig>{
+                    "enabled": True,
+                    "default_output_device": "cuda:" + Above,
+                },
+            });
+        });
+
+        ML::OnnxModel m(model, <ML::OnnxSessionConfig>{"providers": ()});
+        ML::OnnxIoBinding binding = m.createBinding();
+        assertThrows("ML-ONNX-DEVICE-BINDING-ERROR", "device_id", \binding.bindOutputDevice(),
+            ("f_out", {"kind": "cuda", "device_id": Above}));
+    }
+
+    poolWaitTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        binary model = identityModel();
+        hash<ML::OnnxSessionConfig> config = <ML::OnnxSessionConfig>{"providers": ()};
+        # the largest wait times are taken
+        ML::OnnxSessionPool ok(model, config, {"timeout_ms": 2305843009213, "dynamic_batch_wait_ms": 2305843009213});
+        assertEq(2305843009213, ok.getPoolStats().timeout_ms);
+
+        foreach string opt in (("timeout_ms", "dynamic_batch_wait_ms")) {
+            assertThrows("ML-ONNX-POOL-ERROR", opt, sub () {
+                ML::OnnxSessionPool p(model, config, {opt: 2305843009214});
+            });
+            assertThrows("ML-ONNX-POOL-ERROR", opt, sub () {
+                ML::OnnxSessionPool p(model, config, {opt: 9223372036854775807});
+            });
+        }
+    }
+
+    private bool skipOnnx() {
+        if (!ML::ml_get_capabilities().has_onnx) {
+            testSkip("ONNX Runtime not available");
+            return True;
+        }
+        return False;
+    }
+
+    #! an Identity model from f_in to f_out of float tensors of shape (N, 1)
+    private binary identityModel() {
+        hash<auto> model_hash = QoreOnnxExport::OnnxGraphBuilder::buildModel("qore_integer_options",
+            (QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("f_in",), ("f_out",)),),
+            (QoreOnnxExport::OnnxGraphBuilder::makeInput("f_in", 1),),
+            (QoreOnnxExport::OnnxGraphBuilder::makeOutput("f_out", 1),), (),
+            ({"domain": "", "version": 13},), "qore-ml-test");
+        model_hash.ir_version = 8;
+        return QoreOnnxExport::OnnxGraphBuilder::serialize(model_hash);
+    }
+}

@@ -17,6 +17,15 @@
 #include <numeric>
 #include <map>
 
+// the key of a class label in the class counts: the label converted to an integer; a label that is not a number
+// or that is outside the int range has the nearest key in the range (the models refuse such labels)
+static inline int classKey(double v) {
+    if (v >= (double)std::numeric_limits<int>::min() && v <= (double)std::numeric_limits<int>::max()) {
+        return (int)v;
+    }
+    return v > 0 ? std::numeric_limits<int>::max() : std::numeric_limits<int>::min();
+}
+
 // --- Impurity computation ---
 
 double FlatTree::computeImpurity(const Eigen::VectorXd& y,
@@ -43,7 +52,7 @@ double FlatTree::computeImpurity(const Eigen::VectorXd& y,
     // an ordered map: the impurity sums do not depend on the order of a hash table
     std::map<int, int> counts;
     for (int i : indices) {
-        counts[(int)y(i)]++;
+        counts[classKey(y(i))]++;
     }
 
     if (criterion == "gini") {
@@ -82,13 +91,17 @@ FlatTree::SplitResult FlatTree::findBestSplit(const Eigen::MatrixXd& X,
     double parent_impurity = computeImpurity(y, indices, criterion, classes);
 
     for (int feat : features) {
-        // Sort indices by feature value
+        // Sort indices by feature value: the rows whose value is not a number are moved after the others, which are
+        // sorted, so that the order is valid; they go to the right of every split (as in the prediction)
         std::vector<int> sorted_idx = indices;
-        std::sort(sorted_idx.begin(), sorted_idx.end(),
+        auto finite_end = !fit_has_nan ? sorted_idx.end() : std::partition(sorted_idx.begin(), sorted_idx.end(),
+            [&X, feat](int a) { return !std::isnan(X(a, feat)); });
+        std::sort(sorted_idx.begin(), finite_end,
             [&X, feat](int a, int b) { return X(a, feat) < X(b, feat); });
+        int n_values = (int)(finite_end - sorted_idx.begin());
 
         // Try all midpoint thresholds
-        for (int i = 0; i < n - 1; ++i) {
+        for (int i = 0; i < n_values - 1; ++i) {
             double val_i = X(sorted_idx[i], feat);
             double val_next = X(sorted_idx[i + 1], feat);
             if (val_i == val_next) {
@@ -96,6 +109,12 @@ FlatTree::SplitResult FlatTree::findBestSplit(const Eigen::MatrixXd& X,
             }
 
             double threshold = (val_i + val_next) / 2.0;
+            if (!std::isfinite(threshold)) {
+                // the threshold must separate the two values: val_i <= threshold < val_next
+                threshold = (std::isfinite(val_i) && std::isfinite(val_next))
+                    ? val_i / 2.0 + val_next / 2.0
+                    : val_i;
+            }
 
             // Split
             std::vector<int> left_idx(sorted_idx.begin(), sorted_idx.begin() + i + 1);
@@ -202,7 +221,7 @@ int FlatTree::buildNode(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
         // table
         std::map<int, int> counts;
         for (int i : indices) {
-            counts[(int)y(i)]++;
+            counts[classKey(y(i))]++;
         }
         int best_class = 0;
         int best_count = 0;
@@ -217,7 +236,7 @@ int FlatTree::buildNode(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
         // Class probabilities
         nodes[node_idx].class_probs.resize(n_classes, 0.0);
         for (int c = 0; c < n_classes; ++c) {
-            auto it = counts.find((int)classes[c]);
+            auto it = counts.find(classKey(classes[c]));
             if (it != counts.end()) {
                 nodes[node_idx].class_probs[c] = (double)it->second / indices.size();
             }
@@ -241,9 +260,12 @@ void FlatTree::fit(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
         const std::string& criterion, const std::string& task,
         std::mt19937& rng,
         const std::vector<int>* feature_subset,
-        const std::vector<int>* sample_indices) {
+        const std::vector<int>* sample_indices, int data_has_nan) {
     nodes.clear();
     n_features = (int)X.cols();
+    // the split search orders values that are not numbers apart only for data that has them; a caller that fits
+    // many trees on the same data checks it once (data_has_nan 0 or 1; -1 = unknown)
+    fit_has_nan = data_has_nan < 0 ? X.hasNaN() : data_has_nan != 0;
 
     // Determine row indices
     std::vector<int> indices;

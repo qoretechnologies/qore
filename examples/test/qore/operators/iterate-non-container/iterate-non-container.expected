@@ -1,0 +1,22 @@
+any bool: True
+any comparison: True
+any bool predicate: True
+all bool predicate: True
+first bool: True
+count bool: 1
+map bool: True
+select bool: True
+foldl bool: True
+foldr bool: True
+take bool: [True]
+drop bool: [True]
+takewhile bool: [True]
+takeuntil bool: [True]
+map int: 4
+map float: 6.0
+map string: "ab!"
+count int: 2
+any float: True
+top-level any bool: True
+top-level map bool: True
+top-level any comparison: True

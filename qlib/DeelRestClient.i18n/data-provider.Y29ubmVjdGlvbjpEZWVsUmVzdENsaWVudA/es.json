@@ -32,7 +32,7 @@
           "message": "El token de acceso a la API de Deel utilizado para autenticación.\n\nGenere un token en el **Centro de desarrolladores** en https://app.deel.com/developer-center\n\nSe admiten tanto **tokens personales** (vinculados a una cuenta de usuario) como **tokens de organización** (acceso a nivel de servicio)."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Si `True`, las llamadas a la API apuntan al entorno de pruebas de Deel (`https://api-sandbox.demo.deel.com/rest/v2`) para pruebas seguras.\n\nSi `False` (predeterminado), las llamadas a la API apuntan al entorno de producción (`https://api.letsdeel.com/rest/v2`).\n\n**Nota:** El entorno de pruebas y el de producción usan tokens de API separados. Genere un token de pruebas desde el Centro de desarrolladores cuando use esta opción."
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.display_name": {
-          "source": "Use Sandbox",
+          "source": "Use sandbox",
           "message": "Usar entorno de pruebas"
         },
         "connection.RGVlbFJlc3RDbGllbnQ.scheme.RGVlbFJlc3RDb25uZWN0aW9u.option.dXNlX3NhbmRib3g.short_desc": {

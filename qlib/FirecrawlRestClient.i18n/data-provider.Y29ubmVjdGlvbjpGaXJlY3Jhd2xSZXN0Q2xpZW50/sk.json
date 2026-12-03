@@ -24,7 +24,7 @@
           "message": "Kľúč API Firecrawl používaný na overenie; odosielaný ako nosič Bearer v hlavičke `Authorization`. Na získanie kľúča sa prihláste na [firecrawl.dev](https://www.firecrawl.dev) a prejdite na svoj dashboard"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.RmlyZWNyYXdsUmVzdENsaWVudA.scheme.RmlyZWNyYXdsUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

@@ -146,12 +146,20 @@ directories of the module path, in the flat and the split forms, each name with 
 (`cmake/QoreOptionalModuleStamp.cmake`): the stamp is rewritten only when one of the listed paths exists, so that the
 module is rebuilt then, and is left as it is otherwise, also when another file is added to a directory of the module
 path.  After the rebuild the paths of a module that is available are no longer listed, and the stamp is left as it
-is; the stamp records the time of the list, so that a module that is installed again after a rebuild without it is
-seen too.  The directive is looked for in the module's `.qm` and `.qc` files when CMake configures the module: a directive
+is.  The stamp names the present paths with the generation of the list, which the check counts up each time it finds
+another content in the list than in the build before (`<qmod>.optional.stamp.list` holds the SHA-256 digest of the
+content it saw last and the generation): a module that is removed after the rebuild, so that the module is compiled
+again without it, and then installed again, is seen too, as the check saw the list without its paths before that
+compile, which lists them again (qore#8161).  Neither the module's content (it may be installed again unchanged) nor
+the list's time (a compile can give it the second, or the time, of an earlier list) tells that.  A list that a
+compile rewrites with the same content keeps its generation, and the stamp is rewritten only while a path is present,
+when the generation or the present paths change, so that a build that compiles nothing leaves it as it is.  The
+directive is looked for in the module's `.qm` and `.qc` files when CMake configures the module: a directive
 added to a module is taken into account when CMake runs again, and one in a file that an `%include` directive opens
 is not seen.  A module that requires the module is not rebuilt: its depfile lists the source of the module, not its
-`.qmod`, and the loader does not refuse it either (its metadata records only its own failed directives), although it
-was compiled against a module without the optional one; the qmod cache does not supply it then (its entry records
+`.qmod`.  The loader refuses it instead (`AOT-MODULE-STALE`) once the optional module is available, as qcc records
+the failed `%try-module` directives of the module's whole dependency closure in its metadata (#6157), and it was
+compiled against a module without the optional one; the qmod cache does not supply it then either (its entry records
 the optional modules of its dependencies).  The
 paths are absolute (a relative module path entry is resolved against the directory qcc runs in), as the check runs in
 another directory, and the qmod cache stores the list with the module (`qmod-build-cache.md`).  The paths are not in the depfile nor in the fingerprint file: a path that does not

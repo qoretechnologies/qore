@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # test-platform: macos - the dynamic loader's choice of libqore for a program that qcc compiles (LC_RPATH, dyld)
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -7,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires ../QoreBuildTree.qm
 %requires FsUtil
 
@@ -66,11 +68,12 @@ class QccTestLibqoreTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
-    #! returns the output and status of a shell command, with its error output
+    #! returns the output and status of a shell command, with its error output apart from the warnings of the module
+    #! loader and the native compilation trace, which are not output of the command; it runs in its default
+    #! environment
     private hash<auto> run(string cmd) {
-        int rc;
-        string out = backquote(cmd + " 2>&1", \rc);
-        return {"out": out, "status": rc};
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        return {"out": r.out, "status": r.rc};
     }
 
     #! copies the build's qcc and libqore to the decoy directories; the decoy qcc loads the decoy libqore on macOS

@@ -1,0 +1,231 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ImplicitArgvReuseTest
+
+#! issue #5694: the argument lists of map, select and streaming bodies are reused, with the semantics of the AST
+/** The compiled modes allocated and freed a list for the implicit arguments of each element of a map, select,
+    map-select, hash map or streaming operator whose body reads them at run time; they now keep the list of each
+    element that no code kept and reuse it for the next element.  A body that keeps <tt>$$</tt> keeps its list, with
+    its element, and the next element gets a new one; the element is released at the end of its element, before the
+    next element is read, as the AST interpreter releases it; an exception releases it and restores the arguments of
+    the enclosing code; nested operators and other threads use lists of their own.  The destructors of released
+    elements (and of values inside them) run maps, selects, folds and new hash<> bodies while the list is released,
+    also at depth 2, with every spare list in use, and raising an exception: they push and pop lists of their own and
+    save the list being released as the current arguments, which must stay referenced until its release ends; a thread
+    that ends with spare lists frees them.
+
+    implicit-argv-reuse.q runs each case and logs the release of every object, the values that the bodies see and keep,
+    and the objects that were not released exactly once when the case returned.  Its output with the AST interpreter
+    is checked, and it must be the same in every other execution mode, on the IR tier and as AOT executables compiled
+    with -O0 and -O3.
+*/
+class ImplicitArgvReuseTest inherits QUnit::Test {
+    public {
+        #! lines of the output of the AST interpreter that decide the issue
+        const AstLines = (
+            "keep_argv: kept [[it1],[it2],[it3]]; changed [[it1,\"x\"],[it2],[it3]];"
+                " released it1; released it2; released it3; after",
+            "keep_argv_shared: kept [[it1],[it2],[it3]];"
+                " changed [[it1,\"x\"],[it2],[it3]]; released it1; released it2; released it3; after",
+            "keep_some_argv: released it1; released it3; released it4;"
+                " kept [-,[it2],-,-]; released it2; after",
+            "keep_then_reuse: released it2; first [[it1],-]; released it1; released it2;"
+                " second [1,1]; released it1; after",
+            "nested: nested [[10,21,it1],[10,21,it2]]; released it1; released it2; after",
+            "nested_keep: nested [[[1],[2],it1],[[1],[2],it2]]; released it1; released it2; after",
+            "nested_call: released it1; released it2;"
+                " nested [[\"it1/a/0\",\"it1/b/1\"],[\"it2/a/0\",\"it2/b/1\"]]; after",
+            "raises: released it2; released it1; catch BODY argv [\"b\"]; released it1;"
+                " released it2; again [\"it1:0\",\"it2:1\"] argv [\"b\"]; after",
+            "raises_kept: catch BODY; kept [it1,it2]; released it1; released it2; after",
+            "raises_no_handler: released it2; released it1; catch BODY; after",
+            "temps: released t0; released it1; released t1; released it2;"
+                " temps [\"t0-it1\",\"t1-it2\"]; after",
+            "temps_void: released t0; released it1; released t1; released it2; after",
+            "stream_first: released it1; first it2; released it2; after",
+            "stream_any: released it1; released it2; any 1; after",
+            "stream_all: released it1; released it2; all 0; after",
+            "stream_count: released it1; released it2; released it3; count 2; after",
+            "stream_takewhile: released it3; takewhile [it1,it2]; released it1; released it2; after",
+            "stream_takeuntil: released it3; takeuntil [it1,it2]; released it1; released it2; after",
+            "stream_keep: any 1; kept [it1,it2]; released it1; released it2; after",
+            "select_drop: released it1; released it3; select [it2,it4]; released it2; released it4; after",
+            "select_keep: select [it1,it3] kept [it1,it2,it3]; released it1;"
+                " released it2; released it3; after",
+            "map_select: released it2; map_select [[it1],[it3]]; released it1; released it3; after",
+            "hash_map: released it1; released it2; hash_map {it1: 1, it2: 1}; after",
+            "closure: closures made; closure [[it1],[it2]]; released it1; released it2; after",
+            "nothing_element: nothing [1, \"none\", 1]; nothing $1 [1, null, \"x\"]; after",
+            "list_type: values [{a: 1}, 1, \"s\", {a: 1}, 2]; kept [[{a: 1}], [1]]; after",
+            "typed: typed [\"a0\", \"b1\", \"c2\"]; typed select [\"a\", \"c\"];"
+                " typed argv [[\"a\"], [\"b\"], [\"c\"]]; after",
+            "thread: thread [2, 4, 6]; after",
+            "reenter_dtor: released r1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released r2 [2, 4] [2, 3] 6 [3, 4] []; reenter [\"r1\",\"r2\"]; after",
+            "reenter_value: released v1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released v2 [2, 4] [2, 3] 6 [3, 4] []; value [\"v1\",\"v2\"]; after",
+            "reenter_depth2: released d1aa [2, 4] [2, 3] 6 [3, 4] [];"
+                " released d1ab [2, 4] [2, 3] 6 [3, 4] [];"
+                " released d1a [2, 4] [2, 3] 6 [3, 4] [\"d1aa\", \"d1ab\"];"
+                " released d1ba [2, 4] [2, 3] 6 [3, 4] [];"
+                " released d1bb [2, 4] [2, 3] 6 [3, 4] [];"
+                " released d1b [2, 4] [2, 3] 6 [3, 4] [\"d1ba\", \"d1bb\"];"
+                " released d1 [2, 4] [2, 3] 6 [3, 4] [\"d1a\", \"d1b\"]; depth2 [\"d1\"]; after",
+            "reenter_select: released s2 [2, 4] [2, 3] 6 [3, 4] []; select s1,s3;"
+                " released s1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released s3 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released ms1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released ms2 [2, 4] [2, 3] 6 [3, 4] []; map_select [\"ms1\",\"ms2\"];"
+                " released q1 [2, 4] [2, 3] 6 [3, 4] []; released q2 [2, 4] [2, 3] 6 [3, 4] []; any 1; after",
+            "reenter_nested: released o1n1x1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o1n1x2 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o1n1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o1n2x1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o1n2x2 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o1n2 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o2n1x1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o2n1x2 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o2n1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o2n2x1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o2n2x2 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o2n2 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released o2 [2, 4] [2, 3] 6 [3, 4] []; nested [[2,2],[2,2]]; after",
+            "reenter_pool_full: released f1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released f2 [2, 4] [2, 3] 6 [3, 4] [];"
+                " pool_full [[[[[\"f1\"]]]],[[[[\"f2\"]]]]]; released p1 [[[[[\"p1\"]]]]];"
+                " released p2 [[[[[\"p2\"]]]]]; pool_full2 [\"p1\",\"p2\"];"
+                " released h1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released h2 [2, 4] [2, 3] 6 [3, 4] []; pool_full3 [[[[[[0]]]]],[[[[[1]]]]]]; after",
+            "reenter_dtor_raises: released t1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released t2 [2, 4] [2, 3] 6 [3, 4] []; catch DTOR t2;"
+                " released u1 [2, 4] [2, 3] 6 [3, 4] [];"
+                " released u2 [2, 4] [2, 3] 6 [3, 4] []; again [\"u1\",\"u2\"]; after",
+            "thread_pool_exit: thread [[[[[1]]]], [[[[1]]]]]; after",
+        );
+
+        #! the lines of implicit-argv-reuse-dtor.q with the source module and the AST interpreter
+        const DtorLines = (
+            "map: released m1 2 6 0; released m2 2 6 0; map [\"m1\", \"m2\"]",
+            "map_ctx: released c1 2 6 0; released c2 2 6 0; map_ctx [\"c1\", \"c2\"]",
+            "depth2: released d1 2 6 2; released d1a 2 6 2; released d1aa 2 6 0;"
+                " released d1ab 2 6 0; released d1b 2 6 2; released d1ba 2 6 0;"
+                " released d1bb 2 6 0; depth2 [\"d1\"]",
+            "select: released s2 2 6 0; select 2; released s1 2 6 0; released s3 2 6 0",
+            "map_select: released ms1 2 6 0; released ms2 2 6 0; map_select [\"ms1\", \"ms2\"]",
+            "any: released a1 2 6 0; released a2 2 6 0; any True",
+            "call: call 1; released arg 2 6 0",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("implicit argv reuse", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/implicit-argv-reuse.q";
+
+        addTestCase("AST interpreter", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executable -O0", \aotTest(), "-O0");
+        addTestCase("AOT executable -O3", \aotTest(), "-O3");
+        addTestCase("AOT module destructors", \aotModuleDestructorTest());
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter, which the other modes must give
+    private astTest() {
+        string out = ast();
+        list<string> lines = select out.split("\n"), $1;
+        foreach string line in (AstLines) {
+            assertTrue(inlist(line, lines), line);
+        }
+        # no object outlives its case or is released twice in the AST interpreter
+        assertEq(-1, out.find("ERROR:"));
+        # every case runs three times
+        assertEq(3 * AstLines.size(), lines.size());
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = ast();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script)), mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin, script)),
+            ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc and checks that the executable gives the output of the AST interpreter
+    private aotTest(string opt) {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("implicit-argv-reuse-aot-");
+        string exe = dir.path + "/implicit-argv-reuse";
+        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+        assertTrue(is_file(exe), "qcc " + opt + " compiles the script: " + out);
+        assertEq(ast(), ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+    }
+
+    #! returns the output of the script with the AST interpreter
+    private string ast() {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script));
+    }
+
+    #! runs implicit-argv-reuse-dtor.q with ImplicitArgvReuseDtor compiled as an AOT module in every execution mode
+    /** The module's destructors read no implicit argument, so their native code sets no argument context of its own:
+        they run while the list of implicit arguments that holds their object is released by the AST interpreter (a
+        map, select, map-select, streaming operator or the arguments of a call), by the IR interpreter or by native
+        code, and save the thread's current arguments with a reference of their own.  The list must no longer be the
+        current arguments when its release starts, or the reference raised its count from 0 and freed it a second
+        time while its free ran (an assertion in a debug build).  The output must be that of the source module with
+        the AST interpreter.
+    */
+    private aotModuleDestructorTest() {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string dir = get_script_dir();
+        string dtor_script = dir + "/implicit-argv-reuse-dtor.q";
+        string exp = ExecModeHarness::run(sprintf("%s QORE_MODULE_DIR=%s %s --exec-mode=ast %s", env, dir, qore_bin,
+            dtor_script));
+        list<string> lines = select exp.split("\n"), $1;
+        foreach string line in (DtorLines) {
+            assertTrue(inlist(line, lines), line);
+        }
+        assertEq(3 * DtorLines.size(), lines.size());
+
+        TmpDir tmp("implicit-argv-reuse-dtor-");
+        string qmod = tmp.path + "/ImplicitArgvReuseDtor.qmod";
+        string out = ExecModeHarness::run_any(sprintf("%s %s -m -o %s %s/ImplicitArgvReuseDtor.qm", env, qcc_bin,
+            qmod, dir));
+        assertTrue(is_file(qmod), "qcc -m compiles the module: " + out);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(exp, ExecModeHarness::run(sprintf("%s QORE_MODULE_DIR=%s %s --exec-mode=%s %s", env, tmp.path,
+                qore_bin, mode, dtor_script)), "AOT module, " + mode);
+        }
+    }
+}

@@ -1,0 +1,177 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class SharedObjectRefusedChangeTest
+
+#! counts the events that it sees
+class CountingFilter inherits LoggerFilter {
+    public {
+        int evals = 0;
+    }
+
+    int eval(LoggerEvent event) {
+        ++evals;
+        return LoggerFilter::NEUTRAL;
+    }
+}
+
+#! records the messages of the events that it processes
+class RecordingAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor(string name) : LoggerAppenderWithLayout(name, new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages += params;
+        }
+    }
+}
+
+#! a refused change of a shared logger, appender or layout object leaves the object as it was (qore#7950)
+/** The mutators of the logger classes changed the object's internal state before they wrote the member that holds the
+    new value; when the shared-object rule refused that write (SHARED-OBJECT-ERROR for code that a sandbox governs),
+    the internal state referred to the value that the refused write released, and the next use of the object read
+    freed memory (a crash, or an invalid read under valgrind).  Each change below is refused, and the object is then
+    used as before.
+*/
+class SharedObjectRefusedChangeTest inherits QUnit::Test {
+    public {
+        #! the code of a tenant: each function makes a change and returns the error that refuses it
+        const TenantCode = "%new-style
+string sub change(code c) {
+    try {
+        c();
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub add_filter(auto a, auto f, bool top) { return change(sub () { a.addFilter(f, top); }); }
+string sub remove_filter(auto a, auto f) { return change(sub () { a.removeFilter(f); }); }
+string sub remove_all_filters(auto a) { return change(sub () { a.removeAllFilters(); }); }
+string sub set_layout(auto a, auto l) { return change(sub () { a.setLayout(l); }); }
+string sub add_appender(auto lg, auto a) { return change(sub () { lg.addAppender(a); }); }
+string sub remove_appender(auto lg, auto a) { return change(sub () { lg.removeAppender(a); }); }
+string sub remove_all_appenders(auto lg) { return change(sub () { lg.removeAllAppenders(); }); }
+";
+    }
+
+    private {
+        Program tenant;
+    }
+
+    constructor() : QUnit::Test("SharedObjectRefusedChange", "1.0", \ARGV) {
+        tenant = new Program();
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse(TenantCode, "tenant");
+
+        addTestCase("filters", \filtersTest());
+        addTestCase("first filter", \firstFilterTest());
+        addTestCase("layout", \layoutTest());
+        addTestCase("appenders", \appendersTest());
+        addTestCase("unshared objects", \unsharedTest());
+        set_return_value(main());
+    }
+
+    #! returns a shared logger with a shared appender that has one filter
+    private hash<auto> sharedLogger(string name) {
+        RecordingAppender app(name);
+        CountingFilter kept();
+        app.addFilter(kept);
+        app.open();
+        Logger lg(name, LoggerLevel::getLevelInfo());
+        lg.addAppender(app);
+        SandboxManager::shareObject(app);
+        SandboxManager::shareObject(lg);
+        return {"lg": lg, "app": app, "kept": kept};
+    }
+
+    #! logs through the logger and checks that the appender and its filter see the event, as before the change
+    private checkUnchanged(hash<auto> h, string what, int count) {
+        h.lg.info(what);
+        assertEq(count, h.app.messages.size(), what + ": logged");
+        assertEq(what, h.app.messages.last(), what + ": message");
+        assertEq(count, h.kept.evals, what + ": filter");
+        assertEq(1, h.app.getFilters().size(), what + ": filters");
+        assertEq(1, h.lg.getAppenders().size(), what + ": appenders");
+    }
+
+    filtersTest() {
+        hash<auto> h = sharedLogger("filters");
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("add_filter", h.app, new CountingFilter(), False));
+        checkUnchanged(h, "add filter", 1);
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("add_filter", h.app, new CountingFilter(), True));
+        checkUnchanged(h, "add filter at the top", 2);
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("remove_filter", h.app, h.kept));
+        checkUnchanged(h, "remove filter", 3);
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("remove_all_filters", h.app));
+        checkUnchanged(h, "remove all filters", 4);
+        # the trusted code that owns the objects still changes them
+        h.app.removeFilter(h.kept);
+        assertEq(0, h.app.getFilters().size(), "trusted remove");
+    }
+
+    #! an appender with no filters: the list that a refused change creates is released
+    firstFilterTest() {
+        RecordingAppender app("first");
+        app.open();
+        Logger lg("first", LoggerLevel::getLevelInfo());
+        lg.addAppender(app);
+        SandboxManager::shareObject(app);
+        CountingFilter f();
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("add_filter", app, f, False));
+        assertEq(0, app.getFilters().size(), "no filters");
+        lg.info("message");
+        assertEq(("message",), app.messages, "logged");
+        assertEq(0, f.evals, "the refused filter is not used");
+    }
+
+    layoutTest() {
+        hash<auto> h = sharedLogger("layout");
+        LoggerLayout layout = h.app.getLayout();
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("set_layout", h.app, new LoggerLayoutPattern("%m %m")));
+        assertTrue(layout == h.app.getLayout(), "the layout is the same object");
+        checkUnchanged(h, "set layout", 1);
+    }
+
+    appendersTest() {
+        hash<auto> h = sharedLogger("appenders");
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("add_appender", h.lg, new RecordingAppender("other")));
+        checkUnchanged(h, "add appender", 1);
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("remove_appender", h.lg, h.app));
+        checkUnchanged(h, "remove appender", 2);
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("remove_all_appenders", h.lg));
+        checkUnchanged(h, "remove all appenders", 3);
+        # the trusted code that owns the objects still changes them
+        h.lg.removeAllAppenders();
+        assertEq(0, h.lg.getAppenders().size(), "trusted remove");
+    }
+
+    #! the tenant changes objects that are not shared as before
+    unsharedTest() {
+        RecordingAppender app("unshared");
+        Logger lg("unshared", LoggerLevel::getLevelInfo());
+        CountingFilter f();
+        assertEq("changed", tenant.callFunction("add_filter", app, f, False));
+        assertEq("changed", tenant.callFunction("add_appender", lg, app));
+        app.open();
+        lg.info("message");
+        assertEq(("message",), app.messages, "logged");
+        assertEq(1, f.evals, "filter");
+        assertEq("changed", tenant.callFunction("remove_all_filters", app));
+        assertEq("changed", tenant.callFunction("remove_all_appenders", lg));
+        assertEq(0, app.getFilters().size(), "filters removed");
+        assertEq(0, lg.getAppenders().size(), "appenders removed");
+    }
+}

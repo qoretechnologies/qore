@@ -297,7 +297,7 @@ public class GorgiasRestConnection inherits RestClient::RestConnection {
             ),
             "options": RestConnection::ConnectionScheme.options + {
                 "subdomain": <ConnectionOptionInfo>{
-                    "display_name": "Gorgias Subdomain",
+                    "display_name": "Gorgias subdomain",
                     "short_desc": "Your Gorgias account subdomain",
                     "type": "string",
                     "desc": "The subdomain for your Gorgias account.\n\n"

@@ -29,6 +29,9 @@
 #include "QC_ElasticNet.h"
 #include "QC_SparseMatrix.h"
 
+#include <new>
+#include <stdexcept>
+
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclElasticNetResult;
 extern const TypedHashDecl* hashdeclElasticNetModelInfo;
@@ -73,7 +76,7 @@ qclass ElasticNet [arg=QoreElasticNet* enet; ns=Qore::ML; vparent=AbstractMLRegr
     - \c l1_ratio (float): L1/L2 mixing parameter; 0 = pure Ridge, 1 = pure Lasso (default: 0.5)
     - \c fit_intercept (bool): whether to fit an intercept term (default: True)
     - \c normalize (bool): whether to normalize features before fitting (default: False)
-    - \c max_iter (int): maximum number of coordinate descent iterations (default: 1000)
+    - \c max_iter (int): maximum number of coordinate descent iterations; 1 to 2147483647 (default: 1000)
     - \c tol (float): convergence tolerance for relative objective decrease (default: 1e-4)
     - \c warm_start (bool): if True, reuse coefficients from a previous fit() as initialization (default: False)
 
@@ -87,7 +90,7 @@ ElasticNet::constructor(*hash<auto> options) {
     double l1_ratio = 0.5;
     bool fit_intercept = true;
     bool normalize = false;
-    int max_iter = 1000;
+    int64 max_iter = 1000;
     double tol = 1e-4;
     bool warm_start = false;
 
@@ -111,7 +114,7 @@ ElasticNet::constructor(*hash<auto> options) {
         }
         v = options->getKeyValue("max_iter");
         if (!v.isNullOrNothing()) {
-            max_iter = static_cast<int>(v.getAsBigInt());
+            max_iter = v.getAsBigInt();
         }
         v = options->getKeyValue("tol");
         if (!v.isNullOrNothing()) {
@@ -132,9 +135,9 @@ ElasticNet::constructor(*hash<auto> options) {
             "l1_ratio must be between 0 and 1; got %f", l1_ratio);
         return;
     }
-    if (max_iter <= 0) {
+    if (max_iter < 1 || max_iter > INT32_MAX) {
         xsink->raiseException("ML-ELASTICNET-ERROR",
-            "max_iter must be > 0; got %d", max_iter);
+            "max_iter must be 1 to 2147483647; got " QLLD, max_iter);
         return;
     }
     if (tol <= 0.0) {
@@ -144,7 +147,8 @@ ElasticNet::constructor(*hash<auto> options) {
     }
 
     self->setPrivate(CID_ELASTICNET,
-        new QoreElasticNet(alpha, l1_ratio, fit_intercept, normalize, max_iter, tol, warm_start));
+        new QoreElasticNet(alpha, l1_ratio, fit_intercept, normalize, static_cast<int>(max_iter), tol,
+            warm_start));
 }
 
 //! Creates a copy of the ElasticNet
@@ -227,9 +231,7 @@ nothing ElasticNet::fit(list<hash<auto>> data, string target_field) {
         y(i) = target_v.getAsFloat();
     }
 
-    enet->setFieldNames(feat_names);
-    enet->setTargetField(target);
-    enet->fit(X, y, xsink);
+    enet->fit(X, y, xsink, &feat_names, &target);
 }
 
 //! Trains the model on a numeric feature matrix and target vector
@@ -259,17 +261,14 @@ nothing ElasticNet::fitMatrix(list<list<float>> X, list<float> y) {
     @throw ML-ELASTICNET-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<ElasticNetResult> ElasticNet::predict(hash<auto> record) {
-    const std::vector<std::string>& feat_names = enet->getFieldNames();
-    if (feat_names.empty()) {
-        xsink->raiseException("ML-ELASTICNET-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*enet);
+    RowVectorXd point;
+    if (enet->getRecordRow(lk, record, point, "ML-ELASTICNET-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, feat_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return enet->predict(point, xsink);
+    return enet->predictLocked(lk, point, xsink);
 }
 
 //! Predicts target values for multiple rows in matrix form
@@ -400,5 +399,12 @@ nothing ElasticNet::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float
     if (*xsink) {
         return QoreValue();
     }
-    enet->fitSparse(X->getMatrix(), target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        enet->fitSparse(X->getMatrix(), target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-ELASTICNET-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-ELASTICNET-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }

@@ -16,7 +16,7 @@
           "message": "Il timeout di connessione in millisecondi"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Timeout connessione"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Forza un meccanismo di autenticazione SASL specifico invece di selezionarne uno dalla lista dei meccanismi annunciati dal server nel suo messaggio `CAPABILITY`.\n\nLascia questo valore impostato su `auto` a meno che un server non annunci un meccanismo che non può effettivamente completare; la selezione automatica utilizza l'elenco delle capacità letto dopo `STARTTLS` e nuovamente dopo l'accesso, che è l'elenco che riflette effettivamente ciò che la connessione supporta"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "Meccanismo di autenticazione"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Timeout I/O in millisecondi"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Timeout di I/O"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.short_desc": {
@@ -84,7 +84,7 @@
           "message": "La dimensione massima accettata di una singola risposta IMAP in byte.\n\nQuesto limita l'uso della memoria quando si interagisce con un server difettoso o ostile; aumentarlo quando si recuperano messaggi o allegati molto grandi"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
-          "source": "Maximum Response Size",
+          "source": "Maximum response size",
           "message": "Dimensione massima della risposta"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Un token di tipo OAuth2 da usare per l'autenticazione.\n\nQuando impostato, la connessione si autentica con un meccanismo SASL basato su token ( `XOAUTH2` o `OAUTHBEARER` ) invece di una password, come richiesto dai provider che hanno dismesso gli accessi con password.\n\n**Richiede l'opzione `username`** e è in conflitto con l'opzione `password`. I token di accesso scadono; aggiornarli sulla connessione invece di affidarsi a un token catturato una volta"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Token di autorizzazione"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - the checks compile modules with qcc and run the interpreter in child processes
-# test-platform: macos - qcc compiles the module to native code and the interpreter loads it as a binary module
 
 %modern
 %no-child-restrictions
@@ -9,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTModuleDelClosureTest
@@ -53,8 +53,18 @@ class AOTModuleDelClosureTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     private write(string path, string body) {
@@ -494,7 +504,7 @@ printf(\"value=%%d\\n\", AotScriptDel::value());
 ", dir));
         # the reference: the interpreter and the source module
         unlink(marker);
-        string expected = run(sprintf("%s %s -b %s", env(), qore_bin, script));
+        string expected = runProgram(sprintf("%s %s -b %s", env(), qore_bin, script), "interpreter");
         assertEq("value=42\n", expected, "interpreter output");
         assertEq("del\n", is_file(marker) ? ReadOnlyFile::readTextFile(marker) : "", "the source module's del closure ran");
 
@@ -505,7 +515,7 @@ printf(\"value=%%d\\n\", AotScriptDel::value());
             string out = run(sprintf("%s %s %s -o %s %s", env(), qcc_bin, opt, exe, script));
             assertTrue(is_file(exe), "executable compiled with " + opt + ": " + out);
             unlink(marker);
-            string result = run(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, exe));
+            string result = runProgram(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, exe), "executable " + opt);
             assertEq(expected, result, "output of the executable with " + opt);
             assertEq("del\n", is_file(marker) ? ReadOnlyFile::readTextFile(marker) : "",
                 "the del closure of the embedded local module runs with " + opt + ": " + result);
@@ -529,7 +539,7 @@ printf(\"value=%%d\\n\", AotScriptDel::value());
 printf(\"value=%%d\\n\", AotScrA::value());
 ", dir));
         unlink(marker);
-        string expected = run(sprintf("%s %s -b %s", env(), qore_bin, script));
+        string expected = runProgram(sprintf("%s %s -b %s", env(), qore_bin, script), "interpreter");
         assertEq("value=2\n", expected, "interpreter output");
         foreach string opt in ("-O0", "-O3") {
             string exe = dir + "/script" + opt;
@@ -537,7 +547,7 @@ printf(\"value=%%d\\n\", AotScrA::value());
             string out = run(sprintf("%s %s %s -o %s %s", env(), qcc_bin, opt, exe, script));
             assertTrue(is_file(exe), "executable compiled with " + opt + ": " + out);
             unlink(marker);
-            string result = run(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, exe));
+            string result = runProgram(sprintf("LD_LIBRARY_PATH=%s %s -b", libqore_dir, exe), "executable " + opt);
             assertEq(expected, result, "output of the executable with " + opt);
             assertEq("AotScrA\nAotScrB\n", is_file(marker) ? ReadOnlyFile::readTextFile(marker) : "",
                 "the closure of AotScrA runs before that of AotScrB with " + opt + ": " + result);

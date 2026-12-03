@@ -255,12 +255,12 @@ printf(\"trusted read: %s\\n\", trusted.callFunction(\"read\", data));
 
     sourcePathTest() {
         string path = sourceIn(other_dir);
-        checkGoverned(run("sandboxed", path, empty_dir), True, True);
+        checkGoverned(run("sandboxed", path, empty_dir), True);
     }
 
     sourceRestrictedPathTest() {
         string path = sourceIn(other_dir);
-        checkGoverned(run("restricted-only", path, empty_dir), False, True);
+        checkGoverned(run("restricted-only", path, empty_dir), False);
     }
 
     sourceShadowTest() {
@@ -335,16 +335,16 @@ printf(\"trusted read: %s\\n\", trusted.callFunction(\"read\", data));
     }
 
     #! A module that sandboxed or restricted code loaded by path
-    /** Its initialization belongs to the loader's sandbox, if any; it is parsed with the loader's parse defines, and
-        it does not satisfy trusted code, which would otherwise use a module and its state chosen by that code
+    /** Its initialization belongs to the loader's sandbox, if any; it is parsed with its own parse defines only, not
+        with the loader's, from source as from its compiled module (qore#5810), and it does not satisfy trusted code,
+        which would otherwise use a module and its state chosen by that code
 
         @param out the child's output
         @param sandboxed if the loader is sandboxed
-        @param source if the module was loaded from source, so that the loader's parse defines apply
     */
-    private checkGoverned(string out, bool sandboxed, bool source) {
+    private checkGoverned(string out, bool sandboxed) {
         assertLines((sprintf("loader staticSandboxed: %y", sandboxed), sprintf("loader initSandboxed: %y", sandboxed),
-            sprintf("loader loaderDefine: %y", source)), out);
+            "loader loaderDefine: False"), out);
         assertRegex("^trusted load: LOAD-MODULE-ERROR: cannot use module 'ModuleInitProbe' \\(.*" + ModuleName
             + "\\.qmo?d?\\): it was loaded from outside the module path by code that a sandbox governs or whose "
             "functional domains are restricted", ModuleInitProvenanceTest::line("trusted load:", out) ?? "", out);

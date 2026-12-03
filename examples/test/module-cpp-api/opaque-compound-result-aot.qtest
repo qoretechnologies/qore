@@ -1,0 +1,37 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - checks value transfers in executables compiled by qcc
+# test-platform: macos - AOT code generation and linking of native module arguments and local variable caches
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class OpaqueCompoundResultAotTest
+
+class OpaqueCompoundResultAotTest inherits QUnit::Test {
+    constructor() : Test("compiled opaque value transfers", "1.0", \ARGV) {
+        addTestCase("qcc -O0", sub () { check(0); });
+        addTestCase("qcc -O3", sub () { check(3); });
+        set_return_value(main());
+    }
+
+    private check(int opt) {
+        string qcc = TestInterpreter::qcc_compiler();
+        TmpDir tmp("qore-opaque-transfer-");
+        string program = tmp.path + "/opaque";
+        string source = get_script_dir() + "/opaque-compound-result.qtest";
+        string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", quote(qcc), opt, quote(program), quote(source)));
+        assertTrue(is_file(program), output);
+        hash<ExecModeHarness::ModeRunResult> run = ExecModeHarness::run_command(quote(program), NOTHING, NOTHING);
+        assertEq(0, run.rc, run.out);
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

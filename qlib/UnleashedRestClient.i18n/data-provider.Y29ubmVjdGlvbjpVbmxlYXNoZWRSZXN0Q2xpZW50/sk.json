@@ -36,7 +36,7 @@
           "message": "Váš kľúč API Unleashed používaný na výpočet podpisov HMAC-SHA256.\n\n**Ak chcete získať váš kľúč API:**\n1. Prihláste sa do Unleashed ako vlastník účtu\n2. Prejdite na Nastavenia > Integrácia > Prístup k rozhraniu API\n3. Skopírujte váš **kľúč API**\n\n**Poznámka:** K prístupu k údajom o rozhraní API má prístup len vlastník účtu.\nUchovávajte váš kľúč API v bezpečí – poskytuje plný prístup k rozhraniu vášho účtu."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

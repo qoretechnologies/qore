@@ -1604,6 +1604,59 @@ binary DataFrame::toArrowIpc() [flags=RET_VALUE_ONLY] {
     return df->toArrowIpc(xsink);
 }
 
+//! Returns the statistics of Arrow's default memory pool, or of the memory pool of the backend given
+/** @param backend the name of an Arrow memory pool backend, as returned by
+    @ref Qore::DataFrame::DataFrame::getArrowMemoryBackends() "DataFrame::getArrowMemoryBackends()"; if omitted,
+    the statistics of Arrow's default memory pool are returned; Arrow creates the global pool of a backend when it
+    is first used, so asking for the statistics of the \c "jemalloc" or \c "mimalloc" pool creates that pool (and
+    initializes its allocator) if nothing has used it yet; the pool and its allocator, with the memory it caches,
+    last for the rest of the process
+
+    The module allocates every Arrow and Parquet buffer (by
+    @ref Qore::DataFrame::DataFrame::readParquet() "DataFrame::readParquet()",
+    @ref Qore::DataFrame::DataFrame::writeParquet() "DataFrame::writeParquet()",
+    @ref Qore::DataFrame::DataFrame::fromArrowIpc() "DataFrame::fromArrowIpc()" and
+    @ref Qore::DataFrame::DataFrame::toArrowIpc() "DataFrame::toArrowIpc()") from Arrow's default memory pool; see
+    @ref dataframe_arrow_memory_pool.
+
+    @return the statistics of the pool; the pools and their counters are those of the whole process
+
+    @par Example:
+    @code{.py}
+    hash<ArrowMemoryPoolInfo> info = DataFrame::getArrowMemoryPoolInfo();
+    printf("Arrow allocates from %s: %d bytes in use, %d at most\n", info.backend, info.bytes_allocated,
+        info.max_memory);
+    @endcode
+
+    @throw DATAFRAME-ERROR if the Arrow library does not support the backend given
+
+    @note The process-wide pools count the allocations of every Program in the process, so this method is external
+    information (@ref Qore::PO_NO_EXTERNAL_INFO)
+
+    @since dataframe 1.0
+*/
+static hash<ArrowMemoryPoolInfo> DataFrame::getArrowMemoryPoolInfo(*string backend) [flags=RET_VALUE_ONLY;dom=EXTERNAL_INFO] {
+    return QoreDataFrame::getArrowMemoryPoolInfo(backend, xsink);
+}
+
+//! Returns the names of the memory pool backends that the Arrow library supports
+/** @return the names of the memory pool backends that the Arrow library was built with, of \c "jemalloc",
+    \c "mimalloc" and \c "system"
+
+    @par Example:
+    @code{.py}
+    printf("Arrow memory pool backends: %y\n", DataFrame::getArrowMemoryBackends());
+    @endcode
+
+    @note This is information about the build of the Arrow library, so this method is external information
+    (@ref Qore::PO_NO_EXTERNAL_INFO)
+
+    @since dataframe 1.0
+*/
+static list<string> DataFrame::getArrowMemoryBackends() [flags=CONSTANT;dom=EXTERNAL_INFO] {
+    return QoreDataFrame::getArrowMemoryBackends();
+}
+
 //! Reads a Parquet file into a new DataFrame
 /** @param path the Parquet file path
     @param options optional ParquetReadOptions hash:

@@ -1,0 +1,69 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a debugger that attaches while a function split before its JIT compilation (qore#6379) runs gets the step events of
+# the statements of its helpers (see JitDebugStep.qtest for the attach while native code runs): the test compares the
+# lines of the steps (the statements marked "### STEP") with those of the IR tier
+
+%allow-debugger
+
+class StepRecorder inherits DebugProgram {
+    public {
+        list<int> step_lines = ();
+        #! the functions of the call stack at the steps
+        hash<string, bool> step_functions = {};
+    }
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugDetach;
+    }
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        if (sid) {
+            *hash<auto> loc = pgm.getStatementIdInfo(sid);
+            if (loc.start_line) {
+                push step_lines, loc.start_line;
+            }
+        }
+        rs = DebugStep;
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {
+    }
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+    }
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {
+    }
+}
+
+our StepRecorder dbg = new StepRecorder();
+our ProgramControl pc = ProgramControl::getProgram();
+
+#! attaches the debugger in its body when \a attach is set, then runs statements in its helpers
+string sub stepped(int a, bool attach) {
+    if (attach) {
+        dbg.addProgram(pc);
+    }
+    string s1 = sprintf("v=%d", a);                  ### STEP
+    string s2 = s1 + "-end";                          ### STEP
+    list<int> ls = (a, a + 1, a + 2);                 ### STEP
+    string s3 = s2 + sprintf(":%d", ls.size());       ### STEP
+    int b = a + 1;                                    ### STEP
+    b++;                                              ### STEP
+    if (b > 1) {                                      ### STEP
+        b += 2;                                       ### STEP
+    }
+    if (attach) {
+        dbg.removeProgram(pc);
+    }
+    return sprintf("%s:%d", s3, b);
+}
+
+# the first call has the function compiled to native code (in --exec-mode=jit and tiered)
+printf("RESULT0:%s\n", stepped(1, False));
+printf("RESULT:%s\n", stepped(1, True));
+printf("STEPLINES:%y\n", dbg.step_lines);

@@ -16,7 +16,7 @@
           "message": "Čas, po který čekat na navázání spojení, odesíláno jako možnost URI `connectTimeoutMS`."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Časový limit připojení"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Název, který tento klient hlásí serveru, odesíláno jako možnost URI `appName`.\n\nAtlas zobrazuje jej u každé operace v monitorování clusteru, což umožňuje rozlišit zatížení jedné aplikace od jiné. Ve výchozím stavu je `qore-mongodb`, pokud tato možnost ani URL nenastaví jinak."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.display_name": {
-          "source": "Application Name",
+          "source": "Application name",
           "message": "Název aplikace"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXBwbmFtZQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Databáze obsahující přihlašovací údaje uživatele, odesíláno jako možnost URI `authSource`.\n\nAtlas ukládá uživatele databáze v `admin`, což je také to, co server předpokládá, pokud není tato možnost nastavena; nastavujte ji pouze v případě, že jsou přihlašovací údaje uloženy jinde."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.display_name": {
-          "source": "Authentication Database",
+          "source": "Authentication database",
           "message": "Databáze pro ověření"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.YXV0aHNvdXJjZQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Databáze používaná, když akce nepopisuje žádnou, a výchozí databáze pro ověření, pokud není nastaveno `authsource`."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.display_name": {
-          "source": "Default Database",
+          "source": "Default database",
           "message": "Výchozí databáze"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.ZGF0YWJhc2U.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Čas, po který čekat na odpověď při připojení, odeslaný jako možnost URI `socketTimeoutMS`.\n\nToto je jediný časový limit, který omezuje server, který dokončil TCP handshake a pak přestane odpovídat – zavěšený `mongod`, firewall, který ztrácí připojení, zastaralá NAT mapa, pozastavený kontejner – protože `connect_timeout` a `server_selection_timeout` již skončily v okamžiku, kdy se čeká na odpověď.\n\n**Platí pro každou operaci klienta**, proto musí být delší než nejpomalejší dotaz, který se očekává; pro omezení monitorovacího pingů nastavte `ping_timeout` místo snížení tohoto času."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.display_name": {
-          "source": "Socket Timeout",
+          "source": "Socket timeout",
           "message": "Časový limit připojení"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c29ja2V0X3RpbWVvdXQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Do jak dlouho čekat na nalezení vhodného serveru, odesláno jako možnost `serverSelectionTimeoutMS` URI.\n\nToto je časový limit, na který se připojení k nedostupnému clusteru ve skutečnosti čeká, protože ovladač vybere server předtím, než se připojí k němu."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.display_name": {
-          "source": "Server Selection Timeout",
+          "source": "Server selection timeout",
           "message": "Časový limit výběru serveru"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.c2VydmVyX3NlbGVjdGlvbl90aW1lb3V0.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Horní mez pro jedno připojení ping.\n\nPing běží bez dozoru, na časovači, v vlákně, které něco jiného čeká, takže je omezené nezávisle na časových mezích platných pro operace s daty: klient, který ping používá, omezuje `connectTimeoutMS`, `serverSelectionTimeoutMS` a `socketTimeoutMS` na tuto hodnotu, bez ohledu na URL nebo ostatní možnosti, a klient vrácený pro operace s daty zůstává nezměněn."
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.display_name": {
-          "source": "Ping Timeout",
+          "source": "Ping timeout",
           "message": "Časový limit pingu"
         },
         "connection.TW9uZ29EYkRhdGFQcm92aWRlcg.scheme.TW9uZ29EYkNvbm5lY3Rpb24.option.cGluZ190aW1lb3V0.short_desc": {

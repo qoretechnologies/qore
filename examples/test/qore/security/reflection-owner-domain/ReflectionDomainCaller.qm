@@ -1,0 +1,150 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# module code that makes calls through the reflection API, for ../reflection-owner-domain.qtest (qore#8073); each
+# function returns the result or the error
+
+%modern
+
+module ReflectionDomainCaller {
+    version = "1.0";
+    desc = "a module for reflection-owner-domain.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+%requires reflection
+%requires restrictedbuiltinprobe
+
+public namespace ReflectionDomainCaller {
+    #! the error code of a refused call
+    public const Refused = "INVALID-FUNCTION-ACCESS";
+
+    #! calls a static method of a class of a Program through the reflection API
+    public auto sub staticCall(Program p, string cls, string m) {
+        try {
+            return Class::forName(p, cls).getStaticMethod(m).call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls a static method of a class of a Program through the reflection API with an argument list
+    public auto sub staticCallArgs(Program p, string cls, string m) {
+        try {
+            return Class::forName(p, cls).getStaticMethod(m).callArgs();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls a method of an object of a class of a Program through the reflection API
+    public auto sub normalCall(Program p, string cls, object o, string m) {
+        try {
+            return Class::forName(p, cls).getNormalMethod(m).call(o);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! creates an object of a class of a Program with the reflection API's constructor method; returns True or the
+    #! error
+    public auto sub constructorCall(Program p, string cls, softlist<auto> args) {
+        try {
+            return exists Class::forName(p, cls).getConstructorMethod().callArgs(args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! creates an object of a class of a Program with Class::newObjectArgs(); returns True or the error
+    public auto sub newObject(Program p, string cls, softlist<auto> args) {
+        try {
+            return exists Class::forName(p, cls).newObjectArgs(args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls the first variant of a method of an object through a class reflection object of the object
+    public auto sub objectVariantCall(object o, string m) {
+        try {
+            return cast<NormalMethodVariant>(Class::getClass(o).getNormalMethod(m).getVariants()[0]).call(o);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls a method of an object through a class reflection object of the object, with the variant selected for
+    #! the arguments
+    public auto sub objectCall(object o, string m) {
+        try {
+            return Class::getClass(o).getNormalMethod(m).call(o);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls the static method that it is given
+    public auto sub callStaticHandle(StaticMethod m) {
+        try {
+            return m.call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls a function of a Program through the reflection API
+    public auto sub functionCall(Program p, string f) {
+        try {
+            return Function::forName(p, f).call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls a static method of a class that this module's own Program owns through the reflection API
+    public auto sub ownStaticCall(string m) {
+        try {
+            return Class::forName(getOwnClass()).getStaticMethod(m).call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! creates an object of a class that this module's own Program owns and calls a method of it through the
+    #! reflection API
+    public auto sub ownNormalCall(string m) {
+        try {
+            Class c = Class::forName(getOwnClass());
+            return c.getNormalMethod(m).call(c.newObject());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+#! the class of this module's own Program, which it adds on first use
+class OwnClassHolder {
+    private:internal {
+        static Mutex lock();
+        static bool added;
+    }
+
+    #! returns the path of the class
+    static string get() {
+        lock.lock();
+        on_exit lock.unlock();
+        if (!added) {
+            RestrictedBuiltinProbe::addOwnedClass("ModuleOwned");
+            added = True;
+        }
+        return "RestrictedBuiltinProbe::ModuleOwned";
+    }
+}
+
+#! returns the path of a class that this module's own Program owns
+string sub getOwnClass() {
+    return OwnClassHolder::get();
+}

@@ -11,6 +11,8 @@
 #include "qore/Qore.h"
 #include "QC_DDM.h"
 
+#include <limits>
+
 //! DDM (Drift Detection Method) drift detector for monitoring classifier accuracy
 /** Monitors the error rate of a classification model by tracking the running
     error rate and its standard deviation. When the error rate increases
@@ -71,21 +73,24 @@ qclass DDM [arg=QoreDDM* ddm; ns=Qore::ML; flags=final];
 //! Creates a DDM drift detector
 /** @param options optional hash with:
     - \c min_instances (int): minimum number of observations before testing for
-      drift (default 30). Must be >= 1.
+      drift (default 30); 1 to 2147483647.
     - \c warning_threshold (float): number of standard deviations above the
       minimum for a warning signal (default 2.0). Must be > 0.
     - \c drift_threshold (float): number of standard deviations above the
       minimum for drift detection (default 3.0). Must be > 0 and greater than
       \c warning_threshold.
+
+    @throw ML-DDM-ERROR \c min_instances is outside 1 to 2147483647, or a threshold is not a number greater than 0, or
+    \c warning_threshold is not less than \c drift_threshold
 */
 DDM::constructor(*hash<auto> options) {
-    int min_instances = 30;
+    int64 min_instances = 30;
     double warning_threshold = 2.0;
     double drift_threshold = 3.0;
     if (options) {
         QoreValue v = options->getKeyValue("min_instances");
         if (!v.isNullOrNothing()) {
-            min_instances = (int)v.getAsBigInt();
+            min_instances = v.getAsBigInt();
         }
         v = options->getKeyValue("warning_threshold");
         if (!v.isNullOrNothing()) {
@@ -96,28 +101,30 @@ DDM::constructor(*hash<auto> options) {
             drift_threshold = v.getAsFloat();
         }
     }
-    if (min_instances < 1) {
+    // min_instances is checked as a 64-bit value before it is stored as an int (qore#7853)
+    if (min_instances < 1 || min_instances > std::numeric_limits<int>::max()) {
         xsink->raiseException("ML-DDM-ERROR",
-            "min_instances must be >= 1, got %d", min_instances);
+            "min_instances must be 1 to %d, got " QLLD, std::numeric_limits<int>::max(), min_instances);
         return;
     }
-    if (warning_threshold <= 0) {
+    // a threshold that is not a number is refused (qore#7852)
+    if (!(warning_threshold > 0)) {
         xsink->raiseException("ML-DDM-ERROR",
             "warning_threshold must be > 0, got %f", warning_threshold);
         return;
     }
-    if (drift_threshold <= 0) {
+    if (!(drift_threshold > 0)) {
         xsink->raiseException("ML-DDM-ERROR",
             "drift_threshold must be > 0, got %f", drift_threshold);
         return;
     }
-    if (warning_threshold >= drift_threshold) {
+    if (!(warning_threshold < drift_threshold)) {
         xsink->raiseException("ML-DDM-ERROR",
             "warning_threshold (%f) must be less than drift_threshold (%f)",
             warning_threshold, drift_threshold);
         return;
     }
-    self->setPrivate(CID_DDM, new QoreDDM(min_instances, warning_threshold, drift_threshold));
+    self->setPrivate(CID_DDM, new QoreDDM(static_cast<int>(min_instances), warning_threshold, drift_threshold));
 }
 
 //! DDM objects cannot be copied
@@ -128,7 +135,8 @@ DDM::copy() {
 }
 
 //! Adds a prediction result to the detector
-/** @param value 0.0 for a correct prediction, 1.0 for an error
+/** @param value 0.0 for a correct prediction, 1.0 for an error; any other value, including one that is not a
+    number, counts as an error
     @return True if concept drift was detected after adding this value
 */
 bool DDM::add(float value) {

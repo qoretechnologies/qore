@@ -40,7 +40,7 @@ class AbstractPollableIoObjectPlaceholder {
 //! This interfaces declares that the inheriting class supports a pollable file descriptor
 /** @since %Qore 1.12
 */
-qclass AbstractPollableIoObject [arg=AbstractPollableIoObjectPlaceholder* pollable; ns=Qore];
+qclass AbstractPollableIoObject [arg=AbstractPollableIoObjectPlaceholder* pollable; ns=Qore; flags=noQoreValues];
 
 //! Returns a pollable file / socket / I/O descriptor
 /** @return a pollable file / socket / I/O descriptor

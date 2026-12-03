@@ -787,11 +787,61 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
     // operand of: the AST interpreter's operator holds the element (ValueOptionalRefHolder) and releases it when the
     // exception unwinds the operator, after the temporaries of the expression that raised (qore#5670)
     std::vector<uint8_t> loop_elements(groups.size(), 0);
+    // the elements of functional operators that their code gets as the implicit argument at run time (an operator
+    // over a list reads them from it, PushImplicitArg), which the operator holds as it holds an iterator's
+    std::vector<uint8_t> elements(groups.size(), 0);
+    // the values of the implicit arguments, which the code borrows from the argument list
+    std::vector<uint8_t> implicit_args(groups.size(), 0);
+    bool phis = false;
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
             if (inst->opcode == QoreIROpcode::IteratorNext && inst->result.isValid()
                     && inst->result.id < loop_elements.size()) {
                 loop_elements[inst->result.id] = 1;
+                elements[inst->result.id] = 1;
+            } else if (inst->opcode == QoreIROpcode::PushImplicitArg && !inst->operands.empty()
+                    && inst->operands[0].isValid() && inst->operands[0].id < elements.size()) {
+                elements[inst->operands[0].id] = 1;
+            } else if (inst->opcode == QoreIROpcode::LoadImplicitArg && inst->result.isValid()
+                    && inst->result.id < implicit_args.size()) {
+                implicit_args[inst->result.id] = 1;
+            } else if (inst->opcode == QoreIROpcode::Phi) {
+                phis = true;
+            }
+        }
+    }
+    // a Phi that gives an element or an implicit argument, and at least one element (($2 ?? $1).n), is the element
+    // too: the AST interpreter's ?? and ?: operators give the value that they choose as their operand gives it, which
+    // the operator and the argument list hold, so a member read holds no receiver of its own, and the element is
+    // released when the exception unwinds the operator, before its partial result and its source, as a loop element
+    // is; given the class of a receiver, the frame released it after them (qore#8006)
+    for (bool changed = phis; changed;) {
+        changed = false;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (inst->opcode != QoreIROpcode::Phi || !inst->result.isValid()
+                        || inst->result.id >= elements.size() || elements[inst->result.id]) {
+                    continue;
+                }
+                bool element = false;
+                bool borrowed = true;
+                for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(inst.get())->incoming) {
+                    if (!inc.value.isValid() || inc.value.id >= elements.size()) {
+                        borrowed = false;
+                        break;
+                    }
+                    if (elements[inc.value.id]) {
+                        element = true;
+                    } else if (!implicit_args[inc.value.id]) {
+                        borrowed = false;
+                        break;
+                    }
+                }
+                if (element && borrowed) {
+                    elements[inst->result.id] = 1;
+                    loop_elements[inst->result.id] = 1;
+                    changed = true;
+                }
             }
         }
     }
@@ -946,7 +996,8 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
             }
             if (inst->exception_target) {
                 enqueue(inst->exception_target);
-            } else if (!state.empty()) {
+            }
+            if (!state.empty()) {
                 open.emplace(inst, state);
             }
         }
@@ -1661,8 +1712,9 @@ static bool qore_ir_is_non_overridable_method_call(const QoreIRInstruction& inst
     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_FINAL_METHOD_DEVIRTUALIZATION")) {
         return false;
     }
+    // a final variant, or a private:internal one, which is never called virtually (qore#7798)
     const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
-    return method_variant && method_variant->isFinal();
+    return method_variant && method_variant->isNonOverridable();
 }
 
 static bool qore_ir_is_read_only_list_use(const QoreIRInstruction& inst,
@@ -1973,7 +2025,12 @@ bool qore_ir_compute_function_effect_summaries(
                         || (inst->opcode == QoreIROpcode::Invoke
                             && static_cast<const QoreIRInvokeInstruction*>(inst)
                                 ->invoke_opcode == QoreIROpcode::CallClosureDirect)))) {
-                    if (has_ref_args || !callee) {
+                    // a builtin of the DEBUGGER domain can set the caller's variables by name
+                    // (set_local_var_value(), set_thread_var_value(), Program::setThreadVarValue()), which no static
+                    // write records: native code that keeps a top-level local variable across the call reloads it
+                    // (qore#2685)
+                    if (has_ref_args || !callee
+                            || (!callee->isUser() && (callee->getFunctionality() & QDOM_DEBUGGER))) {
                         effect.local_may_invalidate = true;
                         effect.local_may_modify_runtime_locals = true;
                         effect.local_modified_runtime_locals.clear();
@@ -2404,6 +2461,10 @@ void qore_ir_visit_successors(const QoreIRInstruction& inst, const QoreIRBlockVi
     };
 
     switch (inst.opcode) {
+        case QoreIROpcode::Throw:
+        case QoreIROpcode::Rethrow:
+            visit(static_cast<const QoreIRThrowInstruction&>(inst).dismiss_target);
+            break;
         case QoreIROpcode::Br:
             visit(static_cast<const QoreIRBranchInstruction&>(inst).target);
             break;
@@ -2646,74 +2707,265 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
     // the dominators are computed over the normal and the exception edges of the blocks that run, so that a block
     // that the end of a catch block flows into (the block after a try statement) is not dominated by the blocks of
     // the try block, which an exception can leave early (issue #6334); dominates() still answers only for the blocks
-    // in reachable
-    const size_t word_count = (blocks.size() + 63) / 64;
-    dominators.assign(blocks.size(), std::vector<uint64_t>(word_count, 0));
-    for (size_t block_id = 0; block_id < blocks.size(); ++block_id) {
-        if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
-            cancelled = true;
-            return;
-        }
-        if (!runs[block_id]) {
-            if (word_count) {
-                dominators[block_id][block_id / 64] |= uint64_t(1) << (block_id % 64);
-            }
-            continue;
-        }
-        if (block_id == 0) {
-            dominators[block_id][0] = 1;
-            continue;
-        }
-        for (size_t candidate = 0; candidate < blocks.size(); ++candidate) {
-            if (runs[candidate]) {
-                dominators[block_id][candidate / 64] |= uint64_t(1) << (candidate % 64);
-            }
-        }
-    }
+    // in reachable.
+    // Use Semi-NCA (Georgiadis 2005) + dominator-tree DFS intervals: near-linear in practice, quadratic worst case;
+    // handles high-fan-in catch entries (e.g. thousands of blocks inside a try body with exception edges to one catch
+    // block), O(B) space, O(1) dominates() queries, and iterative DFS to avoid call-stack overflow (qore#8322).
+    idom.assign(blocks.size(), SIZE_MAX);
+    dom_tin.assign(blocks.size(), 0);
+    dom_tout.assign(blocks.size(), 0);
+    if (!blocks.empty() && runs[0]) {
+        // Step 1: Iterative DFS preorder numbering over normal + exception edges starting from block 0 (1-based).
+        std::vector<size_t> dfs_num(blocks.size(), 0);
+        std::vector<size_t> vertex;
+        vertex.reserve(blocks.size() + 1);
+        vertex.push_back(SIZE_MAX); // 1-based sentinel
+        std::vector<size_t> dfs_parent;
+        dfs_parent.reserve(blocks.size() + 1);
+        dfs_parent.push_back(0);
 
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (size_t block_id = 1; block_id < blocks.size(); ++block_id) {
+        struct DfsFrame {
+            size_t block;
+            size_t dfs_id;
+            size_t next_norm;
+            size_t next_exc;
+        };
+        std::vector<DfsFrame> stack;
+        stack.reserve(blocks.size());
+        dfs_num[0] = 1;
+        vertex.push_back(0);
+        dfs_parent.push_back(0);
+        stack.push_back({0, 1, 0, 0});
+        while (!stack.empty()) {
             if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                 cancelled = true;
                 return;
             }
-            if (!runs[block_id]) {
-                continue;
-            }
-            std::vector<uint64_t> next(word_count, std::numeric_limits<uint64_t>::max());
-            bool saw_predecessor = false;
-            auto meet = [&](size_t predecessor) {
-                if (!runs[predecessor]) {
-                    return;
+            DfsFrame& f = stack.back();
+            size_t next_block = SIZE_MAX;
+            while (f.next_norm < successors[f.block].size()) {
+                size_t succ = successors[f.block][f.next_norm++];
+                if (runs[succ] && dfs_num[succ] == 0) {
+                    next_block = succ;
+                    break;
                 }
-                saw_predecessor = true;
-                for (size_t word = 0; word < word_count; ++word) {
-                    next[word] &= dominators[predecessor][word];
+            }
+            if (next_block == SIZE_MAX) {
+                while (f.next_exc < exception_successors[f.block].size()) {
+                    size_t succ = exception_successors[f.block][f.next_exc++];
+                    if (runs[succ] && dfs_num[succ] == 0) {
+                        next_block = succ;
+                        break;
+                    }
                 }
-            };
-            for (size_t predecessor : predecessors[block_id]) {
-                meet(predecessor);
             }
-            for (size_t predecessor : exception_predecessors[block_id]) {
-                meet(predecessor);
-            }
-            if (!saw_predecessor) {
-                std::fill(next.begin(), next.end(), 0);
-            }
-            next[block_id / 64] |= uint64_t(1) << (block_id % 64);
-            if (next != dominators[block_id]) {
-                dominators[block_id] = std::move(next);
-                changed = true;
+            if (next_block != SIZE_MAX) {
+                size_t id = vertex.size();
+                dfs_num[next_block] = id;
+                vertex.push_back(next_block);
+                dfs_parent.push_back(f.dfs_id);
+                stack.push_back({next_block, id, 0, 0});
+            } else {
+                stack.pop_back();
             }
         }
+
+        const size_t num_nodes = vertex.size() - 1;
+        // Step 2: Semidominators in reverse DFS order using path-compressed ancestor forest (iterative eval).
+        std::vector<size_t> semi(num_nodes + 1);
+        std::vector<size_t> label(num_nodes + 1);
+        std::vector<size_t> ancestor(num_nodes + 1, 0);
+        for (size_t i = 1; i <= num_nodes; ++i) {
+            semi[i] = i;
+            label[i] = i;
+        }
+        std::vector<size_t> comp_stack;
+        auto eval = [&](size_t v) -> size_t {
+            if (ancestor[v] == 0) {
+                return label[v];
+            }
+            comp_stack.clear();
+            size_t cur = v;
+            while (ancestor[ancestor[cur]] != 0) {
+                comp_stack.push_back(cur);
+                cur = ancestor[cur];
+            }
+            for (size_t i = comp_stack.size(); i-- > 0;) {
+                size_t node = comp_stack[i];
+                size_t par = ancestor[node];
+                if (semi[label[par]] < semi[label[node]]) {
+                    label[node] = label[par];
+                }
+                ancestor[node] = ancestor[par];
+            }
+            if (semi[label[ancestor[v]]] < semi[label[v]]) {
+                label[v] = label[ancestor[v]];
+            }
+            return label[v];
+        };
+
+        for (size_t w = num_nodes; w >= 2; --w) {
+            if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                cancelled = true;
+                return;
+            }
+            size_t b = vertex[w];
+            size_t s = dfs_parent[w];
+            auto consider_pred = [&](size_t pred) {
+                size_t p = dfs_num[pred];
+                if (p == 0 || p == w) {
+                    return;
+                }
+                size_t cand = (p < w) ? p : semi[eval(p)];
+                if (cand < s) {
+                    s = cand;
+                }
+            };
+            size_t pred_count = 0;
+            for (size_t pred : predecessors[b]) {
+                if (++pred_count % 256 == 0
+                        && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                    cancelled = true;
+                    return;
+                }
+                consider_pred(pred);
+            }
+            for (size_t pred : exception_predecessors[b]) {
+                if (++pred_count % 256 == 0
+                        && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                    cancelled = true;
+                    return;
+                }
+                consider_pred(pred);
+            }
+            semi[w] = s;
+            ancestor[w] = dfs_parent[w];
+        }
+
+        // Step 3: Semi-NCA immediate dominators in forward DFS order.
+        std::vector<size_t> idom_dfs(num_nodes + 1, 0);
+        idom_dfs[1] = 1;
+        for (size_t w = 2; w <= num_nodes; ++w) {
+            if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                cancelled = true;
+                return;
+            }
+            size_t d = dfs_parent[w];
+            size_t steps = 0;
+            while (d > semi[w]) {
+                if (++steps % 256 == 0
+                        && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                    cancelled = true;
+                    return;
+                }
+                d = idom_dfs[d];
+            }
+            idom_dfs[w] = d;
+        }
+
+        // Step 4: Map idom back to block IDs, build dominator tree, and assign DFS entry/exit timestamps.
+        idom[0] = 0;
+        std::vector<std::vector<size_t>> dom_children(blocks.size());
+        for (size_t w = 2; w <= num_nodes; ++w) {
+            size_t b = vertex[w];
+            size_t d_block = vertex[idom_dfs[w]];
+            idom[b] = d_block;
+            dom_children[d_block].push_back(b);
+        }
+        size_t timer = 0;
+        std::vector<std::pair<size_t, size_t>> dom_stack;
+        dom_stack.reserve(num_nodes);
+        dom_tin[0] = ++timer;
+        dom_stack.emplace_back(0, 0);
+        while (!dom_stack.empty()) {
+            if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                cancelled = true;
+                return;
+            }
+            auto& top = dom_stack.back();
+            if (top.second < dom_children[top.first].size()) {
+                size_t child = dom_children[top.first][top.second++];
+                dom_tin[child] = ++timer;
+                dom_stack.emplace_back(child, 0);
+            } else {
+                dom_tout[top.first] = timer;
+                dom_stack.pop_back();
+            }
+        }
+
+#ifndef NDEBUG
+        // Debug cross-check: verify Semi-NCA dominates() matches the reference bitset fixed point for small CFGs.
+        // Gated behind QORE_IR_CHECK_DOMINATORS so debug test suites do not pay a quadratic check on every CFG.
+        static const bool check_dominators = []() {
+            const char* env = std::getenv("QORE_IR_CHECK_DOMINATORS");
+            return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
+        }();
+        if (check_dominators && blocks.size() <= 256) {
+            const size_t wc = (blocks.size() + 63) / 64;
+            std::vector<std::vector<uint64_t>> ref_dom(blocks.size(), std::vector<uint64_t>(wc, 0));
+            for (size_t b = 0; b < blocks.size(); ++b) {
+                if (!runs[b]) {
+                    ref_dom[b][b / 64] |= uint64_t(1) << (b % 64);
+                } else if (b == 0) {
+                    ref_dom[0][0] = 1;
+                } else {
+                    for (size_t c = 0; c < blocks.size(); ++c) {
+                        if (runs[c]) {
+                            ref_dom[b][c / 64] |= uint64_t(1) << (c % 64);
+                        }
+                    }
+                }
+            }
+            bool ref_changed = true;
+            while (ref_changed) {
+                ref_changed = false;
+                for (size_t b = 1; b < blocks.size(); ++b) {
+                    if (!runs[b]) {
+                        continue;
+                    }
+                    std::vector<uint64_t> next(wc, std::numeric_limits<uint64_t>::max());
+                    bool saw = false;
+                    auto ref_meet = [&](size_t p) {
+                        if (!runs[p]) {
+                            return;
+                        }
+                        saw = true;
+                        for (size_t k = 0; k < wc; ++k) {
+                            next[k] &= ref_dom[p][k];
+                        }
+                    };
+                    for (size_t p : predecessors[b]) {
+                        ref_meet(p);
+                    }
+                    for (size_t p : exception_predecessors[b]) {
+                        ref_meet(p);
+                    }
+                    if (!saw) {
+                        std::fill(next.begin(), next.end(), 0);
+                    }
+                    next[b / 64] |= uint64_t(1) << (b % 64);
+                    if (next != ref_dom[b]) {
+                        ref_dom[b] = std::move(next);
+                        ref_changed = true;
+                    }
+                }
+            }
+            for (size_t b = 0; b < blocks.size(); ++b) {
+                for (size_t a = 0; a < blocks.size(); ++a) {
+                    bool ref = reachable[b] && ((ref_dom[b][a / 64] & (uint64_t(1) << (a % 64))) != 0);
+                    assert(dominates(a, b) == ref);
+                }
+            }
+        }
+#endif
     }
 }
 
 bool QoreIRControlFlowGraph::dominates(size_t dominator, size_t block) const {
     return dominator < blocks.size() && block < blocks.size() && reachable[block]
-        && (dominators[block][dominator / 64] & (uint64_t(1) << (dominator % 64)));
+        && dom_tin[dominator] != 0
+        && dom_tin[dominator] <= dom_tin[block]
+        && dom_tout[block] <= dom_tout[dominator];
 }
 
 //! returns the expression of a method call instruction that can make the check of its target itself (see
@@ -2866,6 +3118,33 @@ static bool qore_ir_can_fold_debug_step(const QoreIRDebugStatementInstruction& d
         }
         default:
             return false;
+    }
+}
+
+void qore_ir_compact_source_statement_ends(QoreIRFunction& func) {
+    if (!func.source_dpgm_addr || func.emit_debug_statements) {
+        return;
+    }
+    for (auto& block : func.blocks) {
+        auto& insts = block->instructions;
+        std::vector<QoreIRFunction::StatementEnd> pending;
+        size_t out = 0;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            auto* end = qore_ir_inst_cast<QoreIRDebugStatementInstruction*>(insts[i].get());
+            if (end && (end->nest_flags & QORE_IR_DEBUG_NEST_END)) {
+                pending.push_back({end->dismiss_id, end->nest_depth});
+                continue;
+            }
+            if (!pending.empty()) {
+                func.source_statement_ends[insts[i].get()].swap(pending);
+            }
+            if (out != i) {
+                insts[out] = std::move(insts[i]);
+            }
+            ++out;
+        }
+        assert(pending.empty());  // the terminator follows any statement ends in the block
+        insts.resize(out);
     }
 }
 
@@ -3764,8 +4043,33 @@ static bool qore_ir_rewrite_value_operands(QoreIRInstruction& inst,
         case QoreIROpcode::IteratorCreateIterate:
         case QoreIROpcode::IteratorCreateSelectors:
         case QoreIROpcode::IteratorCreateSource:
-            qore_ir_rewrite_value(static_cast<QoreIRIteratorCreateInstruction&>(inst).iterable, replacements);
+        // the iterable of a foldr's iterator is its operand (qore#8076)
+        case QoreIROpcode::IteratorCreateReverse: {
+            auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
+            if (inst.opcode != QoreIROpcode::IteratorCreateReverse) {
+                qore_ir_rewrite_value(create.iterable, replacements);
+            }
+            // the values that the frame's exit releases before the iterator follow their replacements
+            // (QoreIRIteratorCreateInstruction::exit_release_values); a value replaced by another of them is released
+            // once; compacted in place, so that the rewrite allocates nothing (see IteratorNext below)
+            // the temporaries of a fold's expression, released before them, likewise (qore#7976)
+            for (std::vector<QoreIRValue>* list : {&create.exit_release_values, &create.exit_release_temps}) {
+                std::vector<QoreIRValue>& values = *list;
+                size_t kept = 0;
+                for (size_t i = 0; i < values.size(); ++i) {
+                    QoreIRValue rv = values[i];
+                    qore_ir_rewrite_value(rv, replacements);
+                    // an invalid value separates the temp scopes of the temporaries (qore#7976)
+                    if (rv.isValid() && std::any_of(values.begin(), values.begin() + kept,
+                            [&rv](const QoreIRValue& k) { return k.id == rv.id; })) {
+                        continue;
+                    }
+                    values[kept++] = rv;
+                }
+                values.erase(values.begin() + kept, values.end());
+            }
             break;
+        }
         case QoreIROpcode::IteratorNext:
         case QoreIROpcode::IteratorNextSelectors: {
             auto& next = static_cast<QoreIRIteratorNextInstruction&>(inst);
@@ -8177,6 +8481,20 @@ static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
                         || inst.opcode == QoreIROpcode::IteratorNextSelectors) {
                     auto& values = static_cast<QoreIRIteratorNextInstruction&>(inst).release_values;
                     values.erase(std::remove_if(values.begin(), values.end(), is_removed_value), values.end());
+                } else if (inst.opcode == QoreIROpcode::IteratorCreate
+                        || inst.opcode == QoreIROpcode::IteratorCreateIterate
+                        || inst.opcode == QoreIROpcode::IteratorCreateSelectors
+                        || inst.opcode == QoreIROpcode::IteratorCreateSource
+                        || inst.opcode == QoreIROpcode::IteratorCreateReverse) {
+                    // the values that the frame's exit releases before the iterator (qore#7930), and the temporaries
+                    // of a fold's expression, released before them (qore#7976), also of a fold over a fused pipeline,
+                    // whose iterator can be created by any of them and whose expression a constant predicate can make
+                    // unreachable (qore#7974)
+                    auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
+                    for (std::vector<QoreIRValue>* values : {&create.exit_release_values, &create.exit_release_temps}) {
+                        values->erase(std::remove_if(values->begin(), values->end(), is_removed_value),
+                            values->end());
+                    }
                 }
                 ++it;
             }
@@ -8362,23 +8680,8 @@ static QoreIRScalarCSEStats qore_ir_eliminate_common_scalar_expressions(
             if (!cfg.reachable[block_id]) {
                 continue;
             }
-            size_t immediate = std::numeric_limits<size_t>::max();
-            for (size_t candidate = 0; candidate < func.blocks.size();
-                    ++candidate) {
-                if (qore_ir_analysis_cancelled(check_count,
-                        "IR dominance CSE analysis")) {
-                    return {};
-                }
-                if (candidate == block_id
-                        || !cfg.dominates(candidate, block_id)) {
-                    continue;
-                }
-                if (immediate == std::numeric_limits<size_t>::max()
-                        || cfg.dominates(immediate, candidate)) {
-                    immediate = candidate;
-                }
-            }
-            immediate_dominators[block_id] = immediate;
+            // Use the immediate dominator already computed by QoreIRControlFlowGraph (O(1) instead of O(B^2); qore#8322)
+            immediate_dominators[block_id] = cfg.idom[block_id];
         }
         for (const auto& block : func.blocks) {
             if (qore_ir_analysis_cancelled(check_count,
@@ -8726,6 +9029,10 @@ static bool qore_ir_is_borrowed_list_element_consumer(const QoreIRInstruction& i
             return inst.operands.size() == 1 && inst.operands[0].id == value_id;
         case QoreIROpcode::ListAppend:
             return inst.operands.size() == 2 && inst.operands[1].id == value_id;
+        case QoreIROpcode::SetImplicitArgv:
+            // with two operands, the values of a fold's implicit argument list, which takes references of its own,
+            // like ListAppend (qore#5809)
+            return inst.operands.size() == 2 && (inst.operands[0].id == value_id || inst.operands[1].id == value_id);
         case QoreIROpcode::ListSetValue:
             return inst.operands.size() == 3 && inst.operands[2].id == value_id;
         case QoreIROpcode::HashSetKeyValue:
@@ -11388,9 +11695,12 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
         return true;
     };
     // for the block that a debugger's flow request at a step event enters: the locals known at the event, the input of
-    // the block (#6201)
+    // the block (#6201); represent unvisited Top symbolically via flow_out_valid/out_valid to avoid O(B * |U|)
+    // materialization of universe (qore#8322)
     std::vector<std::unordered_set<const LocalVar*>> flow_out(
-        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size(), universe);
+        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size());
+    std::vector<uint8_t> flow_out_valid(
+        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size(), 0);
     bool flow_changed = false;
     auto transfer = [&](size_t block_id,
             std::unordered_set<const LocalVar*>& known) -> bool {
@@ -11400,7 +11710,9 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
             if (!flow_out.empty()) {
                 flow_cursor.visit(inst.get(), [&](QoreIRBasicBlock* target) {
                         auto it = target ? cfg.block_ids.find(target) : cfg.block_ids.end();
-                        if (it != cfg.block_ids.end() && flow_out[it->second] != known) {
+                        if (it != cfg.block_ids.end()
+                                && (!flow_out_valid[it->second] || flow_out[it->second] != known)) {
+                            flow_out_valid[it->second] = 1;
                             flow_out[it->second] = known;
                             flow_changed = true;
                         }
@@ -11414,8 +11726,8 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
     };
 
     std::vector<std::unordered_set<const LocalVar*>> in(func.blocks.size());
-    std::vector<std::unordered_set<const LocalVar*>> out(
-        func.blocks.size(), universe);
+    std::vector<std::unordered_set<const LocalVar*>> out(func.blocks.size());
+    std::vector<uint8_t> out_valid(func.blocks.size(), 0);
     bool changed = true;
     while (changed) {
         changed = false;
@@ -11424,26 +11736,56 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
                     "IR local value fact fixed-point analysis")) {
                 return 0;
             }
-            std::unordered_set<const LocalVar*> next = block_id == 0
-                ? initially_known : std::unordered_set<const LocalVar*>();
-            if (block_id && cfg.getDebugFlowSource(block_id)) {
+            // Visit both normally-reachable and exception-only blocks (catch bodies) so exception_only predecessors
+            // contribute their concrete state at joins and multi-block catch bodies keep full precision (qore#6334).
+            // Skipping truly dead blocks (!cfg.reachable && !cfg.exception_only) and dead predecessors is sound:
+            // cfg.reachable (via qore_ir_visit_successors + debug_flow_sources) and cfg.exception_only (via
+            // exception_successors) cover every runtime edge, so blocks outside them cannot execute or feed live joins.
+            if (!cfg.reachable[block_id] && !cfg.exception_only[block_id]) {
+                continue;
+            }
+            std::unordered_set<const LocalVar*> next;
+            bool have_concrete = false;
+            bool saw_running_pred = false;
+            if (block_id == 0) {
+                next = initially_known;
+                have_concrete = true;
+            } else if (cfg.getDebugFlowSource(block_id)) {
                 // the only predecessor of the block that a debugger's flow request enters, with the state at the
                 // request's step event
+                if (!flow_out_valid[block_id]) {
+                    continue;
+                }
                 next = flow_out[block_id];
+                have_concrete = true;
             // a handler entry, which an exception enters from anywhere in the blocks that it handles, starts with
             // nothing known whatever its predecessors (issue #6334)
-            } else if (block_id && !cfg.exception_entry[block_id] && !cfg.predecessors[block_id].empty()) {
-                next = out[cfg.predecessors[block_id].front()];
-                for (size_t pred_index = 1;
+            } else if (cfg.exception_entry[block_id] || cfg.predecessors[block_id].empty()) {
+                have_concrete = true;
+            } else {
+                for (size_t pred_index = 0;
                         pred_index < cfg.predecessors[block_id].size();
                         ++pred_index) {
-                    if (!(pred_index % 100)
+                    if (pred_index && !(pred_index % 100)
                             && qore_ir_analysis_cancelled(check_count,
                                 "IR local value fact predecessor intersection")) {
                         return 0;
                     }
-                    const auto& predecessor =
-                        out[cfg.predecessors[block_id][pred_index]];
+                    size_t pred = cfg.predecessors[block_id][pred_index];
+                    if (!cfg.reachable[pred] && !cfg.exception_only[pred]) {
+                        continue;
+                    }
+                    saw_running_pred = true;
+                    if (!out_valid[pred]) {
+                        // symbolic Top (unvisited) is the identity element of intersection
+                        continue;
+                    }
+                    const auto& predecessor = out[pred];
+                    if (!have_concrete) {
+                        next = predecessor;
+                        have_concrete = true;
+                        continue;
+                    }
                     size_t local_count = 0;
                     for (auto it = next.begin(); it != next.end();) {
                         if (++local_count % 100 == 0
@@ -11458,12 +11800,16 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
                         }
                     }
                 }
+                if (saw_running_pred && !have_concrete) {
+                    continue;
+                }
             }
             in[block_id] = next;
             if (!transfer(block_id, next)) {
                 return 0;
             }
-            if (out[block_id] != next) {
+            if (!out_valid[block_id] || out[block_id] != next) {
+                out_valid[block_id] = 1;
                 out[block_id] = std::move(next);
                 changed = true;
             }
@@ -11730,9 +12076,11 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
         return true;
     };
     // for the block that a debugger's flow request at a step event enters: the locals known at the event, the input of
-    // the block (#6201)
+    // the block (#6201); represent unvisited Top symbolically via flow_out_valid/out_valid (qore#8322)
     std::vector<std::unordered_set<const LocalVar*>> flow_out(
-        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size(), universe);
+        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size());
+    std::vector<uint8_t> flow_out_valid(
+        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size(), 0);
     bool flow_changed = false;
     auto transfer_block = [&](size_t block_id,
             std::unordered_set<const LocalVar*>& known) -> bool {
@@ -11742,7 +12090,9 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
             if (!flow_out.empty()) {
                 flow_cursor.visit(inst.get(), [&](QoreIRBasicBlock* target) {
                         auto it = target ? cfg.block_ids.find(target) : cfg.block_ids.end();
-                        if (it != cfg.block_ids.end() && flow_out[it->second] != known) {
+                        if (it != cfg.block_ids.end()
+                                && (!flow_out_valid[it->second] || flow_out[it->second] != known)) {
+                            flow_out_valid[it->second] = 1;
                             flow_out[it->second] = known;
                             flow_changed = true;
                         }
@@ -11756,8 +12106,8 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
     };
 
     std::vector<std::unordered_set<const LocalVar*>> in(func.blocks.size());
-    std::vector<std::unordered_set<const LocalVar*>> out(
-        func.blocks.size(), universe);
+    std::vector<std::unordered_set<const LocalVar*>> out(func.blocks.size());
+    std::vector<uint8_t> out_valid(func.blocks.size(), 0);
     bool changed = true;
     while (changed) {
         changed = false;
@@ -11769,9 +12119,14 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
             if (!cfg.reachable[block_id]) {
                 continue;
             }
-            std::unordered_set<const LocalVar*> next = block_id == 0
-                ? initially_known : universe;
-            bool have_predecessor = block_id == 0;
+            std::unordered_set<const LocalVar*> next;
+            bool have_predecessor = false;
+            bool saw_reachable_predecessor = false;
+            if (block_id == 0) {
+                next = initially_known;
+                have_predecessor = true;
+                saw_reachable_predecessor = true;
+            }
             // a handler entry or a predecessor that runs only through exception edges, whose state this dataflow
             // does not compute, leaves nothing known (issue #6334)
             bool exception_only_predecessor = false;
@@ -11790,9 +12145,14 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
                         }
                         continue;
                     }
+                    saw_reachable_predecessor = true;
                     // the only predecessor of the block that a debugger's flow request enters, with the state at
                     // the request's step event
-                    const std::unordered_set<const LocalVar*>& pred_out = cfg.getDebugFlowSource(block_id)
+                    const bool is_flow = cfg.getDebugFlowSource(block_id) != nullptr;
+                    if (is_flow ? !flow_out_valid[block_id] : !out_valid[predecessor]) {
+                        continue;
+                    }
+                    const std::unordered_set<const LocalVar*>& pred_out = is_flow
                         ? flow_out[block_id] : out[predecessor];
                     if (!have_predecessor) {
                         next = pred_out;
@@ -11814,14 +12174,17 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
                     }
                 }
             }
-            if (!have_predecessor || exception_only_predecessor) {
+            if (exception_only_predecessor || (block_id && (cfg.exception_entry[block_id] || !saw_reachable_predecessor))) {
                 next.clear();
+            } else if (!have_predecessor) {
+                continue;
             }
             in[block_id] = next;
             if (!transfer_block(block_id, next)) {
                 return false;
             }
-            if (out[block_id] != next) {
+            if (!out_valid[block_id] || out[block_id] != next) {
+                out_valid[block_id] = 1;
                 out[block_id] = std::move(next);
                 changed = true;
             }
@@ -12170,9 +12533,11 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
         return true;
     };
     // for the block that a debugger's flow request at a step event enters: the locals known at the event, the input of
-    // the block (#6201)
+    // the block (#6201); represent unvisited Top symbolically via flow_out_valid/out_valid (qore#8322)
     std::vector<std::unordered_set<const LocalVar*>> flow_out(
-        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size(), universe);
+        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size());
+    std::vector<uint8_t> flow_out_valid(
+        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size(), 0);
     bool flow_changed = false;
     auto transfer = [&](size_t block_id,
             std::unordered_set<const LocalVar*>& known) -> bool {
@@ -12182,7 +12547,9 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
             if (!flow_out.empty()) {
                 flow_cursor.visit(inst.get(), [&](QoreIRBasicBlock* target) {
                         auto it = target ? cfg.block_ids.find(target) : cfg.block_ids.end();
-                        if (it != cfg.block_ids.end() && flow_out[it->second] != known) {
+                        if (it != cfg.block_ids.end()
+                                && (!flow_out_valid[it->second] || flow_out[it->second] != known)) {
+                            flow_out_valid[it->second] = 1;
                             flow_out[it->second] = known;
                             flow_changed = true;
                         }
@@ -12196,8 +12563,8 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
     };
 
     std::vector<std::unordered_set<const LocalVar*>> in(func.blocks.size());
-    std::vector<std::unordered_set<const LocalVar*>> out(
-        func.blocks.size(), universe);
+    std::vector<std::unordered_set<const LocalVar*>> out(func.blocks.size());
+    std::vector<uint8_t> out_valid(func.blocks.size(), 0);
     bool changed = true;
     while (changed) {
         changed = false;
@@ -12206,25 +12573,48 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
                     "IR dense list fixed-point analysis")) {
                 return {};
             }
+            // Skipping dead blocks (!cfg.reachable) and dead predecessors is sound: this pass builds cfg with
+            // include_exception_edges = true, so cfg.reachable (via qore_ir_visit_successors, exception_successors,
+            // and debug_flow_sources) covers every runtime edge and blocks outside it cannot execute or feed live joins.
+            if (!cfg.reachable[block_id]) {
+                continue;
+            }
             std::unordered_set<const LocalVar*> next;
-            if (block_id && cfg.getDebugFlowSource(block_id)) {
+            bool have_concrete = false;
+            if (block_id == 0 || cfg.exception_entry[block_id] || cfg.predecessors[block_id].empty()) {
+                have_concrete = true;
+            } else if (cfg.getDebugFlowSource(block_id)) {
                 // the only predecessor of the block that a debugger's flow request enters, with the state at the
                 // request's step event
+                if (!flow_out_valid[block_id]) {
+                    continue;
+                }
                 next = flow_out[block_id];
+                have_concrete = true;
             // a handler entry, which an exception enters from anywhere in the blocks that it handles, starts with
             // nothing known whatever its predecessors (issue #6334)
-            } else if (block_id && !cfg.exception_entry[block_id] && !cfg.predecessors[block_id].empty()) {
-                next = out[cfg.predecessors[block_id].front()];
-                for (size_t pred_index = 1;
+            } else {
+                for (size_t pred_index = 0;
                         pred_index < cfg.predecessors[block_id].size();
                         ++pred_index) {
-                    if (!(pred_index % 100)
+                    if (pred_index && !(pred_index % 100)
                             && qore_ir_analysis_cancelled(check_count,
                                 "IR dense list predecessor intersection")) {
                         return {};
                     }
-                    const auto& predecessor =
-                        out[cfg.predecessors[block_id][pred_index]];
+                    size_t pred = cfg.predecessors[block_id][pred_index];
+                    // qore_ir_refine_dense_list_facts() exits early if any block has an exception target, so no
+                    // exception-only predecessors exist here
+                    assert(!cfg.exception_only[pred]);
+                    if (!cfg.reachable[pred] || !out_valid[pred]) {
+                        continue;
+                    }
+                    const auto& predecessor = out[pred];
+                    if (!have_concrete) {
+                        next = predecessor;
+                        have_concrete = true;
+                        continue;
+                    }
                     size_t local_count = 0;
                     for (auto it = next.begin(); it != next.end();) {
                         if (++local_count % 100 == 0
@@ -12239,12 +12629,16 @@ static QoreIRDenseListStats qore_ir_refine_dense_list_facts(
                         }
                     }
                 }
+                if (!have_concrete) {
+                    continue;
+                }
             }
             in[block_id] = next;
             if (!transfer(block_id, next)) {
                 return {};
             }
-            if (out[block_id] != next) {
+            if (!out_valid[block_id] || out[block_id] != next) {
+                out_valid[block_id] = 1;
                 out[block_id] = std::move(next);
                 changed = true;
             }
@@ -13304,6 +13698,10 @@ size_t qore_ir_prune_release_checks(QoreIRFunction& func) {
     // a back-edge check is decided by the natural loop of its back-edge: the header that the block branches to and the
     // blocks that reach the block without passing the header; one whose loop cannot be found is kept
     QoreIRControlFlowGraph cfg(func);
+    std::vector<uint32_t> loop_stamp(cfg.blocks.size(), 0);
+    uint32_t current_loop_stamp = 0;
+    std::vector<size_t> loop_blocks;
+    std::vector<size_t> loop_work;
     auto backEdgeLoopHasObjects = [&](const QoreIRBasicBlock* block) -> bool {
         auto bi = cfg.block_ids.find(block);
         if (cfg.cancelled || bi == cfg.block_ids.end() || bi->second >= cfg.successors.size()) {
@@ -13314,27 +13712,31 @@ size_t qore_ir_prune_release_checks(QoreIRFunction& func) {
             if (!cfg.dominates(h, b)) {
                 continue;
             }
-            std::vector<uint8_t> in_loop(cfg.blocks.size(), 0);
-            std::vector<size_t> work;
-            in_loop[h] = 1;
-            if (!in_loop[b]) {
-                in_loop[b] = 1;
-                work.push_back(b);
+            if (++current_loop_stamp == 0) {
+                std::fill(loop_stamp.begin(), loop_stamp.end(), 0);
+                current_loop_stamp = 1;
             }
-            while (!work.empty()) {
-                size_t x = work.back();
-                work.pop_back();
+            loop_blocks.clear();
+            loop_work.clear();
+            loop_stamp[h] = current_loop_stamp;
+            loop_blocks.push_back(h);
+            if (loop_stamp[b] != current_loop_stamp) {
+                loop_stamp[b] = current_loop_stamp;
+                loop_blocks.push_back(b);
+                loop_work.push_back(b);
+            }
+            while (!loop_work.empty()) {
+                size_t x = loop_work.back();
+                loop_work.pop_back();
                 for (size_t p : cfg.predecessors[x]) {
-                    if (!in_loop[p]) {
-                        in_loop[p] = 1;
-                        work.push_back(p);
+                    if (loop_stamp[p] != current_loop_stamp) {
+                        loop_stamp[p] = current_loop_stamp;
+                        loop_blocks.push_back(p);
+                        loop_work.push_back(p);
                     }
                 }
             }
-            for (size_t i = 0, e = cfg.blocks.size(); i < e; ++i) {
-                if (!in_loop[i]) {
-                    continue;
-                }
+            for (size_t i : loop_blocks) {
                 for (const auto& x : cfg.blocks[i]->instructions) {
                     if (x->result.isValid() && facts.valueMayHoldObject(x->result)) {
                         return true;
@@ -13563,13 +13965,14 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
     const bool enable_query_licm =
         !QORE_ENV_IS_SET("QORE_DISABLE_IR_QUERY_LICM");
 
-    for (const QoreIRNaturalLoop& loop : loops) {
-        if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
-            break;
-        }
-        std::unordered_set<size_t> loop_blocks(loop.blocks.begin(), loop.blocks.end());
-        std::unordered_map<uint32_t, size_t> definition_blocks;
-        std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
+    // the block and the instruction defining each value, built once for all loops (qore#8141): the
+    // only change that the loops below make to the instructions is the hoisting of instructions
+    // into a preheader, which keeps their objects and their result values, and which updates the
+    // blocks of the values it moves; a result value is defined once (the IR verifier rejects a
+    // duplicate result value id)
+    std::unordered_map<uint32_t, size_t> definition_blocks;
+    std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
+    if (!loops.empty()) {
         for (size_t block_id = 0; block_id < cfg.blocks.size(); ++block_id) {
             for (const auto& inst : cfg.blocks[block_id]->instructions) {
                 if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
@@ -13580,10 +13983,20 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                 }
                 if (inst->result.isValid()) {
                     definition_blocks[inst->result.id] = block_id;
-                    definitions[inst->result.id] = inst.get();
+                    // the update after a hoist relies on it
+                    [[maybe_unused]] bool defined_once =
+                        definitions.insert_or_assign(inst->result.id, inst.get()).second;
+                    assert(defined_once);
                 }
             }
         }
+    }
+
+    for (const QoreIRNaturalLoop& loop : loops) {
+        if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
+            break;
+        }
+        std::unordered_set<size_t> loop_blocks(loop.blocks.begin(), loop.blocks.end());
 
         std::unordered_set<const LocalVar*> mutated;
         if (!qore_ir_collect_mutated_locals(loop, cfg, mutated, check_count)) {
@@ -13731,6 +14144,10 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
             }
             insert_at = preheader_instructions.insert(insert_at, std::move(moved_it->second));
             ++insert_at;
+            // the value is now defined in the preheader; its instruction object is the same
+            assert(definitions.find(inst->result.id) != definitions.end()
+                && definitions.find(inst->result.id)->second == inst);
+            definition_blocks[inst->result.id] = loop.preheader;
             ++local_stats.instructions_hoisted;
         }
     }
@@ -17290,6 +17707,30 @@ static bool qore_ir_analysis_conversion_accepts_type(bool int_conversion, const 
 }
 
 
+//! Returns true if a specialized opcode cannot raise an exception: an opcode that the registry says cannot raise, or a
+//! comparison of native ints or floats other than the spaceship comparison of floats, which raises for a NaN
+//! (QoreIRInterpreter::evalComparison(); their native code has no exception check)
+static bool qore_ir_specialized_opcode_cannot_raise(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::EqInt:
+        case QoreIROpcode::NeInt:
+        case QoreIROpcode::LtInt:
+        case QoreIROpcode::LeInt:
+        case QoreIROpcode::GtInt:
+        case QoreIROpcode::GeInt:
+        case QoreIROpcode::CmpInt:
+        case QoreIROpcode::EqFloat:
+        case QoreIROpcode::NeFloat:
+        case QoreIROpcode::LtFloat:
+        case QoreIROpcode::LeFloat:
+        case QoreIROpcode::GtFloat:
+        case QoreIROpcode::GeFloat:
+            return true;
+        default:
+            return !getOpcodeMayThrowException(static_cast<int>(op));
+    }
+}
+
 size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
         size_t* exception_edges_elided) {
     size_t specialized = 0;
@@ -17575,6 +18016,49 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
         }
     };
 
+    // removes the incoming values of a block from the phis of a block that it no longer branches to, as the exception
+    // edge that an elision removed was its only edge there
+    auto repair_removed_edge_phis = [&](const QoreIRBasicBlock* from, QoreIRBasicBlock* removed_target) {
+        for (const auto& target_inst : removed_target->instructions) {
+            (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi repair");
+            if (target_inst->opcode != QoreIROpcode::Phi) {
+                continue;
+            }
+            auto& phi = static_cast<QoreIRPhiInstruction&>(*target_inst);
+            phi.incoming.erase(std::remove_if(phi.incoming.begin(), phi.incoming.end(),
+                [&](const QoreIRPhiIncoming& incoming) {
+                    (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi removal");
+                    return incoming.block == from;
+                }), phi.incoming.end());
+            phi.operands.clear();
+            phi.operands.reserve(phi.incoming.size());
+            for (const QoreIRPhiIncoming& incoming : phi.incoming) {
+                (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge phi operand repair");
+                phi.operands.push_back(incoming.value);
+            }
+        }
+    };
+    // true if a block still has an edge to a block: an exception target of one of its instructions, or a successor of
+    // its terminator
+    auto block_reaches = [&](const QoreIRBasicBlock* from, const QoreIRBasicBlock* target) {
+        bool found = false;
+        for (const auto& i : from->instructions) {
+            (void)qore_ir_analysis_cancelled(check_count, "IR late exception-edge edge check");
+            const auto* throw_inst = i ? qore_ir_inst_cast<const QoreIRThrowInstruction*>(i.get()) : nullptr;
+            if (i && (i->exception_target == target || (throw_inst && throw_inst->exception_target == target))) {
+                found = true;
+                break;
+            }
+        }
+        if (!found && !from->instructions.empty() && from->instructions.back()) {
+            qore_ir_visit_successors(*from->instructions.back(), [&](QoreIRBasicBlock* succ) {
+                if (succ == target) {
+                    found = true;
+                }
+            });
+        }
+        return found;
+    };
     for (const auto& block : func.blocks) {
         std::unordered_map<const LocalVar*, QoreIRValueFacts> local_facts;
         for (size_t inst_index = 0;
@@ -17646,47 +18130,31 @@ size_t qore_ir_specialize_proven_native_operations(QoreIRFunction& func,
                     if (exception_edges_elided) {
                         ++*exception_edges_elided;
                     }
+                    // the block can keep another edge to the handler: an operation before the invoke that keeps its
+                    // exception target (a comparison or a member read in a try block, qore#7904)
                     if (removed_target
-                            && removed_target != normal_target) {
-                        for (const auto& target_inst :
-                                removed_target->instructions) {
-                            (void)qore_ir_analysis_cancelled(check_count,
-                                "IR late exception-edge phi repair");
-                            if (target_inst->opcode
-                                    != QoreIROpcode::Phi) {
-                                continue;
-                            }
-                            auto& phi =
-                                static_cast<QoreIRPhiInstruction&>(
-                                    *target_inst);
-                            phi.incoming.erase(std::remove_if(
-                                phi.incoming.begin(),
-                                phi.incoming.end(),
-                                [&](const QoreIRPhiIncoming& incoming) {
-                                    (void)qore_ir_analysis_cancelled(
-                                        check_count,
-                                        "IR late exception-edge"
-                                        " phi removal");
-                                    return incoming.block == block.get();
-                                }), phi.incoming.end());
-                            phi.operands.clear();
-                            phi.operands.reserve(
-                                phi.incoming.size());
-                            for (const QoreIRPhiIncoming& incoming :
-                                    phi.incoming) {
-                                (void)qore_ir_analysis_cancelled(
-                                    check_count,
-                                    "IR late exception-edge"
-                                    " phi operand repair");
-                                phi.operands.push_back(
-                                    incoming.value);
-                            }
-                        }
+                            && removed_target != normal_target
+                            && !block_reaches(block.get(), removed_target)) {
+                        repair_removed_edge_phis(block.get(), removed_target);
                     }
                     continue;
                 }
             }
+            QoreIROpcode before_opcode = inst->opcode;
             specialize_instruction(inst);
+            // an operation that a try block gave the handler as its exception target (a comparison, qore#7904) and
+            // that the specialization made one that cannot raise loses the edge, as an invoke does above
+            if (inst->exception_target && inst->opcode != before_opcode && late_exception_edge_elision
+                    && qore_ir_specialized_opcode_cannot_raise(inst->opcode)) {
+                QoreIRBasicBlock* removed_target = inst->exception_target;
+                inst->exception_target = nullptr;
+                if (exception_edges_elided) {
+                    ++*exception_edges_elided;
+                }
+                if (!block_reaches(block.get(), removed_target)) {
+                    repair_removed_edge_phis(block.get(), removed_target);
+                }
+            }
 
             if (inst->opcode == QoreIROpcode::StoreLocal) {
                 const auto* store =
@@ -18094,6 +18562,7 @@ size_t qore_ir_propagate_exact_boxed_local_facts(QoreIRFunction& func,
     // for the block that a debugger's flow request at a step event enters: the facts at the event, the input of the
     // block (#6201); set before the fixed point below, which initializes it
     std::vector<LocalFacts> flow_in;
+    std::vector<uint8_t> flow_in_valid;
     bool flow_changed = false;
     auto transfer_block = [&](size_t block_id, LocalFacts& known) {
         // the paths of the debugger's flow requests leave the block before an instruction
@@ -18102,7 +18571,9 @@ size_t qore_ir_propagate_exact_boxed_local_facts(QoreIRFunction& func,
             if (!flow_in.empty()) {
                 flow_cursor.visit(inst.get(), [&](QoreIRBasicBlock* target) {
                         auto it = target ? cfg.block_ids.find(target) : cfg.block_ids.end();
-                        if (it != cfg.block_ids.end() && flow_in[it->second] != known) {
+                        if (it != cfg.block_ids.end()
+                                && (!flow_in_valid[it->second] || flow_in[it->second] != known)) {
+                            flow_in_valid[it->second] = 1;
                             flow_in[it->second] = known;
                             flow_changed = true;
                         }
@@ -18142,18 +18613,14 @@ size_t qore_ir_propagate_exact_boxed_local_facts(QoreIRFunction& func,
         return true;
     };
 
-    LocalFacts top;
-    for (const LocalVar* local : universe) {
-        if (qore_ir_analysis_cancelled(check_count,
-                "IR exact boxed local lattice initialization")) {
-            return 0;
-        }
-        top.emplace(local, nullptr);
-    }
+    // Represent unvisited Top symbolically via out_valid/flow_in_valid to avoid O(B * |U|) materialization of top
+    // (qore#8322)
     std::vector<LocalFacts> in(func.blocks.size());
-    std::vector<LocalFacts> out(func.blocks.size(), top);
+    std::vector<LocalFacts> out(func.blocks.size());
+    std::vector<uint8_t> out_valid(func.blocks.size(), 0);
     if (!cfg.debug_flow_sources.empty()) {
-        flow_in.assign(func.blocks.size(), top);
+        flow_in.assign(func.blocks.size(), LocalFacts{});
+        flow_in_valid.assign(func.blocks.size(), 0);
     }
     bool changed = true;
     while (changed) {
@@ -18166,9 +18633,14 @@ size_t qore_ir_propagate_exact_boxed_local_facts(QoreIRFunction& func,
             if (!cfg.reachable[block_id]) {
                 continue;
             }
-            LocalFacts next = block_id == 0
-                ? initially_known : LocalFacts{};
-            bool have_predecessor = block_id == 0;
+            LocalFacts next;
+            bool have_predecessor = false;
+            bool saw_reachable_predecessor = false;
+            if (block_id == 0) {
+                next = initially_known;
+                have_predecessor = true;
+                saw_reachable_predecessor = true;
+            }
             // a handler entry or a predecessor that runs only through exception edges, whose state this dataflow
             // does not compute, leaves nothing known (issue #6334)
             bool exception_only_predecessor = false;
@@ -18176,6 +18648,10 @@ size_t qore_ir_propagate_exact_boxed_local_facts(QoreIRFunction& func,
                 // the only predecessor of the block that a debugger's flow request enters, with the facts at the
                 // request's step event
                 if (cfg.reachable[cfg.getDebugFlowSource(block_id)->block]) {
+                    saw_reachable_predecessor = true;
+                    if (!flow_in_valid[block_id]) {
+                        continue;
+                    }
                     next = flow_in[block_id];
                     have_predecessor = true;
                 }
@@ -18192,6 +18668,10 @@ size_t qore_ir_propagate_exact_boxed_local_facts(QoreIRFunction& func,
                         }
                         continue;
                     }
+                    saw_reachable_predecessor = true;
+                    if (!out_valid[predecessor]) {
+                        continue;
+                    }
                     if (!have_predecessor) {
                         next = out[predecessor];
                         have_predecessor = true;
@@ -18200,14 +18680,18 @@ size_t qore_ir_propagate_exact_boxed_local_facts(QoreIRFunction& func,
                     }
                 }
             }
-            if (!have_predecessor || exception_only_predecessor) {
+            if (exception_only_predecessor
+                    || (block_id && (cfg.exception_entry[block_id] || !saw_reachable_predecessor))) {
                 next.clear();
+            } else if (!have_predecessor) {
+                continue;
             }
             in[block_id] = next;
             if (!transfer_block(block_id, next)) {
                 return 0;
             }
-            if (out[block_id] != next) {
+            if (!out_valid[block_id] || out[block_id] != next) {
+                out_valid[block_id] = 1;
                 out[block_id] = std::move(next);
                 changed = true;
             }

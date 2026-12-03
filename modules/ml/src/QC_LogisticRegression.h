@@ -49,7 +49,15 @@ public:
         double regularization, const std::string& penalty, bool fit_intercept);
 
     //! Fit on feature matrix X and target vector y (thread-safe)
-    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
+    /** sets the field names and target field if given; a failed fit leaves the model as it was
+        (qore#7854)
+    */
+    DLLLOCAL void fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
+
+    //! fit() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void fitLocked(const StateLock& lk, const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr, const std::string* target = nullptr);
 
     //! Fit on sparse feature matrix (thread-safe)
     DLLLOCAL void fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink);
@@ -57,14 +65,21 @@ public:
     //! SGD update with new data (thread-safe)
     DLLLOCAL void update(const MatrixXd& X, const VectorXd& y, double learning_rate, ExceptionSink* xsink);
 
+    //! update() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL void updateLocked(const StateLock& lk,
+        const MatrixXd& X, const VectorXd& y, double learning_rate, ExceptionSink* xsink);
+
     //! Predict for a single row vector
     DLLLOCAL QoreHashNode* predict(const RowVectorXd& point, ExceptionSink* xsink) const;
+
+    //! predict() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreHashNode* predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const;
 
     //! Predict for multiple rows
     DLLLOCAL QoreListNode* predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const;
 
-    //! Whether the model has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
+    //! predictMatrix() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL QoreListNode* predictMatrixLocked(const StateLock& lk, const MatrixXd& X, ExceptionSink* xsink) const;
 
     DLLLOCAL std::string getAlgorithmName() const override { return "LogisticRegression"; }
 
@@ -78,22 +93,29 @@ public:
     DLLLOCAL QoreListNode* getClasses(ExceptionSink* xsink) const;
 
     //! Whether the model is binary classification
-    DLLLOCAL bool isBinaryClassification() const { return is_binary; }
-
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
-
-    //! Store the target field name
-    DLLLOCAL void setTargetField(const std::string& name) { target_field = name; }
-    DLLLOCAL const std::string& getTargetField() const { return target_field; }
-
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
+    DLLLOCAL bool isBinaryClassification() const {
+        MLStateLock lk(mtx);
+        return is_binary;
+    }
 
     //! Deserialize model state from binary
     DLLLOCAL static QoreLogisticRegression* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
+
+    DLLLOCAL std::string getTargetFieldLocked() const override {
+        return target_field;
+    }
 
 private:
     //! Hyperparameters
@@ -115,9 +137,6 @@ private:
     //! Field names for hash-based API
     std::vector<std::string> field_names;
     std::string target_field;
-
-    //! Mutex protecting fit/predict
-    mutable std::mutex mtx;
 
     //! Predict for a single point (must be called with mtx held)
     DLLLOCAL QoreHashNode* predictInternal(const RowVectorXd& point, ExceptionSink* xsink) const;

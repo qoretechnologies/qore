@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the error text of the dynamic loader of the host (dyld gives it on several lines)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class DlErrorOneLineTest
+
+#! qore#8039: the dlopen() error of a binary module is given on one line
+/** The dynamic loader of macOS (dyld) continues its message on indented lines (\c "Referenced from:",
+    \c "Expected in:", \c "Reason:"), which made the LOAD-MODULE-ERROR of a binary module, and the
+    BINARY-MODULE-SOURCE-FALLBACK warning made from it, a message of several lines: examples/test/LoaderWarnings.qm,
+    which reads the warnings line by line, took the lines after the first for output of the program.
+
+    The native test checks the joining of the lines (qore_dl_error_one_line()) with dyld's real message, glibc's and
+    malformed ones.  The Qore cases load QoreDlErrorProbe.qmod, a binary module built by the build (CMake target
+    qore-dl-error-probe) whose library is where the dynamic loader does not look, so that it refuses the module with
+    its message about the library (several lines on macOS, one with glibc): the load error is one line, and so is
+    the warning of a program that loads the source module of the same name instead.
+*/
+class DlErrorOneLineTest inherits QUnit::Test {
+    private {
+        #! the directory of the probe module of the build, if it is there
+        *string probe_dir;
+    }
+
+    constructor() : Test("dlopen errors on one line", "1.0", \ARGV) {
+        string dir = dirname(TestInterpreter::qore_interpreter()) + DirSep + "dl-error-test";
+        if (is_file(dir + DirSep + "QoreDlErrorProbe.qmod")) {
+            probe_dir = dir;
+        }
+        addTestCase("the joining of the lines of a dynamic loader error", \nativeTest());
+        addTestCase("a binary module that the dynamic loader refuses gives an error of one line", \loadErrorTest());
+        addTestCase("the warning of a source module loaded instead is one line", \fallbackWarningTest());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private nativeTest() {
+        string native = ENV.QORE_DL_ERROR_TEST
+            ?? dirname(TestInterpreter::qore_interpreter()) + DirSep + "qore-dl-error-test";
+        if (!is_file(native)) {
+            testSkip("the native dynamic loader error test executable is not available");
+        }
+        int rc;
+        string output = backquote(shellQuote(native) + " 2>&1", \rc);
+        assertEq(0, rc, output);
+        assertRegex("^ok [0-9]+\n$", output);
+    }
+
+    #! the probe module, copied to a directory of its own
+    private string copyProbe(TmpDir dir) {
+        if (!probe_dir) {
+            testSkip("the probe module of the build is not available");
+        }
+        string path = dir.path + DirSep + "QoreDlErrorProbe.qmod";
+        File src_file();
+        src_file.open2(probe_dir + DirSep + "QoreDlErrorProbe.qmod");
+        File out();
+        out.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        out.write(src_file.readBinary(-1));
+        out.close();
+        return path;
+    }
+
+    #! the dynamic loader refuses the module, as it does not find its library: the error is one line
+    private loadErrorTest() {
+        TmpDir dir("qore-dl-error-");
+        string path = copyProbe(dir);
+        try {
+            load_module(path);
+            fail("the module was loaded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("LOAD-MODULE-ERROR", ex.err);
+            assertEq(-1, ex.desc.find("\n"), "the error is one line: " + ex.desc);
+            assertRegex("^error loading qore module '.*QoreDlErrorProbe\\.qmod': .*qore-dl-error-dep", ex.desc);
+            # dyld's lines are joined
+            if (PlatformOS == "Darwin") {
+                assertRegex("Library not loaded: .*; Referenced from: .*QoreDlErrorProbe\\.qmod", ex.desc);
+            }
+        }
+    }
+
+    #! a program that loads the module by its name gets the source module, and the warning of the fallback is one line
+    private fallbackWarningTest() {
+        TmpDir dir("qore-dl-error-");
+        copyProbe(dir);
+        string src = get_script_dir() + DirSep + "QoreDlErrorProbe.qm";
+        File src_file();
+        src_file.open2(src);
+        File out();
+        out.open2(dir.path + DirSep + "QoreDlErrorProbe.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        out.write(src_file.read(-1));
+        out.close();
+        string script = dir.path + DirSep + "load.q";
+        out.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        out.write("%modern\n%requires QoreDlErrorProbe\nprintf(\"%s\\n\", QoreDlErrorProbe::probe());\n");
+        out.close();
+        int rc;
+        string output = backquote(sprintf("QORE_MODULE_DIR=%s %s %s 2>&1", shellQuote(dir.path),
+            shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script)), \rc);
+        assertEq(0, rc, output);
+        list<string> lines = select output.split("\n"), $1;
+        # the warning of the fallback, on one line, and the output of the program
+        list<string> warnings = select lines, $1 =~ /QoreDlErrorProbe\.qmod/;
+        assertEq(1, warnings.size(), "one line of the warning: " + output);
+        assertRegex("failed to load; loading source module .*QoreDlErrorProbe\\.qm.*qore-dl-error-dep", warnings[0]);
+        assertEq(("source module",), (select lines, $1 !~ /QoreDlErrorProbe\.qmod/ && $1 !~ /^\s*$/
+            && $1 !~ /^(warning|WARNING|BINARY-MODULE)/i), "no other line than the output of the program: " + output);
+    }
+}

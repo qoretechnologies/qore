@@ -101,8 +101,8 @@ nothing Imputer::fit(list<hash<auto>> data) {
     if (*xsink) {
         return QoreValue();
     }
-    imputer->setFieldNames(field_names);
-    imputer->fit(matrix, xsink);
+    // the field names are set with the rest of a successful fit
+    imputer->fit(matrix, xsink, &field_names);
 }
 
 //! Fits the imputer on a numeric matrix
@@ -127,24 +127,19 @@ nothing Imputer::fitMatrix(list<list<*float>> matrix) {
     @throw HASH-KEY-ERROR if a field name of a restored model has a NUL character, so it cannot be a key of the result
 */
 hash<auto> Imputer::transform(hash<auto> record) {
-    const std::vector<std::string>& field_names = imputer->getFieldNames();
-    if (field_names.empty()) {
-        xsink->raiseException("ML-IMPUTER-ERROR",
-            "imputer was fitted with fitMatrix(); use transformMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that transforms it, under one lock, and the
+    // result is keyed by the same names (qore#7895)
+    QoreMLModel::StateLock lk(*imputer);
+    RowVectorXd point;
+    std::vector<std::string> field_names;
+    if (imputer->getRecordRow(lk, record, point, "ML-IMPUTER-ERROR",
+            "imputer was fitted with fitMatrix(); use transformMatrix() or fit() with hash records", xsink,
+            &field_names)) {
         return QoreValue();
     }
-    // the result is a hash keyed by the field names, and a field name with a NUL character cannot be a key
-    if (mlCheckFieldKeys(field_names, xsink)) {
-        return QoreValue();
-    }
-    RowVectorXd point = qoreHashToRowVector(record, field_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    // Use matrix API for thread safety (holds the lock internally)
     MatrixXd mat(1, point.size());
     mat.row(0) = point;
-    MatrixXd result_mat = imputer->transform(mat, xsink);
+    MatrixXd result_mat = imputer->transformLocked(lk, mat, xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -195,8 +190,8 @@ list<hash<auto>> Imputer::fitTransform(list<auto> data) {
     if (*xsink) {
         return QoreValue();
     }
-    imputer->setFieldNames(field_names);
-    MatrixXd result = imputer->fitTransform(matrix, xsink);
+    // the field names are set with the rest of a successful fit
+    MatrixXd result = imputer->fitTransform(matrix, xsink, &field_names);
     if (*xsink) {
         return QoreValue();
     }

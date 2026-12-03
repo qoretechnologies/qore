@@ -90,7 +90,8 @@ class ExecModeHarnessTest inherits QUnit::Test {
         addTestCase("the IR tier of tiered execution", \testIRTier());
         addTestCase("output and exit status", \testOutput());
         addTestCase("module loader warnings are not output", \testLoaderWarnings());
-        addTestCase("an AOT module whose Qore source has changed fails the run", \testStaleQoreSource());
+        addTestCase("a module loaded from its source in place of its AOT or binary module fails the run",
+            \testStaleQoreSource());
         addTestCase("negative: native compilation checks", \testChecks());
         set_return_value(main());
     }
@@ -313,11 +314,32 @@ class ExecModeHarnessTest inherits QUnit::Test {
 
     testStaleQoreSource() {
         # the warnings of the run of testLoaderWarnings() name a binary module that the AOT module was compiled against
-        # and an AOT module that cannot be loaded: they are about the environment, and the run passes
+        # and an AOT module that cannot be loaded: they are about the environment, which does not match the build, and
+        # the run fails, naming the modules and the fix (qore#7957)
         assertEq(NOTHING, ExecModeHarness::get_changed_qore_source(StaleWarning));
         assertEq(NOTHING, ExecModeHarness::get_changed_qore_source(FallbackWarning));
-        assertEq("out\nerr\n", ExecModeHarness::run(sprintf("%s %s -b --exec-mode=jit %s", env, qore_bin,
-            loader_warning)));
+        string warnings_cmd = sprintf("%s %s -b --exec-mode=jit %s", env, qore_bin, loader_warning);
+        foreach string expected in (("the environment does not match the build", "QUnit.qmod", "Util.qmod",
+                "run_tests.sh")) {
+            assertThrows("EXEC-MODE-HARNESS-ERROR", expected, \ExecModeHarness::run(), (warnings_cmd,), expected);
+        }
+        assertThrows("EXEC-MODE-HARNESS-ERROR", "the environment does not match the build", \ExecModeHarness::run_any(),
+            (warnings_cmd,));
+        hash<ExecModeHarness::ModeRunResult> wr = ExecModeHarness::run_command(warnings_cmd, True);
+        assertThrows("EXEC-MODE-HARNESS-ERROR", "(2 warnings)", \ExecModeHarness::check_loader_warnings(), (wr,));
+        # without loader warnings, the check passes
+        wr.loader_warnings = ();
+        ExecModeHarness::check_loader_warnings(wr);
+        # the notice that the report stopped at its limit is no warning of its own
+        wr.loader_warnings = ("qore: note: maximum exception count reached (10); suppressing further output",);
+        ExecModeHarness::check_loader_warnings(wr);
+        # a test of the warnings themselves accepts those about the environment
+        ExecModeHarness::allow_loader_fallbacks();
+        on_exit ExecModeHarness::allow_loader_fallbacks(False);
+        assertEq("out\nerr\n", ExecModeHarness::run(warnings_cmd));
+        ExecModeHarness::allow_loader_fallbacks(False);
+        assertThrows("EXEC-MODE-HARNESS-ERROR", "the environment does not match the build", \ExecModeHarness::run(),
+            (warnings_cmd,));
         string qore_source_warning = "warning: AOT module '/build/qlib-qmod/Util.qmod' for feature 'Util' is out of "
             "date: its source '/src/qlib/Util/Util.qc' has changed since it was compiled; loading source module "
             "'/src/qlib/Util/Util.qm' instead; rebuild the AOT module";
@@ -367,6 +389,11 @@ class ExecModeHarnessTest inherits QUnit::Test {
         assertThrows("EXEC-MODE-HARNESS-ERROR", "StaleProbe.qmod", \ExecModeHarness::run_any(), (cmd,));
         assertThrows("EXEC-MODE-HARNESS-ERROR", "StaleProbe.qmod", \ExecModeHarness::run_ir_tier(),
             (replace(cmd, "--exec-mode=jit", "--exec-mode=tiered"),));
+        # a module whose Qore source has changed fails the run also when the warnings about the environment are
+        # accepted
+        ExecModeHarness::allow_loader_fallbacks();
+        on_exit ExecModeHarness::allow_loader_fallbacks(False);
+        assertThrows("EXEC-MODE-HARNESS-ERROR", "rebuild the AOT module", \ExecModeHarness::run(), (cmd,));
     }
 
     testOutput() {

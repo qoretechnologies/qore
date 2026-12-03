@@ -1,0 +1,232 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the creators of the independent Programs tested can lift the restrictions of their children
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%prepend-module-path "${SCRIPT_DIR}/capture-program-creation"
+%requires CaptureLender
+
+%exec-class CaptureProgramCreationTest
+
+#! Tests the independent Programs that work continued for a QoreSandboxCapture creates (qore#7039)
+/** The work runs with the restrictions of the code that made the capture; for the creation of Programs, those that a
+    Program that that code would create takes count: the code of a Program that may lift the restrictions of its
+    children (%no-child-restrictions) and is not restricted sandboxed code keeps that in the work that it submits
+*/
+class CaptureProgramCreationTest inherits QUnit::Test {
+    public {
+        #! runs in a creator: captures its sandbox and runs a closure that creates an independent Program for it
+        const Creator = "%modern
+# True if an independent Program created now takes PO_NO_EXTERNAL_PROCESS
+bool sub taken() {
+    Program p(PO_NEW_STYLE, True);
+    return p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS);
+}
+
+# the closure in a foreign thread (no Program on its stack) with the capture applied
+bool sub foreign() {
+    int h = sb_capture();
+    on_exit sb_capture_free(h);
+    return sb_capture_foreign_call(h, bool sub () { return taken(); });
+}
+
+# the closure in the thread with the capture applied
+bool sub applied() {
+    int h = sb_capture();
+    on_exit sb_capture_free(h);
+    return sb_capture_applied_call(h, bool sub () { return taken(); });
+}
+
+# a capture for other code
+int sub capture() {
+    return sb_capture();
+}
+";
+
+        #! the code of a restricted caller
+        const CallerSource = "%modern
+# calls the code given (the code of another Program)
+auto sub call(code c) {
+    return c();
+}
+
+# calls the method of the lent object given
+int sub borrow(object lender) {
+    return lender.capture();
+}
+";
+    }
+
+    constructor() : QUnit::Test("CaptureProgramCreationTest", "1.0", \ARGV) {
+        addTestCase("work of code that may lift restrictions creates independent Programs with the options given",
+            \liftsRestrictions());
+        addTestCase("work of restricted code creates independent Programs with its restrictions",
+            \restricted());
+        addTestCase("work of code that may lift restrictions applied in restricted code", \restrictedRunner());
+        addTestCase("work of code that may lift restrictions run after it was sandboxed", \laterSandboxed());
+        addTestCase("work of restricted code made through code that may lift restrictions", \restrictedCaller());
+        addTestCase("work of a lent object for a restricted borrower", \lentRestrictedBorrower());
+        addTestCase("work of code that may lift restrictions run after it was deleted", \deletedCreator());
+        addTestCase("work of code that may lift restrictions when the check of the exemption fails",
+            \checkFails());
+        set_return_value(main());
+    }
+
+    #! returns a creator with the options given and the code of Creator
+    static Program makeCreator(int opts) {
+        Program creator(opts);
+        creator.parse(Creator, "creator");
+        return creator;
+    }
+
+    #! a creator with %no-child-restrictions that is not sandboxed: its continued work creates Programs with the
+    #! options given
+    liftsRestrictions() {
+        Program creator = makeCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        assertFalse(creator.callFunction("taken"), "directly");
+        assertFalse(creator.callFunction("foreign"), "in a foreign thread");
+        assertFalse(creator.callFunction("applied"), "with the capture applied");
+    }
+
+    #! a creator with restrictions that cannot lift them: its continued work creates Programs with them
+    restricted() {
+        Program creator = makeCreator(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        assertTrue(creator.callFunction("taken"), "directly");
+        assertTrue(creator.callFunction("foreign"), "in a foreign thread");
+        assertTrue(creator.callFunction("applied"), "with the capture applied");
+    }
+
+    #! the capture of a creator that may lift restrictions, applied by restricted code that calls its own code: the
+    #! Programs that that code creates take its restrictions
+    restrictedRunner() {
+        Program creator = makeCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        int h = creator.callFunction("capture");
+        on_exit sb_capture_free(h);
+        Program runner(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        runner.parse(Creator + "bool sub run(int h) { return sb_capture_foreign_call(h, \\taken()); }", "runner");
+        assertTrue(runner.callFunction("run", h), "the code of the restricted Program");
+    }
+
+    #! creates an independent Program in the caller's code, parses code that runs an external process in it and runs
+    #! it
+    /** @return \c "escaped" if the code ran, otherwise the code of the exception raised
+    */
+    static string escape() {
+        try {
+            Program p(PO_NEW_STYLE, True);
+            p.parse("string sub f() { return backquote('echo escaped'); }", "escape");
+            return trim(p.callFunction("f"));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! the capture of a creator that may lift restrictions, applied for code without restrictions of its own after the
+    #! creator was sandboxed: the Programs created take the creator's restrictions (qore#7039)
+    /** The record of the restrictions for the creation of Programs holds only while the creator still may lift the
+        restrictions of its children
+    */
+    laterSandboxed() {
+        Program creator = makeCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        int h = creator.callFunction("capture");
+        on_exit sb_capture_free(h);
+        assertEq("escaped", sb_capture_foreign_call(h, \escape()), "before the creator was sandboxed");
+        creator.setSandboxManager(SandboxManager::createLockdown());
+        assertEq("PARSE-EXCEPTION", sb_capture_foreign_call(h, \escape()), "after the creator was sandboxed");
+    }
+
+    #! the restricted callers of restrictedCaller() and lentRestrictedBorrower(): a Program with a parse restriction,
+    #! and one that a lockdown manager governs
+    static hash<string, Program> restrictedCallers() {
+        Program parse_restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        parse_restricted.parse(CallerSource, "caller");
+        Program lockdown(PO_NEW_STYLE);
+        lockdown.setSandboxManager(SandboxManager::createLockdown());
+        lockdown.parse(CallerSource, "caller");
+        return {"parse-option restricted": parse_restricted, "lockdown": lockdown};
+    }
+
+    #! the results of escape() run for each capture of the caller given by unrestricted code later
+    static hash<string, string> runCaptures(hash<string, int> captures) {
+        hash<string, string> rv;
+        foreach hash<auto> i in (captures.pairIterator()) {
+            on_exit sb_capture_free(i.value);
+            rv{i.key} = sb_capture_foreign_call(i.value, \escape());
+        }
+        return rv;
+    }
+
+    #! the capture that restricted code makes through a creator that may lift restrictions, applied later for
+    #! unrestricted code: the Programs created take the restrictions of the restricted code (qore#7039, qore#7860)
+    /** The work of the lockdown caller's capture is governed by its sandbox as well, which refuses the parse of the
+        Program (FILESYSTEM-ACCESS-DENIED)
+    */
+    restrictedCaller() {
+        Program creator = makeCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        hash<string, int> captures;
+        foreach hash<auto> i in (restrictedCallers().pairIterator()) {
+            captures{i.key} = i.value.callFunction("call", creator.getCallReference("capture"));
+        }
+        assertEq({
+            "parse-option restricted": "PARSE-EXCEPTION",
+            "lockdown": "FILESYSTEM-ACCESS-DENIED",
+        }, runCaptures(captures));
+    }
+
+    #! the capture that a method of a lent object makes for a restricted borrower, applied later for unrestricted code:
+    #! the Programs created take the restrictions of the borrower (qore#7039, qore#7052)
+    lentRestrictedBorrower() {
+        CaptureLender lender();
+        hash<string, int> captures;
+        foreach hash<auto> i in (restrictedCallers().pairIterator()) {
+            captures{i.key} = i.value.callFunction("borrow", lender);
+        }
+        assertEq({
+            "parse-option restricted": "PARSE-EXCEPTION",
+            "lockdown": "FILESYSTEM-ACCESS-DENIED",
+        }, runCaptures(captures));
+    }
+
+    #! the capture of a creator that may lift restrictions that was deleted, applied after the restriction epoch
+    #! changed: the Programs created take the creator's restrictions (fails closed; qore#7039)
+    deletedCreator() {
+        Program creator = makeCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        int h = creator.callFunction("capture");
+        on_exit sb_capture_free(h);
+        delete creator;
+        # a change of the restriction epoch: a Program that a sandbox governs
+        int epoch = SandboxManager::getRestrictionEpoch();
+        {
+            Program governed(PO_NEW_STYLE);
+            governed.setSandboxManager(SandboxManager::createLockdown());
+        }
+        assertNeq(epoch, SandboxManager::getRestrictionEpoch(), "the epoch changed");
+        assertEq("PARSE-EXCEPTION", sb_capture_foreign_call(h, \escape()), "the creator is gone");
+    }
+
+    #! the capture of a creator that may lift restrictions applied when the check of its exemption fails: the Programs
+    #! created take the creator's restrictions (fails closed; qore#7039)
+    checkFails() {
+%ifdef QoreDebug
+        Program creator = makeCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        int h = creator.callFunction("capture");
+        on_exit sb_capture_free(h);
+        call_function("dbg_fail_next_program_creation_checks", 1);
+        on_exit call_function("dbg_fail_next_program_creation_checks", 0);
+        assertEq("PARSE-EXCEPTION", sb_capture_foreign_call(h, \escape()), "the check failed");
+        # the failure injected was taken by that check (qore#8023)
+        assertEq(0, call_function("dbg_fail_next_program_creation_checks", 0), "the injected failure was used");
+        assertEq("escaped", sb_capture_foreign_call(h, \escape()), "the check succeeded");
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+}

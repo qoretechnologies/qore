@@ -300,7 +300,7 @@ public class InsightlyRestConnection inherits RestClient::RestConnection {
             "required_options": "apikey",
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Insightly API key for authentication",
                     "type": "string",
                     "desc": "The Insightly API key used for HTTP Basic Auth authentication.\n\n"
@@ -329,7 +329,7 @@ public class InsightlyRestConnection inherits RestClient::RestConnection {
                     "default_value": InsightlyRestClientBase::DefaultPingPath,
                 }),
                 "pod": <ConnectionOptionInfo>{
-                    "display_name": "Pod/Region",
+                    "display_name": "Pod/region",
                     "short_desc": "Insightly pod/region (auto-detected if not provided)",
                     "type": "string",
                     "desc": "The Insightly pod/region that determines the API endpoint URL.\n\n"

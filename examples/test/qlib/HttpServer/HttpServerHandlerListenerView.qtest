@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) WebSocket connections and sandboxed HTTP handlers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -590,8 +589,10 @@ AbstractHttpSocketHandler sub get_handler(Queue to_host, Queue from_host) {
             \anyOwnerTest());
         addTestCase("a tenant cannot use the variants without a handler through a trusted Program's code",
             \anyOwnerHelperTest());
-        addTestCase("code of two tenants together cannot use the variants without a handler",
+        addTestCase("code of two tenants together follows the owner rules of both for the variants without a handler",
             \anyOwnerMixedTenantTest());
+        addTestCase("a trusted build that a tenant enters is trusted code for the variants without a handler",
+            \anyOwnerTrustedBuildTest());
         addTestCase("HTTP/1.1: a handler cannot take over the requests of its own connection", \ownKeyTest(), "1.1");
         addTestCase("HTTP/2: a handler cannot take over the requests of its own connection", \ownKeyTest(), "2.0");
         addTestCase("HTTP/3: a handler cannot take over the requests of its own connection", \ownKeyTest(), "3.0");
@@ -912,7 +913,7 @@ AbstractHttpSocketHandler sub get_handler(Queue to_host, Queue from_host) {
         @param trusted the sandbox allows uncontrolled APIs: it governs trusted code (qore#7737)
         @param domain the isolation domain (the tenant) of the sandbox
     */
-    private Program getTenantProgram(string source, bool trusted = False, *string domain) {
+    private Program getTenantProgram(string source, bool trusted = False, *string domain, *int level) {
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         p.parse(source, "tenant");
         SandboxManager sm();
@@ -923,6 +924,10 @@ AbstractHttpSocketHandler sub get_handler(Queue to_host, Queue from_host) {
         if (domain) {
             sm.setIsolationDomain(domain);
         }
+        if (exists level) {
+            sm.setEnforcementLevel(level);
+            assertEq(level, sm.getEnforcementLevel(), "the enforcement level of the tenant's sandbox");
+        }
         p.setSandboxManager(sm);
         return p;
     }
@@ -930,12 +935,12 @@ AbstractHttpSocketHandler sub get_handler(Queue to_host, Queue from_host) {
     #! The variants without a handler through a thread of a Program that a trusted sandbox governs (qore#7816)
     /** A helper of the trusted Program runs the variants in a thread that it starts for its caller: the code that the
         helper creates while it serves a restricted caller keeps that caller's restrictions, so restricted code cannot
-        use the variants through it, and trusted code that a sandbox governs can
+        use the variants through it, nor can the code of a tenant (the owner rules apply where a sandbox of the caller
+        or of the helper has the level of tenant isolation); trusted code that only code-safety sandboxes govern can
     */
     anyOwnerHelperTest() {
-        # the helper: a Program that a trusted sandbox (no isolation domain) governs
-        Program trusted(PO_NO_CHILD_PO_RESTRICTIONS);
-        trusted.parse("%modern
+        # the helper: a Program that a trusted sandbox (no isolation domain) at the code-safety level governs
+        string helper_source = "%modern
 %requires HttpServerUtil
 code sub get_helper() {
     # the call runs in a thread of the trusted Program, which the tenant's call starts: the thread carries the
@@ -958,22 +963,40 @@ code sub get_helper() {
         return q.get(30s);
     };
 }
-", "trusted-helper");
+";
+        Program trusted(PO_NO_CHILD_PO_RESTRICTIONS);
+        trusted.parse(helper_source, "trusted-helper");
         SandboxManager tsm();
         tsm.setNetworkDefaultPolicy(True);
         tsm.setUncontrolledApiPolicy(True);
+        tsm.setEnforcementLevel(QSEL_CODE_SAFETY);
         trusted.setSandboxManager(tsm);
         code helper = trusted.callFunction("get_helper");
+        # the same helper in a Program whose trusted sandbox has the default level (tenant isolation)
+        Program isolated(PO_NO_CHILD_PO_RESTRICTIONS);
+        isolated.parse(helper_source, "isolated-helper");
+        SandboxManager ism();
+        ism.setNetworkDefaultPolicy(True);
+        ism.setUncontrolledApiPolicy(True);
+        assertEq(QSEL_TENANT_ISOLATION, ism.getEnforcementLevel(), "the default level of the helper's sandbox");
+        isolated.setSandboxManager(ism);
+        code isolated_helper = isolated.callFunction("get_helper");
 
-        # [tenant kind, trusted, isolation domain, expected result of each variant without a handler]
+        # [tenant kind, trusted, isolation domain, enforcement level, expected result of each variant without a
+        # handler, helper]: the tenant's sandbox governs the helper's thread too, and the helper's own sandbox counts
         list<list<auto>> kinds = (
-            ("restricted", False, NOTHING, "HTTPLISTENER-ACCESS-ERROR"),
-            ("restricted tenant", False, "tenant-a", "HTTPLISTENER-ACCESS-ERROR"),
-            ("trusted", True, NOTHING, "ok"),
+            ("restricted", False, NOTHING, NOTHING, "HTTPLISTENER-ACCESS-ERROR", helper),
+            ("restricted tenant", False, "tenant-a", NOTHING, "HTTPLISTENER-ACCESS-ERROR", helper),
+            # the owner rules apply at the default level of a sandbox (tenant isolation) without an isolation domain
+            ("trusted, tenant isolation", True, NOTHING, NOTHING, "HTTPLISTENER-ACCESS-ERROR", helper),
+            ("trusted, code safety", True, NOTHING, QSEL_CODE_SAFETY, "ok", helper),
+            # the strictest level of the governing sandboxes decides: the helper's sandbox has tenant isolation
+            ("trusted, code safety, helper at tenant isolation", True, NOTHING, QSEL_CODE_SAFETY,
+                "HTTPLISTENER-ACCESS-ERROR", isolated_helper),
         );
         foreach list<auto> kind in (kinds) {
-            Program tenant = getTenantProgram(TenantPersistSource, kind[1], kind[2]);
-            AbstractHttpRequestHandler probe = tenant.callFunction("get_helper_handler", helper);
+            Program tenant = getTenantProgram(TenantPersistSource, kind[1], kind[2], kind[3]);
+            AbstractHttpRequestHandler probe = tenant.callFunction("get_helper_handler", kind[5]);
             PersistHandler owner();
             HttpServer server(<HttpServerOptionInfo>{});
             on_exit delete server;
@@ -990,9 +1013,9 @@ code sub get_helper() {
 
             HTTPClient tc({"url": url, "timeout": 10s});
             string r = tc.send(NOTHING, "GET", "/t/x", {"x-key": key}).body;
-            assertEq(kind[3] + "/" + kind[3], r, kind[0]
+            assertEq(kind[4] + "/" + kind[4], r, kind[0]
                 + ": the variants without a handler, through the trusted Program's helper");
-            if (kind[3] == "ok") {
+            if (kind[4] == "ok") {
                 # trusted code closed the session that another handler registered
                 assertTrue(owner.closed.get(HangGuard), kind[0] + ": the owner's session is closed");
             } else {
@@ -1005,12 +1028,106 @@ code sub get_helper() {
         }
     }
 
-    #! Code that the sandboxes of two tenants govern together belongs to no tenant: the variants are refused (qore#7816)
-    /** A closure of tenant B's Program runs in a thread that tenant A's code starts, so that
-        SandboxManager::getCallerIsolationDomain() raises SANDBOX-ISOLATION-ERROR; both tenants' sandboxes trust their
-        code, so only the check of the isolation domain refuses it
+    #! The trusted build of a capability that the host created runs as trusted code for its tenant caller (qore#7816)
+    /** The barrier of a trusted build (SandboxManager::createTrustedBuildCall()) hides the sandbox of the tenant that
+        entered it (qore#6536): the owner rules do not apply to the build's code, which is the host's trusted code, so
+        the variants without a handler are allowed in it, as the owner rules judge the objects that it changes
+        (SandboxManager::checkObjectOwnedByCaller()), also for a restricted tenant; the host's build must validate
+        what the tenant gives it.  The tenant's own code stays refused, and so does the same closure of the host when
+        the tenant calls it without the build
+    */
+    anyOwnerTrustedBuildTest() {
+        # the host's capability, created by trusted code before any tenant code runs
+        code fn = string sub (HttpListenerInterface l, string op, string arg) {
+            try {
+                if (op == "close") {
+                    l.signalPersistentSessionClose(arg);
+                } else {
+                    l.removeExternalDedicatedSocket(arg);
+                }
+                return "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        };
+        code build = SandboxManager::createTrustedBuildCall(fn);
+
+        # [tenant kind, trusted, isolation domain, enforcement level]
+        list<list<auto>> kinds = (
+            ("trusted tenant", True, "tenant-a", NOTHING),
+            ("trusted, tenant isolation", True, NOTHING, NOTHING),
+            ("restricted tenant", False, "tenant-a", NOTHING),
+        );
+        foreach list<auto> kind in (kinds) {
+            Program tenant = getTenantProgram(TenantPersistSource, kind[1], kind[2], kind[3]);
+            PersistHandler owner();
+            HttpServer server(<HttpServerOptionInfo>{});
+            on_exit delete server;
+            server.setHandler("p", "/p", NOTHING, owner);
+            # the tenant's own handler, and its handler that enters the host's trusted build
+            server.setHandler("o", "/o", NOTHING, tenant.callFunction("get_handler"));
+            server.setHandler("t", "/t", NOTHING, tenant.callFunction("get_helper_handler", build));
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            server.waitForAsyncIo();
+            string url = "http://127.0.0.1:" + port;
+
+            HTTPClient oc({"url": url, "timeout": 10s});
+            oc.connect();
+            on_exit oc.disconnect();
+            string key = oc.send(NOTHING, "GET", "/p/start")."x-key";
+
+            # the tenant's own code is refused
+            HTTPClient tc({"url": url, "timeout": 10s});
+            assertEq("HTTPLISTENER-ACCESS-ERROR", tc.send(NOTHING, "GET", "/o/close1", {"x-key": key}).body,
+                kind[0] + ": the tenant's own code");
+            assertEq("continued", oc.send(NOTHING, "GET", "/p/continue").body, kind[0]
+                + ": the owner's session goes on");
+            assertEq(0, owner.closed.size(), kind[0] + ": the session was not closed");
+
+            # the host's trusted build that the tenant enters is allowed: it closes the session that another handler
+            # registered, and has no connection to remove
+            assertEq("ok/ok", tc.send(NOTHING, "GET", "/t/x", {"x-key": key}).body, kind[0]
+                + ": the variants without a handler in the host's trusted build");
+            assertTrue(owner.closed.get(HangGuard), kind[0] + ": the owner's session is closed");
+
+            # the host's closure without the build is refused: the tenant's sandbox governs the call (last: the
+            # handler factory keeps the helper in the tenant's Program)
+            {
+                HttpServer us(<HttpServerOptionInfo>{});
+                on_exit delete us;
+                us.setHandler("u", "/u", NOTHING, tenant.callFunction("get_helper_handler", fn));
+                int uport = us.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+                us.waitForAsyncIo();
+                # the closure acts on the listener of its own server, in which the owner's session is not: the refusal
+                # comes first
+                HTTPClient uc({"url": "http://127.0.0.1:" + uport, "timeout": 10s});
+                assertEq("HTTPLISTENER-ACCESS-ERROR/HTTPLISTENER-ACCESS-ERROR",
+                    uc.send(NOTHING, "GET", "/u/x", {"x-key": key}).body,
+                    kind[0] + ": the host's closure without the build");
+            }
+        }
+    }
+
+    #! Code that the sandboxes of two tenants govern together follows the owner rules of both (qore#7816, qore#6842)
+    /** A closure of tenant B's Program runs in a thread that tenant A's code starts, so that the sandboxes of both
+        tenants govern it (SandboxManager::getCallerIsolationDomain() raises SANDBOX-ISOLATION-ERROR for it); both
+        sandboxes trust their code.  The strictest enforcement level of the sandboxes decides: refused if either has the
+        level of tenant isolation, allowed if both have the code-safety level, whatever their isolation domains
     */
     anyOwnerMixedTenantTest() {
+        # [kind, enforcement level of tenant A, of tenant B, expected result of each variant without a handler]
+        list<list<auto>> kinds = (
+            ("both tenant isolation", NOTHING, NOTHING, "HTTPLISTENER-ACCESS-ERROR"),
+            ("A code safety, B tenant isolation", QSEL_CODE_SAFETY, NOTHING, "HTTPLISTENER-ACCESS-ERROR"),
+            ("A tenant isolation, B code safety", NOTHING, QSEL_CODE_SAFETY, "HTTPLISTENER-ACCESS-ERROR"),
+            ("both code safety", QSEL_CODE_SAFETY, QSEL_CODE_SAFETY, "ok"),
+        );
+        foreach list<auto> kind in (kinds) {
+            anyOwnerMixedTenant(kind[0], kind[1], kind[2], kind[3]);
+        }
+    }
+
+    private anyOwnerMixedTenant(string kind, *int a_level, *int b_level, string expected) {
         Program b(PO_NO_CHILD_PO_RESTRICTIONS);
         b.parse("%modern
 %requires HttpServerUtil
@@ -1028,9 +1145,14 @@ code sub get_helper() {
         bsm.setNetworkDefaultPolicy(True);
         bsm.setUncontrolledApiPolicy(True);
         bsm.setIsolationDomain("tenant-b");
+        if (exists b_level) {
+            bsm.setEnforcementLevel(b_level);
+        }
+        assertEq(b_level ?? QSEL_TENANT_ISOLATION, bsm.getEnforcementLevel(),
+            kind + ": the level of tenant B's sandbox");
         b.setSandboxManager(bsm);
 
-        Program tenant = getTenantProgram(TenantPersistSource, True, "tenant-a");
+        Program tenant = getTenantProgram(TenantPersistSource, True, "tenant-a", a_level);
         AbstractHttpRequestHandler probe = tenant.callFunction("get_thread_helper_handler",
             b.callFunction("get_helper"));
         PersistHandler owner();
@@ -1048,28 +1170,44 @@ code sub get_helper() {
         string key = oc.send(NOTHING, "GET", "/p/start")."x-key";
 
         HTTPClient tc({"url": url, "timeout": 10s});
-        assertEq("HTTPLISTENER-ACCESS-ERROR/HTTPLISTENER-ACCESS-ERROR",
-            tc.send(NOTHING, "GET", "/t/x", {"x-key": key}).body, "the variants without a handler");
-        assertEq("continued", oc.send(NOTHING, "GET", "/p/continue").body, "the owner's session goes on");
-        assertEq(0, owner.closed.size(), "the session was not closed");
-        owner.kept.signalPersistentSessionClose(key, owner);
-        assertTrue(owner.closed.get(HangGuard), "the owner closes its own session");
+        assertEq(expected + "/" + expected, tc.send(NOTHING, "GET", "/t/x", {"x-key": key}).body,
+            kind + ": the variants without a handler");
+        if (expected == "ok") {
+            # the code closed the session that another handler registered
+            assertTrue(owner.closed.get(HangGuard), kind + ": the owner's session is closed");
+        } else {
+            assertEq("continued", oc.send(NOTHING, "GET", "/p/continue").body, kind + ": the owner's session goes on");
+            assertEq(0, owner.closed.size(), kind + ": the session was not closed");
+            owner.kept.signalPersistentSessionClose(key, owner);
+            assertTrue(owner.closed.get(HangGuard), kind + ": the owner closes its own session");
+        }
     }
 
-    #! The variants without a handler follow the owner rule (qore#7816)
-    /** Restricted code and the code of a tenant (also one whose sandbox allows uncontrolled APIs) are refused; trusted
-        code that a sandbox governs only for its policy is not: it closes another handler's persistent session
+    #! The variants without a handler follow the owner rules (qore#7816, qore#6842)
+    /** Restricted code and the code of a tenant (code that the owner rules apply to: a governing sandbox has the
+        enforcement level of tenant isolation, the default, with or without an isolation domain, also one that allows
+        uncontrolled APIs) are refused; trusted code that only sandboxes at the code-safety level govern is not, also
+        with an isolation domain: it closes another handler's persistent session
     */
     anyOwnerTest() {
-        # [sandbox kind, trusted, isolation domain, expected result of each variant without a handler]
+        # [sandbox kind, trusted, isolation domain, enforcement level, expected result of each variant without a
+        # handler]
         list<list<auto>> kinds = (
-            ("restricted", False, NOTHING, "HTTPLISTENER-ACCESS-ERROR"),
-            ("restricted tenant", False, "tenant-a", "HTTPLISTENER-ACCESS-ERROR"),
-            ("trusted tenant", True, "tenant-a", "HTTPLISTENER-ACCESS-ERROR"),
-            ("trusted", True, NOTHING, "ok"),
+            ("restricted", False, NOTHING, NOTHING, "HTTPLISTENER-ACCESS-ERROR"),
+            ("restricted tenant", False, "tenant-a", NOTHING, "HTTPLISTENER-ACCESS-ERROR"),
+            ("trusted tenant", True, "tenant-a", NOTHING, "HTTPLISTENER-ACCESS-ERROR"),
+            # the owner rules apply at the default level of a sandbox (tenant isolation) without an isolation domain
+            ("trusted, tenant isolation", True, NOTHING, NOTHING, "HTTPLISTENER-ACCESS-ERROR"),
+            ("trusted, tenant isolation set", True, NOTHING, QSEL_TENANT_ISOLATION, "HTTPLISTENER-ACCESS-ERROR"),
+            # restricted code is refused at any level
+            ("restricted, code safety", False, NOTHING, QSEL_CODE_SAFETY, "HTTPLISTENER-ACCESS-ERROR"),
+            ("restricted tenant, code safety", False, "tenant-a", QSEL_CODE_SAFETY, "HTTPLISTENER-ACCESS-ERROR"),
+            # the owner rules do not apply at the code-safety level, with or without an isolation domain
+            ("trusted, code safety", True, NOTHING, QSEL_CODE_SAFETY, "ok"),
+            ("trusted tenant, code safety", True, "tenant-a", QSEL_CODE_SAFETY, "ok"),
         );
         foreach list<auto> kind in (kinds) {
-            Program tenant = getTenantProgram(TenantPersistSource, kind[1], kind[2]);
+            Program tenant = getTenantProgram(TenantPersistSource, kind[1], kind[2], kind[3]);
             AbstractHttpRequestHandler probe = tenant.callFunction("get_handler");
             PersistHandler owner();
             HttpServer server(<HttpServerOptionInfo>{});
@@ -1089,8 +1227,8 @@ code sub get_helper() {
             # the probe's handler, on another connection, tries to close the owner's session without a handler
             HTTPClient tc({"url": url, "timeout": 10s});
             string close1 = tc.send(NOTHING, "GET", "/t/close1", {"x-key": key}).body;
-            assertEq(kind[3], close1, kind[0] + ": signalPersistentSessionClose(softstring)");
-            if (kind[3] == "ok") {
+            assertEq(kind[4], close1, kind[0] + ": signalPersistentSessionClose(softstring)");
+            if (kind[4] == "ok") {
                 # trusted code closed the session that another handler registered
                 assertTrue(owner.closed.get(HangGuard), kind[0] + ": the owner's session is closed");
             } else {
@@ -1104,7 +1242,7 @@ code sub get_helper() {
 
             # and to remove a connection that is not its own handler's: refused, or nothing to remove
             hash<string, string> r = getResult(tenant.callFunction("get_view_handler"));
-            assertEq(kind[3], r.remove_other, kind[0] + ": removeExternalDedicatedSocket(softstring)");
+            assertEq(kind[4], r.remove_other, kind[0] + ": removeExternalDedicatedSocket(softstring)");
         }
     }
 

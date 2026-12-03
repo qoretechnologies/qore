@@ -20,7 +20,7 @@
           "message": "Bearer 토큰으로 전송되는 Bitbucket 액세스 토큰입니다.\n\n**얻는 방법:** 저장소, 프로젝트 또는 워크스페이스의 **설정 > 액세스 토큰**에서 토큰을 생성하고, 통합에 필요한 범위만 부여합니다.\n\n앱 비밀번호 또는 OAuth2 흐름을 사용하려면 이 값을 비워 두세요."
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "액세스 토큰"
         },
         "connection.Qml0YnVja2V0UmVzdENsaWVudA.scheme.Qml0YnVja2V0UmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

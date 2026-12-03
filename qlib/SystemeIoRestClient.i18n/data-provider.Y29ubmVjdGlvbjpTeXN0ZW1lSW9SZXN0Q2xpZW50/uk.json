@@ -24,7 +24,7 @@
           "message": "API-ключ Systeme.io, який використовується для автентифікації через заголовок `X-API-Key`.\n\n**Щоб отримати API-ключ:**\n1. Увійдіть у свій обліковий запис Systeme.io\n2. Перейдіть до **Налаштувань профілю**\n3. Перейдіть до розділу **Публічні API-ключі**\n4. Натисніть **Створити**, щоб створити новий ключ\n5. Негайно скопіюйте ключ (його неможливо буде отримати пізніше)\n\n**Важливо:** API-ключі доступні лише під час створення. Якщо ключ втрачено, його потрібно видалити і створити новий."
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.U3lzdGVtZUlvUmVzdENsaWVudA.scheme.U3lzdGVtZUlvUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

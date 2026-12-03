@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlIntegerOptionsMiscTest
+
+#! The integer options of KNN, LOF, DBSCAN, CrossValidator, SeasonalDecomposition, DDM and PageHinkley are checked
+#! against the range that each model supports
+/** (qore#7853) A value outside it is refused; it is never narrowed to another value.
+*/
+class MlIntegerOptionsMiscTest inherits QUnit::Test {
+    # values that a 32-bit narrowing turns into other values (2, 5, -2147483648, 2, 5, 2147483647)
+    const Above = (0x100000002, 0x100000005, 0x80000000);
+    const Below = (-0xfffffffe, -0xfffffffb, -0x80000001);
+
+    constructor() : QUnit::Test("ml integer options: detectors, neighbors and splitting", "1.0", \ARGV) {
+        addTestCase("KNN refuses k beyond the range of an int", \knnTest());
+        addTestCase("LOF refuses k beyond the range of an int", \lofTest());
+        addTestCase("DBSCAN refuses min_points beyond the range of an int", \dbscanTest());
+        addTestCase("CrossValidator refuses n_folds beyond the range of an int", \crossValidatorFoldsTest());
+        addTestCase("CrossValidator refuses a seed beyond the range of a 32-bit unsigned seed",
+            \crossValidatorSeedTest());
+        addTestCase("SeasonalDecomposition refuses period beyond the range of an int", \seasonalTest());
+        addTestCase("DDM refuses min_instances beyond the range of an int", \ddmTest());
+        addTestCase("PageHinkley refuses min_instances beyond the range of an int", \pageHinkleyTest());
+        set_return_value(main());
+    }
+
+    refused(string err, code make, string opt, softlist<auto> values) {
+        foreach auto v in (values) {
+            assertThrows(err, make, {opt: v}, sprintf("%s = %d", opt, v));
+        }
+    }
+
+    knnTest() {
+        code make = sub (hash<auto> opt) { ML::KNN knn(opt); };
+        refused("ML-KNN-ERROR", make, "k", Above + Below);
+        ML::KNN knn({"k": 2147483647});
+        assertEq(2147483647, knn.getK());
+    }
+
+    lofTest() {
+        code make = sub (hash<auto> opt) { ML::LOF lof(opt); };
+        refused("ML-LOF-ERROR", make, "k", Above + Below);
+        ML::LOF lof({"k": 2147483647});
+        assertEq(2147483647, lof.getK());
+    }
+
+    dbscanTest() {
+        code make = sub (hash<auto> opt) { ML::DBSCAN db({"epsilon": 1.0} + opt); };
+        refused("ML-DBSCAN-ERROR", make, "min_points", Above + Below);
+        ML::DBSCAN db({"epsilon": 1.0, "min_points": 2147483647});
+        assertEq(2147483647, db.getMinPoints());
+    }
+
+    crossValidatorFoldsTest() {
+        code make = sub (hash<auto> opt) { ML::CrossValidator cv(opt); };
+        refused("ML-CROSS-VALIDATOR-ERROR", make, "n_folds", Above + Below);
+        ML::CrossValidator cv({"n_folds": 2147483647});
+        assertEq(2147483647, cv.getNumFolds());
+    }
+
+    crossValidatorSeedTest() {
+        code make = sub (hash<auto> opt) { ML::CrossValidator cv({"shuffle": True} + opt); };
+        refused("ML-CROSS-VALIDATOR-ERROR", make, "seed", (0x100000000, 0x100000002, -1, -0xfffffffe));
+        # the largest seed is accepted and gives reproducible folds
+        ML::CrossValidator a({"n_folds": 2, "shuffle": True, "seed": 4294967295});
+        ML::CrossValidator b({"n_folds": 2, "shuffle": True, "seed": 4294967295});
+        assertEq(a.split(10), b.split(10));
+    }
+
+    seasonalTest() {
+        code make = sub (hash<auto> opt) { ML::SeasonalDecomposition sd(opt); };
+        refused("ML-SEASONAL-DECOMPOSITION-ERROR", make, "period", Above + Below);
+        ML::SeasonalDecomposition sd({"period": 2147483647});
+        assertEq(2147483647, sd.getPeriod());
+    }
+
+    ddmTest() {
+        code make = sub (hash<auto> opt) { ML::DDM d(opt); };
+        refused("ML-DDM-ERROR", make, "min_instances", Above + Below);
+        ML::DDM d({"min_instances": 2147483647});
+        assertFalse(d.add(1.0), "no drift is tested before min_instances observations");
+    }
+
+    pageHinkleyTest() {
+        code make = sub (hash<auto> opt) { ML::PageHinkley ph(opt); };
+        refused("ML-PAGEHINKLEY-ERROR", make, "min_instances", Above + Below);
+        ML::PageHinkley ph({"min_instances": 2147483647, "lambda": 0.001});
+        assertFalse(ph.add(100.0), "no drift is tested before min_instances observations");
+    }
+}

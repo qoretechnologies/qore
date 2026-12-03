@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# functions whose try statements a forced split (qore#6379) puts into a helper, with functional operators in the try
+# block whose bodies read their implicit arguments and raise: the implicit arguments are restored and the current
+# element is released before the partial result of the operator and the statement's temporaries, as without the split
+# (the handler of the body records a temp scope that no mark opens, which is not one of the coordinator's)
+
+class Obj {
+    private {
+        string n;
+    }
+    constructor(string n) {
+        self.n = n;
+    }
+    destructor() {
+        printf("dtor %s\n", n);
+    }
+    string name() {
+        return n;
+    }
+}
+
+#! an iterator whose getValue() creates a new object, so that only the current element is alive
+class ObjIt inherits AbstractIterator {
+    private {
+        int i = 0;
+        int n;
+    }
+    constructor(int n) {
+        self.n = n;
+    }
+    bool next() {
+        ++i;
+        return i <= n;
+    }
+    auto getValue() {
+        return new Obj("it" + i);
+    }
+    bool valid() {
+        return i > 0 && i <= n;
+    }
+}
+
+Obj sub fail_on(Obj o, string name) {
+    if (o.name() == name) {
+        throw "BODY", name;
+    }
+    return o;
+}
+
+#! a map whose body raises for the second element
+string sub g_map(...) {
+    string r;
+    try {
+        list l = map ($2 ?? fail_on($1, "it2")), new ObjIt(3);
+        r = sprintf("size %d", l.size());
+    } catch (hash<ExceptionInfo> ex) {
+        r = sprintf("caught %s %s argv %y", ex.err, ex.desc, argv);
+    }
+    list l = map ($2 ?? $1.name() + ":" + $#), new ObjIt(2);
+    return sprintf("%s; again %y argv %y", r, l, argv);
+}
+
+#! nested maps whose inner body raises
+string sub g_nested(...) {
+    string r;
+    try {
+        list l = map (map fail_on($1, "it2"), new ObjIt($1.name() == "it2" ? 3 : 1)), new ObjIt(2);
+        r = sprintf("size %d", l.size());
+    } catch (hash<ExceptionInfo> ex) {
+        r = sprintf("caught %s %s argv %y", ex.err, ex.desc, argv);
+    }
+    list l = map (map $1.name(), new ObjIt(2)), new ObjIt(1);
+    return sprintf("%s; again %y argv %y", r, l, argv);
+}
+
+printf("g_map = %s\n", g_map("a", "b"));
+printf("g_nested = %s\n", g_nested("a", "b"));

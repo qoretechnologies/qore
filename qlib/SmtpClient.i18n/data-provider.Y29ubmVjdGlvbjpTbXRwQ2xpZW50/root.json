@@ -16,8 +16,8 @@
           "message": "A connection to an SMTP server"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
-          "message": "Auth Mechanism"
+          "source": "Auth mechanism",
+          "message": "Auth mechanism"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
           "source": "Forces a specific SASL authentication mechanism",
@@ -72,8 +72,8 @@
           "message": "The password for authentication; only used if no username or password is set in the URL and if the `username` option is also used; conflicts with the `token` option"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
-          "message": "Security Type"
+          "source": "Security type",
+          "message": "Security type"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
           "source": "Sets the type of security to use",
@@ -96,8 +96,8 @@
           "message": "Make a standard socket connection and immediately issue a `STARTTLS` command for a secure connection"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
-          "message": "Authorization Token"
+          "source": "Authorization token",
+          "message": "Authorization token"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {
           "source": "An OAuth2 bearer token for SASL XOAUTH2 / OAUTHBEARER logins",

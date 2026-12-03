@@ -35,11 +35,20 @@
 
 #define _QORE_QORESTRING_H
 
+#include <qore/QoreEncoding.h>
+
+#include <qore/common.h>
+
 #include <cstdarg>
 #include <string>
 
 class DateTime;
 class BinaryNode;
+class QoreEncoding;
+class ExceptionSink;
+class QoreStringNode;
+class QoreHashNode;
+class QoreListNode;
 
 /** @defgroup StringConcatEncoding String Concatenation Encoding Codes
 */
@@ -818,12 +827,20 @@ public:
     DLLEXPORT QoreString* copy() const;
 
     //! converts the string to lower-case in place
-    /** WARNING: only works with ASCII characters!
+    /** Applies the Unicode full lower-case mappings, including 1-to-many mappings and the \c Final_Sigma condition,
+        as <tt>&lt;string&gt;::lwr()</tt> does; a character whose mapping the string's encoding cannot represent is
+        left unchanged, and the string is left unchanged if it cannot be converted
+
+        @since %Qore 3.0 applies the full Unicode case mappings
     */
     DLLEXPORT void tolwr();
 
     //! converts the string to upper-case in place
-    /** WARNING: only works with ASCII characters!
+    /** Applies the Unicode full upper-case mappings, including 1-to-many mappings, as <tt>&lt;string&gt;::upr()</tt>
+        does; a character whose mapping the string's encoding cannot represent is left unchanged, and the string is
+        left unchanged if it cannot be converted
+
+        @since %Qore 3.0 applies the full Unicode case mappings
     */
     DLLEXPORT void toupr();
 
@@ -1116,7 +1133,10 @@ public:
     DLLEXPORT qore_offset_t rfind(const char* str, qore_offset_t pos = -1) const;
 
     //! returns the byte position of a string byte sequence) within the string or -1 if not found
-    /** @since %Qore 1.0
+    /** a negative \a pos is an offset from the end of the string; one before the start of the string is the start
+        (as with bindex(), since %Qore 3.0)
+
+        @since %Qore 1.0
      */
     DLLEXPORT qore_offset_t find(const std::string& str, qore_offset_t pos = 0) const;
 

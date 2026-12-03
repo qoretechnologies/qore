@@ -16,7 +16,7 @@
           "message": "Необов’язковий токен Bearer. Локальні сервери Chroma не вимагають автентифікації; надавайте лише для хмарних рішень Chroma Cloud або розміщених за проксі-сервером."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

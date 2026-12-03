@@ -1,0 +1,224 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary, whose output and exit it reads
+# test-platform: macos - thread pool worker threads that cannot be started, and the report on the standard error output
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A worker thread that a ThreadPool cannot start (qore#8063): the pool handles the failure: the first failure after
+    a worker was started is reported once as a warning on the standard error output that names the pool and the work
+    that waits, never as an unhandled exception, and the start is retried: a queued task runs once a worker starts, a
+    new failure after a worker was started is reported again, a missing idle worker is reported as such, and the tasks
+    that still wait when the pool stops are canceled.  The starts are made to fail with
+    qore_test_thread_pool_fail_worker_starts() (debug builds; the test is skipped in a release build), in child
+    processes, whose standard error output the test reads.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class ThreadPoolWorkerStartFailureTest
+
+class ThreadPoolWorkerStartFailureTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-thread-pool-worker-start-failure-");
+
+        const Child = "%modern
+const HangTimeout = 30s;
+Queue q();
+
+# prints the pool's address as the warning names it
+sub pool_id(ThreadPool tp) {
+    printf(\"pool %s\\n\", (tp.toString() =~ x/^ThreadPool (0x[0-9a-f]+)/)[0]);
+}
+
+switch (ARGV[0]) {
+    case \"queued\": {
+        # each retry is made within 10 ms: three starts fail, and the fourth starts the worker for the task
+        ThreadPool tp(0, 0, 0, 10ms);
+        pool_id(tp);
+        if (!qore_test_thread_pool_fail_worker_starts(tp, 3)) {
+            print(\"SKIP\\n\");
+            break;
+        }
+        tp.submit(sub () { q.push(\"ran\"); });
+        printf(\"%s\\n\", q.get(HangTimeout));
+        tp.stopWait();
+        break;
+    }
+    case \"again\": {
+        ThreadPool tp(0, 0, 0, 10ms);
+        pool_id(tp);
+        if (!qore_test_thread_pool_fail_worker_starts(tp, 2)) {
+            print(\"SKIP\\n\");
+            break;
+        }
+        # the first task keeps its worker busy, so that the second one needs another worker
+        Counter hold(1);
+        tp.submit(sub () { q.push(\"first\"); hold.waitForZero(HangTimeout); });
+        printf(\"%s\\n\", q.get(HangTimeout));
+        # a worker was started: the next failure run is reported again
+        qore_test_thread_pool_fail_worker_starts(tp, 2);
+        tp.submit(sub () { q.push(\"second\"); });
+        printf(\"%s\\n\", q.get(HangTimeout));
+        hold.dec();
+        tp.stopWait();
+        break;
+    }
+    case \"idle\": {
+        # one idle worker; its start fails once, either when the pool starts it or when it replaces the idle worker
+        # that the task takes: the task runs on a worker that starts
+        ThreadPool tp(0, 1, 1);
+        pool_id(tp);
+        if (!qore_test_thread_pool_fail_worker_starts(tp, 1)) {
+            print(\"SKIP\\n\");
+            break;
+        }
+        tp.submit(sub () { q.push(\"ran\"); });
+        printf(\"%s\\n\", q.get(HangTimeout));
+        tp.stopWait();
+        break;
+    }
+    case \"stop\": {
+        # no retry is made in the test's time unless the pool is woken; the stop wakes it and cancels the task
+        ThreadPool tp(0, 0, 0, 1h);
+        pool_id(tp);
+        if (!qore_test_thread_pool_fail_worker_starts(tp, 1000)) {
+            print(\"SKIP\\n\");
+            break;
+        }
+        tp.submit(sub () { q.push(\"ran\"); }, sub () { q.push(\"canceled\"); });
+        # the start for the task has failed and was reported before the pool stops
+        if (!qore_test_thread_pool_wait_worker_start_failures(tp, 1, HangTimeout)) {
+            throw \"TEST-ERROR\", \"no worker start failed\";
+        }
+        tp.stop();
+        printf(\"%s\\n\", q.get(HangTimeout));
+        break;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("ThreadPoolWorkerStartFailure", "1.0", \ARGV) {
+        addTestCase("a queued task runs once a worker starts; the failure is reported once", \queuedTest());
+        addTestCase("a failure after a worker was started is reported again", \againTest());
+        addTestCase("a missing idle worker is reported", \idleTest());
+        addTestCase("a task that waits for a worker is canceled when the pool stops", \stopTest());
+        addTestCase("code that may not control threads cannot make the starts fail", \restrictedTest());
+        set_return_value(main());
+    }
+
+    #! Runs the child in a mode; returns its standard output, its standard error and its exit code
+    private hash<auto> run(string mode) {
+        string script = tmp.path + "/child.q";
+        if (!is_file(script)) {
+            File f();
+            f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(Child);
+            f.close();
+        }
+        string err_file = sprintf("%s/%s.err", tmp.path, mode);
+        int rc;
+        string out = backquote(sprintf("%s %s %s 2>%s", TestInterpreter::qore_interpreter(), script, mode, err_file),
+            \rc);
+        return {"out": out, "err": ReadOnlyFile::readTextFile(err_file), "rc": rc};
+    }
+
+    #! Runs the child in a mode and checks what it reports; returns the warnings, or NOTHING if the test is skipped
+    private *list<string> check(string mode, string expected_out) {
+        hash<auto> r = run(mode);
+        if (r.out =~ /SKIP/) {
+            testSkip("qore_test_thread_pool_fail_worker_starts() makes worker starts fail only in a debug build");
+            return;
+        }
+        assertEq(0, r.rc, "the child ends normally: " + r.err);
+        *string pool = (r.out =~ x/^pool (0x[0-9a-f]+)/)[0];
+        assertTrue(exists pool, r.out);
+        assertEq(sprintf("pool %s\n%s", pool, expected_out), r.out, r.err);
+        # a failed start is handled by the pool: it is never an unhandled exception
+        assertFalse(r.err =~ /unhandled/i, r.err);
+        list<string> warnings = (r.err =~ x/^(WARNING: ThreadPool .*)$/gm) ?? ();
+        # every warning names the pool
+        foreach string w in (warnings) {
+            assertTrue(w.equalPartial("WARNING: ThreadPool " + pool + ": "), w);
+            assertRegex("THREAD-CREATION-FAILURE: the start of a worker of the pool fails "
+                "\\(qore_test_thread_pool_fail_worker_starts\\(\\)\\)$", w);
+        }
+        # the standard error output has nothing else
+        assertEq(warnings.size(), (r.err =~ x/^(.+)$/gm ?? ()).size(), r.err);
+        return warnings;
+    }
+
+    queuedTest() {
+        *list<string> w = check("queued", "ran\n");
+        if (!exists w) {
+            return;
+        }
+        # three failures, one report: the retries are not reported
+        assertEq(1, w.size(), sprintf("%y", w));
+        assertRegex(": a worker thread could not be started for 1 queued task, which waits; the start is retried "
+            "within 10 ms: ", w[0]);
+    }
+
+    againTest() {
+        *list<string> w = check("again", "first\nsecond\n");
+        if (!exists w) {
+            return;
+        }
+        # one report for each failure run, as a worker was started between them
+        assertEq(2, w.size(), sprintf("%y", w));
+        assertRegex(": a worker thread could not be started for 1 queued task, which waits; ", w[0]);
+        assertRegex(": a worker thread could not be started for 1 queued task, which waits; ", w[1]);
+    }
+
+    idleTest() {
+        *list<string> w = check("idle", "ran\n");
+        if (!exists w) {
+            return;
+        }
+        assertEq(1, w.size(), sprintf("%y", w));
+        assertRegex(": an idle worker thread could not be started; the start is retried when the pool is next "
+            "woken: ", w[0]);
+    }
+
+    stopTest() {
+        *list<string> w = check("stop", "canceled\n");
+        if (!exists w) {
+            return;
+        }
+        assertEq(1, w.size(), sprintf("%y", w));
+        assertRegex(": a worker thread could not be started for 1 queued task, which waits; the start is retried "
+            "within 3600000 ms: ", w[0]);
+    }
+
+    restrictedTest() {
+        Program p(PO_NO_THREAD_CONTROL | PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", sub () {
+            p.parse("sub t(ThreadPool tp) { qore_test_thread_pool_fail_worker_starts(tp, 1); }", "restricted");
+        });
+    }
+}

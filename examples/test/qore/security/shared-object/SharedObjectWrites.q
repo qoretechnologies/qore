@@ -186,7 +186,8 @@ printf("a new object is shared: %y; a marked one: %y\n", SandboxManager::isShare
     SandboxManager::isSharedObject(shared_target()));
 
 # the state of an object, or the exception if it was deleted
-string sub snapshot(SharedTarget t) {
+# (taken as auto: a deleted object is no value for the class type, qore#7779, and its method call reports it)
+string sub snapshot(auto t) {
     try {
         return t.snapshot();
     } catch (hash<ExceptionInfo> ex) {

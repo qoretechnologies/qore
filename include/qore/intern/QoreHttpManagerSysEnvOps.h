@@ -349,4 +349,71 @@ public:
 
 };
 
+//! Owns the stream reservation of a request on an HTTP client connection and releases it exactly once (qore#7309)
+/** The code that took a reservation (HttpClientConnectionBase::tryReserveStream(), or a connection manager's acquire)
+    owns it, and no submit releases it: the owner releases it after the submit of its request returns, on success or
+    failure, or when it abandons the request.  The destructor releases a reservation that is still held, so that no
+    path out of the owner's scope, including an error between the reservation and the submit, leaks it.
+
+    The guard holds no reference of its own: the connection must outlive it (declare it after the holder of the
+    connection's reference, so that it is destroyed first).
+*/
+class HttpStreamReservation {
+public:
+    DLLLOCAL HttpStreamReservation() = default;
+
+    //! Takes the ownership of a reservation of @a conn (nullptr: none)
+    /** @param conn the connection whose stream is reserved
+        @param streaming_send true for a reservation taken with HttpClientConnectionBase::tryReserveStream(true),
+        whose streaming-send slot has not been given to a submit yet
+    */
+    DLLLOCAL explicit HttpStreamReservation(HttpClientConnectionBase* conn, bool streaming_send = false)
+            : conn(conn), streaming_send(streaming_send) {
+    }
+
+    DLLLOCAL ~HttpStreamReservation() {
+        release();
+    }
+
+    HttpStreamReservation(const HttpStreamReservation&) = delete;
+    HttpStreamReservation& operator=(const HttpStreamReservation&) = delete;
+
+    //! Releases a reservation that is held and takes the ownership of a reservation of @a conn
+    DLLLOCAL void reset(HttpClientConnectionBase* new_conn, bool new_streaming_send = false) {
+        release();
+        conn = new_conn;
+        streaming_send = new_streaming_send;
+    }
+
+    //! Releases the reservation now, if it is held; later calls and the destructor do nothing
+    DLLLOCAL void release() {
+        if (conn) {
+            HttpClientConnectionBase* c = conn;
+            conn = nullptr;
+            c->releaseStreamReservation(streaming_send);
+        }
+    }
+
+    //! Gives up the ownership without a release, for a reservation handed over to other code
+    DLLLOCAL void dismiss() {
+        conn = nullptr;
+    }
+
+    //! Records that the streaming-send slot of the reservation was given to
+    //! HttpClientConnectionBase::submitRequestStreamingSend(), which takes it whether it succeeds or fails: only the
+    //! stream slot is left to release
+    DLLLOCAL void streamingSendSubmitted() {
+        streaming_send = false;
+    }
+
+    //! Returns the connection whose reservation is held, or nullptr
+    DLLLOCAL HttpClientConnectionBase* get() const {
+        return conn;
+    }
+
+private:
+    HttpClientConnectionBase* conn = nullptr;
+    bool streaming_send = false;
+};
+
 #endif // _QORE_INTERN_QOREHTTPMANAGERSYSENVOPS_H

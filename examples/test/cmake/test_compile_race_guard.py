@@ -34,6 +34,8 @@ TIMEOUT = 120
 
 # The compiler launcher of the toy project: armed by the file "arm" in its directory, compiles to a temporary file,
 # reports on the FIFO "ready", waits for a line on the FIFO "go", and then writes the object (read early, write late).
+# It reads the line, not up to the end of the FIFO, which a read that waits when the writer closes can miss on macOS
+# (#8000).
 SLOW_COMPILER = r'''
 import os, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__))
@@ -49,7 +51,7 @@ status = subprocess.call(args[:i + 1] + [tmp] + args[i + 2:])
 with open(os.path.join(here, "ready"), "w") as f:
     f.write("compiled\n")
 with open(os.path.join(here, "go")) as f:
-    f.read()
+    f.readline()
 if status == 0:
     with open(tmp, "rb") as f:
         data = f.read()

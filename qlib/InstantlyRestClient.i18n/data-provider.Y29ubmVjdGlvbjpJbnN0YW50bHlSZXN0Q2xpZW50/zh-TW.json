@@ -24,7 +24,7 @@
           "message": "用於 Bearer 權杖驗證的即時 API 金鑰。\n\n**取得您的 API 金鑰：**\n1. 登入您的即時帳戶至 https://app.instantly.ai\n2. 前往 設定 > 整合 > API\n3. 建立具有所需範圍的新 API 金鑰\n\n**注意：** API 存取需訂閱成長方案或更高方案。"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

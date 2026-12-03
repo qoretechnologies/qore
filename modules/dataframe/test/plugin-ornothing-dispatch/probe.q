@@ -55,7 +55,7 @@ show("closure *ColumnRef", cn(df.column("a")));
 show("closure NOTHING", cn(NOTHING));
 show("closure if auto ColumnRef", ca(df.column("a")));
 show("closure if auto int", ca(1));
-# a comparison with an exception handler is an invoke in the IR
+# a comparison with an exception handler has the handler as its exception target in the IR (qore#7904)
 code ct = auto sub (*DataFrame::ColumnRef c) { try { return c > 1.5; } catch (hash<ExceptionInfo> ex) { return ex.err; } };
 show("closure try *ColumnRef", ct(df.column("a")));
 show("closure try NOTHING", ct(NOTHING));

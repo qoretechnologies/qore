@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - the sandbox context of handler-pool threads, which run tasks with their submitters' context
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -88,8 +87,8 @@ class GatedController inherits DispatchSubmitController {
     constructor(AsyncSocketIoController aio, hash<auto> opts) : DispatchSubmitController(aio, opts) {
     }
 
-    private submitHandlerTask(ThreadPool pool, code task) {
-        HttpAsyncSocketIoController::submitHandlerTask(pool, task);
+    private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
+        HttpAsyncSocketIoController::submitHandlerTask(pool, task, cancel_data);
         # the test makes the second submission only when the first one is held here
         if (!held) {
             held = True;

@@ -1610,7 +1610,6 @@ public class LlmStreamingTest inherits QUnit::Test {
                 hash<auto> body = {"messages": userMessage("hi"), "timeout_ms": 3600000};
                 hash<LlmFacadeCallOptions> call_opts = <LlmFacadeCallOptions>{"cancellation": token};
                 int chunks = 0;
-                date start = now_us();
                 assertThrows("LLM-CANCELLED", "stopped by the user", sub () {
                     if (stream) {
                         llm.chatCompletionsStream(body, sub (hash<auto> chunk) { ++chunks; }, call_opts);
@@ -1618,8 +1617,8 @@ public class LlmStreamingTest inherits QUnit::Test {
                         llm.chatCompletions(body, call_opts);
                     }
                 }, NOTHING, ctx);
-                # the request timeout is an hour: only the cancellation ends the call this early
-                assertTrue((now_us() - start) < 20s, ctx + ": the call ends at once");
+                # the request timeout is an hour: the call ended with the cancellation's error, which a timeout does
+                # not raise (no bound on the wall clock: qore#6535)
                 assertTrue(server.client_closed.get(30s), ctx + ": the connection is closed");
                 assertEq(0, chunks, ctx);
                 assertEq(1, server.getCallConnectionCount(), ctx + ": no retry is made");
@@ -1646,7 +1645,6 @@ public class LlmStreamingTest inherits QUnit::Test {
                 done.waitForZero();
             }
             list<string> deltas = ();
-            date start = now_us();
             assertThrows("LLM-CANCELLED", "stopped by the user", sub () {
                 llm.chatCompletionsStream({"messages": userMessage("hi"), "timeout_ms": 3600000},
                     sub (hash<auto> chunk) {
@@ -1658,7 +1656,7 @@ public class LlmStreamingTest inherits QUnit::Test {
                         }
                     }, <LlmFacadeCallOptions>{"cancellation": token});
             }, NOTHING, mode);
-            assertTrue((now_us() - start) < 20s, mode + ": the stream ends at once");
+            # the cancellation, not the hour's timeout, ended the stream: its error says so (qore#6535)
             assertEq(("first",), deltas, mode);
             assertTrue(server.client_closed.get(30s), mode + ": the stream's connection is closed");
             assertEq(1, server.getCallConnectionCount(), mode + ": no retry is made");

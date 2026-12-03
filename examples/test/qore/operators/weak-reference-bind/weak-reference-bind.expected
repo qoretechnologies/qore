@@ -5,14 +5,14 @@ hash<auto>: {a: 1, b: 2, c: 3}
 hash after the variable changed: {}
 list: [1, 2]
 destroyed object: RUNTIME-TYPE-ERROR
-destroyed object of a class: OBJECT-ALREADY-DELETED
-destroyed object, *object: OBJECT-ALREADY-DELETED
-freed hash: HASH-ERROR
+destroyed object of a class: RUNTIME-TYPE-ERROR
+destroyed object, *object: RUNTIME-TYPE-ERROR
+freed hash: RUNTIME-TYPE-ERROR
 freed hash: {}
-freed list: LIST-ERROR
+freed list: RUNTIME-TYPE-ERROR
 freed list: []
 hashdecl: {a: 5}
-freed hashdecl: HASH-ERROR
+freed hashdecl: RUNTIME-TYPE-ERROR
 converted hash: RUNTIME-TYPE-ERROR
 converted hash: {a: 1}
 converted to hash<string, int>: RUNTIME-TYPE-ERROR

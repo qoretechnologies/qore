@@ -110,7 +110,8 @@ string sub del(string form, object o) {
 const NoModule = \"sandbox-object-delete-no-such-module\";
 
 #! takes over or deletes the Program object with the given call; returns \"ok\" or the exception code
-string sub take(string form, Program p) {
+# (the object is taken as auto, so that a deleted one reaches the call, which is checked: qore#7779)
+string sub take(string form, auto p) {
     try {
         switch (form) {
             case \"load_user_module_with_program\": load_user_module_with_program(NoModule, p); break;
@@ -251,23 +252,12 @@ class SandboxObjectDeleteTest inherits QUnit::Test {
         }
     }
 
-    #! returns True if the Program object is not deleted
-    private static bool alive(Program p) {
-        try {
-            p.getProgramId();
-            return True;
-        } catch (hash<ExceptionInfo> ex) {
-            return False;
-        }
-    }
-
     #! returns True if the object is not deleted
-    private static bool alive(HostItem o) {
-        try {
-            return o.v == 1;
-        } catch (hash<ExceptionInfo> ex) {
-            return False;
-        }
+    /** taken as auto: a deleted object is no value for a class type (qore#7779), and the instanceof operator does not
+        match it
+    */
+    private static bool alive(auto o) {
+        return o instanceof object;
     }
 
     deleteTest(string mode) {
@@ -383,11 +373,15 @@ class SandboxObjectDeleteTest inherits QUnit::Test {
         }
         assertEq(take_expected, take_results, mode + ": Program objects taken over or deleted");
 
-        # a Program object that a call took over or deleted already
+        # a Program object that a call took over or deleted already: a call of one of its methods raises
+        # OBJECT-ALREADY-DELETED, and an API that takes it as an argument refuses it, as a deleted object is no value
+        # for its Program parameter (qore#7779)
         foreach string form in (TakeForms) {
-            assertEq("OBJECT-ALREADY-DELETED", a.callFunction("take_twice", form), mode + " " + form + ": twice");
-            assertEq("OBJECT-ALREADY-DELETED", c.callFunction("take_twice", form), mode + " " + form
-                + ": twice in a code-safety Program");
+            string err = form =~ /^load_?[uU]ser_?[mM]odule_?[wW]ith_?[pP]rogram/
+                ? "RUNTIME-OVERLOAD-ERROR"
+                : "OBJECT-ALREADY-DELETED";
+            assertEq(err, a.callFunction("take_twice", form), mode + " " + form + ": twice");
+            assertEq(err, c.callFunction("take_twice", form), mode + " " + form + ": twice in a code-safety Program");
         }
     }
 }

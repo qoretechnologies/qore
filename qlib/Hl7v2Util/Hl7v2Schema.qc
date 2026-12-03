@@ -427,12 +427,15 @@ public namespace Hl7v2Util {
         }
 
         #! Loads a schema from a Qore value file
+        /** The file is read with Hl7v2SchemaValueSerializer::deserialize(), which reads the files that
+            Hl7v2SchemaValueSerializer::serializeSchema() writes
+        */
         public static Hl7v2Schema loadFile(string path, bool reload = False) {
             # the cache is process-wide: sandboxed code reads the file itself, with its own policy, and neither gets a
             # schema that other code cached nor caches one for other code (qore#6747); any manager: a cache built on
             # the caller's thread (qore#7838)
             if (!DataProvider::mayRegisterShared()) {
-                return new Hl7v2Schema(cast<hash>(Util::parse_to_qore_value(
+                return new Hl7v2Schema(cast<hash>(Hl7v2SchemaValueSerializer::deserialize(
                     FileLocationHandler::getTextFileFromLocation(path))));
             }
             string key = normalize_dir(path);
@@ -444,7 +447,7 @@ public namespace Hl7v2Util {
             }
 
             string contents = FileLocationHandler::getTextFileFromLocation(path);
-            hash data = cast<hash>(Util::parse_to_qore_value(contents));
+            hash data = cast<hash>(Hl7v2SchemaValueSerializer::deserialize(contents));
             Hl7v2Schema schema(data);
             # a cached schema is used by every caller: sandboxed code cannot change it (issue #7683)
             if (SandboxManager::createsSharedObjects()) {
@@ -663,7 +666,12 @@ public namespace Hl7v2Util {
         }
 
         #! Generates a schema from all <tt>.xsd</tt> files below the given directory
+        /** @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also
+            when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+        */
         Hl7v2Schema generateSchemaFromDirectory(string dir, *hash<auto> opts = NOTHING) {
+            check_caller_file_access(sprintf("the HL7 v2 XML schema directory %y", dir));
             string source_dir = normalize_dir(dir);
             if (!is_dir(source_dir)) {
                 throw "HL7V2-SCHEMA-GEN-ERROR", sprintf("HL7 v2 XML schema directory does not exist: %y",
@@ -733,7 +741,12 @@ public namespace Hl7v2Util {
 
 %ifndef NoZip
         #! Generates a schema from a local ZIP file containing HL7 v2 XML schema files
+        /** @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also
+            when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+        */
         Hl7v2Schema generateSchemaFromZip(string path, *hash<auto> opts = NOTHING) {
+            check_caller_file_access(sprintf("the HL7 v2 XML schema ZIP file %y", path));
             if (!is_file(path)) {
                 throw "HL7V2-SCHEMA-GEN-ERROR", sprintf("HL7 v2 XML schema ZIP file does not exist: %y", path);
             }
@@ -761,7 +774,8 @@ public namespace Hl7v2Util {
         }
 
         private hash<string, string> collectXsdFiles(string dir) {
-            hash<string, string> rv;
+            # an empty hash for a directory with no schema files, so that the caller reports that no file was found
+            hash<string, string> rv = {};
             Dir d();
             d.chdir(dir);
             foreach string file in (sort(d.listFiles())) {
@@ -1043,6 +1057,13 @@ public namespace Hl7v2Util {
 %endif
 
     #! Serializes schema data as a deterministic Qore value string
+    /** Strings are written in double quotes with C-style escapes: <tt>\\\\</tt> for a backslash, <tt>\\x22</tt>
+        for a double quote, <tt>\\n</tt>, <tt>\\r</tt> and <tt>\\t</tt> for a newline, a carriage return and a tab,
+        and <tt>\\x</tt><i>NN</i> for the other control characters; all other characters are written as they are.
+
+        Util::parse_to_qore_value() reads a quoted string up to the next quote character and decodes no escape
+        sequences, so deserialize() decodes them in the strings and hash keys that it reads.
+    */
     public class Hl7v2SchemaValueSerializer {
         #! Serializes any schema-compatible value
         public static string serialize(auto val) {
@@ -1071,6 +1092,82 @@ public namespace Hl7v2Util {
             return serialize(schema.toHash());
         }
 
+        #! Reads a value that serialize() wrote
+        /** @param str the serialized value
+
+            @return the value read, with the escape sequences in its strings and hash keys decoded
+
+            @throw PARSE-ERROR the string cannot be parsed
+        */
+        public static auto deserialize(string str) {
+            return decodeValue(Util::parse_to_qore_value(str));
+        }
+
+        #! Decodes the escape sequences in the strings and hash keys of a value that Util::parse_to_qore_value() read
+        private static auto decodeValue(auto val) {
+            switch (val.typeCode()) {
+                case NT_STRING:
+                    return decodeString(val);
+                case NT_LIST: {
+                    list<auto> out = ();
+                    foreach auto item in (val) {
+                        push out, decodeValue(item);
+                    }
+                    return auto_cast(out);
+                }
+                case NT_HASH: {
+                    hash<auto> out = {};
+                    foreach hash<auto> i in (val.pairIterator()) {
+                        out{decodeString(i.key)} = decodeValue(i.value);
+                    }
+                    return auto_cast(out);
+                }
+            }
+            return val;
+        }
+
+        #! Decodes the escape sequences that serializeString() writes
+        /** A backslash that does not start one of them is kept as it is; a file written before the double quote was
+            written as <tt>\\x22</tt> has no double quote in its strings, as Util::parse_to_qore_value() could not read
+            them
+        */
+        private static string decodeString(string val) {
+            if (val.find("\\") == -1) {
+                return val;
+            }
+            list<string> chars = val.splitChars();
+            int size = chars.size();
+            string out = "";
+            for (int i = 0; i < size; ++i) {
+                string ch = chars[i];
+                if (ch != "\\" || (i + 1) == size) {
+                    out += ch;
+                    continue;
+                }
+                switch (chars[i + 1]) {
+                    case "\\": out += "\\"; ++i; break;
+                    case "\"": out += "\""; ++i; break;
+                    case "n": out += "\n"; ++i; break;
+                    case "r": out += "\r"; ++i; break;
+                    case "t": out += "\t"; ++i; break;
+                    case "x": {
+                        # only the ASCII characters that serializeString() writes this way
+                        if ((i + 3) < size && (chars[i + 2] + chars[i + 3]) =~ /^[0-7][0-9a-fA-F]$/) {
+                            out += chr(parse_hex_string(chars[i + 2] + chars[i + 3])[0]);
+                            i += 3;
+                        } else {
+                            out += ch;
+                        }
+                        break;
+                    }
+                    default:
+                        out += ch;
+                        break;
+                }
+            }
+            return out;
+        }
+
         private static string serializeString(string val) {
             string out;
             foreach string ch in (val.splitChars()) {
@@ -1078,7 +1175,8 @@ public namespace Hl7v2Util {
                 if (ch == "\\") {
                     out += "\\\\";
                 } else if (ch == "\"") {
-                    out += "\\\"";
+                    # Util::parse_to_qore_value() ends a quoted string at the next double quote, whatever precedes it
+                    out += "\\x22";
                 } else if (code == 0x0a) {
                     out += "\\n";
                 } else if (code == 0x0d) {
@@ -1102,7 +1200,8 @@ public namespace Hl7v2Util {
             foreach auto item in (val) {
                 push out, serialize(item);
             }
-            return "(" + out.join(",") + ")";
+            # Util::parse_to_qore_value() reads "(x)" as x and "(x,)" as a list with one element
+            return "(" + out.join(",") + (out.size() == 1 ? ",)" : ")");
         }
 
         private static string serializeHash(hash val) {

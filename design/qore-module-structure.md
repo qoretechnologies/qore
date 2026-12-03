@@ -898,12 +898,31 @@ Which errors depend on the thread (`qore_find_thread_stack_error()`):
   rule never makes the loaded modules depend silently on a small custom thread
   stack, and keeps develop's handling of a module's own runaway recursion.
 
+The parse stack reserve of a thread (`q_thread_parse_stack_reserve_exceeded()`,
+`qore_parse_stack_reserve()`) is a quarter of the stack that the thread can use
+above its stack limit (from where its thread data was created down to the limit:
+glibc takes the static TLS from the top of a thread's stack), at most
+`QORE_PARSE_STACK_RESERVE` (64 KB) and at least `QORE_PARSE_STACK_MIN_RESERVE`
+(8 KB) and what the stack guard lacks of `QORE_PARSE_STACK_MIN_MARGIN` (88 KB),
+set in its TLS when its thread data is bound and when the primary thread's stack
+size is enforced. It is not what keeps the thread from overflowing its stack:
+the stack guard below the limit (`QORE_STACK_GUARD`) does that, and stays the
+same in every thread, as the native code that runs past the limit before a
+check stops it needs the same stack in every thread. The reserve makes a parse
+stop before the stack that it uses between two checks reaches the limit, and,
+with the guard, is the stack left for the native code that runs between two
+checks: the initialization of a binary module after the check of its load, for
+example. A thread of about 336 KB or more has the largest reserve; in a smaller
+thread on x86_64 and aarch64 (80 KB guard), that code has the guard and a
+smaller reserve, at least 88 KB together; where the guard is small (ppc64,
+sparc, parisc), the reserve is always the largest one.
+
 Every module load that loads or merges a module makes the same check
 (`qore_module_load_check_stack()`, called by
 `QoreModuleManager::loadModuleIntern()` and, for a statically linked AOT
 module, by `registerAOTStaticModuleIntern()` before it initializes the module or
-merges it into the `Program`): with less than
-`QORE_PARSE_STACK_RESERVE` (64 KB) left above the thread's stack limit, the
+merges it into the `Program`): with less than the thread's parse stack reserve
+left above its stack limit, the
 load raises `PARSE-STACK-LIMIT-EXCEEDED`, so the dependencies of AOT and binary
 modules and child modules, which have no parse of their own to check, stop at
 the same point as a source parse. The check sits after the requests that need no

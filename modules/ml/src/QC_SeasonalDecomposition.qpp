@@ -28,6 +28,8 @@
 #include "qore/Qore.h"
 #include "QC_SeasonalDecomposition.h"
 
+#include <limits>
+
 extern const TypedHashDecl* hashdeclSeasonalDecompositionResult;
 
 //! The SeasonalDecomposition class implements classical seasonal decomposition
@@ -45,7 +47,7 @@ qclass SeasonalDecomposition [arg=QoreSeasonalDecomposition* sd; ns=Qore::ML; fl
 
 //! Creates a SeasonalDecomposition instance with the given options
 /** @param options a hash with the following keys:
-    - \c period (int, required): seasonal period
+    - \c period (int, required): seasonal period; 2 to 2147483647
     - \c type (string, default "additive"): "additive" or "multiplicative"
 
     @throw ML-SEASONAL-DECOMPOSITION-ERROR invalid option values
@@ -68,9 +70,10 @@ SeasonalDecomposition::constructor(hash<auto> options) {
         type = mlStdString(**type_str);
     }
 
-    if (period < 2) {
+    // the period is checked as a 64-bit value before it is stored as an int (qore#7853)
+    if (period < 2 || period > std::numeric_limits<int>::max()) {
         xsink->raiseException("ML-SEASONAL-DECOMPOSITION-ERROR",
-            "period must be >= 2; got " QLLD, period);
+            "period must be 2 to %d; got " QLLD, std::numeric_limits<int>::max(), period);
         return;
     }
 
@@ -94,7 +97,8 @@ SeasonalDecomposition::copy() {
 //! Decomposes a time series into trend, seasonal, and residual components
 /** @param series a list of float values (>= 2 * period values required)
     @return a list of @ref SeasonalDecompositionResult hashes; trend and residual are
-    NOTHING at the edges where the moving average cannot be computed
+    NOTHING at the edges where the moving average cannot be computed, and where a value in the window of the moving
+    average is not a number
 
     @par Example:
     @code{.py}

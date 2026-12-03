@@ -1,0 +1,309 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+%requires GoogleRestClient
+%requires Pop3Client
+%requires Pop3ClientDataProvider
+
+%exec-class GmailPop3SubtypeTargetTest
+
+#! The "pop3" data provider of a Gmail connection connects to Gmail's POP3 server with the connection's credentials:
+#! the caller's "url", "token", "password" and "username" options cannot send them to another server or replace them
+#! (qore#7886); the data providers are created only: a POP3 client connects when it is first used
+class GmailPop3SubtypeTargetTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the Programs that the connection is given to
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the code of the Programs that the connection is given to
+        const Code = "%modern
+hash<auto> sub get_info(object conn, *hash<auto> opts) {
+    object dp = conn.getDataProvider(\"pop3\", opts);
+    return dp.pop3.getInfo();
+}
+
+string sub try_pop3(object conn, *hash<auto> opts) {
+    try {
+        conn.getDataProvider(\"pop3\", opts);
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+
+        #! the token of the connections; must never appear in an error message
+        const Token = "conn-oauth-token";
+
+        #! another token; must never appear in an error message either
+        const OtherToken = "other-oauth-token";
+
+        #! the user name of the Gmail account
+        const User = "user@gmail.com";
+
+        #! the target of Gmail's POP3 server
+        const Target = "pop.gmail.com:995";
+    }
+
+    constructor() : QUnit::Test("GmailPop3SubtypeTarget", "1.0") {
+        addTestCase("without a target the provider connects to Gmail", \defaultTargetTest());
+        addTestCase("a URL that names Gmail's POP3 server is accepted", \sameUrlTest());
+        addTestCase("a URL that names another server is refused", \otherUrlTest());
+        addTestCase("a token that is the connection's is accepted", \sameTokenTest());
+        addTestCase("a token that is not the connection's is refused", \otherTokenTest());
+        addTestCase("a password that is not the connection's is refused", \passwordTest());
+        addTestCase("the user name is the connection's if it has one", \usernameTest());
+        addTestCase("target options that are not strings are refused", \nonStringTest());
+        addTestCase("the other options are the caller's", \otherOptionsTest());
+        addTestCase("the subtype's option info", \optionInfoTest());
+        foreach string mode in (keys Modes) {
+            addTestCase("connection given to another Program, " + mode, \otherProgramTest(), mode);
+            addTestCase("connection lent to restricted code, " + mode, \lentRestrictedTest(), mode);
+        }
+        set_return_value(main());
+    }
+
+    #! returns a Gmail connection with the given options
+    private static GmailRestConnection getConnection(*hash<auto> opts) {
+        return new GmailRestConnection("gmail", "gmail", GmailRestConnection::DefaultUrl, {"monitor": False},
+            opts ?? {"token": Token});
+    }
+
+    #! returns the POP3 client info of the provider created with the given options
+    private static hash<auto> getInfo(GmailRestConnection conn, *hash<auto> opts) {
+        AbstractDataProvider dp = conn.getDataProvider("pop3", opts);
+        on_exit delete dp;
+        Pop3ClientDataProvider pdp = cast<Pop3ClientDataProvider>(dp);
+        return pdp.pop3.getInfo();
+    }
+
+    #! checks that the provider created with the given options connects to Gmail with the given credentials
+    /** @param expect the expected \c user, \c token and \c pass of the POP3 client, if not the defaults
+    */
+    private checkGmail(GmailRestConnection conn, *hash<auto> opts, string label, hash<auto> expect = {}) {
+        expect = {"user": User, "token": Token, "pass": NOTHING} + expect;
+        hash<auto> info = getInfo(conn, opts);
+        assertEq(Target, info.target, label);
+        assertTrue(info.ssl, label);
+        assertEq(expect.user, info.user, label);
+        assertEq(expect.token, info.token, label);
+        assertEq(expect.pass, info.pass, label);
+    }
+
+    #! returns the error of creating the provider with the given options, or "OK"
+    private static string tryPop3(GmailRestConnection conn, *hash<auto> opts) {
+        try {
+            AbstractDataProvider dp = conn.getDataProvider("pop3", opts);
+            delete dp;
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! checks that the given options are refused for the given option
+    private checkRefused(GmailRestConnection conn, hash<auto> opts, string option, string label) {
+        string err = tryPop3(conn, opts);
+        assertRegex("^DATA-PROVIDER-ERROR: ", err, label);
+        assertRegex("connects to Gmail's POP3 server \\(pop3s://pop.gmail.com:995\\) with the connection's "
+            "credentials", err, label);
+        assertNeq(-1, err.find(sprintf("the %y option names another server or login", option)), label);
+        # no credential is given in the message
+        foreach string secret in (Token, OtherToken, "connpass", "otherpass") {
+            assertEq(-1, err.find(secret), label + ": " + secret);
+        }
+    }
+
+    defaultTargetTest() {
+        GmailRestConnection conn = getConnection();
+        foreach hash<auto> opts in ({"username": User}, {"username": User, "url": NOTHING},
+                {"username": User, "url": ""}, {"username": User, "token": ""}, {"username": User, "password": ""},
+                {"username": User, "token": NOTHING, "password": NOTHING}) {
+            checkGmail(conn, opts, sprintf("opts %y", opts));
+        }
+    }
+
+    sameUrlTest() {
+        GmailRestConnection conn = getConnection();
+        # scheme and host names without regard to case, the default port and "/"
+        foreach string url in (GmailRestConnection::Pop3Url, "pop3s://pop.gmail.com", "pop3s://pop.gmail.com/",
+                "POP3S://POP.GMAIL.COM:995/", "pop3s://Pop.Gmail.Com") {
+            checkGmail(conn, {"url": url, "username": User}, url);
+        }
+    }
+
+    otherUrlTest() {
+        GmailRestConnection conn = getConnection();
+        list<string> urls = (
+            # other hosts
+            "pop3s://127.0.0.1:995",
+            "pop3s://localhost",
+            "pop3s://pop.example.invalid:995",
+            "pop3s://pop.gmail.com.example.invalid",
+            "pop3s://imap.gmail.com:995",
+            "pop3s://[::1]:995",
+            # other ports
+            "pop3s://pop.gmail.com:110",
+            "pop3s://pop.gmail.com:996",
+            # other schemes, and none
+            "pop3://pop.gmail.com:995",
+            "pop3://pop.gmail.com",
+            "https://pop.gmail.com:995",
+            "pop.gmail.com:995",
+            "pop.gmail.com",
+            # a login in the URL
+            "pop3s://user:otherpass@pop.gmail.com",
+            "pop3s://user@pop.gmail.com:995",
+            # a path or query
+            "pop3s://pop.gmail.com/x",
+            "pop3s://pop.gmail.com:995/?x=1",
+            # a UNIX socket
+            "pop3s:///run/pop3.sock",
+        );
+        foreach string url in (urls) {
+            checkRefused(conn, {"url": url, "username": User}, "url", url);
+        }
+    }
+
+    sameTokenTest() {
+        GmailRestConnection conn = getConnection();
+        checkGmail(conn, {"token": Token, "username": User}, "same token");
+        checkGmail(conn, {"token": Token, "url": GmailRestConnection::Pop3Url, "username": User}, "token and URL");
+    }
+
+    otherTokenTest() {
+        GmailRestConnection conn = getConnection();
+        checkRefused(conn, {"token": OtherToken, "username": User}, "token", "other token");
+        checkRefused(conn, {"token": Token.upr(), "username": User}, "token", "token case");
+
+        # a connection without a token does not take the caller's
+        conn = getConnection({"oauth2_client_id": "id", "oauth2_client_secret": "secret"});
+        checkRefused(conn, {"token": OtherToken, "username": User}, "token", "connection without a token");
+    }
+
+    passwordTest() {
+        # a connection without a password does not take the caller's
+        GmailRestConnection conn = getConnection();
+        checkRefused(conn, {"password": "otherpass", "username": User}, "password", "connection with a token");
+        conn = getConnection({"oauth2_client_id": "id", "oauth2_client_secret": "secret"});
+        checkRefused(conn, {"password": "otherpass", "username": User}, "password", "connection without a password");
+
+        # the connection's password
+        conn = getConnection({"oauth2_client_id": "id", "oauth2_client_secret": "secret", "password": "connpass"});
+        checkGmail(conn, {"username": User}, "connection's password", {"token": NOTHING, "pass": "connpass"});
+        checkGmail(conn, {"username": User, "password": "connpass"}, "same password",
+            {"token": NOTHING, "pass": "connpass"});
+        checkRefused(conn, {"password": "otherpass", "username": User}, "password", "other password");
+    }
+
+    usernameTest() {
+        # a connection without a user name takes the caller's, which names the account of its token
+        GmailRestConnection conn = getConnection();
+        checkGmail(conn, {"username": "other@gmail.com"}, "caller's user name", {"user": "other@gmail.com"});
+
+        # a connection with a user name
+        conn = getConnection({"token": Token, "username": User});
+        foreach *hash<auto> opts in ((NOTHING, {"username": User}, {"username": ""}, {"username": NOTHING})) {
+            checkGmail(conn, opts, sprintf("connection's user name: %y", opts));
+        }
+        checkRefused(conn, {"username": "other@gmail.com"}, "username", "other user name");
+        checkRefused(conn, {"username": User.upr()}, "username", "user name case");
+    }
+
+    nonStringTest() {
+        GmailRestConnection conn = getConnection({"token": Token, "username": User});
+        foreach string option in ("url", "token", "password", "username") {
+            foreach auto v in ((1, True, (GmailRestConnection::Pop3Url,), {"url": GmailRestConnection::Pop3Url})) {
+                checkRefused(conn, {option: v}, option, sprintf("%s: %y", option, v));
+            }
+        }
+    }
+
+    otherOptionsTest() {
+        GmailRestConnection conn = getConnection();
+        AbstractDataProvider dp = conn.getDataProvider("pop3", {
+            "username": User,
+            "io_timeout": 12345,
+            "connect_timeout": 23456,
+        });
+        on_exit delete dp;
+        Pop3Client pop3 = cast<Pop3ClientDataProvider>(dp).pop3;
+        assertEq(12345, pop3.getIoTimeoutMs());
+        assertEq(23456, pop3.getConnectTimeoutMs());
+        assertEq(Target, pop3.getTarget());
+
+        # the caller's "tls" option cannot turn off the immediate TLS connection
+        foreach bool tls in ((True, False)) {
+            hash<auto> info = getInfo(conn, {"username": User, "tls": tls});
+            assertTrue(info.ssl, sprintf("tls %y", tls));
+            assertEq(Target, info.target, sprintf("tls %y", tls));
+        }
+
+        # the POP3 server does not follow the connection's REST URL
+        conn = new GmailRestConnection("gmail", "gmail", "https://127.0.0.1:1", {"monitor": False}, {"token": Token});
+        checkGmail(conn, {"username": User}, "connection with another REST URL");
+    }
+
+    optionInfoTest() {
+        assertEq("pop3s://pop.gmail.com:995", GmailRestConnection::Pop3Url);
+        GmailRestConnection conn = getConnection();
+        hash<auto> info = conn.getDataProviderSubtypes().pop3;
+        assertEq(keys Pop3ClientDataProviderBase::ConstructorOptions, keys info);
+        # the URL is not required; its default is Gmail's POP3 server
+        assertFalse(info.url.required);
+        assertEq(GmailRestConnection::Pop3Url, info.url.default_value);
+        # the other options are those of the provider
+        assertTrue(info.username.required);
+        assertTrue(info.token.sensitive);
+    }
+
+    #! a Program that is not restricted from the network that is given the connection gets the same provider
+    otherProgramTest(string mode) {
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "gmail-pop3-" + mode);
+        GmailRestConnection conn = getConnection();
+        assertRegex("^DATA-PROVIDER-ERROR: ", p.callFunction("try_pop3", conn,
+            {"url": "pop3s://127.0.0.1:995", "username": User}));
+        assertRegex("^DATA-PROVIDER-ERROR: ", p.callFunction("try_pop3", conn,
+            {"token": OtherToken, "username": User}));
+        hash<auto> info = p.callFunction("get_info", conn, {"username": User});
+        assertEq(Target, info.target);
+        assertEq(Token, info.token);
+        info = p.callFunction("get_info", conn, {"url": "POP3S://pop.gmail.com/", "username": User});
+        assertEq(Target, info.target);
+    }
+
+    #! code restricted from the network that is lent the connection gets the same provider: the connection is
+    #! HTTP-based, so the restriction refuses only its file options, and the provider's target options are checked
+    #! as for any caller
+    lentRestrictedTest(string mode) {
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.setExecMode(Modes{mode});
+        p.parse(Code, "gmail-pop3-restricted-" + mode);
+        GmailRestConnection conn = getConnection({"token": Token, "username": User});
+        foreach hash<auto> opts in ({"url": "pop3s://127.0.0.1:995"}, {"token": OtherToken},
+                {"username": "other@gmail.com"}, {"password": "otherpass"}) {
+            assertRegex("^DATA-PROVIDER-ERROR: .*names another server or login",
+                p.callFunction("try_pop3", conn, opts), sprintf("%y", opts - "token"));
+        }
+        foreach hash<auto> opts in ({"url": GmailRestConnection::Pop3Url}, {"token": Token}, {"username": User}) {
+            assertEq("OK", p.callFunction("try_pop3", conn, opts), sprintf("%y", keys opts));
+        }
+        # a file option is refused by the restriction (unchanged)
+        assertRegex("^PERMISSION-DENIED: ", p.callFunction("try_pop3", conn, {"ssl_cert_path": "/nonexistent/cert.pem"}));
+        # without options, the provider connects to Gmail with the connection's credentials
+        hash<auto> info = p.callFunction("get_info", conn);
+        assertEq(Target, info.target);
+        assertEq(Token, info.token);
+        assertEq(User, info.user);
+    }
+}

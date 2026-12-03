@@ -31,6 +31,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/qore_date_private.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
@@ -313,6 +314,8 @@ DateTimeNode* DateTimeNode::makeRelativeFromSeconds(int64 s, int u, ExceptionSin
     }
     return rv.release();
 }
+
+thread_local unsigned qore_parse_ambient_date_literals = 0;
 
 int DateTimeNode::parseInit(QoreValue& val, QoreParseContext& parse_context) {
     // a date value in the code, such as a literal, has the type of its subtype, so that a relative date given where

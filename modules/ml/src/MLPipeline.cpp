@@ -28,7 +28,10 @@
 #include "QC_MLPipeline.h"
 #include "ml_serialization.h"
 
+#include <algorithm>
 #include <cassert>
+#include <functional>
+#include <optional>
 
 namespace {
 
@@ -87,27 +90,40 @@ bool resolvePipelineStep(const std::string& algorithm, PipelineStepType& type_ou
 
 } // namespace
 
-std::vector<uint8_t> QoreMLPipeline::serializeState() const {
-    std::lock_guard<std::mutex> lk(mtx);
+std::vector<uint8_t> QoreMLPipeline::serializeStateLocked(ExceptionSink* xsink) const {
+    // the states of all steps are taken with all of their locks held, so that they are of one fit of the pipeline
+    // (qore#7896)
     std::vector<uint8_t> buf;
-    MLSerialization::writeBool(buf, fitted);
-    MLSerialization::writeUint32(buf, static_cast<uint32_t>(steps.size()));
-    ExceptionSink xs;
-    for (const PipelineStep& step : steps) {
-        MLSerialization::writeString(buf, step.name);
-        const char* algo = algorithmForType(step.type);
-        MLSerialization::writeString(buf, std::string(algo));
+    {
+        ExceptionSink xs;
+        MLPipelineStepLocks sl(steps, &xs);
+        // the steps member references the step objects; only a step object that was deleted explicitly has no
+        // private data: the first step that has none is the one at the number of models referenced (qore#7898)
+        if (xs) {
+            xs.clear();
+            assert(sl.size() < steps.size());
+            xsink->raiseException("ML-PIPELINE-ERROR",
+                "cannot serialize the pipeline: the object of step '%s' has been deleted",
+                steps[sl.size()].name.c_str());
+            return std::vector<uint8_t>();
+        }
+        MLSerialization::writeBool(buf, fitted);
+        MLSerialization::writeUint32(buf, static_cast<uint32_t>(steps.size()));
+        for (size_t i = 0; i < steps.size(); ++i) {
+            const PipelineStep& step = steps[i];
+            MLSerialization::writeString(buf, step.name);
+            const char* algo = algorithmForType(step.type);
+            MLSerialization::writeString(buf, std::string(algo));
 
-        // Reach the priv via the QoreMLModel base CID; vparent guarantees each step's
-        // qclass derives from AbstractMLModel, so this is an internal invariant.
-        QoreMLModel* m = static_cast<QoreMLModel*>(
-            step.obj->getReferencedPrivateData(CID_ABSTRACTMLMODEL, &xs));
-        assert(m && !xs);
-        std::vector<uint8_t> state = m->serializeState();
-        m->deref(&xs);
+            std::vector<uint8_t> state = sl.model<QoreMLModel>(i)->serializeState(sl.lock(i), xsink);
+            if (*xsink) {
+                return std::vector<uint8_t>();
+            }
 
-        MLSerialization::writeUint32(buf, static_cast<uint32_t>(state.size()));
-        buf.insert(buf.end(), state.begin(), state.end());
+            MLSerialization::writeUint32(buf, static_cast<uint32_t>(state.size()));
+            buf.insert(buf.end(), state.begin(), state.end());
+            ML_DBG_HOLD_POINT("pipeline-step");
+        }
     }
     return buf;
 }
@@ -211,7 +227,7 @@ QoreMLPipeline* QoreMLPipeline::deserializeState(const uint8_t* data, size_t len
 
 int QoreMLPipeline::addStep(const std::string& name, PipelineStepType type, QoreObject* obj, QoreObject* self,
         ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!self) {
         assert(owns_steps);
         obj->ref();
@@ -231,13 +247,17 @@ int QoreMLPipeline::addStep(const std::string& name, PipelineStepType type, Qore
 int QoreMLPipeline::setStepsMember(QoreObject* self, ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> l(new QoreListNode(QC_ABSTRACTMLMODEL->getTypeInfo()), xsink);
     for (const PipelineStep& step : steps) {
-        l->push(step.obj->refSelf(), xsink);
+        if (l->push(step.obj->refSelf(), xsink)) {
+            // the list could not be made (ex: no memory): the member is not written, and the caller keeps the steps
+            // as they were (qore#7950)
+            return -1;
+        }
     }
     return self->setMemberValue("steps", QC_MLPIPELINE, l.release(), xsink);
 }
 
 int QoreMLPipeline::attach(QoreObject* self, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     assert(owns_steps);
     if (setStepsMember(self, xsink)) {
         return -1;
@@ -252,7 +272,7 @@ int QoreMLPipeline::attach(QoreObject* self, ExceptionSink* xsink) {
 }
 
 void QoreMLPipeline::destructor(ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!owns_steps) {
         for (const PipelineStep& step : steps) {
             step.obj->ref();
@@ -273,71 +293,103 @@ bool QoreMLPipeline::isTransformer(PipelineStepType type) {
     }
 }
 
-MatrixXd QoreMLPipeline::fitTransformer(const PipelineStep& step, const MatrixXd& data,
-        ExceptionSink* xsink) {
-    switch (step.type) {
-        case PipelineStepType::STANDARD_SCALER: {
-            QoreStandardScaler* s = static_cast<QoreStandardScaler*>(
-                step.obj->getReferencedPrivateData(CID_STANDARDSCALER, xsink));
-            if (*xsink) {
-                return MatrixXd();
-            }
-            MatrixXd result = s->fitTransform(data, xsink);
-            s->deref(xsink);
-            return result;
+MLPipelineStepLocks::MLPipelineStepLocks(const std::vector<PipelineStep>& steps, ExceptionSink* xsink,
+        size_t count) : xsink(xsink) {
+    if (count > steps.size()) {
+        count = steps.size();
+    }
+    // a pipeline's steps usually fit in the arrays of the object, so that a call allocates nothing for its locks
+    if (count > InlineSteps) {
+        heap_models.reset(new QoreMLModel*[count]);
+        heap_order.reset(new QoreMLModel*[count]);
+        heap_locks.reset(new std::optional<QoreMLModel::StateLock>[count]);
+        models = heap_models.get();
+        order = heap_order.get();
+        locks = heap_locks.get();
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const PipelineStep& step = steps[i];
+        // vparent guarantees that each step's class derives from AbstractMLModel
+        QoreMLModel* m = static_cast<QoreMLModel*>(step.obj->getReferencedPrivateData(CID_ABSTRACTMLMODEL, xsink));
+        if (*xsink) {
+            return;
         }
-        case PipelineStepType::MINMAX_SCALER: {
-            QoreMinMaxScaler* s = static_cast<QoreMinMaxScaler*>(
-                step.obj->getReferencedPrivateData(CID_MINMAXSCALER, xsink));
-            if (*xsink) {
-                return MatrixXd();
-            }
-            MatrixXd result = s->fitTransform(data, xsink);
-            s->deref(xsink);
-            return result;
+        assert(m);
+        models[n_models++] = m;
+    }
+    // the locks are taken in the order of the models' addresses, each model once, so that pipelines that share
+    // step objects in any order cannot wait for each other's locks
+    std::copy(models, models + n_models, order);
+    std::sort(order, order + n_models, std::less<QoreMLModel*>());
+    n_locks = std::unique(order, order + n_models) - order;
+    for (size_t i = 0; i < n_locks; ++i) {
+        locks[i].emplace(*order[i]);
+        if (!i) {
+            ML_DBG_HOLD_POINT("pipeline-first-step-lock");
         }
-        case PipelineStepType::IMPUTER: {
-            QoreImputer* s = static_cast<QoreImputer*>(
-                step.obj->getReferencedPrivateData(CID_IMPUTER, xsink));
-            if (*xsink) {
-                return MatrixXd();
-            }
-            MatrixXd result = s->fitTransform(data, xsink);
-            s->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::PCA: {
-            QorePCA* s = static_cast<QorePCA*>(
-                step.obj->getReferencedPrivateData(CID_PCA, xsink));
-            if (*xsink) {
-                return MatrixXd();
-            }
-            QoreListNode* list_result = s->fitTransformInternal(data, xsink);
-            s->deref(xsink);
-            if (*xsink) {
-                return MatrixXd();
-            }
-            // Convert back from list to matrix
-            ReferenceHolder<QoreListNode> holder(list_result, xsink);
-            if (!list_result || !list_result->size()) {
-                return MatrixXd();
-            }
-            // Each element is a PCAResult hash — extract "components" field
-            int n = static_cast<int>(list_result->size());
-            // Get n_components from first result
-            QoreHashNode* first = list_result->retrieveEntry(0).get<QoreHashNode>();
-            QoreListNode* comps = first->getKeyValue("components").get<QoreListNode>();
-            int nc = static_cast<int>(comps->size());
+    }
+}
 
-            MatrixXd result(n, nc);
-            for (int i = 0; i < n; ++i) {
-                QoreHashNode* h = list_result->retrieveEntry(i).get<QoreHashNode>();
-                QoreListNode* c = h->getKeyValue("components").get<QoreListNode>();
-                for (int j = 0; j < nc; ++j) {
-                    result(i, j) = c->retrieveEntry(j).getAsFloat();
-                }
+MLPipelineStepLocks::~MLPipelineStepLocks() {
+    // the locks are released before the references
+    for (size_t i = 0; i < n_locks; ++i) {
+        locks[i].reset();
+    }
+    for (size_t i = 0; i < n_models; ++i) {
+        models[i]->deref(xsink);
+    }
+}
+
+const QoreMLModel::StateLock& MLPipelineStepLocks::lock(size_t i) const {
+    assert(i < n_models);
+    QoreMLModel* const* it = std::lower_bound(order, order + n_locks, models[i], std::less<QoreMLModel*>());
+    assert(it != order + n_locks && *it == models[i]);
+    return *locks[it - order];
+}
+
+namespace {
+//! Returns the components of PCA results as a matrix
+MatrixXd pcaResultsToMatrix(QoreListNode* list_result, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> holder(list_result, xsink);
+    if (!list_result || !list_result->size()) {
+        return MatrixXd();
+    }
+    // Each element is a PCAResult hash — extract "components" field
+    int n = static_cast<int>(list_result->size());
+    // Get n_components from first result
+    QoreHashNode* first = list_result->retrieveEntry(0).get<QoreHashNode>();
+    QoreListNode* comps = first->getKeyValue("components").get<QoreListNode>();
+    int nc = static_cast<int>(comps->size());
+
+    MatrixXd result(n, nc);
+    for (int i = 0; i < n; ++i) {
+        QoreHashNode* h = list_result->retrieveEntry(i).get<QoreHashNode>();
+        QoreListNode* c = h->getKeyValue("components").get<QoreListNode>();
+        for (int j = 0; j < nc; ++j) {
+            result(i, j) = c->retrieveEntry(j).getAsFloat();
+        }
+    }
+    return result;
+}
+}
+
+MatrixXd QoreMLPipeline::fitTransformer(const MLPipelineStepLocks& sl, size_t i, const MatrixXd& data,
+        ExceptionSink* xsink) {
+    const PipelineStep& step = steps[i];
+    const QoreMLModel::StateLock& lk = sl.lock(i);
+    switch (step.type) {
+        case PipelineStepType::STANDARD_SCALER:
+            return sl.model<QoreStandardScaler>(i)->fitTransformLocked(lk, data, xsink);
+        case PipelineStepType::MINMAX_SCALER:
+            return sl.model<QoreMinMaxScaler>(i)->fitTransformLocked(lk, data, xsink);
+        case PipelineStepType::IMPUTER:
+            return sl.model<QoreImputer>(i)->fitTransformLocked(lk, data, xsink);
+        case PipelineStepType::PCA: {
+            QoreListNode* list_result = sl.model<QorePCA>(i)->fitTransformInternalLocked(lk, data, xsink);
+            if (*xsink) {
+                return MatrixXd();
             }
-            return result;
+            return pcaResultsToMatrix(list_result, xsink);
         }
         default:
             xsink->raiseException("ML-PIPELINE-ERROR",
@@ -346,68 +398,23 @@ MatrixXd QoreMLPipeline::fitTransformer(const PipelineStep& step, const MatrixXd
     }
 }
 
-MatrixXd QoreMLPipeline::applyTransformer(const PipelineStep& step, const MatrixXd& data,
+MatrixXd QoreMLPipeline::applyTransformer(const MLPipelineStepLocks& sl, size_t i, const MatrixXd& data,
         ExceptionSink* xsink) const {
+    const PipelineStep& step = steps[i];
+    const QoreMLModel::StateLock& lk = sl.lock(i);
     switch (step.type) {
-        case PipelineStepType::STANDARD_SCALER: {
-            QoreStandardScaler* s = static_cast<QoreStandardScaler*>(
-                step.obj->getReferencedPrivateData(CID_STANDARDSCALER, xsink));
-            if (*xsink) {
-                return MatrixXd();
-            }
-            MatrixXd result = s->transform(data, xsink);
-            s->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::MINMAX_SCALER: {
-            QoreMinMaxScaler* s = static_cast<QoreMinMaxScaler*>(
-                step.obj->getReferencedPrivateData(CID_MINMAXSCALER, xsink));
-            if (*xsink) {
-                return MatrixXd();
-            }
-            MatrixXd result = s->transform(data, xsink);
-            s->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::IMPUTER: {
-            QoreImputer* s = static_cast<QoreImputer*>(
-                step.obj->getReferencedPrivateData(CID_IMPUTER, xsink));
-            if (*xsink) {
-                return MatrixXd();
-            }
-            MatrixXd result = s->transform(data, xsink);
-            s->deref(xsink);
-            return result;
-        }
+        case PipelineStepType::STANDARD_SCALER:
+            return sl.model<QoreStandardScaler>(i)->transformLocked(lk, data, xsink);
+        case PipelineStepType::MINMAX_SCALER:
+            return sl.model<QoreMinMaxScaler>(i)->transformLocked(lk, data, xsink);
+        case PipelineStepType::IMPUTER:
+            return sl.model<QoreImputer>(i)->transformLocked(lk, data, xsink);
         case PipelineStepType::PCA: {
-            QorePCA* s = static_cast<QorePCA*>(
-                step.obj->getReferencedPrivateData(CID_PCA, xsink));
+            QoreListNode* list_result = sl.model<QorePCA>(i)->transformMatrixLocked(lk, data, xsink);
             if (*xsink) {
                 return MatrixXd();
             }
-            QoreListNode* list_result = s->transformMatrix(data, xsink);
-            s->deref(xsink);
-            if (*xsink) {
-                return MatrixXd();
-            }
-            ReferenceHolder<QoreListNode> holder(list_result, xsink);
-            if (!list_result || !list_result->size()) {
-                return MatrixXd();
-            }
-            int n = static_cast<int>(list_result->size());
-            QoreHashNode* first = list_result->retrieveEntry(0).get<QoreHashNode>();
-            QoreListNode* comps = first->getKeyValue("components").get<QoreListNode>();
-            int nc = static_cast<int>(comps->size());
-
-            MatrixXd result(n, nc);
-            for (int i = 0; i < n; ++i) {
-                QoreHashNode* h = list_result->retrieveEntry(i).get<QoreHashNode>();
-                QoreListNode* c = h->getKeyValue("components").get<QoreListNode>();
-                for (int j = 0; j < nc; ++j) {
-                    result(i, j) = c->retrieveEntry(j).getAsFloat();
-                }
-            }
-            return result;
+            return pcaResultsToMatrix(list_result, xsink);
         }
         default:
             xsink->raiseException("ML-PIPELINE-ERROR",
@@ -417,16 +424,20 @@ MatrixXd QoreMLPipeline::applyTransformer(const PipelineStep& step, const Matrix
 }
 
 void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
-
+    MLStateLock lk(mtx);
     if (steps.empty()) {
         xsink->raiseException("ML-PIPELINE-ERROR", "pipeline has no steps");
         return;
     }
+    // the target is checked before any step is fit, so that a refused fit leaves the steps as they are
+    if (y && y->size() != X.rows()) {
+        xsink->raiseException("ML-PIPELINE-ERROR", "the target has " QLLD " values but the data has " QLLD
+            " rows; they must match", (int64)y->size(), (int64)X.rows());
+        return;
+    }
 
-    MatrixXd current = X;
-
-    // Process all steps except the last
+    // the order of the steps and the target are checked before any step is fit, so that a refused fit leaves the
+    // pipeline as it was
     for (size_t i = 0; i < steps.size() - 1; ++i) {
         if (!isTransformer(steps[i].type)) {
             xsink->raiseException("ML-PIPELINE-ERROR",
@@ -435,107 +446,77 @@ void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSi
                 steps[i].name.c_str(), static_cast<int>(i));
             return;
         }
-        current = fitTransformer(steps[i], current, xsink);
-        if (*xsink) {
+    }
+    if (!y) {
+        const char* supervised = nullptr;
+        switch (steps.back().type) {
+            case PipelineStepType::LINEAR_REGRESSION: supervised = "LinearRegression"; break;
+            case PipelineStepType::LOGISTIC_REGRESSION: supervised = "LogisticRegression"; break;
+            case PipelineStepType::KNN_CLASSIFICATION: supervised = "KNN"; break;
+            default: break;
+        }
+        if (supervised) {
+            xsink->raiseException("ML-PIPELINE-ERROR", "%s estimator requires target vector y; use fitMatrix(X, y)",
+                supervised);
             return;
         }
     }
 
+    // the steps are fit with all of their locks held, so that the pipeline's steps are fit together, each on the
+    // output of the fit of the steps before it in this call (qore#7896)
+    MLPipelineStepLocks sl(steps, xsink);
+    if (*xsink) {
+        return;
+    }
+
+    // the steps are fit one after the other, each on the output of the steps before it, so once a step is fit, the
+    // pipeline is fitted only when all of its steps are: a failure of a later step leaves the pipeline unfitted
+    fitted = false;
+
+    MatrixXd current = X;
+
+    // Process all steps except the last
+    for (size_t i = 0; i < steps.size() - 1; ++i) {
+        current = fitTransformer(sl, i, current, xsink);
+        if (*xsink) {
+            return;
+        }
+        ML_DBG_HOLD_POINT("pipeline-step");
+    }
+
     // Last step: can be transformer or estimator
+    size_t li = steps.size() - 1;
     const PipelineStep& last = steps.back();
+    const QoreMLModel::StateLock& llk = sl.lock(li);
     if (isTransformer(last.type)) {
-        fitTransformer(last, current, xsink);
+        fitTransformer(sl, li, current, xsink);
     } else {
         // Fit the estimator
         switch (last.type) {
-            case PipelineStepType::LINEAR_REGRESSION: {
-                if (!y) {
-                    xsink->raiseException("ML-PIPELINE-ERROR",
-                        "LinearRegression estimator requires target vector y; "
-                        "use fitMatrix(X, y)");
-                    return;
-                }
-                QoreLinearRegression* lr = static_cast<QoreLinearRegression*>(
-                    last.obj->getReferencedPrivateData(CID_LINEARREGRESSION, xsink));
-                if (*xsink) {
-                    return;
-                }
-                lr->fit(current, *y, xsink);
-                lr->deref(xsink);
+            case PipelineStepType::LINEAR_REGRESSION:
+                assert(y);
+                sl.model<QoreLinearRegression>(li)->fitLocked(llk, current, *y, xsink);
                 break;
-            }
-            case PipelineStepType::KMEANS: {
-                QoreKMeans* km = static_cast<QoreKMeans*>(
-                    last.obj->getReferencedPrivateData(CID_KMEANS, xsink));
-                if (*xsink) {
-                    return;
-                }
-                km->fit(current, xsink);
-                km->deref(xsink);
+            case PipelineStepType::KMEANS:
+                sl.model<QoreKMeans>(li)->fitLocked(llk, current, xsink);
                 break;
-            }
-            case PipelineStepType::ISOLATION_FOREST: {
-                QoreIsolationForest* ifo = static_cast<QoreIsolationForest*>(
-                    last.obj->getReferencedPrivateData(CID_ISOLATIONFOREST, xsink));
-                if (*xsink) {
-                    return;
-                }
-                ifo->fit(current, xsink);
-                ifo->deref(xsink);
+            case PipelineStepType::ISOLATION_FOREST:
+                sl.model<QoreIsolationForest>(li)->fitLocked(llk, current, xsink);
                 break;
-            }
-            case PipelineStepType::LOF: {
-                QoreLOF* lof = static_cast<QoreLOF*>(
-                    last.obj->getReferencedPrivateData(CID_LOF, xsink));
-                if (*xsink) {
-                    return;
-                }
-                lof->fit(current, xsink);
-                lof->deref(xsink);
+            case PipelineStepType::LOF:
+                sl.model<QoreLOF>(li)->fitLocked(llk, current, xsink);
                 break;
-            }
-            case PipelineStepType::GMM: {
-                QoreGMM* gmm = static_cast<QoreGMM*>(
-                    last.obj->getReferencedPrivateData(CID_GMM, xsink));
-                if (*xsink) {
-                    return;
-                }
-                gmm->fit(current, xsink);
-                gmm->deref(xsink);
+            case PipelineStepType::GMM:
+                sl.model<QoreGMM>(li)->fitLocked(llk, current, xsink);
                 break;
-            }
-            case PipelineStepType::LOGISTIC_REGRESSION: {
-                if (!y) {
-                    xsink->raiseException("ML-PIPELINE-ERROR",
-                        "LogisticRegression estimator requires target vector y; "
-                        "use fitMatrix(X, y)");
-                    return;
-                }
-                QoreLogisticRegression* lr = static_cast<QoreLogisticRegression*>(
-                    last.obj->getReferencedPrivateData(CID_LOGISTICREGRESSION, xsink));
-                if (*xsink) {
-                    return;
-                }
-                lr->fit(current, *y, xsink);
-                lr->deref(xsink);
+            case PipelineStepType::LOGISTIC_REGRESSION:
+                assert(y);
+                sl.model<QoreLogisticRegression>(li)->fitLocked(llk, current, *y, xsink);
                 break;
-            }
-            case PipelineStepType::KNN_CLASSIFICATION: {
-                if (!y) {
-                    xsink->raiseException("ML-PIPELINE-ERROR",
-                        "KNN estimator requires target vector y; "
-                        "use fitMatrix(X, y)");
-                    return;
-                }
-                QoreKNN* knn = static_cast<QoreKNN*>(
-                    last.obj->getReferencedPrivateData(CID_KNN, xsink));
-                if (*xsink) {
-                    return;
-                }
-                knn->fit(current, *y, xsink);
-                knn->deref(xsink);
+            case PipelineStepType::KNN_CLASSIFICATION:
+                assert(y);
+                sl.model<QoreKNN>(li)->fitLocked(llk, current, *y, xsink);
                 break;
-            }
             default:
                 xsink->raiseException("ML-PIPELINE-ERROR",
                     "unknown estimator type for step '%s'", last.name.c_str());
@@ -543,11 +524,14 @@ void QoreMLPipeline::fitMatrix(const MatrixXd& X, const VectorXd* y, ExceptionSi
         }
     }
 
+    if (*xsink) {
+        return;
+    }
     fitted = true;
 }
 
 MatrixXd QoreMLPipeline::transformMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-PIPELINE-ERROR",
@@ -555,25 +539,34 @@ MatrixXd QoreMLPipeline::transformMatrix(const MatrixXd& X, ExceptionSink* xsink
         return MatrixXd();
     }
 
-    MatrixXd current = X;
-
     // Apply all transformer steps (skip the estimator if last step is one)
     size_t n = steps.size();
     if (!isTransformer(steps.back().type)) {
         --n;  // skip last estimator
     }
+
+    // one fitted state of each step that is applied for the whole call (qore#7896); the estimator is not used, so its
+    // object is not needed (qore#7898)
+    MLPipelineStepLocks sl(steps, xsink, n);
+    if (*xsink) {
+        return MatrixXd();
+    }
+
+    MatrixXd current = X;
+
     for (size_t i = 0; i < n; ++i) {
-        current = applyTransformer(steps[i], current, xsink);
+        current = applyTransformer(sl, i, current, xsink);
         if (*xsink) {
             return MatrixXd();
         }
+        ML_DBG_HOLD_POINT("pipeline-step");
     }
 
     return current;
 }
 
 QoreHashNode* QoreMLPipeline::predict(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-PIPELINE-ERROR",
@@ -586,92 +579,47 @@ QoreHashNode* QoreMLPipeline::predict(const RowVectorXd& point, ExceptionSink* x
         return nullptr;
     }
 
+    // one fitted state of each step for the whole call (qore#7896)
+    MLPipelineStepLocks sl(steps, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+
     // Transform through all transformer steps
     MatrixXd current(1, point.size());
     current.row(0) = point;
     for (size_t i = 0; i < steps.size() - 1; ++i) {
-        current = applyTransformer(steps[i], current, xsink);
+        current = applyTransformer(sl, i, current, xsink);
         if (*xsink) {
             return nullptr;
         }
+        ML_DBG_HOLD_POINT("pipeline-step");
     }
 
     RowVectorXd transformed = current.row(0);
 
     // Predict with the estimator
+    size_t li = steps.size() - 1;
     const PipelineStep& last = steps.back();
+    const QoreMLModel::StateLock& llk = sl.lock(li);
     switch (last.type) {
-        case PipelineStepType::LINEAR_REGRESSION: {
-            QoreLinearRegression* lr = static_cast<QoreLinearRegression*>(
-                last.obj->getReferencedPrivateData(CID_LINEARREGRESSION, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreHashNode* result = lr->predict(transformed, xsink);
-            lr->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::KMEANS: {
-            QoreKMeans* km = static_cast<QoreKMeans*>(
-                last.obj->getReferencedPrivateData(CID_KMEANS, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreHashNode* result = km->predict(transformed, xsink);
-            km->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::ISOLATION_FOREST: {
-            QoreIsolationForest* ifo = static_cast<QoreIsolationForest*>(
-                last.obj->getReferencedPrivateData(CID_ISOLATIONFOREST, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreHashNode* result = ifo->score(transformed, xsink);
-            ifo->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::LOF: {
-            QoreLOF* lof = static_cast<QoreLOF*>(
-                last.obj->getReferencedPrivateData(CID_LOF, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreHashNode* result = lof->score(transformed, xsink);
-            lof->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::GMM: {
-            QoreGMM* gmm = static_cast<QoreGMM*>(
-                last.obj->getReferencedPrivateData(CID_GMM, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreHashNode* result = gmm->predict(transformed, xsink);
-            gmm->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::LOGISTIC_REGRESSION: {
-            QoreLogisticRegression* lr = static_cast<QoreLogisticRegression*>(
-                last.obj->getReferencedPrivateData(CID_LOGISTICREGRESSION, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreHashNode* result = lr->predict(transformed, xsink);
-            lr->deref(xsink);
-            return result;
-        }
+        case PipelineStepType::LINEAR_REGRESSION:
+            return sl.model<QoreLinearRegression>(li)->predictLocked(llk, transformed, xsink);
+        case PipelineStepType::KMEANS:
+            return sl.model<QoreKMeans>(li)->predictLocked(llk, transformed, xsink);
+        case PipelineStepType::ISOLATION_FOREST:
+            return sl.model<QoreIsolationForest>(li)->scoreLocked(llk, transformed, xsink);
+        case PipelineStepType::LOF:
+            return sl.model<QoreLOF>(li)->scoreLocked(llk, transformed, xsink);
+        case PipelineStepType::GMM:
+            return sl.model<QoreGMM>(li)->predictLocked(llk, transformed, xsink);
+        case PipelineStepType::LOGISTIC_REGRESSION:
+            return sl.model<QoreLogisticRegression>(li)->predictLocked(llk, transformed, xsink);
         case PipelineStepType::KNN_CLASSIFICATION: {
-            QoreKNN* knn = static_cast<QoreKNN*>(
-                last.obj->getReferencedPrivateData(CID_KNN, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreHashNode* result = (knn->getTask() == "regression")
-                ? knn->predictRegression(transformed, xsink)
-                : knn->predictClassification(transformed, xsink);
-            knn->deref(xsink);
-            return result;
+            QoreKNN* knn = sl.model<QoreKNN>(li);
+            return (knn->getTask() == "regression")
+                ? knn->predictRegressionLocked(llk, transformed, xsink)
+                : knn->predictClassificationLocked(llk, transformed, xsink);
         }
         default:
             xsink->raiseException("ML-PIPELINE-ERROR",
@@ -681,7 +629,7 @@ QoreHashNode* QoreMLPipeline::predict(const RowVectorXd& point, ExceptionSink* x
 }
 
 QoreListNode* QoreMLPipeline::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!fitted) {
         xsink->raiseException("ML-PIPELINE-ERROR",
@@ -694,89 +642,44 @@ QoreListNode* QoreMLPipeline::predictMatrix(const MatrixXd& X, ExceptionSink* xs
         return nullptr;
     }
 
+    // one fitted state of each step for the whole call (qore#7896)
+    MLPipelineStepLocks sl(steps, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+
     // Transform through all transformer steps
     MatrixXd current = X;
     for (size_t i = 0; i < steps.size() - 1; ++i) {
-        current = applyTransformer(steps[i], current, xsink);
+        current = applyTransformer(sl, i, current, xsink);
         if (*xsink) {
             return nullptr;
         }
+        ML_DBG_HOLD_POINT("pipeline-step");
     }
 
     // Predict with the estimator
+    size_t li = steps.size() - 1;
     const PipelineStep& last = steps.back();
+    const QoreMLModel::StateLock& llk = sl.lock(li);
     switch (last.type) {
-        case PipelineStepType::LINEAR_REGRESSION: {
-            QoreLinearRegression* lr = static_cast<QoreLinearRegression*>(
-                last.obj->getReferencedPrivateData(CID_LINEARREGRESSION, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreListNode* result = lr->predictMatrix(current, xsink);
-            lr->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::KMEANS: {
-            QoreKMeans* km = static_cast<QoreKMeans*>(
-                last.obj->getReferencedPrivateData(CID_KMEANS, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreListNode* result = km->predictMatrix(current, xsink);
-            km->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::ISOLATION_FOREST: {
-            QoreIsolationForest* ifo = static_cast<QoreIsolationForest*>(
-                last.obj->getReferencedPrivateData(CID_ISOLATIONFOREST, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreListNode* result = ifo->scoreMatrix(current, xsink);
-            ifo->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::LOF: {
-            QoreLOF* lof = static_cast<QoreLOF*>(
-                last.obj->getReferencedPrivateData(CID_LOF, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreListNode* result = lof->scoreMatrix(current, xsink);
-            lof->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::GMM: {
-            QoreGMM* gmm = static_cast<QoreGMM*>(
-                last.obj->getReferencedPrivateData(CID_GMM, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreListNode* result = gmm->predictMatrix(current, xsink);
-            gmm->deref(xsink);
-            return result;
-        }
-        case PipelineStepType::LOGISTIC_REGRESSION: {
-            QoreLogisticRegression* lr = static_cast<QoreLogisticRegression*>(
-                last.obj->getReferencedPrivateData(CID_LOGISTICREGRESSION, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreListNode* result = lr->predictMatrix(current, xsink);
-            lr->deref(xsink);
-            return result;
-        }
+        case PipelineStepType::LINEAR_REGRESSION:
+            return sl.model<QoreLinearRegression>(li)->predictMatrixLocked(llk, current, xsink);
+        case PipelineStepType::KMEANS:
+            return sl.model<QoreKMeans>(li)->predictMatrixLocked(llk, current, xsink);
+        case PipelineStepType::ISOLATION_FOREST:
+            return sl.model<QoreIsolationForest>(li)->scoreMatrixLocked(llk, current, xsink);
+        case PipelineStepType::LOF:
+            return sl.model<QoreLOF>(li)->scoreMatrixLocked(llk, current, xsink);
+        case PipelineStepType::GMM:
+            return sl.model<QoreGMM>(li)->predictMatrixLocked(llk, current, xsink);
+        case PipelineStepType::LOGISTIC_REGRESSION:
+            return sl.model<QoreLogisticRegression>(li)->predictMatrixLocked(llk, current, xsink);
         case PipelineStepType::KNN_CLASSIFICATION: {
-            QoreKNN* knn = static_cast<QoreKNN*>(
-                last.obj->getReferencedPrivateData(CID_KNN, xsink));
-            if (*xsink) {
-                return nullptr;
-            }
-            QoreListNode* result = (knn->getTask() == "regression")
-                ? knn->predictRegressionMatrix(current, xsink)
-                : knn->predictClassificationMatrix(current, xsink);
-            knn->deref(xsink);
-            return result;
+            QoreKNN* knn = sl.model<QoreKNN>(li);
+            return (knn->getTask() == "regression")
+                ? knn->predictRegressionMatrixLocked(llk, current, xsink)
+                : knn->predictClassificationMatrixLocked(llk, current, xsink);
         }
         default:
             xsink->raiseException("ML-PIPELINE-ERROR",
@@ -786,7 +689,7 @@ QoreListNode* QoreMLPipeline::predictMatrix(const MatrixXd& X, ExceptionSink* xs
 }
 
 QoreListNode* QoreMLPipeline::getStepNames(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
     for (const auto& step : steps) {
         rv->push(new QoreStringNode(step.name), xsink);

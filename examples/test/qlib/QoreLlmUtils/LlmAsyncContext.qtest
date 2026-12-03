@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - EventNotifier watches of the async I/O controller and the context that ThreadPool tasks run with
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -10,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires QoreLlmTypes
+%requires ./LlmExecutorContextProbe.qm
 
 %exec-class LlmAsyncContextTest
 
@@ -125,6 +125,7 @@ class LlmAsyncContextTest inherits QUnit::Test {
         addTestCase("a sandboxed canceller does not restrict the completion callback", \sandboxedCanceller());
         addTestCase("LlmThreadPoolExecutor runs a task with the context of the code that hands it over",
             \sharedExecutor());
+        addTestCase("a shared worker attributes timers and restrictions to each submitter", \workerContext());
         addTestCase("the workers of a sandboxed code's executor count against its thread limit",
             \executorThreadLimit());
         addTestCase("stream callbacks run in order in the request context", \streamReports());
@@ -291,6 +292,29 @@ object sub make_ex(int threads) { return make_executor(threads); }", "sandboxed"
         };
         p.callFunction("run", executor, task);
         assertEq(True, collect(q, 1)."handed-over", "the task runs with the sandbox of the code that handed it over");
+    }
+
+    workerContext() {
+        LlmThreadPoolExecutor executor(1);
+        on_exit executor.shutdown();
+        Queue replies();
+        # Reuse the same callback and worker so only the submitting application changes.
+        code<nothing()> task = LlmExecutorContextProbe::makeTask(replies);
+        foreach int restrictions in ((PO_NO_LOCALE_CONTROL, 0)) {
+            Program app(PO_NEW_STYLE | restrictions);
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(False);
+            app.setSandboxManager(sm);
+            app.parse("%requires LlmExecutorContextProbe
+sub submit(object executor, code task) { executor.execute(task); }
+bool sub cancel_timer(int id) { return LlmExecutorContextProbe::cancelTimer(id); }", "worker-context");
+            app.callFunction("submit", executor, task);
+            hash<auto> reply = replies.get(HangGuard);
+            on_exit AsyncIoController::cancelTimer(reply.timer);
+            assertEq((app.getProgramId(), True, restrictions != 0),
+                (reply.application, app.callFunction("cancel_timer", reply.timer), reply.locale_restricted),
+                "the submitting application owns the timer and supplies the locale restriction");
+        }
     }
 
     executorThreadLimit() {

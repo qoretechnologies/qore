@@ -1,0 +1,248 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ml
+%requires QoreOnnxTools
+%requires QoreOnnxExport
+%requires QoreModelRegistry
+%requires DataProvider
+
+%exec-class FileApisRestrictedOnnxTest
+
+#! Tests that the ONNX tools and the native catalog discovery of the data provider presentation refuse the files of a
+#! caller restricted from the file system (qore#6980, part 5: QoreOnnxTools, QoreOnnxExport, QoreModelRegistry,
+#! DataProvider)
+/** The ONNX tools read, write and list the files at the paths that their caller gives with the module's access, so
+    they refuse code restricted from the file system with PERMISSION-DENIED before a file is used; a model registry
+    runs them on the files of its own scratch directories for such code.  A catalog search path that the discovery
+    options name is refused for such code; the default search path is not.
+*/
+class FileApisRestrictedOnnxTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Source = "%modern
+%requires QoreOnnxTools
+%requires QoreOnnxExport
+%requires QoreModelRegistry
+%requires DataProvider
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub tool(string what, string path, string out) {
+    switch (what) {
+        case \"inspect\": return run(sub () { QoreOnnxTools::OnnxModelTools::inspect(path); });
+        case \"validate\": return run(sub () { QoreOnnxTools::OnnxModelTools::validate(path); });
+        case \"optimize\": return run(sub () { QoreOnnxTools::OnnxModelTools::optimize(path, out); });
+        case \"benchmark\": return run(sub () { QoreOnnxTools::OnnxModelTools::benchmark(path,
+            <QoreOnnxTools::OnnxBenchmarkOptions>{\"warmup_runs\": 0, \"runs\": 1}); });
+        case \"compare\": return run(sub () { QoreOnnxTools::OnnxModelTools::compare(path, path); });
+        case \"plan\": return run(sub () { QoreOnnxTools::OnnxQuantizer::plan(path, out); });
+        case \"quantize\": return run(sub () { QoreOnnxTools::OnnxQuantizer::quantize(path, out); });
+        case \"package\": return run(sub () { QoreOnnxTools::OnnxPackageTools::createPackage(path, out); });
+        case \"profile\": return run(sub () { QoreOnnxTools::OnnxProfileTools::summarizeProfile(path); });
+        case \"export\": return run(sub () { QoreOnnxExport::OnnxExporter::exportToFile(new Mutex(), out); });
+    }
+    throw \"TEST-ERROR\", what;
+}
+# the ONNX operations of a model registry with a backend that the host gave
+string sub registry(AbstractModelRegistryBackend backend, string name, string op) {
+    return run(sub () {
+        ModelRegistry r({\"backend\": backend});
+        switch (op) {
+            case \"inspect\": r.inspectOnnxVersion(name); break;
+            case \"validate\": r.validateOnnxVersion(name); break;
+            case \"benchmark\": r.benchmarkOnnxVersion(name, NOTHING, NOTHING,
+                <QoreOnnxTools::OnnxBenchmarkOptions>{\"warmup_runs\": 0, \"runs\": 1}); break;
+        }
+    });
+}
+# the ONNX operations of a model registry that the host lent
+string sub lent_registry(ModelRegistry r, string name) {
+    return run(sub () { r.inspectOnnxVersion(name); r.validateOnnxVersion(name); });
+}
+# a session option that names a file outside of the registry's scratch directory
+string sub registry_session_file(AbstractModelRegistryBackend backend, string name, string key, string path) {
+    return run(sub () {
+        ModelRegistry r({\"backend\": backend});
+        r.inspectOnnxVersion(name, NOTHING, NOTHING, cast<hash<ML::OnnxSessionConfig>>({key: path}));
+    });
+}
+# a quantization option that names a program or a file
+string sub registry_quantize(AbstractModelRegistryBackend backend, string name, string opt, string value) {
+    return run(sub () {
+        ModelRegistry r({\"backend\": backend});
+        r.registerQuantizedOnnxArtifact(name, NOTHING, \"q.onnx\",
+            cast<hash<QoreOnnxTools::OnnxQuantizationOptions>>({opt: value}));
+    });
+}
+# catalogs that the host created with a search path and lent
+string sub lent_connection_catalog(DataProvider::ConnectionPresentationCatalog c) {
+    # a field with a reference to a message of a catalog in another language: the catalog is built when it is used
+    return run(sub () { c.projectScheme({\"display_name\": \"Bonjour\", \"short_desc\": \"x\", \"desc\": \"x\",
+        \"presentation_source_locale\": \"fr\", \"presentation_sources\": {\"display_name\": {
+            \"domain\": \"data-provider.UW9yZQ\", \"message_id\": \"x\", \"source_locale\": \"fr\",
+            \"source\": \"Bonjour\"}}}); });
+}
+string sub lent_embedding_catalog(DataProvider::DataProviderPresentationEmbeddingCatalog c) {
+    return run(sub () { c.projectActionDocuments({\"app\": \"x\", \"action\": \"y\", \"display_name\": \"y\",
+        \"short_desc\": \"y\", \"desc\": \"y\"}); });
+}
+# native catalog discovery
+string sub catalog(string what, *hash<auto> opts) {
+    switch (what) {
+        case \"locales\": return run(sub () {
+            DataProvider::DataProviderPresentation::discoverCatalogLocales(\"data-provider.UW9yZQ\", opts); });
+        case \"inspect\": return run(sub () {
+            DataProvider::DataProviderPresentation::inspectTranslationCatalogs(\"data-provider.UW9yZQ\", {},
+                opts); });
+        case \"files\": return run(sub () {
+            DataProvider::DataProviderPresentationCatalog::getEffectiveCatalogFiles(\"data-provider.UW9yZQ\", \"en\",
+                opts); });
+        case \"build\": return run(sub () {
+            DataProvider::DataProviderPresentationCatalog::buildDomainCatalogs(\"data-provider.UW9yZQ\", (\"en\",),
+                opts); });
+        case \"each\": return run(sub () {
+            DataProvider::DataProviderPresentationCatalog::forEachDomainCatalog(\"data-provider.UW9yZQ\", (\"en\",),
+                sub (DataProvider::DataProviderPresentationCatalog c) {}, opts); });
+        case \"catalog\": return run(sub () {
+            DataProvider::DataProviderPresentationCatalog c(\"data-provider.UW9yZQ\", \"en\", opts); });
+        case \"connection\": return run(sub () { DataProvider::ConnectionPresentationCatalog c(\"en\", opts); });
+        case \"embedding\": return run(sub () {
+            DataProvider::DataProviderPresentationEmbeddingCatalog c({\"name\": \"x\"}, opts); });
+    }
+    throw \"TEST-ERROR\", what;
+}
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-6980-onnx-");
+    }
+
+    constructor() : QUnit::Test("FileApisRestrictedOnnx", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("ONNX tools called by restricted code, " + m, sub () { toolTest(m); });
+            addTestCase("model registry for restricted code, " + m, sub () { registryTest(m); });
+            addTestCase("catalog search paths, " + m, sub () { catalogTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! returns the path of the test model
+    private static string getModelPath() {
+        return get_script_dir() + "/../../../../modules/ml/test/data/test_linear.onnx";
+    }
+
+    #! Code restricted from the file system that calls an ONNX tool with a path is refused before a file is used
+    private toolTest(string mode) {
+        string dir = tmp.path + "/tools-" + mode;
+        mkdir(dir);
+        string model = FileApisRestrictedOnnxTest::getModelPath();
+        string out = dir + "/out";
+        Program nofs = getProgram("nofs", mode);
+        foreach string what in (("inspect", "validate", "optimize", "benchmark", "compare", "plan", "quantize",
+                "package", "profile", "export")) {
+            assertEq("PERMISSION-DENIED", nofs.callFunction("tool", what, model, out), "nofs " + what + " " + mode);
+            assertFalse(path_exists(out), "nofs " + what + ": nothing created " + mode);
+        }
+        # an unrestricted caller is not refused
+        Program unr = getProgram("unrestricted", mode);
+        foreach string what in (("inspect", "validate", "benchmark", "compare")) {
+            assertEq("ok", unr.callFunction("tool", what, model, out), "unrestricted " + what + " " + mode);
+        }
+        assertEq("ok", unr.callFunction("tool", "optimize", model, out), "unrestricted optimize " + mode);
+        assertTrue(path_exists(out), "unrestricted optimize: written " + mode);
+    }
+
+    #! A model registry runs the ONNX tools on the files of its own scratch directories for restricted code
+    private registryTest(string mode) {
+        string dir = tmp.path + "/registry-" + mode;
+        mkdir(dir);
+        string package_dir = dir + "/package";
+        mkdir(package_dir, 0755, True);
+        File f();
+        f.open2(package_dir + "/model.onnx", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ReadOnlyFile::readBinaryFile(FileApisRestrictedOnnxTest::getModelPath()));
+        f.close();
+        FilesystemBackend backend(dir + "/registry");
+        ModelRegistry host({"backend": backend});
+        host.registerPackage(package_dir, {"name": "m", "execution_config": <ML::OnnxSessionConfig>{
+            "providers": (),
+        }});
+        Program nofs = getProgram("nofs", mode);
+        foreach string op in (("inspect", "validate", "benchmark")) {
+            assertEq("ok", nofs.callFunction("registry", backend, "m", op), "restricted registry " + op + " " + mode);
+        }
+        # a registry that the host created and lent
+        assertEq("ok", nofs.callFunction("lent_registry", host, "m"), "lent registry " + mode);
+        # the files that the session options name are confined to the registry's scratch directory
+        foreach string key in (("optimized_model_filepath", "profile_file_prefix")) {
+            string target = dir + "/escape-" + key;
+            string rv = nofs.callFunction("registry_session_file", backend, "m", key, target);
+            # refused by the file-system root of the registry's scratch directory
+            assertEq("FILESYSTEM-ACCESS-DENIED", rv, "restricted registry session option " + key + " " + mode);
+            assertFalse(path_exists(target), "restricted registry session option " + key + ": nothing written "
+                + mode);
+            assertEq(0, glob(target + "*").size(), "restricted registry session option " + key + ": no file "
+                + mode);
+        }
+        # the quantization options that name a program or a file
+        foreach string opt in (("python", "calibration_data_json_path", "extra_options_json_path")) {
+            assertEq("PERMISSION-DENIED", nofs.callFunction("registry_quantize", backend, "m", opt, dir + "/x"),
+                "restricted registry quantization option " + opt + " " + mode);
+        }
+    }
+
+    #! A catalog search path that the discovery options name is refused for code restricted from the file system
+    private catalogTest(string mode) {
+        string dir = tmp.path + "/catalogs-" + mode;
+        mkdir(dir);
+        Program nofs = getProgram("nofs", mode);
+        Program unr = getProgram("unrestricted", mode);
+        foreach string what in (("locales", "inspect", "files", "build", "each", "catalog", "connection",
+                "embedding")) {
+            foreach string key in (("search_path", "override_path")) {
+                assertEq("PERMISSION-DENIED", nofs.callFunction("catalog", what, {key: (dir,)}),
+                    sprintf("nofs %s %s %s", what, key, mode));
+                assertNeq("PERMISSION-DENIED", unr.callFunction("catalog", what, {key: (dir,)}),
+                    sprintf("unrestricted %s %s %s", what, key, mode));
+            }
+            # the default search path
+            assertNeq("PERMISSION-DENIED", nofs.callFunction("catalog", what), sprintf("nofs %s default %s", what,
+                mode));
+        }
+        # a path that is false as a boolean
+        assertEq("PERMISSION-DENIED", nofs.callFunction("catalog", "locales", {"search_path": "0"}),
+            "nofs search path \"0\" " + mode);
+        # catalogs that the host created with a search path and lent build their catalogs for the code that they are
+        # lent to
+        DataProvider::ConnectionPresentationCatalog cc("en", {"search_path": (dir,)});
+        assertEq("ok", nofs.callFunction("lent_connection_catalog", cc), "lent connection catalog " + mode);
+        DataProvider::DataProviderPresentationEmbeddingCatalog ec({"name": "x"}, {"search_path": (dir,)});
+        assertEq("ok", nofs.callFunction("lent_embedding_catalog", ec), "lent embedding catalog " + mode);
+    }
+
+    #! returns a Program of the given kind
+    private Program getProgram(string kind, string mode) {
+        Program p(PO_NEW_STYLE | (kind == "nofs" ? PO_NO_FILESYSTEM : 0));
+        p.setExecMode(Modes{mode});
+        p.parse(Source, kind);
+        return p;
+    }
+}

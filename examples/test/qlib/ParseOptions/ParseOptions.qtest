@@ -131,7 +131,7 @@ class ParseOptionsTest inherits QUnit::Test {
         TmpDir tmp("parse-options-catalog-");
         ParseOptionsTest::writeCatalog(tmp.path, "de", {
             "parse-option.PO_REQUIRE_TYPES.display_name": {
-                "source": "Require Types",
+                "source": "Require types",
                 "message": "Typen erforderlich",
                 "state": "translated",
             },
@@ -155,14 +155,14 @@ class ParseOptionsTest inherits QUnit::Test {
             de."PO_REQUIRE_TYPES".desc);
 
         # a message the catalog does not carry still has to come back as usable text
-        assertEq("Strict Arguments", de."PO_STRICT_ARGS".display_name);
+        assertEq("Strict arguments", de."PO_STRICT_ARGS".display_name);
 
         # identities are protocol and are never translated, whatever the catalog says
         assertEq("PO_REQUIRE_TYPES", de."PO_REQUIRE_TYPES".name);
         assertEq("require-types", de."PO_REQUIRE_TYPES".directive);
 
         # the same call with no locale is unaffected by the catalog being present
-        assertEq("Require Types", get_parse_option_info_map(){"PO_REQUIRE_TYPES"}.display_name);
+        assertEq("Require types", get_parse_option_info_map(){"PO_REQUIRE_TYPES"}.display_name);
     }
 
     private testLocaleFallback() {
@@ -173,7 +173,7 @@ class ParseOptionsTest inherits QUnit::Test {
         # a locale nobody has translated must still produce a complete answer
         hash<string, hash<ParseOptionInfo>> ja = get_parse_option_info_map("ja-JP");
         assertEq(Qore::ParseOptionStringMap.size(), ja.size());
-        assertEq("Require Types", ja."PO_REQUIRE_TYPES".display_name);
+        assertEq("Require types", ja."PO_REQUIRE_TYPES".display_name);
     }
 
     #! A description is presentation: a catalog that cannot be read must not fail the caller
@@ -190,7 +190,7 @@ class ParseOptionsTest inherits QUnit::Test {
         on_exit ParseOptionsTest::restoreCatalogDir();
 
         hash<string, hash<ParseOptionInfo>> de = get_parse_option_info_map("de-DE");
-        assertEq("Require Types", de."PO_REQUIRE_TYPES".display_name);
+        assertEq("Require types", de."PO_REQUIRE_TYPES".display_name);
         assertEq(Qore::ParseOptionStringMap.size(), de.size());
     }
 
@@ -208,7 +208,7 @@ class ParseOptionsTest inherits QUnit::Test {
 
         hash<auto> info = p.callFunction("get_info");
         assertEq(Qore::ParseOptionStringMap.size(), info.size());
-        assertEq("Require Types", info."PO_REQUIRE_TYPES".display_name,
+        assertEq("Require types", info."PO_REQUIRE_TYPES".display_name,
             "denied catalog discovery falls back to English");
 
         sm.requestInterrupt();

@@ -169,12 +169,14 @@ module FileDataProvider {
             "short_desc": "Create a directory on the server filesystem",
             "desc": "Create a directory on the server filesystem",
             "action_code": DPAT_API,
-            "output_type": FilePathDataType,
+            "output_type": FileMkdirResponseDataType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FileMkdirRequestDataType::Fields{"path", "mode"}, {
                     "preselected": True,
                     "required": True,
                 },
+            ) + DataProviderActionCatalog::getActionOptionFromFields(
+                FileMkdirRequestDataType::Fields - ("path", "mode")
             ),
         });
 
@@ -243,6 +245,7 @@ module FileDataProvider {
     - @ref FileDataProvider::FileListResponseDataType "FileListResponseDataType"
     - @ref FileDataProvider::FileMkdirDataProvider "FileMkdirDataProvider"
     - @ref FileDataProvider::FileMkdirRequestDataType "FileMkdirRequestDataType"
+    - @ref FileDataProvider::FileMkdirResponseDataType "FileMkdirResponseDataType"
     - @ref FileDataProvider::FileMoveDataProvider "FileMoveDataProvider"
     - @ref FileDataProvider::FileMoveRequestDataType "FileMoveRequestDataType"
     - @ref FileDataProvider::FilePathDataType "FilePathDataType"
@@ -250,6 +253,31 @@ module FileDataProvider {
     - @ref FileDataProvider::FileStatRequestDataType "FileStatRequestDataType"
     - @ref FileDataProvider::FileStatResponseDataType "FileStatResponseDataType"
     - @ref FileDataProvider::FileTargetResponseDataType "FileTargetResponseDataType"
+
+    @section filedataprovider_no_replace Creating, Moving and Copying Without Replacing a File
+
+    The actions that create a path can reserve it: with the options below, an existing file or directory is never
+    replaced, also one created concurrently by another request, a thread or another process; of several concurrent
+    requests for the same absent path, exactly one succeeds, and the others fail with \c PATH-EXISTS-ERROR and change
+    nothing (see <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>):
+
+    |!Action|!Option|!Default|!Effect
+    |\c create|\c exclusive|@ref False|with @ref True, the request fails with \c PATH-EXISTS-ERROR if the file exists; the file is written to a temporary file that is renamed to the path without replacing a file there when it is complete (see @ref FsUtil::create_file_no_replace() "create_file_no_replace()"), so that it appears only complete, and a request that cannot write it removes only its temporary file; without it, an existing file is replaced
+    |\c mkdir|\c exclusive|@ref False|with @ref True, the request fails with \c PATH-EXISTS-ERROR if the directory exists; missing parent directories are created in both cases
+    |\c move|\c overwrite|@ref False|without it, the path is moved with @ref Qore::rename_no_replace() "rename_no_replace()" (see @ref FsUtil::move_path() "move_path()"), which checks the target and renames atomically
+    |\c copy|\c overwrite|@ref False|without it, the target directory is created exclusively, and a file is copied to a temporary file that is renamed to the target without replacing it, and that is removed if the file cannot be copied (see @ref FsUtil::copy_path() "copy_path()")
+
+    In a directory where the sandbox filesystem policy in force for the caller allows creating and writing files but
+    not deleting them, the exclusive \c create creates the file unnamed and links it to its path instead of renaming
+    a temporary file, which would need delete access; nothing is left behind if it cannot be linked.  A \c copy
+    without \c overwrite does the same where the policy also allows reading the target, which it examines first.  This is supported only on Linux; elsewhere such a request fails with
+    \c UNNAMED-FILE-UNSUPPORTED before anything is written (see @ref sandbox_unnamed_files and
+    @ref FsUtil::create_file_no_replace() "create_file_no_replace()";
+    <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+
+    The response of \c mkdir has the \c created field, which is @ref True if the request created the directory and
+    @ref False if it existed already (without \c exclusive).  A \c mkdir that cannot create the directory, or that
+    finds a file that is not a directory at the path, fails with \c DIR-CREATE-FAILURE.
 
     @section filedataprovider_root_lock Root Directory and Lock
 
@@ -281,10 +309,41 @@ module FileDataProvider {
       that file; the root directory must not hold hard links to files that the users of the provider may not reach
     - on Windows, a path is checked by its name before it is used, without the pinning of the file reached against a
       concurrent change of the path
+    - the \c SANDBOX-ERROR of a refused path names the path and the root directory, except for code restricted from
+      external information (see
+      @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
+      code that the provider is lent to: it names the path as that code gave it (or, for a link in a directory that
+      a \c delete removes, relative to the root directory) and not the root directory
+    - for code restricted from external information, the root directory is the root of the paths that the provider
+      gives (qore#7954): the paths of the responses are relative to the root directory (\c "." for the root
+      directory itself): the \c path of \c get, \c create, \c delete and \c mkdir, the \c target of \c copy
+      and \c move, and the \c filepath of \c stat, whose \c name is \c "." for the root directory; in a listing,
+      the \c link of a symbolic link with an absolute target that the link resolves to under the root directory
+      (as the system resolves it, with a \c ".." after a symbolic link leading to the parent of its target) is the
+      real path of the target relative to the link's directory, as a relative target names it, and the \c link of a
+      relative target that leads above the root directory (followed on disk from the link's directory), or of an
+      absolute one that resolves outside of it, has no value; the host paths of the root directory (as given and by
+      its real path) in the errors of the actions, including their error codes and arguments (also the strings in a
+      hash or a list) and the exceptions chained to them, are given relative to it: by their bytes (in the text's
+      encoding and as they are), so also in text that is not valid in its encoding, and in UTF-8 for a text in an
+      encoding that is not compatible with ASCII (UTF-16, for example); a text that still holds a path of the root
+      directory after that (a text whose bytes are not in its encoding, the path of a directory next to the root
+      directory whose name starts with its name), or that cannot be rewritten, is given as
+      <tt>"&lt;path not shown&gt;"</tt>, and a binary value that holds a path of the root directory as the bytes of
+      that text.  An error with a chained exception that names the
+      root directory is raised again by the provider with the chained exceptions rewritten: only their error codes,
+      descriptions and arguments are kept, and their call stacks start in the provider.  A provider without \c lock
+      gives all code the paths as before
 
     @section filedataprovider_relnotes Release Notes
 
     @subsection filedataprovider_v2_2 FileDataProvider v2.2
+    - the \c create and \c mkdir actions take the \c exclusive option, which fails with \c PATH-EXISTS-ERROR if the
+      path exists, and the \c mkdir response has the \c created field; \c move and \c copy without \c overwrite
+      never replace a target, also one created concurrently, and \c mkdir raises an error when it cannot create the
+      directory (see @ref filedataprovider_no_replace)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>)
     - the actions refuse code restricted from the file system (\c PERMISSION-DENIED), also when the provider was lent
       to it, unless code that may use the file system confined the provider to a \c root directory with \c lock
       (the data provider of a file connection, for example); see
@@ -299,6 +358,13 @@ module FileDataProvider {
       raises \c INVALID-ENCODING, \c "latin1" returns text that is not valid as \c ISO-8859-1, \c "keep" returns it
       without a check (see @ref encoding_errors)
       (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+    - the error of a refused path names no host directory to code restricted from external information (see
+      @ref filedataprovider_root_lock)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7927">issue 7927</a>)
+    - the responses of a locked provider give code restricted from external information the paths relative to the
+      root directory, and its errors give the paths in their arguments and chained exceptions relative to it as
+      well (see @ref filedataprovider_root_lock)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>)
 
     @subsection filedataprovider_v2_1_2 FileDataProvider v2.1.2
     - now respects the root directory provided by a connection

@@ -1,0 +1,155 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation through cancellation scopes, their watchdog deadlines and their wakeups
+# test-exec-mode: children - its checks run in child processes that set their own execution modes, or AOT
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class CancellationScopeTest
+
+#! Cancellation scopes: per-requester cancellation that a scope's owner withdraws alone (issue #7941)
+/** The cases are run by cancellation-scope-worker.q in every execution mode, on the IR tier and compiled with qcc;
+    see the worker for each case.
+*/
+class CancellationScopeTest inherits QUnit::Test {
+    public {
+        #! the expected results of each case; see cancellation-scope-worker.q
+        const Expected = {
+            "basic": "active:True,requested:False,tc-before:False,cancel:True,"
+                "THREAD-CANCELLED/scope/own reason/requested,own:True,id:True,tid:True,desc:True,untyped:True,short:False,no-arg:False,forged:True:False,"
+                "again:THREAD-CANCELLED/scope/own reason/requested,tc:True,info:scope:True,released:none,"
+                "tc-after:False,info-after:null,state:False:True:False,cancel-released:False,deadline:null",
+            "generic handler": "thread:THREAD-CANCELLED:-1:null:external reason:source/reason/scope_id/expired/tid,info:hash<ThreadCancelInfo>:expired/reason/scope_id/source/tid,"
+                "scope:THREAD-CANCELLED:-1:null:scope reason:source/reason/scope_id/expired/tid,own:True,after:none,"
+                "noreason:THREAD-CANCELLED:-1:null:-:source/reason/scope_id/expired/tid",
+            "at once": "THREAD-CANCELLED/scope/-/expired:True:True,THREAD-CANCELLED/scope/-/expired:True:True,"
+                "THREAD-CANCELLED/scope/-/expired:True:True",
+            "deadline fire": Option::HAVE_LIBRARY_DEBUGGING
+                ? "deadline:True,fire:True,THREAD-CANCELLED/scope/budget/expired,desc:True,fire-again:False,"
+                    "cancel-after:False,none"
+                : "skipped",
+            "first wins": Option::HAVE_LIBRARY_DEBUGGING
+                ? "cancel:True,cancel:False,fire:False,THREAD-CANCELLED/scope/first/requested"
+                : "cancel:True,cancel:False,THREAD-CANCELLED/scope/first/requested",
+            "real deadline": "THREAD-CANCELLED/scope/short/expired:True",
+            "overlap scope first": "budget:rethrown,outer:THREAD-CANCELLED/thread/independent shutdown/requested,"
+                "pending:True,next:THREAD-CANCELLED/thread/independent shutdown/requested,cleared:none",
+            "overlap external first": "budget:rethrown,outer:THREAD-CANCELLED/thread/independent shutdown/requested,"
+                "pending:True,next:THREAD-CANCELLED/thread/independent shutdown/requested,cleared:none",
+            "overlap own first": "budget:own,outer:MOUNT-BUDGET-EXCEEDED,pending:True,"
+                "next:THREAD-CANCELLED/thread/independent shutdown/requested,cleared:none",
+            "nesting": "outer:True:False,both:outer,inner-released:THREAD-CANCELLED/scope/outer/requested,"
+                "outer-released:none",
+            "out of order": "THREAD-CANCELLED/scope/c/requested,THREAD-CANCELLED/scope/c/requested,"
+                "THREAD-CANCELLED/scope/c/requested,none,THREAD-CANCELLED/scope/d/requested,none",
+            "run": "THREAD-CANCELLED/scope/run/expired,none,value:3",
+            "foreign": "release:CANCELLATION-SCOPE-ERROR,active:True,after-foreign-release:none,"
+                + (Option::HAVE_LIBRARY_DEBUGGING ? "walks:1,walks-after:0" : "walks:skipped"),
+            "outlives thread": "active:False,cancel:False,release:ok",
+            "pool leak": "active:False,next:none:False,active2:False,cancel2:False,next2:none",
+            "clear vs scope": "THREAD-CANCELLED/scope/scope/requested,none",
+            "release vs external": "info:thread,THREAD-CANCELLED/thread/external/requested,"
+                "THREAD-CANCELLED/thread/external/requested,tc:True,none",
+            "deferral": "in:none,after:THREAD-CANCELLED/scope/deferred/requested,released:none",
+            "destructor deferral": "in:none,after:THREAD-CANCELLED/scope/dtor/requested",
+            "limits only wait": Option::HAVE_LIBRARY_DEBUGGING
+                ? "in:QUEUE-TIMEOUT:0,after:THREAD-CANCELLED/scope/in the destructor/requested"
+                : "skipped",
+            "clear window": Option::HAVE_LIBRARY_DEBUGGING
+                ? "window:1,THREAD-CANCELLED/scope/clear window/requested,own:True,none,walks:0"
+                : "skipped",
+            "fast path": Option::HAVE_LIBRARY_DEBUGGING ? "walks:0" : "skipped",
+            "sandbox own scope": "True:THREAD-CANCELLED/scope:True:none",
+            "sandbox other scope": "CANCELLATION-SCOPE-ERROR",
+            "host other scope": "True",
+            "sandbox interrupt": "PROGRAM-INTERRUPTED:PROGRAM-INTERRUPTED:none",
+            "sandbox host": "THREAD-CANCELLED/thread:THREAD-CANCELLED/thread:none",
+            "sandbox memory limit": "SANDBOX-MEMORY-LIMIT",
+            "sandbox cap": "CANCELLATION-SCOPE-ERROR after 1024",
+            "cap": "CANCELLATION-SCOPE-ERROR after 1024, then 1024",
+            "sandbox memory charge": "SANDBOX-MEMORY-LIMIT",
+            "sandbox planted scope": "active:False,fire:" + (Option::HAVE_LIBRARY_DEBUGGING ? "False" : "skipped")
+                + ",host:none,later-cancel:False,host-after:none",
+            "sandbox planted cap": "planted:1024,host:10",
+            "sandbox redacted": "info:scope:False:False,arg:scope:False:False,desc:False,own:True",
+            "foreign sandbox planted scope": "active:False,fire:"
+                + (Option::HAVE_LIBRARY_DEBUGGING ? "False" : "skipped")
+                + ",host:none,later-cancel:False,host-after:none",
+            "foreign sandbox creator": "own:True:True,host:False:False",
+            "fork republish": Option::HAVE_LIBRARY_DEBUGGING ? "THREAD-CANCELLED/scope/before fork/requested" : "skipped",
+            "fork tid release": Option::HAVE_LIBRARY_DEBUGGING ? "released:True" : "skipped",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+    }
+
+    constructor() : Test("CancellationScopeTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+        addTestCase("cancellation scopes in every execution mode", \modesTest());
+        addTestCase("cancellation scopes on the IR tier", \irTierTest());
+        addTestCase("cancellation scopes compiled with qcc", \aotTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(getCommand(mode), ExecModeHarness::NativeCheck::Jit));
+        }
+    }
+
+    irTierTest() {
+        checkOutput(ExecModeHarness::IRTierName, ExecModeHarness::run_ir_tier(getCommand("tiered")));
+    }
+
+    aotTest() {
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("cancellation-scope-aot-");
+        string exe = dir.path + "/cancellation-scope";
+        string out = ExecModeHarness::run_any(sprintf("%s %s -O3 -o %s %s", env, qcc_bin, exe,
+            get_script_dir() + "/cancellation-scope-worker.q"));
+        assertTrue(is_file(exe), "qcc compiles the worker: " + out);
+        checkOutput("AOT", ExecModeHarness::run_any(sprintf("%s %s", env, exe)));
+    }
+
+    private string getCommand(string mode) {
+        return sprintf("%s '%s' -b --exec-mode=%s '%s'", env, qore_bin, mode,
+            get_script_dir() + "/cancellation-scope-worker.q");
+    }
+
+    private checkOutput(string mode, string out) {
+        hash<string, string> results;
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            list<string> l = line.split("|");
+            if (l.size() != 2) {
+                # the unhandled exception of a thread would be reported here
+                fail(sprintf("%s: unexpected output line %y", mode, line));
+            }
+            results{l[0]} = l[1];
+        }
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            assertEq(i.value, results{i.key}, sprintf("%s: %s", mode, i.key));
+        }
+        assertEq(Expected.size(), results.size(), mode + ": the number of cases");
+    }
+}

@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) connections and listeners of a server with a sandboxed handler
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -120,14 +119,15 @@ AbstractHttpRequestHandler sub get_handler() {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
         tenant.setSandboxManager(sm);
-        AbstractHttpRequestHandler probe = tenant.callFunction("get_handler");
+        # the handler's class is the tenant's, which the host cannot name: its setTargets() method is called on an object
+        object probe = tenant.callFunction("get_handler");
 
         KeyCapture capture();
         Logger logger("async-cancel-test", LoggerLevel::getLevelDebug());
         logger.addAppender(capture);
         HttpServer server(<HttpServerOptionInfo>{"logger": logger});
         on_exit delete server;
-        server.setHandler("probe", "^probe", NOTHING, probe);
+        server.setHandler("probe", "^probe", NOTHING, cast<AbstractHttpRequestHandler>(probe));
         server.setHandler("other", "^other", NOTHING, new KeyHandler());
         int port = server.addListener(<HttpListenerOptionInfo>{
             "node": "localhost",

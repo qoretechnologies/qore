@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlIntegerOptionsFeaturesTest
+
+#! Integer options of the feature selectors, TextFeatures and SparseMatrix are checked against their ranges
+/** (qore#7853) A value outside the range that a model supports is refused, or taken as the documented limit; it never
+    becomes another value.
+*/
+class MlIntegerOptionsFeaturesTest inherits QUnit::Test {
+    const X = ((1.0, 4.0, 2.0), (2.0, 3.0, 2.5), (6.0, 1.0, 3.0), (7.0, 2.5, 1.0));
+    const Y = (0, 0, 1, 1);
+    const Docs = ("alpha beta gamma", "beta gamma", "gamma");
+
+    constructor() : QUnit::Test("ml integer options: features", "1.0", \ARGV) {
+        addTestCase("SelectKBest takes a k beyond the integer range as all features", \selectKBestLargeKTest());
+        addTestCase("SelectKBest refuses a k below the integer range", \selectKBestNegativeKTest());
+        addTestCase("RFE takes a number of features beyond the integer range as all features", \rfeLargeTest());
+        addTestCase("RFE refuses options below the integer range", \rfeNegativeTest());
+        addTestCase("TextFeatures takes limits beyond the integer range as limits", \textLargeLimitTest());
+        addTestCase("TextFeatures refuses limits below the integer range", \textNegativeLimitTest());
+        addTestCase("SparseMatrix refuses dimensions beyond the integer range", \sparseDimensionTest());
+        set_return_value(main());
+    }
+
+    selectKBestLargeKTest() {
+        ML::SelectKBest skb({"k": 0x100000001});
+        skb.fitMatrix(X, Y);
+        assertEq((0, 1, 2), skb.getSelectedIndices());
+    }
+
+    selectKBestNegativeKTest() {
+        assertThrows("ML-SELECT-K-BEST-ERROR", sub () { new ML::SelectKBest({"k": -0xfffffffe}); });
+    }
+
+    rfeLargeTest() {
+        ML::RFE rfe({"n_features_to_select": 0x100000001});
+        rfe.fitMatrix(X, Y);
+        assertEq((1, 1, 1), rfe.getRanking());
+    }
+
+    rfeNegativeTest() {
+        assertThrows("ML-RFE-ERROR", sub () { new ML::RFE({"n_features_to_select": -0xfffffffe}); },
+            NOTHING, "n_features_to_select");
+        assertThrows("ML-RFE-ERROR", sub () { new ML::RFE({"step": -0xfffffffe}); }, NOTHING, "step");
+    }
+
+    textLargeLimitTest() {
+        ML::TextFeatures tf({"mode": "count", "max_features": 0x100000001});
+        tf.fit(Docs);
+        assertEq(("alpha", "beta", "gamma"), tf.getVocabulary(), "max_features");
+        tf = new ML::TextFeatures({"mode": "count", "min_df": 0x100000001});
+        tf.fit(Docs);
+        assertEq((), tf.getVocabulary(), "min_df");
+    }
+
+    textNegativeLimitTest() {
+        assertThrows("ML-TEXT-FEATURES-ERROR", sub () { new ML::TextFeatures({"max_features": -0xffffffff}); },
+            NOTHING, "max_features");
+        assertThrows("ML-TEXT-FEATURES-ERROR", sub () { new ML::TextFeatures({"min_df": -0xfffffffe}); }, NOTHING,
+            "min_df");
+    }
+
+    sparseDimensionTest() {
+        assertThrows("ML-SPARSE-ERROR", sub () { new ML::SparseMatrix(0x100000002, 3); }, NOTHING, "rows");
+        assertThrows("ML-SPARSE-ERROR", sub () { new ML::SparseMatrix(3, 0x100000002); }, NOTHING, "cols");
+        assertThrows("ML-SPARSE-ERROR", sub () { new ML::SparseMatrix(-0xfffffffe, 3); }, NOTHING, "negative rows");
+    }
+}

@@ -1,0 +1,187 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode, whose Programs set their own execution modes, as a module that a Program has loaded is not loaded again for the next one
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires ../../../TestInterpreter.qm
+%requires ../../../QoreBuildTree.qm
+
+%exec-class ModuleDomainsProcessInfoTest
+
+#! The process-information variables of a library module that declares EXTERNAL_INFO do not depend on load order
+/** A module's Program inherits the restrictions of the Program that loads it first, and is created with empty
+    process-information variables (\c ENV, \c ARGV, \c QORE_ARGV) if that Program is restricted from external
+    information; the functional domains that a library module declares remove the restriction, and the variables then
+    get the process's values, as in a module loaded first by an unrestricted Program, for every later caller.  The
+    module's code reads its own variables as they are, whoever calls it (a module that gives them to a caller asks
+    SandboxManager::callerMayReadExternalInfo() first, as Util does), so what it reads no longer depends on which
+    Program loaded it first; the variables of a Program restricted from external information stay empty
+    (qore#6954).  Since qore#6874 a library module inherits no restrictions from the Program that loads it, so a
+    library module that does not declare EXTERNAL_INFO reads the process's values too; a module loaded by its path
+    (not library code) keeps the restriction that it inherited and its empty variables.
+*/
+class ModuleDomainsProcessInfoTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string fixture_dir;
+        string child;
+        #! the AOT images of the test modules
+        string aot_dir;
+
+        TmpDir tmp("qore-module-domains-process-info-");
+
+        const Modes = ("ast", "ir", "jit");
+        const Orders = ("restricted-first", "unrestricted-first");
+
+        #! the dummy value of the environment variable that the children read
+        const DummyValue = "q6954-dummy-value";
+
+        #! the number of arguments of the child script (ARGV)
+        const ChildArgs = 4;
+        #! the number of elements of QORE_ARGV in the child: the interpreter, its two options, the script and ARGV
+        const ChildQoreArgs = ChildArgs + 4;
+
+        #! the module's variables when its Program is restricted from external information
+        const Empty = "ENV=- ARGV=0 QORE_ARGV=0";
+    }
+
+    constructor() : QUnit::Test("ModuleDomainsProcessInfoTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        fixture_dir = normalize_dir(get_script_dir()) + "/module-domains-process-info";
+        child = fixture_dir + "/process-info-child.q";
+        aot_dir = tmp.path + "/aot";
+        mkdir(aot_dir);
+
+        addTestCase("a library module declaring EXTERNAL_INFO loaded first by a restricted Program", \testDeclared());
+        addTestCase("the AOT image of a library module declaring EXTERNAL_INFO loaded first by a restricted Program",
+            \testDeclaredAot());
+        addTestCase("a library module not declaring EXTERNAL_INFO has its own options", \testUndeclared());
+        addTestCase("a module loaded by its path keeps the restriction", \testByPath());
+        addTestCase("an application that embeds the library without a command line", \testEmbeddedHost());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! runs the child and returns its standard output; its standard error is returned in \a err
+    private string run(string mode, string order, string mod, string ns, string mod_dir, *reference<string> err) {
+        string err_path = sprintf("%s/%s-%s-%s.err", tmp.path, ns, mode, order);
+        string cmd = sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+            "QORE_MODULE_DIR=%s Q6954_PROCESS_INFO_VAR=%s %s -b --enable-debug %s %s %s %s %s 2>%s",
+            shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(mod_dir),
+            DummyValue, shellQuote(qore_bin), shellQuote(child), mode, order, shellQuote(mod), ns,
+            shellQuote(err_path));
+        string out = backquote(cmd);
+        err = ReadOnlyFile::readTextFile(err_path) ?? "";
+        return out;
+    }
+
+    #! the module's variables with the process's values
+    private static string processValues() {
+        return sprintf("ENV=%s ARGV=%d QORE_ARGV=%d", DummyValue, ChildArgs, ChildQoreArgs);
+    }
+
+    #! returns the expected output of the child: \a module_view is what the module's code reads for every caller
+    private static string expected(string order, string module_view) {
+        string restricted = "restricted: " + module_view + " own ENV=- own ARGV=0\n";
+        string unrestricted = sprintf("unrestricted: %s own ENV=%s own ARGV=%d\n", module_view, DummyValue,
+            ChildArgs);
+        return (order == "restricted-first" ? restricted + unrestricted : unrestricted + restricted)
+            + "restricted-after: " + module_view + " own ENV=- own ARGV=0\n";
+    }
+
+    #! checks the output of the child in every execution mode
+    private check(string order, string mod, string ns, string mod_dir, string module_view, string label) {
+        foreach string mode in (Modes) {
+            string err;
+            string out = run(mode, order, mod, ns, mod_dir, \err);
+            string exp = expected(order, module_view);
+            string l = sprintf("%s: %s, %s", label, mode, order);
+            if (out != exp) {
+                l += "; stderr: " + err.substr(0, 4000);
+            }
+            assertEq(exp, out, l);
+        }
+    }
+
+    testDeclared() {
+        # the module's code reads the process's values in either order
+        foreach string order in (Orders) {
+            check(order, "Q6954ProcInfo", "Q6954ProcInfo", fixture_dir, processValues(), "source");
+        }
+    }
+
+    testDeclaredAot() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        int rc;
+        string output = backquote(sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
+            "QORE_MODULE_DIR=%s %s --module -o %s %s 2>&1", shellQuote(libqore_dir), shellQuote(libqore_dir),
+            shellQuote(fixture_dir), shellQuote(qcc_bin), shellQuote(aot_dir + "/Q6954ProcInfo.qmod"),
+            shellQuote(fixture_dir + "/Q6954ProcInfo.qm")), \rc);
+        assertEq(0, rc, "qcc Q6954ProcInfo: " + output.substr(-2000));
+        # the AOT image alone is in the module path
+        foreach string order in (Orders) {
+            check(order, "Q6954ProcInfo", "Q6954ProcInfo", aot_dir, processValues(), "qmod");
+        }
+    }
+
+    testUndeclared() {
+        # a library module is parsed with its own options whatever Program loads it first (qore#6874): its Program is
+        # not restricted from external information, also when it does not declare the domain
+        foreach string order in (Orders) {
+            check(order, "Q6954NoInfo", "Q6954NoInfo", fixture_dir, processValues(), "undeclared");
+        }
+    }
+
+    #! an application that embeds the library and never gives it a command line (qore_setup_argv()): the process has
+    #! no ARGV and no QORE_ARGV, and the module's variables get empty lists without an exception
+    testEmbeddedHost() {
+        string cxx = ENV.CXX ?? "c++";
+        if (!trim(backquote("command -v " + shellQuote(cxx) + " || true"))) {
+            testSkip(sprintf("no C++ compiler %y to build the test driver; set CXX to use another one", cxx));
+        }
+        string root = normalize_dir(get_script_dir() + "/../../../../..");
+        string driver = tmp.path + "/embedded-host";
+        *list<*string> m = (Qore::CFLAGS =~ x/(-mmacosx-version-min=\S+)/);
+        list<string> flags = (m ? (m[0],) : ()) + QoreBuildTree::sanitizer_flags(libqore_dir);
+        int rc;
+        # -Wl,-rpath lets the driver find libqore on macOS, where LD_LIBRARY_PATH means nothing
+        string out = backquote(sprintf("%s -std=c++20 -g -I%s -I%s %s -L%s -Wl,-rpath,%s -lqore -ldl %s -o %s 2>&1",
+            shellQuote(cxx), shellQuote(root + "/include"), shellQuote(libqore_dir + "/include"),
+            shellQuote(fixture_dir + "/embedded-host.cpp"), shellQuote(libqore_dir), shellQuote(libqore_dir),
+            (map shellQuote($1), flags).join(" "), shellQuote(driver)), \rc);
+        assertEq(0, rc, "the driver must build: " + out);
+        string err_path = tmp.path + "/embedded-host.err";
+        out = backquote(sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s "
+            "Q6954_PROCESS_INFO_VAR=%s %s 2>%s", shellQuote(libqore_dir), shellQuote(libqore_dir),
+            shellQuote(fixture_dir), DummyValue, shellQuote(driver), shellQuote(err_path)));
+        string err = ReadOnlyFile::readTextFile(err_path) ?? "";
+        string empty = sprintf("ENV=%s ARGV=0 QORE_ARGV=0", DummyValue);
+        assertEq("restricted: " + empty + "\nunrestricted: " + empty + "\n", out, "stderr: " + err);
+        # the module's variables were filled without an exception
+        assertEq("", err);
+    }
+
+    testByPath() {
+        # a module loaded by its path is not library code: its declared domains do not apply, so its Program keeps
+        # the restriction of the Program that loads it first
+        string path = tmp.path + "/Q6954ProcInfo.qm";
+        copy_file(fixture_dir + "/Q6954ProcInfo.qm", path);
+        check("restricted-first", path, "Q6954ProcInfo", tmp.path + "/none", Empty, "by path");
+    }
+}

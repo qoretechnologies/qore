@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - blocking read(2) of a named pipe missing the end of the pipe when its last writer closes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The File reads that read a byte or a few bytes at a time (ReadOnlyFile::readLine(), ReadOnlyFile::getchar(),
+# ReadOnlyFile::readi4() and a line read in a stateful encoding, which is read with the decoder) see the end of a named
+# pipe whose writer opened it first and closed it without writing.  On macOS, a blocking read(2) of a named pipe that
+# is about to sleep when the last writer closes the pipe can miss the end and wait for ever (the kernel's soreceive()
+# drops the socket lock before it sleeps and rechecks only for data), while select(2) sees it (issue #8008, root
+# cause in #7998); these reads called read(2) at once, and hung in some hundredths of the rounds.
+#
+# Each round makes a FIFO; a writer thread opens it for writing, which waits for the reader, and closes it at once; a
+# reader thread opens it and reads it with one of the reads.  A reader that has not returned some seconds after the
+# writer's close has hung: the test fails, and the reader is released with data written to the pipe, so that no
+# thread is left.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires Util
+
+%exec-class FileFifoReadEndTest
+
+class FileFifoReadEndTest inherits QUnit::Test {
+    public {
+        #! the number of rounds of each read in each worker
+        const Rounds = 8000;
+
+        #! the number of workers that run rounds at once
+        const Workers = 4;
+
+        #! the time after the writer's close in which the reader must return
+        const ReadTimeout = 20s;
+
+        #! the data that releases a reader that has hung: enough for each read to return
+        const Release = "\n\n\n\n";
+
+        #! the reads, by name
+        const Reads = (
+            "readLine": \FileFifoReadEndTest::readLine(),
+            "getchar": \FileFifoReadEndTest::getchar(),
+            "readi4": \FileFifoReadEndTest::readi4(),
+            "decoder readLine": \FileFifoReadEndTest::decoderReadLine(),
+        );
+    }
+
+    private {
+        #! the directory with the FIFOs
+        string dir;
+    }
+
+    constructor() : QUnit::Test("FileFifoReadEnd", "1.0") {
+        foreach hash<auto> i in (Reads.pairIterator()) {
+            string name = i.key;
+            code read = i.value;
+            addTestCase(name, sub () { readEndTest(name, read); });
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("file-fifo-read-end");
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! runs the rounds of the given read in the workers at once
+    readEndTest(string name, code read) {
+        if (!HAVE_UNIX_FILEMGT) {
+            testSkip("no FIFOs on this platform");
+        }
+        # the results of the workers: the number of rounds that saw the end, and the hangs
+        list<hash<auto>> results();
+        Mutex m();
+        Counter done(Workers);
+        for (int w = 0; w < Workers; ++w) {
+            # the worker's number is an argument: the closure would see the loop variable's later values
+            background sub (int worker) {
+                on_exit done.dec();
+                hash<auto> rv;
+                try {
+                    rv = runRounds(name, read, worker);
+                } catch (hash<ExceptionInfo> ex) {
+                    rv = {"error": get_exception_string(ex)};
+                }
+                m.lock();
+                on_exit m.unlock();
+                push results, rv;
+            }(w);
+        }
+        done.waitForZero();
+        assertEq(Workers, results.size(), name + ": every worker returned");
+        foreach hash<auto> rv in (results) {
+            assertEq(NOTHING, rv.error, name + ": the worker ran without an error");
+            assertEq(NOTHING, rv.hang, name + ": no read missed the end of the pipe");
+            assertEq(Rounds, rv.ends, name + ": every read returned the end of the pipe");
+        }
+    }
+
+    #! runs the rounds of one read in one worker; returns the number of reads that returned the end and the first
+    #! hang, if any
+    private hash<auto> runRounds(string name, code read, int worker) {
+        int ends = 0;
+        for (int i = 0; i < Rounds; ++i) {
+            string fifo = sprintf("%s%sf-%s-%d-%d", dir, DirSep, replace(name, " ", "-"), worker, i);
+            if (mkfifo(fifo)) {
+                throw "MKFIFO-ERROR", sprintf("%s: %s", fifo, strerror(errno()));
+            }
+            on_exit unlink(fifo);
+
+            Counter wdone(1);
+            Counter rdone(1);
+            # the result of the read: true if it returned the end of the pipe
+            *bool end;
+            *string err;
+            # the writer opens the FIFO first: its open waits for the reader's
+            background sub () {
+                on_exit wdone.dec();
+                File w();
+                w.open2(fifo, O_WRONLY);
+                w.close();
+            }();
+            background sub () {
+                on_exit rdone.dec();
+                try {
+                    end = read(fifo);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = get_exception_string(ex);
+                }
+            }();
+            wdone.waitForZero();
+            if (rdone.waitForZero(ReadTimeout)) {
+                # the reader is released with data, which a read in the window sees, so that no thread is left
+                File w();
+                w.open2(fifo, O_WRONLY);
+                w.write(Release);
+                w.close();
+                rdone.waitForZero();
+                return {"ends": ends, "hang": sprintf("%s: round %d of worker %d missed the end of %s", name, i,
+                    worker, fifo)};
+            }
+            if (err) {
+                throw "READ-ERROR", sprintf("%s: round %d of worker %d: %s", name, i, worker, err);
+            }
+            if (!end) {
+                throw "READ-ERROR", sprintf("%s: round %d of worker %d returned data from a pipe without data", name,
+                    i, worker);
+            }
+            ++ends;
+        }
+        return {"ends": ends};
+    }
+
+    #! ReadOnlyFile::readLine(): read with readChar(); returns true if it returned the end
+    static bool readLine(string fifo) {
+        ReadOnlyFile f(fifo);
+        return !exists f.readLine();
+    }
+
+    #! ReadOnlyFile::getchar(): read with readChar() without an ExceptionSink; returns true if it returned the end
+    static bool getchar(string fifo) {
+        ReadOnlyFile f(fifo);
+        return !exists f.getchar();
+    }
+
+    #! ReadOnlyFile::readi4(): read with readCheck(); returns true if it returned the end
+    static bool readi4(string fifo) {
+        ReadOnlyFile f(fifo);
+        return !exists f.readi4();
+    }
+
+    #! ReadOnlyFile::readLine() in a stateful encoding, which is read with the decoder; returns true if it returned
+    #! the end
+    static bool decoderReadLine(string fifo) {
+        ReadOnlyFile f(fifo, "ISO-2022-JP");
+        return !exists f.readLine();
+    }
+}

@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlIntegerOptionsStatisticalTest
+
+#! The integer options of GMM, KMeans, PCA and HoltWinters are checked against the range that each model supports
+/** (qore#7853): a value outside the range is refused instead of being converted to another value.
+*/
+class MlIntegerOptionsStatisticalTest inherits QUnit::Test {
+    public {
+        #! values that a 32-bit conversion turns into small values (2 and 2, 1 and 2)
+        const Beyond = (0x100000002, -0xfffffffe);
+    }
+
+    constructor() : QUnit::Test("ml integer options: statistical models", "1.0", \ARGV) {
+        addTestCase("GMM refuses n_components beyond the range of a component count", \gmmComponentsTest());
+        addTestCase("GMM refuses max_iterations beyond the range of an iteration count", \gmmIterationsTest());
+        addTestCase("GMM refuses a seed beyond the range of a 32-bit seed", \gmmSeedTest());
+        addTestCase("KMeans refuses k beyond the range of a cluster count", \kmeansKTest());
+        addTestCase("KMeans refuses max_iterations beyond the range of an iteration count", \kmeansIterationsTest());
+        addTestCase("KMeans refuses a seed beyond the range of a 32-bit seed", \kmeansSeedTest());
+        addTestCase("PCA refuses n_components beyond the range of a component count", \pcaComponentsTest());
+        addTestCase("HoltWinters refuses a period beyond the range of a seasonal period", \holtWintersPeriodTest());
+        set_return_value(main());
+    }
+
+    gmmComponentsTest() {
+        foreach int v in (Beyond + 0x100000000) {
+            assertThrows("ML-GMM-ERROR", sub () { new ML::GMM({"n_components": v}); }, NOTHING, sprintf("%d", v));
+        }
+        assertEq(2, new ML::GMM({"n_components": 2}).getNumComponents());
+    }
+
+    gmmIterationsTest() {
+        foreach int v in (Beyond) {
+            assertThrows("ML-GMM-ERROR", sub () { new ML::GMM({"n_components": 1, "max_iterations": v}); }, NOTHING,
+                sprintf("%d", v));
+        }
+        new ML::GMM({"n_components": 1, "max_iterations": 0x7fffffff});
+    }
+
+    gmmSeedTest() {
+        foreach int v in (0x100000001, -1, -0xffffffff) {
+            assertThrows("ML-GMM-ERROR", sub () { new ML::GMM({"n_components": 1, "seed": v}); }, NOTHING,
+                sprintf("%d", v));
+        }
+        new ML::GMM({"n_components": 1, "seed": 0xffffffff});
+    }
+
+    kmeansKTest() {
+        foreach int v in (Beyond + 0x100000000) {
+            assertThrows("ML-KMEANS-ERROR", sub () { new ML::KMeans({"k": v}); }, NOTHING, sprintf("%d", v));
+        }
+        assertEq(2, new ML::KMeans({"k": 2}).getK());
+    }
+
+    kmeansIterationsTest() {
+        foreach int v in (Beyond) {
+            assertThrows("ML-KMEANS-ERROR", sub () { new ML::KMeans({"k": 1, "max_iterations": v}); }, NOTHING,
+                sprintf("%d", v));
+        }
+        # the range of an int, where 0 or less runs no iterations, is accepted
+        ML::KMeans km({"k": 1, "max_iterations": -0x80000000});
+        km.fitMatrix(((1.0, 2.0), (3.0, 4.0)));
+        assertTrue(km.isFitted());
+    }
+
+    kmeansSeedTest() {
+        foreach int v in (0x100000001, -1, -0xffffffff) {
+            assertThrows("ML-KMEANS-ERROR", sub () { new ML::KMeans({"k": 1, "seed": v}); }, NOTHING,
+                sprintf("%d", v));
+        }
+        new ML::KMeans({"k": 1, "seed": 0xffffffff});
+    }
+
+    pcaComponentsTest() {
+        foreach int v in (Beyond + (-0x80000001, 0x80000000)) {
+            assertThrows("ML-PCA-ERROR", sub () { new ML::PCA({"n_components": v}); }, NOTHING, sprintf("%d", v));
+        }
+        # 0 or less keeps all components
+        ML::PCA pca({"n_components": -0x80000000});
+        pca.fitMatrix(((1.0, 2.0), (3.0, 1.0), (0.0, 5.0)));
+        assertEq(2, pca.getNumComponents());
+    }
+
+    holtWintersPeriodTest() {
+        foreach int v in (Beyond + (0x100000000, 715827883)) {
+            assertThrows("ML-HOLTWINTERS-ERROR", sub () { new ML::HoltWinters({"period": v}); }, NOTHING,
+                sprintf("%d", v));
+        }
+        assertEq(715827882, new ML::HoltWinters({"period": 715827882}).getPeriod());
+    }
+}

@@ -24,7 +24,7 @@
           "message": "1. https://www.convertapi.com/a 에서 회원 가입 또는 로그인\n2. 계정의 **Authentication** 페이지 열기\n3. API 토큰을 복사(또는 새로 생성)하여 **API 토큰** 필드에 붙여넣기\n\n**참고:** 변환할 때마다 변환 크레딧이 소모됩니다. 남은 잔액은 ConvertAPI 계정에서 확인하세요."
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API 토큰"
         },
         "connection.Q29udmVydEFwaVJlc3RDbGllbnQ.scheme.Q29udmVydEFwaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

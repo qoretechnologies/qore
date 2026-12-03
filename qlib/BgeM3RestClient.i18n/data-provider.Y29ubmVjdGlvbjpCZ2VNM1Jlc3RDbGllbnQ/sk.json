@@ -16,7 +16,7 @@
           "message": "Voliteľný kľúč API pre nasadenia sidecar, ktoré umožňujú overenie totožnosti; odosielaný ako hlavička `Authorization: Bearer`. Lokálne nasadenia zvyčajne nepotrebujú kľúč.\n\n**Poznámka: tento pripojenie nemôže overiť túto možnosť.** BGE-M3 sidecar poskytuje `/health`, `/metrics` a `/embed` bez overenia totožnosti, a `/health` – cieľová cesta pre ping – je tiež cestou pre životnosť a pripravenosť v Kubernetes, preto musí zostať overenie totožnosti vypnuté, aj keď brána vynúti overenie pred sidecarom. Preto neexistuje žiadny koncový bod, ktorý odpovie 401 pri chýbajúcom alebo nesprávnom kľúči. Úspešný ping znamená, že sidecar je dosiahnuteľný a model je načítaný; neznamená to, že je tento kľúč správny. Ak brána vynúti overenie totožnosti, nesprávny alebo chýbajúci kľúč sa prejavia pri prvom volaní `/embed`."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Kľúč API"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Názov modelu vrátený prostredníctvom `getModel()`. BGE-M3 FastAPI sidecar vždy poskytuje model `bge-m3`; táto možnosť existuje, aby dolná úroveň mohla zaznamenať názov modelu bez dodatočného kola požiadaviek na server-info."
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Názov modelu"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

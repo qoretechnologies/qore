@@ -44,6 +44,7 @@ DLLLOCAL extern QoreClass* QC_FTPCLIENT;
 
 DLLLOCAL QoreClass *initFtpClientClass(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_FtpResponseInfo(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_FtpEntryInfo(QoreNamespace& ns);
 
 class QoreFtpClientClass : public AbstractPrivateData, public QoreFtpClient {
 public:

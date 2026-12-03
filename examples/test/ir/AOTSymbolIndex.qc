@@ -116,8 +116,18 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         }
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
+    }
+
+    #! runs a program like run() and checks that it succeeds and writes nothing to stderr; returns its output on stdout
+    private string runProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
     }
 
     #! Returns the command that runs the source-order helper
@@ -819,7 +829,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts consumer before provider: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("linked\n", out, "linked executable lazily resolves Qorus global: " + out);
     }
 
@@ -923,7 +933,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts deferred global lvalue roots: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("global-ok:thread-ok\n", out,
             "linked executable resolves deferred global and thread-local lvalue roots: " + out);
     }
@@ -997,7 +1007,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, a_qo, b_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts cyclic class type imports: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("B\n", out, "linked executable resolves cross-class type call: " + out);
     }
 
@@ -1085,7 +1095,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts source-manifest deferred class: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("static-7:provider\n", out,
             "linked executable resolves the source-local shadowed class: " + out);
     }
@@ -1183,7 +1193,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, base_qo, derived_qo, function_qo, decoy_qo, consumer_qo, main_qo));
         assertTrue(is_file(app),
             "closed-world link uses provider provenance to reject same-name decoys: " + link_out);
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("method:function:method\n", out,
             "linked executable preserves deferred inherited-method, call-reference, and function semantics");
     }
@@ -1328,7 +1338,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable resolves unqualified source-symbol call: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("42\n", out, "linked executable resolves the unqualified cross-namespace function call");
     }
 
@@ -1526,7 +1536,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             string app = tmp_dir + "/entry-app-" + variant;
             string linked = run(sprintf("%s %s -o %s %s %s", env, qcc_bin, app, partial_app, partial_global));
             assertTrue(is_file(app), "the mixed whole-group and partial objects link: " + linked);
-            assertEq("42", trim(run(sprintf("%s %s", env, app))),
+            assertEq("42", trim(runProgram(sprintf("%s %s", env, app), "the linked executable")),
                 "the entry class assigns and reads the typed global at runtime");
         }
     }
@@ -1590,7 +1600,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, parent_qo, child_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts deferred abstract return classes: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("linked\n", out,
             "linked executable dispatches the concrete abstract-return override: " + out);
     }
@@ -1664,7 +1674,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         string object_args = (map sprintf("%y", $1), objects).join(" ");
         string linked = run(sprintf("%s %y -o %y %s", env, qcc_bin, app, object_args));
         assertTrue(is_file(app), "the partial objects link: " + linked);
-        assertEq("42/7/0", trim(run(sprintf("%s %y", env, app))),
+        assertEq("42/7/0", trim(runProgram(sprintf("%s %y", env, app), "the linked executable")),
             "runtime initialization preserves the metadata and the genuine NOTHING value");
     }
 
@@ -1709,7 +1719,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
                 string app = tmp_dir + "/abstract-app";
                 string linked = run(sprintf("%s %s -o %s %s %s", env, qcc_bin, app, provider_qo, consumer_qo));
                 assertTrue(is_file(app), "the deferred-return objects link: " + linked);
-                assertEq("linked", trim(run(sprintf("%s %s", env, app))),
+                assertEq("linked", trim(runProgram(sprintf("%s %s", env, app), "the linked executable")),
                     "the concrete override executes with the correct return type");
 
                 # Root normalization must preserve both nullability and the complete class name.
@@ -1895,7 +1905,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, process_qo, client_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts static complex default: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("0\n", out, "static complex default initializes an empty typed hash: " + out);
     }
 
@@ -1962,7 +1972,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, holder_qo, target_qo, trigger_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts sibling object defaults: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("ok\n", out, "linked executable constructs holder object default: " + out);
     }
 
@@ -2090,7 +2100,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts standalone hashdecl type imports: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("hashdecl\n", out, "linked executable resolves hashdecl type import: " + out);
     }
 
@@ -2159,7 +2169,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts deferred hashdecl implied constructor: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("constructed\n", out, "linked executable resolves deferred hashdecl constructor: " + out);
     }
 
@@ -2226,7 +2236,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts standalone static method import: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("static-call\n", out, "linked executable resolves deferred static method call: " + out);
     }
 
@@ -2295,7 +2305,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts standalone static method callref: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("callref-ref\n", out, "linked executable resolves deferred static method callref: " + out);
     }
 
@@ -2382,7 +2392,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts standalone static-member imports: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("class-const:class-var-set:ns-const:ns-var-set\n", out,
             "linked executable resolves deferred static members and scoped globals: " + out);
     }
@@ -2507,7 +2517,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, child_qo, base_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts inherited aliases: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("base-const:base-var-set:base-call\n", out,
             "linked executable resolves inherited aliases: " + out);
     }
@@ -2593,7 +2603,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts deferred switch constants: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("bare:class:REP,CREP\n", out,
             "linked executable resolves deferred switch and frame constants: " + out);
     }
@@ -2670,7 +2680,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         assertTrue(is_file(app), "linked executable accepts deferred static constant initializer: "
             + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("profile\n", out, "linked executable resolves deferred static constant initializer: " + out);
     }
 
@@ -2758,7 +2768,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, base_qo, provider_qo, child_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts pending constant BCA graph: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("child\n", out, "linked executable resolves pending static constants in BCA: " + out);
     }
 
@@ -2833,7 +2843,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         assertTrue(is_file(app), "linked executable accepts deferred static-var initializer: "
             + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("const-seed:var-seed\n", out,
             "linked executable resolves deferred static-var initializer: " + out);
     }
@@ -2901,7 +2911,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         assertTrue(is_file(app), "linked executable accepts deferred static-object initializer: "
             + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("object-init\n", out,
             "linked executable resolves deferred static-object initializer: " + out);
     }
@@ -2976,7 +2986,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         assertTrue(is_file(app), "linked executable accepts deferred reflection class initializer: "
             + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("AOTReflectionClassInitProvider:AOTReflectionClassInitProvider\n", out,
             "linked executable resolves deferred reflection class initializer: " + out);
     }
@@ -3044,7 +3054,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts standalone constructor import: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("constructed\n", out, "linked executable resolves deferred constructor call: " + out);
     }
 
@@ -3072,7 +3082,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
         string out = run(sprintf("%s %s -o %s %s/first.qo %s/later.qo %s/main.qo", env, qcc_bin, app,
             obj, obj, obj));
         assertTrue(is_file(app), "objects link: " + out);
-        assertEq("accepted\n", run(env + " " + app + " -b"));
+        assertEq("accepted\n", runProgram(env + " " + app + " -b", "the linked executable"));
     }
 
     testStandaloneCastImport() {
@@ -3137,7 +3147,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts standalone cast import: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("casted\n", out, "linked executable resolves deferred cast class: " + out);
     }
 
@@ -3209,7 +3219,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts standalone implied-constructor import: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("implied\n", out, "linked executable resolves deferred implied-constructor class: " + out);
     }
 
@@ -3293,7 +3303,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts namespaced suffix imports: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("ns:ns:ns\n", out, "linked executable resolves namespaced suffix imports: " + out);
     }
 
@@ -3383,7 +3393,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, consumer_qo, provider_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts standalone function import: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("function\n", out, "linked executable resolves function import: " + out);
     }
 
@@ -3461,7 +3471,7 @@ class AOTSymbolIndexBase inherits QUnit::Test {
             env, qcc_bin, app, provider_qo, consumer_qo, main_qo));
         assertTrue(is_file(app), "linked executable accepts constructor function call metadata: " + link_out);
 
-        string out = run(sprintf("%s %s", env, app));
+        string out = runProgram(sprintf("%s %s", env, app), "the linked executable");
         assertEq("bca-function\n", out, "linked executable resolves constructor function call: " + out);
     }
 

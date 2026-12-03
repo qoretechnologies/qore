@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - temporary directories of Programs and the environment for restricted callers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -18,8 +17,8 @@
 #! A host Program lent to restricted code answers the requests of information of the host as the borrower would (qore#7678)
 /** Code restricted from external information that calls into a host Program lent to it (Program::callFunction(),
     callFunctionArgs(), callStaticMethod(), callStaticMethodArgs(), run(), the function and method references of
-    Program::getCallReference() and the expressions of Program::getExpression(), also through a reference to these
-    methods and in a nested lent call) got the host's answers from the requests of information of the host made by the
+    Program::getCallReference(), also through a reference to these methods and in a nested lent call; creating an
+    expression in such a Program is refused since qore#7693) got the host's answers from the requests of information of the host made by the
     Program's code.  They are now answered as for the borrower: the functions of the external-information domain
     (gethostname(), getenv(), getcwd()) are refused, tmp_location() does not give the host Program's directory, and
     SandboxManager::callerMayReadExternalInfo() is False.  Every other check (here a file read that the borrower may not

@@ -165,10 +165,32 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     if (!code_pgm) {
         code_pgm = oc->getProgram();
     }
+    // an object of a builtin class records the restrictions of the code that created it, as its methods run where that
+    // code is not on the stack (qore#7039); looked up only once a Program ever had a restriction
+    bool restrictions_seen = qore_program_restrictions_seen.load(std::memory_order_relaxed);
+    // an object of a class of a Program that is not a module's (whose own code records nothing) that inherits a builtin
+    // class records them for the calls of the builtin methods that it inherits only (qore#7039); made before the
+    // provenance is captured, so that nothing that can throw is between the capture and the hand-over of the context of
+    // a detached call below (qore#7745)
+    std::unique_ptr<QoreSandboxContext> builtin_origin_ctx;
+    if (restrictions_seen && code_pgm && !qc->sys && !qc->spansPrograms() && !qore_program_is_module_inline(code_pgm)
+            && qc->isOrHasBuiltinAncestor()) {
+        QoreParseOptions origin = qore_creation_origin_restrictions();
+        // also for code without restrictions of its own on a thread that carries restrictions for the creation of
+        // Programs, which count for the Programs that that code creates (qore#8023)
+        if (origin || qore_thread_carries_program_creation()) {
+            builtin_origin_ctx.reset(new QoreSandboxContext(false));
+            builtin_origin_ctx->origin_restrictions = origin;
+            builtin_origin_ctx->builtin_origin = true;
+            // the restrictions for the Programs that the builtin methods create, as for the creating code (qore#7039)
+            qore_record_program_creation_restrictions(*builtin_origin_ctx);
+        }
+    }
     // in a detached call, the context that the creation would have recorded without it, for the owner (qore#7745)
     QoreSandboxContext* undetached = nullptr;
     std::unique_ptr<QoreSandboxContext> provenance(qore_capture_sandbox_provenance(code_pgm,
-        code_pgm && qc->spansPrograms(), &capability_origin, &undetached));
+        code_pgm && qc->spansPrograms(), &capability_origin, &undetached, restrictions_seen && !code_pgm && qc->sys,
+        &lent_state));
     //printd(5, "qore_object_private::qore_object_private() this: %p obj: %p '%s'\n", this, obj, oc->getName());
 #ifdef QORE_DEBUG_OBJ_REFS
     printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::qore_object_private() this: %p obj: %p pgm: %p class: %s "
@@ -200,8 +222,9 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     // created them (ex: system objects, which hold no weak Program reference)
     qore_class_private::refClass(*const_cast<QoreClass*>(oc));
     sandbox_provenance = provenance.release();
+    builtin_origin = builtin_origin_ctx.release();
     // a sandbox owns the object if sandboxed code executes the expression that creates it (qore#6842)
-    if ((sandbox_provenance || undetached) && qore_sandboxed_code_active()) {
+    if ((sandbox_provenance || undetached) && qore_sandbox_owner_rules_active()) {
         setCreatorOwnership(undetached);
     } else if (undetached) {
         undetached->deref();
@@ -233,7 +256,17 @@ void qore_object_private::setCreatorOwnership(QoreSandboxContext* undetached) {
     if (owner_provenance && owner_provenance != creation) {
         QoreSandboxContext* ctx = qore_sandbox_owned_creation_context(owner_provenance, creation);
         if (!ctx) {
-            // the provenance cannot be set: the object is owned by no sandbox (fails closed)
+            // the provenance cannot be set: the object, which a sandbox owns, is given the owner that matches no
+            // sandboxed caller (fails closed: an object owned by no sandbox would be read as a whole by trusted code
+            // for any caller, qore#7921); it keeps the provenance of the creating code, which governs it
+            QoreSandboxContext* unrecorded = qore_sandbox_unrecorded_owner();
+            unrecorded->ref();
+            sandbox_owner.store(unrecorded, std::memory_order_relaxed);
+            return;
+        }
+        if (ctx == qore_sandbox_unrecorded_owner()) {
+            // the object whose method creates this one has that owner: so has this object, with its own provenance
+            sandbox_owner.store(ctx, std::memory_order_relaxed);
             return;
         }
         if (undetached) {
@@ -293,7 +326,7 @@ int qore_check_object_delete(const QoreObject& obj, const char* action, Exceptio
     if (qore_object_private::get(obj)->checkSharedChange(nullptr, xsink, true)) {
         return -1;
     }
-    return qore_sandboxed_code_active() ? qore_check_sandboxed_delete(obj, action, xsink, true) : 0;
+    return qore_sandbox_owner_rules_active() ? qore_check_sandboxed_delete(obj, action, xsink, true) : 0;
 }
 
 void qore_operator_delete_object(QoreObject* o, ExceptionSink* xsink) {
@@ -301,7 +334,7 @@ void qore_operator_delete_object(QoreObject* o, ExceptionSink* xsink) {
     if (qore_object_private::get(*o)->checkSharedChange(nullptr, xsink, true)) {
         return;
     }
-    if (qore_sandboxed_code_active() && qore_check_sandboxed_delete(*o, "delete", xsink, false)) {
+    if (qore_sandbox_owner_rules_active() && qore_check_sandboxed_delete(*o, "delete", xsink, false)) {
         return;
     }
     o->doDelete(xsink);
@@ -312,18 +345,23 @@ void qore_operator_delete_object(QoreObject* o, ExceptionSink* xsink) {
 // a sandbox owns, if the code on the call stack is that sandbox's (it owns the object), whose ownership and provenance
 // the new object takes (returned in \a owner_provenance); not a static method or a function, which has no object of
 // its own, nor a method of another object, whose own object decides, nor a method of an object that the sandbox that
-// the code serves does not own
+// the code serves does not own; or the host code of a SandboxManager::callGoverned() call, outside a method of an object
+// that a sandbox owns (qore_governed_call_owns_creation(), qore#8054)
 bool qore_creator_is_sandbox_owner(const QoreSandboxContext*& owner_provenance) {
     QoreProgram* pgm = getProgram();
     if (pgm && qore_program_is_sandboxed(pgm)) {
         return true;
     }
     const QoreObject* self = runtime_get_stack_object();
-    if (!self) {
-        return false;
+    const QoreSandboxContext* self_owner = self ? qore_object_private::get(*self)->getSandboxOwner() : nullptr;
+    if (!self_owner) {
+        // the host code of a SandboxManager::callGoverned() call creates its objects for the governed Program's
+        // sandbox, which governs their creation: that sandbox owns them, as it owns those of its own code (qore#8054)
+        return qore_governed_call_owns_creation();
     }
-    const QoreSandboxContext* self_owner = qore_object_private::get(*self)->getSandboxOwner();
-    if (!self_owner || !qore_sandbox_current_code_created(self_owner, true)) {
+    // an object whose owner could not be recorded (qore_sandbox_unrecorded_owner()) matches no caller: what trusted
+    // class code creates in its methods while sandboxed code exists takes that owner too (fails closed, qore#7921)
+    if (self_owner != qore_sandbox_unrecorded_owner() && !qore_sandbox_current_code_created(self_owner, true)) {
         return false;
     }
     owner_provenance = self_owner;
@@ -359,6 +397,9 @@ qore_object_private::~qore_object_private() {
     }
     if (sandbox_provenance) {
         sandbox_provenance->deref();
+    }
+    if (builtin_origin) {
+        builtin_origin->deref();
     }
     //printd(5, "qore_object_private::~qore_object_private() this: %p obj: %p '%s' pgm: %p\n", this, obj, theclass ? theclass->getName() : "<n/a>", pgm);
     assert(!cdmap);
@@ -489,6 +530,10 @@ int qore_object_private::copyData(ExceptionSink* xsink, const qore_object_privat
     // copy public data from source object
     assert(!data);
     instantiated_type = old.instantiated_type;
+    // a copy holds the state of the original: lent state stays lent state, whoever makes the copy (qore#7983)
+    if (old.lent_state) {
+        lent_state = true;
+    }
     data = old.copyData(xsink);
     if (*xsink) {
         return -1;
@@ -2905,10 +2950,50 @@ int qore_object_private::checkSandboxedMemberWrite(const char* mem, const qore_c
     return -1;
 }
 
-bool qore_object_private::sandboxedWriterDeniedIntern(const qore_class_private& class_ctx) const {
-    // the code of a class that trusted code declared
-    if (!class_ctx.isSandboxedCode()) {
+//! returns true if the code of the class was declared by code restricted from a domain that a host grant lends
+//! (qore#8007): the parse options of its source Program restrict it; a builtin class is trusted; once the source
+//! Program has released the class, the state that it had then is used (as for isSandboxedCode())
+static bool qore_class_code_restricts_lent_domain(const qore_class_private& cls) {
+    if (cls.sys) {
         return false;
+    }
+    QoreProgram* p = cls.spgm.load(std::memory_order_acquire);
+    // the current Program cannot be deleted while the thread runs in it
+    if (p && p == getProgram()) {
+        return qore_program_restricts_lent_domain(p);
+    }
+    // spgm is cleared under the lock before the Program can be freed (see
+    // qore_class_private::getReferencedSourceProgram()); the options are read with an atomic load
+    std::lock_guard<std::mutex> al(cls.dataLock());
+    p = cls.spgm.load(std::memory_order_acquire);
+    return p ? qore_program_restricts_lent_domain(p) : cls.released_lent_restricted.load();
+}
+
+bool qore_object_private::lentStateDeniedIntern(const qore_class_private& class_ctx) const {
+    assert(lent_state);
+    // no code can be restricted in a process where no Program ever restricted a domain
+    if (!qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    // an object of the code's class or of a subclass of it: the restricted code's own object, as for
+    // sandboxedWriterDeniedIntern() (by the class ID, which only the copies of the class have)
+    ClassAccess access = Public;
+    if (qore_class_private::get(*theclass)->getClassIntern(class_ctx.classID, access, true)) {
+        return false;
+    }
+    return qore_class_code_restricts_lent_domain(class_ctx);
+}
+
+bool qore_object_private::sandboxedWriterDeniedIntern(const qore_class_private& class_ctx) const {
+    // no code in the process was ever sandboxed, so no class is sandboxed code (a class is only if its Program was
+    // sandboxed, which sets the flag first): only the rule of objects with lent state can apply (qore#8007)
+    if (!qore_sandbox_owner_rules_active()) {
+        return lent_state && lentStateDeniedIntern(class_ctx);
+    }
+    // the code of a class that trusted code declared: for an object with lent state, unless code restricted from a
+    // domain that the object is lent for declared it (qore#8007)
+    if (!class_ctx.isSandboxedCode()) {
+        return lent_state && lentStateDeniedIntern(class_ctx);
     }
     // an object of the writing code's class or of a subclass of it: that code is part of the object's class already.
     // The class is found by its ID, not by qore_class_private::equal(), which also matches a class of another Program
@@ -2926,9 +3011,14 @@ bool qore_object_private::sandboxedWriterDeniedIntern(const qore_class_private& 
 }
 
 bool qore_object_private::heldReaderDeniedIntern(const qore_class_private& class_ctx) const {
-    // the code of a class that trusted code declared
+    // as for sandboxedWriterDeniedIntern()
+    if (!qore_sandbox_owner_rules_active()) {
+        return lent_state && lentStateDeniedIntern(class_ctx);
+    }
+    // the code of a class that trusted code declared: for an object with lent state, as for
+    // sandboxedWriterDeniedIntern(), which needs no sandbox of the thread for it (qore#8007)
     if (!class_ctx.isSandboxedCode()) {
-        return false;
+        return lent_state && lentStateDeniedIntern(class_ctx);
     }
     // an object of the reading code's class or of a subclass of it, as for sandboxedWriterDeniedIntern()
     ClassAccess access = Public;
@@ -2941,6 +3031,11 @@ bool qore_object_private::heldReaderDeniedIntern(const qore_class_private& class
 
 int qore_object_private::checkSandboxedMemberReadIntern(const char* mem, const qore_class_private* lookup_ctx,
         const qore_class_private& reader_ctx, ExceptionSink* xsink) const {
+    // no code in the process was ever sandboxed: only an object with lent state can be refused (qore#8007; see
+    // sandboxedWriterDeniedIntern())
+    if (!lent_state && !qore_sandbox_owner_rules_active()) {
+        return 0;
+    }
     const QoreMemberInfo* mi = qore_class_private::get(*theclass)->runtimeGetMemberInfo(mem, lookup_ctx);
     // an undeclared or public member
     if (!mi || mi->access <= Public) {
@@ -2948,6 +3043,12 @@ int qore_object_private::checkSandboxedMemberReadIntern(const char* mem, const q
     }
     if (!sandboxedWriterDeniedIntern(reader_ctx)) {
         return 0;
+    }
+    if (!reader_ctx.isSandboxedCode()) {
+        xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "the code of class '%s', which code restricted from a "
+            "functional domain that the object is lent for declared, cannot read non-public member '%s' of an object "
+            "of class '%s' that trusted code lent", reader_ctx.name.c_str(), mem, theclass->getName());
+        return -1;
     }
     xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "the code of class '%s', which sandboxed code declared, "
         "cannot read non-public member '%s' of an object of class '%s' that its sandbox did not create",
@@ -2958,11 +3059,53 @@ int qore_object_private::checkSandboxedMemberReadIntern(const char* mem, const q
 void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     QoreSandboxContext* src = source.sandbox_provenance;
     QoreSandboxContext* src_owner = source.getSandboxOwner();
-    if (src) {
-        src->ref();
+    // the restrictions of the code that copies an object of a builtin class, recorded when the copy was created (see
+    // qore_capture_sandbox_provenance()), are kept with those of the source's creator: the copy's builtin methods run
+    // where the copying code is not on the stack, as the source's do (qore#7039); its sandbox stays the source's
+    // (and its restrictions for the Programs that the copy's builtin methods create, with the source's: a copier whose
+    // origin the source's covers can still have stricter ones)
+    // (the records of the restrictions for the creation of Programs are merged as they are, so that the merged record
+    // holds only while both do, see QoreProgramCreationRecord)
+    QoreParseOptions copier_origin;
+    bool copier_creation = false;
+    const QoreProgramCreationRecord no_record;
+    const QoreProgramCreationRecord& src_creation = src ? src->program_creation : no_record;
+    const QoreParseOptions src_origin = src ? src->origin_restrictions : QoreParseOptions();
+    if (sandbox_provenance && theclass->isSystem()) {
+        copier_origin = sandbox_provenance->origin_restrictions & ~src_origin;
+        copier_creation = sandbox_provenance->program_creation != src_creation;
+    }
+    // the same for the builtin origin of an object of a class that inherits a builtin class: the copier's (set when the
+    // copy was created) with the source's; allocated before anything is changed
+    std::unique_ptr<QoreSandboxContext> new_builtin_origin;
+    QoreSandboxContext* src_bo = source.builtin_origin;
+    if (src_bo && builtin_origin && ((builtin_origin->origin_restrictions & ~src_bo->origin_restrictions)
+            || builtin_origin->program_creation != src_bo->program_creation)) {
+        new_builtin_origin.reset(new QoreSandboxContext(false));
+        new_builtin_origin->origin_restrictions = src_bo->origin_restrictions | builtin_origin->origin_restrictions;
+        new_builtin_origin->builtin_origin = true;
+        // (if the records cannot be merged, no record is kept: all of the origin restrictions count; fails closed)
+        new_builtin_origin->program_creation = QoreProgramCreationRecord::mergeOrNone(src_bo->program_creation,
+            src_bo->origin_restrictions, builtin_origin->program_creation, builtin_origin->origin_restrictions);
+    }
+    QoreSandboxContext* prov;
+    if (copier_origin || copier_creation) {
+        // the restrictions of the source's creator and the copier for the creation of Programs (qore#7039); made and
+        // allocated before anything is changed: std::bad_alloc from the allocation leaves the copy as it was; if the
+        // records cannot be merged, no record is kept: all of the origin restrictions count (fails closed)
+        QoreProgramCreationRecord creation = QoreProgramCreationRecord::mergeOrNone(src_creation, src_origin,
+            sandbox_provenance->program_creation, sandbox_provenance->origin_restrictions);
+        prov = new QoreSandboxContext(src, QoreSandboxContext::CopyGoverning::Copy);
+        prov->origin_restrictions |= copier_origin;
+        prov->program_creation = std::move(creation);
+    } else {
+        prov = src;
+        if (prov) {
+            prov->ref();
+        }
     }
     // the context of a sandbox that the source was transferred to is referenced on its own
-    if (src_owner && src_owner != src) {
+    if (src_owner && src_owner != prov) {
         src_owner->ref();
     }
     QoreSandboxContext* old_owner = sandbox_owner.exchange(src_owner, std::memory_order_acq_rel);
@@ -2972,17 +3115,42 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     if (sandbox_provenance) {
         sandbox_provenance->deref();
     }
-    sandbox_provenance = src;
+    sandbox_provenance = prov;
+    if (new_builtin_origin) {
+        builtin_origin->deref();
+        builtin_origin = new_builtin_origin.release();
+    } else if (src_bo) {
+        // the copier recorded nothing more than the source
+        src_bo->ref();
+        if (builtin_origin) {
+            builtin_origin->deref();
+        }
+        builtin_origin = src_bo;
+    }
 }
 
 int qore_object_private::checkSandboxedMethodCallIntern(const QoreObject& obj, const char* mname,
         ExceptionSink* xsink) {
-    const qore_class_private* class_ctx = runtime_get_class();
-    // no class context (no access to non-public methods besides a call of self), or a call of self
-    if (!class_ctx || &obj == runtime_get_stack_object()) {
+    const qore_object_private* priv = obj.priv;
+    // no code in the process was ever sandboxed: only an object with lent state can be refused (qore#8007; see
+    // sandboxedWriterDeniedIntern())
+    if (!priv->lent_state && !qore_sandbox_owner_rules_active()) {
         return 0;
     }
-    const qore_object_private* priv = obj.priv;
+    const qore_class_private* class_ctx = runtime_get_class();
+    // no class context (no access to non-public methods besides a call of self)
+    if (!class_ctx) {
+        return 0;
+    }
+    // a call of self by the code of the object's class or of a parent class of it; the class context alone is the
+    // creator's for a call through a method call reference that the code of a lent-gated class created
+    // (qore_call_ref_lent_ctx(), qore#8007), whose stack object is the one of the code that calls the reference
+    if (&obj == runtime_get_stack_object()) {
+        ClassAccess access = Public;
+        if (qore_class_private::get(*priv->theclass)->getClassIntern(class_ctx->classID, access, true)) {
+            return 0;
+        }
+    }
     // the call can have entered the Program of the method already (CodeEvaluationHelper); the code that makes it is
     // the code of class_ctx, whose sandboxes are decided in the Program of that class
     bool denied;
@@ -2999,8 +3167,9 @@ int qore_object_private::checkSandboxedMethodCallIntern(const QoreObject& obj, c
             QoreProgram* p;
         } cpgm{class_ctx->getReferencedSourceProgram()};
         if (!cpgm.p) {
-            // the Program has released the class: the call is refused if its code was sandboxed (fails closed)
-            denied = class_ctx->isSandboxedCode();
+            // the Program has released the class: the call is refused if its code was sandboxed (fails closed), and
+            // for an object with lent state if its code was restricted from a lent domain (qore#8007)
+            denied = class_ctx->isSandboxedCode() || priv->lentStateDenied(*class_ctx);
         } else {
             try {
                 QoreProgramContextHelper pch(cpgm.p);
@@ -3014,36 +3183,37 @@ int qore_object_private::checkSandboxedMethodCallIntern(const QoreObject& obj, c
     if (!denied) {
         return 0;
     }
+    if (!class_ctx->isSandboxedCode()) {
+        xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "the code of class '%s', which code restricted from a "
+            "functional domain that the object is lent for declared, cannot call non-public method '%s()' of an "
+            "object of class '%s' that trusted code lent", class_ctx->name.c_str(), mname,
+            priv->theclass->getName());
+        return -1;
+    }
     xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "the code of class '%s', which sandboxed code declared, "
         "cannot call non-public method '%s()' of an object of class '%s' that its sandbox did not create",
         class_ctx->name.c_str(), mname, priv->theclass->getName());
     return -1;
 }
 
-bool qore_object_private::hasSandboxProvenance() const {
-    const QoreSandboxContext* p = sandbox_provenance;
-    if (p && (p->manager || p->policy_manager || p->provenance_manager || p->provenance_policy_manager)) {
-        return true;
-    }
-    // an object that a sandbox owns, also one created in a detached call, whose provenance does not name the sandbox
-    // that owns it (see setCreatorOwnership(); qore#7745)
-    return getSandboxOwner();
-}
-
 bool qore_object_private::callerReadsNonPublicMembersIntern() const {
     // the code of a class that trusted code declared, or of a trusted Program that is not a library module's (such as
-    // the host's), reads the objects that trusted code created as it did before the rule, also for a sandboxed caller;
-    // an object that sandboxed code created only for the caller that owns it, so that trusted code cannot show a
-    // sandboxed caller the state of another sandbox's objects.  A builtin class (such as Serializable) and library code
-    // read for their caller, which decides
-    if (!hasSandboxProvenance()) {
+    // the host's), reads the objects of trusted code as it did before the rule, also for a sandboxed caller; an object
+    // that a sandbox owns only for that sandbox, so that trusted code cannot show a sandboxed caller the state of
+    // another sandbox's objects.  The owner decides, not the creation provenance: an object that trusted code created
+    // while it served sandboxed code is governed by that code's sandbox but owned by no sandbox, so it is an object of
+    // trusted code, which its own class reads as a whole (qore#7921).  A builtin class (such as Serializable) and
+    // library code read for their caller, which decides
+    if (!getSandboxOwner()) {
         const qore_class_private* class_ctx = runtime_get_class();
         if (class_ctx && !class_ctx->sys) {
             if (!class_ctx->isSandboxedCode()) {
                 return true;
             }
         } else {
-            const QoreProgram* pgm = getProgram();
+            // the Program of the calling code (the global ::getProgram()), never the object's: tenant code without a
+            // class context is refused by it; qualified so that a member function of the same name cannot shadow it
+            const QoreProgram* pgm = ::getProgram();
             if (pgm && !qore_program_is_sandboxed(pgm) && !qore_program_is_library_module(pgm)) {
                 return true;
             }
@@ -3081,6 +3251,12 @@ QoreHashNode* qore_object_private::copyDataForCaller(ExceptionSink* xsink, bool 
 void qore_object_private::raiseSandboxedMemberWriteError(const char* mem, const qore_class_private* class_ctx,
         ExceptionSink* xsink) const {
     assert(class_ctx);
+    if (!class_ctx->isSandboxedCode()) {
+        xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "the code of class '%s', which code restricted from a "
+            "functional domain that the object is lent for declared, cannot change non-public member '%s' of an "
+            "object of class '%s' that trusted code lent", class_ctx->name.c_str(), mem, theclass->getName());
+        return;
+    }
     xsink->raiseException("SANDBOX-OBJECT-ACCESS-ERROR", "the code of class '%s', which sandboxed code declared, "
         "cannot change non-public member '%s' of an object of class '%s' that its sandbox did not create",
         class_ctx->name.c_str(), mem, theclass->getName());
@@ -3265,6 +3441,36 @@ QoreValue qore_object_private::getReferencedMemberNoMethodResolvedPrehashed(
         : QoreValue();
 }
 
+int qore_object_private::compareMemberBitsResolvedPrehashed(const char* mem, size_t hash,
+        const qore_class_private* member_class_ctx, uint64_t bits, QoreValue& value,
+        ExceptionSink* xsink) const {
+    const qore_class_private* cls = qore_class_private::get(*theclass);
+    if (const QoreMemberInfo* ami = cls->findAccessorMember(mem)) {
+        value = cls->evalMemberAccessorGet(obj, mem, *ami, xsink);
+        return *xsink ? -1 : 0;
+    }
+    QoreSafeVarRWReadLocker sl(rml);
+
+    if (status == OS_DELETED) {
+        makeAccessDeletedObjectException(xsink, mem, theclass->getName());
+        return -1;
+    }
+
+    const QoreHashNode* odata = member_class_ctx ? getInternalData(member_class_ctx) : data;
+    const HashMember* m = odata ? qore_hash_private::get(*odata)->findMemberPrehashed(mem, hash) : nullptr;
+    QoreValue v = m ? m->val : QoreValue();
+    uint64_t vbits;
+    static_assert(sizeof(vbits) == sizeof(v), "a value is 64 bits");
+    memcpy(&vbits, &v, sizeof(vbits));
+    // the value cannot be released while the read lock is held; an identical value is equal to the other one with
+    // isEqualHard(), as the native code of a hard comparison decides for the same bits
+    if (vbits == bits && !v.isFloat() && (!v.isPointer() || !v.getPtr() || !v.getPtr()->needs_eval())) {
+        return 1;
+    }
+    value = v.refSelf();
+    return 0;
+}
+
 void qore_object_private::setValue(const char* key, QoreValue val, ExceptionSink* xsink) {
     // get the current class context
     const qore_class_private* class_ctx = runtime_get_class();
@@ -3366,22 +3572,34 @@ QoreValue qore_object_private::evalBuiltinMethodWithPrivateData(const QoreMethod
     return meth->evalImpl(obj, *pd, args, rc, xsink);
 }
 
+#ifdef DEBUG
+std::atomic<uint64_t> qore_raised_private_data_lookup_count{0};
+#endif
+
 AbstractPrivateData* qore_object_private::getReferencedPrivateData(qore_classid_t key, ExceptionSink* xsink) const {
     QoreSafeVarRWReadLocker sl(rml);
 
     if (status == OS_DELETED) {
+#ifdef DEBUG
+        qore_raised_private_data_lookup_count.fetch_add(1, std::memory_order_relaxed);
+#endif
         makeAccessDeletedObjectException(xsink, theclass->getName());
         return nullptr;
     }
 
-    if (!privateData) {
-        makeObjectIncompatibleException(xsink, theclass->getName());
-        return nullptr;
-    }
-
-    AbstractPrivateData* d = privateData->getReferencedPrivateData(key);
+    AbstractPrivateData* d = privateData ? privateData->getReferencedPrivateData(key) : nullptr;
     if (!d) {
-        makeObjectIncompatibleException(xsink, theclass->getName());
+#ifdef DEBUG
+        qore_raised_private_data_lookup_count.fetch_add(1, std::memory_order_relaxed);
+#endif
+        // an object whose destructor is running has given up the private data of its builtin base classes (each
+        // builtin base class frees its own as its destructor runs, before the destructors of the classes inherited
+        // before it): the object is being deleted, which is not a class mismatch (qore#8035)
+        if (status != OS_OK) {
+            makeAccessDeletedObjectException(xsink, theclass->getName());
+        } else {
+            makeObjectIncompatibleException(xsink, theclass->getName());
+        }
     }
 
     return d;
@@ -3391,6 +3609,9 @@ AbstractPrivateData* qore_object_private::tryGetReferencedPrivateData(qore_class
     QoreSafeVarRWReadLocker sl(rml);
 
     if (status == OS_DELETED) {
+#ifdef DEBUG
+        qore_raised_private_data_lookup_count.fetch_add(1, std::memory_order_relaxed);
+#endif
         makeAccessDeletedObjectException(xsink, theclass->getName());
         return 0;
     }
@@ -3519,6 +3740,7 @@ void qore_object_private::unsetRealReference() {
 
 #ifdef DEBUG
 std::atomic<qore_dbg_deref_decide_hook_t> qore_dbg_deref_decide_hook{nullptr};
+std::atomic<qore_dbg_deref_rsection_hook_t> qore_dbg_deref_rsection_hook{nullptr};
 std::atomic<qore_dbg_deref_marked_hook_t> qore_dbg_deref_marked_hook{nullptr};
 std::atomic<qore_dbg_deref_delete_hook_t> qore_dbg_deref_delete_hook{nullptr};
 std::atomic<qore_dbg_deref_last_hook_t> qore_dbg_deref_last_hook{nullptr};
@@ -3630,10 +3852,21 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
                         return;
                     }
 
-                    // rset can be changed unless the rsection is acquired
-                    sl.acquireRSection();
+                    // rset can be changed unless the rsection is acquired; one held by a thread that does not exist in
+                    // this child of fork() is never released, and the object's graph is not collectable in this
+                    // process: nothing is decided (qore#8345)
+                    if (!sl.acquireRSection()) {
+                        printd(QRO_LVL, "qore_object_private::customDeref() this: %p '%s' rsection held by a thread "
+                            "that does not exist in this process; nothing decided\n", this, getClassName());
+                        return;
+                    }
 #ifdef DEBUG
                     q_inc_deref_rsection_count();
+                    // tests hold the dereference here, with the rsection held, so that a child process created with
+                    // fork() meanwhile has an object whose rsection a thread that does not exist in it holds
+                    if (qore_dbg_deref_rsection_hook_t hook = qore_dbg_deref_rsection_hook.load()) {
+                        hook(getClassName());
+                    }
 #endif
 
                     int rc;
@@ -3705,6 +3938,12 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
                         // recalculate rset immediately
                         {
                             RSetHelper rsh(*this, xsink);
+                            // a scan that collided with a lock held by a thread that does not exist in this child of
+                            // fork() committed nothing, and the graph is not collectable in this process: deciding
+                            // again would scan again (qore#8345)
+                            if (rsh.failed()) {
+                                return;
+                            }
                             // a scan another thread made instead can predate an edge the set is marked for
                             if (!rsh.skipped()) {
                                 rescanned = true;
@@ -4177,20 +4416,50 @@ QoreValue QoreObject::evalMethod(const char* name, const QoreClass* class_ctx, c
 }
 
 QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink) {
+    // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
+    if (qore_check_method_deleted_owner(method, xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::eval(method, xsink, rc, this, args);
 }
 
 QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args,
         ExceptionSink* xsink) {
+    // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
+    if (qore_check_method_deleted_owner(method, xsink)) {
+        return QoreValue();
+    }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::eval(method, xsink, rc, this, args);
 }
 
+//! checks a method call with a variant given by the caller before it is made
+/** A variant fixed by the caller is decided as one selected for the arguments (qore#8086); without one (nullptr), the
+    call selects the variant for the arguments, which checks the variant that it selects, and only the class of a
+    deleted owner Program is checked here, as for a call without a variant (qore#8227)
+*/
+static int qore_check_caller_method_variant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
+        ExceptionSink* xsink) {
+    if (!variant) {
+        return qore_check_method_deleted_owner(method, xsink);
+    }
+    return qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
+        *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink);
+}
+
 QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    if (qore_check_caller_method_variant(method, variant, xsink)) {
+        return QoreValue();
+    }
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            method.getClassName(), method.getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, this, variant, args);
 }
@@ -4198,18 +4467,33 @@ QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreExte
 QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreClass* class_ctx,
         const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    if (qore_check_caller_method_variant(method, variant, xsink)) {
+        return QoreValue();
+    }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            method.getClassName(), method.getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, this, variant, args);
 }
 
 QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink) {
+    // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
+    if (qore_check_method_deleted_owner(method, xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::eval(method, xsink, rc, nullptr, args);
 }
 
 QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args,
         ExceptionSink* xsink) {
+    // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
+    if (qore_check_method_deleted_owner(method, xsink)) {
+        return QoreValue();
+    }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::eval(method, xsink, rc, nullptr, args);
@@ -4218,6 +4502,14 @@ QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreClass
 QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    if (qore_check_caller_method_variant(method, variant, xsink)) {
+        return QoreValue();
+    }
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            method.getClassName(), method.getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, nullptr, variant, args);
 }
@@ -4225,7 +4517,14 @@ QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const Qo
 QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const QoreClass* class_ctx,
         const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    if (qore_check_caller_method_variant(method, variant, xsink)) {
+        return QoreValue();
+    }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            method.getClassName(), method.getName(), xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return qore_method_private::evalNormalVariant(method, xsink, rc, nullptr, variant, args);
 }
@@ -4323,6 +4622,17 @@ bool qore_object_private::tryReadUniqueWeakMember(const std::string& name, QoreV
 
 QoreValue qore_object_private::evalMember(const char* mem, size_t len, ExceptionSink* xsink) {
     assert(strlen(mem) == len);
+    // a member of a deleted object: a read through self in a method of the deleted object (the object of the running
+    // code) raises OBJECT-ALREADY-DELETED, as a read of the member by its name does
+    // (getReferencedMemberNoMethodResolvedNoAccessor()); any other read gives no value, as a deleted object is no
+    // value, also in a closure of the deleted object, where self is no value (qore#5931); no member gate or accessor
+    // of the deleted object runs (qore#1223)
+    if (status.load(std::memory_order_acquire) == OS_DELETED) [[unlikely]] {
+        if (runtime_get_stack_object() == obj && !qore_closure_self_context(obj)) {
+            makeAccessDeletedObjectException(xsink, mem, theclass->getName());
+        }
+        return QoreValue();
+    }
     // get the current class context
     const qore_class_private* reader_ctx = runtime_get_class();
     const qore_class_private* class_ctx = reader_ctx;
@@ -4920,7 +5230,8 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
     }
     // the calling code is shown the members that serialization would give it: not the non-public members that a class
     // declared by trusted code declares, unless the code is that of a class with private access to the declaring class
-    // or no sandboxed code is in the chain of its callers (qore#7146)
+    // or no sandboxed code is in the chain of its callers (qore#7146), and, for an object that trusted code lent, the
+    // calling code is not restricted from a domain that the object is lent for (qore#7983)
     {
         const qore_class_private* cls = qore_class_private::get(*priv->theclass);
         if (cls->hasSandboxSerialState() && h->size()) {
@@ -4930,7 +5241,7 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             while (hi.next()) {
                 bool internal = false;
                 const qore_class_private* decl = cls->sandboxSerialProtectedDecl(hi.getKey(), internal);
-                if (decl && caller.restricts(*decl, internal)) {
+                if (decl && caller.restricts(*decl, internal, this)) {
                     hidden.push_back(hi.getKey());
                 }
             }
@@ -4951,7 +5262,8 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             if (fbh.elideElements(str, count, h->size())) {
                 break;
             }
-            str.sprintf("%s: ", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(": ");
             if (hi.get().getAsString(str, foff, xsink))
                 return -1;
             if (!hi.last())
@@ -4986,7 +5298,8 @@ int QoreObject::getAsString(QoreString& str, int foff, ExceptionSink* xsink) con
             // members are indented one level further than the class key
             str.concat('\n');
             str.addch(' ', indent + 2);
-            str.sprintf("%s:", hi.getKey());
+            q_concat_yaml_key(str, hi.getKey());
+            str.concat(':');
             // members are one level deeper than the object's own key line, so nested blocks are indented twice
             if (q_yaml_block_entry_value(str, hi.get(), foff - 4, xsink)) {
                 return -1;

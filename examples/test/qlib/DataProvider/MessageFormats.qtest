@@ -13,6 +13,7 @@ class MessageFormatsTest inherits QUnit::Test {
     constructor() : Test("Message format declarations", "1.0") {
         addTestCase("selected formats round-trip and detect a connector upgrade", \indexTest());
         addTestCase("invalid presentation grants and conflicting forms", \validationTest());
+        addTestCase("conditional forms preserve caller options", \eligibilityTest());
         addTestCase("nested bindings preserve neighboring fields", \nestedTest());
         set_return_value(main());
     }
@@ -50,6 +51,84 @@ class MessageFormatsTest inherits QUnit::Test {
         };
     }
 
+    private static hash<auto> conditionalFixture() {
+        hash<auto> action = fixture();
+        action.options.save = option("eligibility", "bool") + {"default_value": True};
+        hash<auto> single = {"content": "html", "selector": "mode", "selector_value": "HTML",
+            "plain_alternative": False};
+        action.message_formats.mail = {
+            "plain": {"content": "text"}, "html": single,
+            "dual": single + {"fallback": "text", "plain_alternative": True,
+                "eligible_when": {"option": "save", "equals": True}},
+        };
+        return action;
+    }
+
+    private eligibilityTest() {
+        hash<auto> action = conditionalFixture();
+        DataProviderMessageFormat::validate(action);
+        hash<auto> saved = DataProviderMessageFormat::selectForm(action, "mail", "dual");
+        hash<auto> route = {"to": "recipient", "hook": "connection", "unrelated": 42};
+        hash<auto> rendered = {"content": "<b>Hello</b>", "fallback": "Hello"};
+        foreach hash<auto> preference in (({}, {"save": True})) {
+            hash<auto> options = route + preference;
+            assertTrue(DataProviderMessageFormat::isFormEligible(action, "mail", "dual", options));
+            assertEq(options + {"html": "<b>Hello</b>", "text": "Hello", "mode": "HTML"},
+                DataProviderMessageFormat::bindForm(action, "mail", saved, options, rendered));
+        }
+        foreach auto value in ((False, "true", 1, NOTHING)) {
+            hash<auto> options = route + {"save": value};
+            assertFalse(DataProviderMessageFormat::isFormEligible(action, "mail", "dual", options));
+            assertTrue(DataProviderMessageFormat::isFormEligible(action, "mail", "html", options));
+            assertTrue(DataProviderMessageFormat::isFormEligible(action, "mail", "plain", options));
+            assertThrows("MESSAGE-FORMAT-UNSUPPORTED", sub () {
+                DataProviderMessageFormat::bindForm(action, "mail", saved, options, rendered);
+            });
+        }
+        remove action.options.save.default_value;
+        assertFalse(DataProviderMessageFormat::isFormEligible(action, "mail", "dual", {}));
+        action.message_formats.mail.dual.eligible_when.equals = False;
+        assertThrows("MESSAGE-FORMAT-UNSUPPORTED", sub () {
+            DataProviderMessageFormat::checkSavedForm(action, "mail", saved);
+        });
+        action.options.save.default_value = False;
+        assertTrue(DataProviderMessageFormat::isFormEligible(action, "mail", "dual", {}));
+
+        foreach auto condition in (({}, False, {"option": "save", "equals": 1},
+                {"option": "save", "equals": True, "or": True}, {"option": "absent", "equals": True},
+                {"option": "nested.save", "equals": True}, {"option": "no_mentions", "equals": True})) {
+            hash<auto> bad = action;
+            bad.message_formats.mail.dual.eligible_when = condition;
+            assertThrows("MESSAGE-FORMAT-ERROR", sub () { DataProviderMessageFormat::validate(bad); });
+        }
+        foreach hash<auto> badopt in ((option("eligibility", "string"),
+                action.options.save + {"sensitive": True}, action.options.save + {"ui_type": "password"})) {
+            hash<auto> bad = action;
+            bad.options.save = badopt;
+            assertThrows("MESSAGE-FORMAT-ERROR", sub () { DataProviderMessageFormat::validate(bad); });
+        }
+        hash<auto> bad = action;
+        bad.metadata.connection_alternative.option = "save";
+        assertThrows("MESSAGE-FORMAT-ERROR", sub () { DataProviderMessageFormat::validate(bad); });
+        bad = action;
+        bad.path_vars = {"save": True};
+        assertThrows("MESSAGE-FORMAT-ERROR", sub () { DataProviderMessageFormat::validate(bad); });
+        bad = action;
+        bad.message_formats.mail.dual.mentions = "save";
+        bad.message_formats.mail.dual.mentions_value = True;
+        assertThrows("MESSAGE-FORMAT-ERROR", sub () { DataProviderMessageFormat::validate(bad); });
+        bad = action;
+        bad.message_formats.mail.another = bad.message_formats.mail.dual;
+        assertThrows("MESSAGE-FORMAT-ERROR", sub () { DataProviderMessageFormat::validate(bad); });
+        bad = action;
+        remove bad.message_formats.mail.dual.eligible_when;
+        assertThrows("MESSAGE-FORMAT-ERROR", sub () { DataProviderMessageFormat::validate(bad); });
+        # Registration accepts either declaration order.
+        action.message_formats.mail = {"dual": action.message_formats.mail.dual,
+            "html": action.message_formats.mail.html};
+        DataProviderMessageFormat::validate(action);
+    }
+
     private static writeVersion(string dir, hash<auto> action) {
         ProviderIndexUtil::setEnvironmentVariable(dir);
         ProviderIndexUtil::writeDataProviderIndexByApp({
@@ -75,6 +154,8 @@ class MessageFormatsTest inherits QUnit::Test {
             remove_tree(first);
         }
         hash<auto> source = fixture();
+        source.message_formats.conditional = conditionalFixture().message_formats.mail;
+        source.options.save = conditionalFixture().options.save;
         writeVersion(first, source);
         hash<auto> summary = ProviderIndexUtil::tryGetActionSummary("FormatFixture", "send");
         assertEq(source.message_formats, summary.message_formats);
@@ -82,6 +163,8 @@ class MessageFormatsTest inherits QUnit::Test {
         assertNothing(ProviderIndexUtil::tryGetActionSummary("FormatFixture", "legacy").message_formats);
         hash<auto> action = ProviderIndexUtil::tryGetActionMetadata("FormatFixture", "send");
         hash<auto> saved = DataProviderMessageFormat::selectForm(action, "mail", "html");
+        assertTrue(DataProviderMessageFormat::isFormEligible(action, "conditional", "dual", {}));
+        assertFalse(DataProviderMessageFormat::isFormEligible(action, "conditional", "dual", {"save": False}));
         hash<auto> route = {"to": "fixture@example.org"};
         assertEq(route + {"html": "<p>Hello</p>", "text": "Hello", "mode": "HTML"},
             DataProviderMessageFormat::bindForm(action, "mail", saved, route,

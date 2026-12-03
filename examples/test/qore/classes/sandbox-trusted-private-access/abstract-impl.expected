@@ -1,0 +1,16 @@
+abstract-own-call: parse: PARSE-EXCEPTION: illegal access to private method 'helper' of class 'Trusted' in class 'S': a class declared by sandboxed code cannot use the private declarations of a class declared by trusted code, which are private:internal for it
+abstract-object: parse: PARSE-EXCEPTION: illegal access to private method 'helper' of class 'Trusted' in class 'S': a class declared by sandboxed code cannot use the private declarations of a class declared by trusted code, which are private:internal for it
+abstract-object-named: parse: PARSE-EXCEPTION: illegal access to private method 'named' of class 'Trusted' in class 'S': a class declared by sandboxed code cannot use the private declarations of a class declared by trusted code, which are private:internal for it
+abstract-or-nothing: parse: PARSE-EXCEPTION: illegal access to private method 'helper' of class 'Trusted' in class 'S': a class declared by sandboxed code cannot use the private declarations of a class declared by trusted code, which are private:internal for it
+abstract-or-nothing-named: parse: PARSE-EXCEPTION: illegal access to private method 'named' of class 'Trusted' in class 'S': a class declared by sandboxed code cannot use the private declarations of a class declared by trusted code, which are private:internal for it
+abstract-new: parse: ABSTRACT-CLASS-ERROR: class 'S' cannot be instantiated because it has the following unimplemented abstract variants:
+ * abstract string S::helper()
+ * abstract string S::named(string a)
+abstract-new-or-nothing-named: parse: ABSTRACT-CLASS-ERROR: class 'S' cannot be instantiated because it has the following unimplemented abstract variants:
+ * abstract string S::helper()
+ * abstract string S::named(string a)
+trusted-abstract: parse: ABSTRACT-CLASS-ERROR: class 'S' cannot be instantiated because it has the following unimplemented abstract variants:
+ * abstract string S::helper()
+other-parent: run: "impl-helper,impl-named:x,impl-helper,impl-named:y"
+subclass: run: "s2-helper,s2-named:x,s2-helper,s2-named:y"
+trusted-impl: "trusted-private-helper"

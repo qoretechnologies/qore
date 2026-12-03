@@ -60,7 +60,8 @@ struct FlatTree {
         const std::string& criterion, const std::string& task,
         std::mt19937& rng,
         const std::vector<int>* feature_subset = nullptr,
-        const std::vector<int>* sample_indices = nullptr);
+        const std::vector<int>* sample_indices = nullptr,
+        int data_has_nan = -1);
 
     //! Predict the value for a single row (class label or regression value)
     double predict(const Eigen::RowVectorXd& x) const;
@@ -79,6 +80,9 @@ struct FlatTree {
         ExceptionSink* xsink);
 
 private:
+    //! whether the data of the current fit has a value that is not a number (set by fit())
+    bool fit_has_nan = false;
+
     //! Recursive node builder
     int buildNode(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
         const std::vector<int>& indices, int depth, int max_depth,

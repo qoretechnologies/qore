@@ -980,7 +980,8 @@ bool captureFromBytes(std::vector<char>&& model_bytes, const std::string& base_d
         const OnnxExternalFileCapture& file = identity.files[file_index[ref.location]];
         const int64_t file_size = static_cast<int64_t>(file.data.size());
         const int64_t length = ref.length < 0 ? file_size - ref.offset : ref.length;
-        if (ref.offset > file_size || length < 0 || ref.offset + length > file_size) {
+        // the range must be in the file; its end is not computed, as offset + length can exceed int64
+        if (ref.offset > file_size || length < 0 || length > file_size - ref.offset) {
             xsink->raiseException(ML_ONNX_CONTENT_IDENTITY_ERROR,
                 "the ONNX model declares an external tensor at offset %lld with length %lld in "
                 "'%s', but that file holds only %lld bytes", (long long)ref.offset,

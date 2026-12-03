@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlRefitStateFeaturesTest
+
+#! A failed or refused refit of a feature model never leaves it with a partial state
+/** (qore#7854) A refit of an MLPipeline refused before any step is fit leaves the pipeline as it was; a refit in
+    which a step fails leaves it unfitted.
+*/
+class MlRefitStateFeaturesTest inherits QUnit::Test {
+    const X = ((1.0,), (2.0,), (3.0,));
+    const Y = (3.0, 5.0, 7.0);
+    const Probe = ((2.5,),);
+
+    constructor() : QUnit::Test("ml refit state: features", "1.0", \ARGV) {
+        addTestCase("MLPipeline keeps its model when a refit without a required target is refused",
+            \pipelineMissingTargetTest());
+        addTestCase("MLPipeline keeps its steps when a refit with an estimator before the last step is refused",
+            \pipelineStepOrderTest());
+        addTestCase("MLPipeline is left unfitted when a step of a refit fails", \pipelineStepFailureTest());
+        set_return_value(main());
+    }
+
+    pipelineMissingTargetTest() {
+        ML::StandardScaler scaler();
+        ML::MLPipeline p();
+        p.addStandardScaler("scale", scaler);
+        p.addLinearRegression("model", new ML::LinearRegression());
+        p.fitMatrixWithTarget(X, Y);
+        list<auto> scaled = scaler.transformMatrix(Probe);
+        list<hash<auto>> predicted = p.predictMatrix(Probe);
+
+        assertThrows("ML-PIPELINE-ERROR", \p.fitMatrix(), (((100.0,), (300.0,), (700.0,)),));
+        assertTrue(p.isFitted());
+        assertEq(scaled, scaler.transformMatrix(Probe));
+        assertEq(predicted, p.predictMatrix(Probe));
+    }
+
+    pipelineStepOrderTest() {
+        ML::StandardScaler scaler();
+        ML::MLPipeline p();
+        p.addStandardScaler("scale", scaler);
+        p.addLinearRegression("model", new ML::LinearRegression());
+        p.fitMatrixWithTarget(X, Y);
+        list<auto> scaled = scaler.transformMatrix(Probe);
+        # a step added after the estimator makes the estimator a middle step
+        p.addStandardScaler("extra", new ML::StandardScaler());
+
+        assertThrows("ML-PIPELINE-ERROR", \p.fitMatrixWithTarget(), (((100.0,), (300.0,), (700.0,)), Y));
+        assertEq(scaled, scaler.transformMatrix(Probe));
+    }
+
+    pipelineStepFailureTest() {
+        ML::MLPipeline p();
+        p.addStandardScaler("scale", new ML::StandardScaler());
+        p.addKNNClassification("model", new ML::KNN({"k": 3}));
+        p.fitMatrixWithTarget(X, (0, 0, 1));
+        assertTrue(p.isFitted());
+
+        # the estimator refuses a fit on fewer rows than its k after the scaler is fit
+        assertThrows("ML-KNN-ERROR", \p.fitMatrixWithTarget(), (((100.0,), (300.0,)), (0, 1)));
+        assertFalse(p.isFitted());
+        assertThrows("ML-PIPELINE-ERROR", \p.predictMatrix(), (Probe,));
+    }
+}

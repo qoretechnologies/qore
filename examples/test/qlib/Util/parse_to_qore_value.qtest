@@ -19,6 +19,7 @@ public class ParseToQoreValueTest inherits QUnit::Test {
         addTestCase("placeholders", \testPlaceholders());
         addTestCase("issue 3483", \issue3483());
         addTestCase("issue 3138", \issue3138());
+        addTestCase("nested lists (issue 7897)", \nestedListsTest());
         addTestCase("Tests for parse_to_qore_value()", \parseToQoreValueTest());
         addTestCase("Tests for parse_to_qore_value_with_yaml()", \parseToQoreValueWithYamlTest());
         set_return_value(main());
@@ -55,6 +56,47 @@ public class ParseToQoreValueTest inherits QUnit::Test {
         assertEq({"a": NOTHING}, parse_to_qore_value("a="));
         assertEq({"a": ("x",)}, parse_to_qore_value("a=(x,)"));
         assertThrows("PARSE-ERROR", \parse_to_qore_value(), "a,=x");
+    }
+
+    #! lists of lists of each depth, the one-element forms, and in a hash (issue #7897)
+    nestedListsTest() {
+        # two levels
+        assertEq(((1, 2), (3, 4)), parse_to_qore_value("((1,2),(3,4))"));
+        assertEq(((1, 2), (3, 4)), parse_to_qore_value("(1,2),(3,4)"));
+        assertEq(((1, 2), (3, 4), (5, 6)), parse_to_qore_value("((1,2),(3,4),(5,6))"));
+        # three levels
+        assertEq((((1, 2), (3, 4)), ((5, 6), (7, 8))), parse_to_qore_value("(((1,2),(3,4)),((5,6),(7,8)))"));
+        # four levels
+        assertEq(((((1,),),),), parse_to_qore_value("((((1,),),),)"));
+        # one-element forms
+        assertEq(((1, 2),), parse_to_qore_value("((1,2),)"));
+        assertEq(((1, 2),), parse_to_qore_value("(1,2),"));
+        assertEq(((1,), (2,)), parse_to_qore_value("(1,),(2,)"));
+        assertEq((((1, 2),),), parse_to_qore_value("(((1,2),),)"));
+        # a list in parentheses followed by other values, as a value after other values already was
+        assertEq(((1, 2), 3), parse_to_qore_value("(1,2),3"));
+        assertEq(((1, 2), "x", (3,)), parse_to_qore_value("(1,2),x,(3,)"));
+        assertEq((1, (2, 3)), parse_to_qore_value("1,(2,3)"));
+        # a list in parentheses alone is the list, also in more parentheses
+        assertEq((1, 2), parse_to_qore_value("(1,2)"));
+        assertEq((1, 2), parse_to_qore_value("((1,2))"));
+        # empty lists
+        assertEq(((), ()), parse_to_qore_value("(),()"));
+        assertEq(((), (1,)), parse_to_qore_value("((),(1,))"));
+        # in a hash and with hashes
+        assertEq({"a": ((1, 2), (3, 4))}, parse_to_qore_value("a=((1,2),(3,4))"));
+        assertEq({"a": ((1, 2),), "b": 1}, parse_to_qore_value("a=((1,2),),b=1"));
+        assertEq(((1, 2), {"a": 1}), parse_to_qore_value("(1,2),(a=1)"));
+        assertEq(({"a": 1}, (1, 2)), parse_to_qore_value("(a=1),(1,2)"));
+        # strings and the types of the elements
+        assertEq((("a", "b"), ("c",)), parse_to_qore_value("((a,b),(\"c\",))"));
+        auto v = parse_to_qore_value("((1,2),(3,4))");
+        assertEq("list<int>", v[0].fullType());
+        # round trips for nested multi-element lists
+        foreach auto val in (((1, 2), (3, 4)), (((1, 2), (3, 4)), ((5, 6), (7, 8))), ((1, 2), 3),
+                {"a": ((1, 2), (3, 4))}) {
+            assertEq(val, parse_to_qore_value(serialize_to_string(val)), serialize_to_string(val));
+        }
     }
 
     parseToQoreValueTest() {

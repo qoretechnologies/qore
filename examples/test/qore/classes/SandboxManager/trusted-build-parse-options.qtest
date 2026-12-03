@@ -1,0 +1,85 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%requires QUnit
+
+%exec-class TrustedBuildParseOptionsTest
+
+#! A trusted build capability created by code with parse-option restrictions lifts none of them (qore#8014)
+/** Code restricted only by its parse options, such as @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", and that no
+    restricting sandbox governs is not restricted code (see sandbox_manager_classes), so it can create a capability with
+    SandboxManager::createTrustedBuildCall(); its callback is its own code, which runs with its own parse options: the
+    capability gives it nothing that it could not do without it
+*/
+class TrustedBuildParseOptionsTest inherits QUnit::Test {
+    public {
+        #! the code of the Program restricted from external information
+        const Source = "
+our Program g_host;
+
+# compiles code that reads the environment into the host's Program and runs it (qore#7693)
+string sub leakHost() {
+    g_host.parsePending('string sub f() { return sprintf(\"%y\", getenv(\"QORE_TEST_8014_PROBE\")); }', 'x');
+    g_host.parseCommit();
+    return g_host.callFunction('f');
+}
+
+# creates a Program of its own that reads the environment: it inherits the creator's restrictions
+string sub leakChild() {
+    Program c(PO_NEW_STYLE);
+    c.parse('string sub f() { return sprintf(\"%y\", getenv(\"QORE_TEST_8014_PROBE\")); }', 'c');
+    return c.callFunction('f');
+}
+
+string sub run(string name, Program host) {
+    g_host = host;
+    code b;
+    try {
+        b = SandboxManager::createTrustedBuildCall(name == 'host' ? \\leakHost() : \\leakChild());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'create: ' + ex.err;
+    }
+    try {
+        return 'ran: ' + b();
+    } catch (hash<ExceptionInfo> ex) {
+        return 'refused: ' + ex.err;
+    }
+}
+
+string sub direct(string name, Program host) {
+    g_host = host;
+    try {
+        return 'ran: ' + (name == 'host' ? leakHost() : leakChild());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'refused: ' + ex.err;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("trusted build parse options", "1.0", \ARGV) {
+        addTestCase("a capability of code restricted from external information lifts none of its restrictions",
+            \noExternalInfo());
+        set_return_value(main());
+    }
+
+    noExternalInfo() {
+        Program host(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        host.parse("string sub noop() { return ''; }", "host");
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.parse(Source, "noext");
+        # the code is restricted only by its parse options: it may create the capability
+        assertFalse(p.callFunction("run", "child", host) =~ /^create: /, "the capability is created");
+        # without and with the capability, code that reads external information is refused in both forms
+        assertEq("refused: SANDBOX-ACCESS-ERROR", p.callFunction("direct", "host", host), "host Program, direct");
+        assertEq("refused: SANDBOX-ACCESS-ERROR", p.callFunction("run", "host", host),
+            "host Program, through the capability");
+        assertEq("refused: PARSE-EXCEPTION", p.callFunction("direct", "child", host), "own Program, direct");
+        assertEq("refused: PARSE-EXCEPTION", p.callFunction("run", "child", host),
+            "own Program, through the capability");
+    }
+}

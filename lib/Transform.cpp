@@ -4,7 +4,7 @@
 
   Qore Programming Language
 
-  Copyright (C) 2016 - 2024 Qore Technologies, s.r.o.
+  Copyright (C) 2016 - 2026 Qore Technologies, s.r.o.
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -31,6 +31,7 @@
 
 #include "qore/Qore.h"
 #include "qore/Transform.h"
+#include "qore/intern/EncodingConvertor.h"
 
 #define TRANSFORM_OUTPUT_BUFFER_SIZE 1024
 #define TRANSFORM_INPUT_BUFFER_SIZE 4096
@@ -41,4 +42,17 @@ size_t Transform::outputBufferSize() {
 
 size_t Transform::inputBufferSize() {
    return TRANSFORM_INPUT_BUFFER_SIZE;
+}
+
+Transform* q_get_encoding_conversion_transform(const QoreEncoding* src, const QoreEncoding* dst, const char* cls,
+      const char* meth, const char* what, ExceptionSink* xsink) {
+   assert(xsink);
+   assert(meth && what);
+   SimpleRefHolder<EncodingConvertor> t(new EncodingConvertor(src, dst, xsink, qore_encoding_errors_t::RAISE, cls,
+      what));
+   if (*xsink) {
+      return nullptr;
+   }
+   t->setMethod(meth);
+   return t.release();
 }

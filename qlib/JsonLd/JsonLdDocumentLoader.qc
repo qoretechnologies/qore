@@ -227,12 +227,18 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
 */
 public class FileJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
     #! Loads a document from a file path or file:// URL
+    /** @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
+        the object was lent to it (see @ref sandbox_caller_domains,
+        <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    */
     hash<JsonLdRemoteDocument> loadDocument(string url, *hash<JsonLdLoadDocumentOptions> opts) {
         string file_path = url;
         if (url =~ /^file:\/\//) {
             file_path = substr(url, 7);
         }
 
+        # the URL may come from a document's content, through other library code (qore#6980)
+        check_caller_file_access(sprintf("the JSON-LD document %y", file_path));
         string body;
         try {
             body = ReadOnlyFile::readTextFile(file_path);

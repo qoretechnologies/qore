@@ -45,6 +45,8 @@
 #include <qore/QoreSandboxManager.h>
 
 #include <algorithm>
+#include <atomic>
+#include <new>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -148,6 +150,55 @@ private:
     DLLLOCAL QoreFilePrivateAccess() = delete;
 };
 
+//! The record of an open file description that File objects share after File::redirect() (qore#8338)
+/** File::redirect() is the only way that Qore code can make two File objects share an open file description; the
+    files then share this record, so that a mark of the record reaches every File of the description, also a File that
+    joined it before a standard stream did.  The mark tells that a standard stream (stdin, stdout, stderr, or a File
+    whose descriptor is number 0, 1 or 2) shares or shared the description.
+
+    The mark is never cleared while the record exists (fails closed): once a standard stream took part in a redirect
+    with a File of the description, every File that keeps sharing the record stays refused by the standard-stream
+    rule, also after the standard stream was redirected elsewhere and the description no longer is a standard
+    stream's (ex: a capture File that a host redirected stdout onto and back).  Whether a description still refers to
+    a standard stream cannot be decided reliably from the descriptors: another descriptor of the process (made by a
+    module, a duplicate that the File tracking does not see, a child that shares it) can keep it a standard stream's.
+    A File leaves the record, and with it the mark, only when its own descriptor is closed or replaced (close(),
+    open(), a redirect onto another description) or when it is destroyed; the record is freed with its last File.
+
+    The pointer of a File to its record is read and changed with the lock of the File held; the mark is atomic, as the
+    Files of a description are locked independently
+*/
+class QoreFileDescriptionShare {
+public:
+    DLLLOCAL QoreFileDescriptionShare() = default;
+
+    //! marks the description as one that a standard stream shares
+    DLLLOCAL void setStandard() {
+        standard.store(true, std::memory_order_release);
+    }
+
+    //! returns true if a standard stream shares or shared the description
+    DLLLOCAL bool isStandard() const {
+        return standard.load(std::memory_order_acquire);
+    }
+
+    DLLLOCAL void ref() {
+        refs.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL void deref() {
+        if (refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete this;
+        }
+    }
+
+private:
+    std::atomic<bool> standard{false};
+    std::atomic<int> refs{1};
+
+    DLLLOCAL ~QoreFileDescriptionShare() = default;
+};
+
 struct qore_qf_private {
     int fd = -1;
     bool is_open = false;
@@ -156,6 +207,15 @@ struct qore_qf_private {
     //! a special file that owns its descriptor (the ends of File::getPipe()): it is closed by close() and with the
     //! object, while the descriptors of the standard streams are never closed
     bool owned_special = false;
+    //! the record of the open file description that the file shares with other File objects after
+    //! File::redirect(), or nullptr if it shares none (qore#8338); protected by the lock
+    QoreFileDescriptionShare* desc_share = nullptr;
+    //! an unnamed file opened with openUnnamed() that has not been linked to a name yet (qore#8259)
+    bool unnamed = false;
+    //! true if a sandbox filesystem policy governed the creation of the unnamed file (qore#8259)
+    bool unnamed_policy = false;
+    //! the canonical path of the directory of the unnamed file, if a policy governed its creation (qore#8259)
+    std::string unnamed_dir;
     const QoreEncoding* charset;
     //! what text read that is not valid in the encoding gives (the encoding_errors option; qore#6604)
     qore_encoding_errors_t encoding_errors = qore_encoding_errors_t::RAISE;
@@ -180,6 +240,17 @@ struct qore_qf_private {
         descriptor (see clearFifoEndRead())
     */
     mutable bool fifo_end_read = false;
+#ifdef DARWIN
+    //! whether read() waits for the descriptor to be readable before it reads it (qore#8008): 1 if it does, 0 if not,
+    //! -1 until the first read of the descriptor has found out (see needsReadWait())
+    /** A blocking read(2) of a named pipe or a socket on Darwin can miss the end of the input and wait for ever: when
+        the last writer closes while the read is about to sleep, soreceive() has dropped the socket lock to update the
+        sender and rechecks only for data before it sleeps.  select(2) checks and registers under the lock that the
+        close takes, so it sees the end (qore#7998).  Regular files, anonymous pipes and devices do not take this path
+        and are read at once.  Reset whenever the descriptor changes (see resetReadWait())
+    */
+    mutable signed char read_wait = -1;
+#endif
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
     QoreStatefulTextDecoder decoder;
 
@@ -208,6 +279,13 @@ struct qore_qf_private {
         }
         return new QoreStringNode(filename.c_str());
     }
+
+    //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
+    /** The event argument and the values in the event queue; the lock is only tried (Qore code runs with it held when
+        an event argument is released), and nullptr is returned when it is busy or an allocation fails, so that the
+        object is refused (fails closed)
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck();
 
     //! returns the private implementation of the given file
     DLLLOCAL static qore_qf_private* get(QoreFile& f) {
@@ -242,6 +320,8 @@ struct qore_qf_private {
 
     DLLLOCAL ~qore_qf_private() {
         close_intern();
+        // a standard stream is never closed, so it may still hold its record
+        dropDescriptionShare();
 
         // must be dereferenced and removed before deleting
         assert(!event_queue);
@@ -263,9 +343,13 @@ struct qore_qf_private {
     */
     DLLLOCAL int close_intern(bool detach = false) {
         filename.clear();
+        unnamed = false;
+        unnamed_policy = false;
+        unnamed_dir.clear();
         cwd_base.clear();
         decoder.reset();
         clearFifoEndRead();
+        resetReadWait();
 
         int rc;
         if (is_open) {
@@ -275,15 +359,91 @@ struct qore_qf_private {
                 rc = detach ? 0 : ::close(fd);
                 is_open = false;
                 fd = -1;
+                dropDescriptionShare();
                 do_close_event_unlocked();
             }
         } else {
+            dropDescriptionShare();
             rc = 0;
         }
         return rc;
     }
 
-    DLLLOCAL int redirect(qore_qf_private& file, ExceptionSink* xsink) {
+    //! returns true if the file is one of the process-wide standard streams (stdin, stdout, stderr)
+    /** They are the special files that do not own their descriptors (the system constructor of File makes them)
+    */
+    DLLLOCAL bool isStandardStream() const {
+        return special_file && !owned_special;
+    }
+
+    //! returns true if the descriptor of the file shares the open file description of a standard stream (qore#8338);
+    //! call with the lock held
+    DLLLOCAL bool sharesStandardStream() const {
+        return desc_share && desc_share->isStandard();
+    }
+
+    //! returns true if the object is a standard stream object or its own descriptor is a standard descriptor of the
+    //! process (number 0, 1 or 2) (qore#8347); call with the lock held
+    /** A descriptor numbered 0, 1 or 2 is a process standard stream whatever object holds it: the standard I/O objects,
+        C stdio and the programs that the process starts use these numbers.  A File other than the standard I/O objects
+        holds one when it was opened while the process had that standard descriptor closed (code that the
+        standard-stream rule restricts never gets one from an open: openFd() moves it above them)
+    */
+    DLLLOCAL bool hasStandardDescriptor() const {
+        return isStandardStream() || (is_open && fd >= 0 && fd <= 2);
+    }
+
+    //! returns true if the descriptor of the file is or shares the open file description of a standard stream
+    //! (qore#8338, qore#8347); call with the lock held
+    DLLLOCAL bool refersToStandardStream() const {
+        return hasStandardDescriptor() || sharesStandardStream();
+    }
+
+    //! moves a descriptor numbered 0, 1 or 2 that code restricted by the standard-stream rule received above the
+    //! standard descriptors (qore#8347)
+    /** A descriptor that the process gets while one of its standard descriptors is closed takes that number and would
+        become the process's standard stream for every Program; for code that the rule of the standard I/O objects
+        (qore_check_system_object_change()) restricts, the descriptor is duplicated above 2 (close-on-exec) and the
+        original is closed.  Any other descriptor, and any descriptor of code that the rule allows, is returned as is.
+
+        @param fd a descriptor that the caller owns
+
+        @return the descriptor to use, or -1 if it could not be duplicated (errno is set; \a fd is closed)
+    */
+    DLLLOCAL static int moveFromStandardDescriptor(int fd);
+
+    //! returns true if the rule of the standard I/O objects (qore_check_system_object_change()) restricts the caller
+    //! (qore#8347)
+    DLLLOCAL static bool callerRestrictedForStandardStreams();
+
+    //! raises SHARED-OBJECT-ERROR for File::redirect() if the rule of the standard I/O objects restricts the caller
+    //! (qore#8347)
+    /** @return 0 if the redirect is allowed, -1 (with the exception raised) if not
+    */
+    DLLLOCAL static int checkStandardStreamRedirect(ExceptionSink* xsink);
+
+    //! gives up the record of the shared open file description, if any; call with the lock held
+    DLLLOCAL void dropDescriptionShare() {
+        if (desc_share) {
+            desc_share->deref();
+            desc_share = nullptr;
+        }
+    }
+
+    //! makes the descriptor of the file refer to the open file description of the given file with dup2()
+    /** @param file the target of the redirect
+        @param xsink for exceptions
+        @param guard_standard if true, the standard-stream rule (qore_check_system_object_change()) is applied, with
+        both files locked, to a file that is not a standard I/O object and whose own descriptor is a standard
+        descriptor (number 0, 1 or 2) and to a target that is not a standard I/O object and is or shares a standard
+        stream (qore#8338, qore#8347); File::redirect() checks the standard I/O objects themselves
+        @param self_obj if not null, the object of this file, which the calling code must own (qore#8356)
+        @param target_obj if not null, the object of \a file, which the calling code must own (qore#8356)
+
+        @return 0 for success, -1 for an error (an exception is raised)
+    */
+    DLLLOCAL int redirect(qore_qf_private& file, ExceptionSink* xsink, bool guard_standard = false,
+            const QoreObject* self_obj = nullptr, const QoreObject* target_obj = nullptr) {
         if (&file == this)
             return 0;
 
@@ -304,6 +464,23 @@ struct qore_qf_private {
             return -1;
         }
 
+        // the standard-stream rule is checked with both files locked, so that the answer holds for the dup2() below
+        // and the two locks are taken only in address order (qore#8347)
+        if (guard_standard && ((!isStandardStream() && hasStandardDescriptor())
+                || (!file.isStandardStream() && file.refersToStandardStream()))
+            && checkStandardStreamRedirect(xsink)) {
+            return -1;
+        }
+
+        // the file made to refer to the other's descriptor is an object of the code that redirects it: sandboxed code
+        // redirects only between files that its sandbox owns, so that a file that another owner lends it is neither
+        // copied into a file of its own nor changed (qore#8356); after the standard-stream rule, whose refusal comes
+        // first, and with both files locked, as that rule is
+        if ((self_obj && qore_check_caller_owns_object(*self_obj, "redirect", xsink))
+                || (target_obj && qore_check_caller_owns_object(*target_obj, "redirect a File to", xsink))) {
+            return -1;
+        }
+
         // flush any C stdio-buffered data to the current (old) target before
         // changing the underlying fd; this prevents data loss when redirecting
         // stdout/stderr to a different destination (e.g. pipe for output capture)
@@ -313,18 +490,46 @@ struct qore_qf_private {
             fflush(stderr);
         }
 
+        // the record of the open file description that the file shares with the target after the redirect (qore#8338);
+        // made before the descriptor changes, so that a failed allocation changes nothing
+        if (!file.desc_share) {
+            file.desc_share = new (std::nothrow) QoreFileDescriptionShare;
+            if (!file.desc_share) {
+                xsink->outOfMemory();
+                return -1;
+            }
+        }
+
         // dup2() will close this file descriptor
         // the descriptor now refers to the other file
         clearFifoEndRead();
         int rc = dup2(file.fd, fd);
+        // the descriptor may refer to another kind of file now, also after an error (dup2() may have closed it)
+        resetReadWait();
         if (rc == -1) {
             xsink->raiseErrnoException("FILE-REDIRECT-ERROR", errno, "error in dup2()");
             return -1;
         }
         filename = file.filename;
         cwd_base = file.cwd_base;
+        // the descriptor refers to the other file now, which is unnamed only if the other file is (qore#8259)
+        unnamed = file.unnamed;
+        unnamed_policy = file.unnamed_policy;
+        unnamed_dir = file.unnamed_dir;
         // text from the new target starts in the initial shift state
         decoder.reset();
+
+        // the file now shares the open file description of the target; when a standard stream is on either side (also a
+        // File whose descriptor is number 0, 1 or 2: qore#8347), the description is a standard stream's for every File
+        // that shares it
+        if (hasStandardDescriptor() || file.hasStandardDescriptor()) {
+            file.desc_share->setStandard();
+        }
+        if (desc_share != file.desc_share) {
+            dropDescriptionShare();
+            desc_share = file.desc_share;
+            desc_share->ref();
+        }
 
         return 0;
     }
@@ -361,6 +566,7 @@ struct qore_qf_private {
             charset = cs;
         is_open = true;
         decoder.reset();
+        resetReadWait();
         return 0;
     }
 
@@ -371,13 +577,17 @@ struct qore_qf_private {
 
     //! opens a file descriptor (close-on-exec) for a name that the sandbox filesystem policy, if any, allowed
     /** With a policy, the file actually opened is checked too (q_check_opened_file_policy()), and O_TRUNC is applied
-        only once it is allowed
+        only once it is allowed.  For code that the standard-stream rule restricts, the descriptor is never numbered 0,
+        1 or 2 (moveFromStandardDescriptor(); qore#8347)
 
         @param xsink a denial is raised here; if nullptr, the open fails with errno EACCES
 
         @return the descriptor, or -1 for an error: errno is set, or an exception has been raised in xsink
     */
     DLLLOCAL static int openFd(const char* fn, int flags, int mode, ExceptionSink* xsink);
+
+    //! opens a file descriptor as openFd() without moving it from a standard descriptor number
+    DLLLOCAL static int openFdIntern(const char* fn, int flags, int mode, ExceptionSink* xsink);
 
 #ifndef _Q_WINDOWS
     //! opens a file under a sandbox policy relative to its pinned path (qore#7518)
@@ -387,6 +597,64 @@ struct qore_qf_private {
     DLLLOCAL static int openPinned(QoreSandboxManager& sm, const char* fn, int oflags, int mode, int access_mode,
             ExceptionSink* xsink);
 #endif
+
+    //! opens an unnamed file in a directory (Linux O_TMPFILE; qore#8259)
+    /** The file has no name until linkUnnamed() gives it one; it disappears when it is closed without one.  The
+        sandbox filesystem policy must allow creating (and writing, with O_RDWR also reading) in the directory, which
+        is pinned against a concurrent change for the open
+
+        @param dir the directory of the file
+        @param flags O_WRONLY or O_RDWR
+        @param mode the mode of the file, to which the umask is applied
+        @param cs the encoding of the file, or nullptr to keep the current one
+        @param xsink for exceptions: FILE-OPEN2-ERROR, UNNAMED-FILE-UNSUPPORTED or a denial of the policy
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int openUnnamed(const char* dir, int flags, int mode, const QoreEncoding* cs, ExceptionSink* xsink);
+
+    //! gives the unnamed file opened with openUnnamed() a name, which must not exist (qore#8259)
+    /** The link is made atomically and never replaces an entry at the path (\c PATH-EXISTS-ERROR); the sandbox
+        filesystem policy must allow creating and writing the path, whose directory is pinned against a concurrent
+        change for the link
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int linkUnnamed(const char* path, ExceptionSink* xsink);
+
+    //! changes the mode of the open file (fchmod(); qore#8259)
+    /** Under a sandbox filesystem policy, the file must have a name that the policy allows writing, and the file that
+        the descriptor refers to must be one that the policy allows writing (q_check_opened_file_policy()), or it must
+        be an unnamed file that the code could link (checkUnnamedPolicy()); a file without either (a standard stream,
+        also one that another file was redirected to) is refused
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int chmod(int mode, ExceptionSink* xsink);
+
+    //! checks that the sandbox filesystem policy in force allows changing the attributes of the open file
+    /** For File::chmod() and File::chown(), which change the file that the descriptor refers to (qore#8259): the file
+        must have a name that the policy allows writing, and the file that the descriptor refers to must be one that
+        the policy allows writing (q_check_opened_file_policy()), or it must be an unnamed file without a name, also
+        none given through another object that shares its descriptor, that the code could link
+        (checkUnnamedPolicy()); a file without either (a standard stream, also one that another file was
+        redirected to) is refused.  Nothing is checked without a policy; must be called with the lock held
+
+        @param what the action, for the message (ex: \c "change the mode of")
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int checkAttributeChangePolicy(const char* what, ExceptionSink* xsink) const;
+
+    //! checks that code governed by a sandbox filesystem policy may act on the unnamed file (qore#8259)
+    /** The unnamed file must have been created by code that a policy governed, in a directory where the policy in
+        force now allows creating and writing files; must be called with the lock held
+
+        @param what the action, for the message (ex: \c "link the unnamed file to '/x'")
+
+        @return 0 for OK, -1 if an exception has been raised
+    */
+    DLLLOCAL int checkUnnamedPolicy(QoreSandboxManager& smgr, const char* what, ExceptionSink* xsink) const;
 
     DLLLOCAL int open(const char* fn, int flags, int mode, const QoreEncoding* cs, ExceptionSink* xsink = nullptr) {
         if (!fn || special_file)
@@ -622,7 +890,8 @@ struct qore_qf_private {
     //! reads up to @p bs bytes; the lock must be held
     /** Waits for data when the descriptor is nonblocking and has none (see qore_fd_wait_ready()): the file's reads
         are blocking, also when another holder of its open file description (an embedded runtime, a parent process)
-        has set \c O_NONBLOCK on it.
+        has set \c O_NONBLOCK on it.  On Darwin, a named pipe or a socket is read once it is readable (see
+        read_wait), so that the read cannot miss the end of the input.
 
         @param buf the buffer for the data
         @param bs the size of the buffer
@@ -635,6 +904,17 @@ struct qore_qf_private {
     DLLLOCAL ssize_t read(void* buf, size_t bs, ExceptionSink* xsink) const {
         // must be called with the lock held
         assert(m.trylock());
+
+#ifdef DARWIN
+        // a named pipe or a socket is read once it is readable, so that the read sees the end of the input
+        // (see read_wait)
+        if (read_wait && needsReadWait() && bs) {
+            int ready = waitReadable(xsink);
+            if (ready <= 0) {
+                return ready;
+            }
+        }
+#endif
 
         ssize_t rc;
         while (true) {
@@ -688,6 +968,50 @@ struct qore_qf_private {
         }
 #endif
     }
+
+    //! forgets whether read() waits for the descriptor (see read_wait); call when the descriptor changes
+    DLLLOCAL void resetReadWait() const {
+#ifdef DARWIN
+        read_wait = -1;
+#endif
+    }
+
+#ifdef DARWIN
+    //! returns true if read() waits for the descriptor to be readable before it reads it (see read_wait); the lock
+    //! must be held
+    /** The kind of the descriptor is found out at the first read after it changed (see classifyReadWait()); read()
+        checks the flag for zero first, so that a read of a regular file costs only that check
+    */
+    DLLLOCAL bool needsReadWait() const {
+        if (read_wait < 0) {
+            return classifyReadWait();
+        }
+        return read_wait > 0;
+    }
+
+    //! finds out with fstat(2) whether read() waits for the descriptor (see read_wait) and returns the result; the
+    //! lock must be held
+    /** Out of line, so that the reads of a regular file do not pay for it.  If fstat(2) fails, false is returned and
+        the descriptor is checked again at the next read, whose error the read reports
+    */
+    DLLLOCAL __attribute__((noinline)) bool classifyReadWait() const;
+
+    //! waits until a read of the descriptor, a named pipe or a socket, returns at once (see read_wait); the lock must
+    //! be held
+    /** Waits as readData() does: with select(2) for a named pipe, which reports its end, and with the thread's
+        cancellation and its Program's interruption if @p xsink is given (see qore_fd_wait_ready()).  At the end of a
+        named pipe that a read has returned (see fifo_end_read), the end is returned again unless the pipe has data at
+        once, as readData() does; a nonblocking descriptor is then read at once, as the read tells the end from a new
+        writer.
+
+        @param xsink for the exception raised when the thread is cancelled or its Program is interrupted while waiting;
+        if nullptr, the wait cannot be cancelled
+
+        @return 1 if the descriptor can be read, 0 if the end of the pipe is returned again, -1 for an error, with
+        \c errno set, or with an exception raised in @p xsink
+    */
+    DLLLOCAL __attribute__((noinline)) int waitReadable(ExceptionSink* xsink) const;
+#endif
 
 #ifdef DARWIN
     //! Returns 1 if a read with a wait at the end of a named pipe returns now, 0 if it returns the end, -1 for an error
@@ -1483,13 +1807,21 @@ struct qore_qf_private {
             return -1;
         }
 
-        int rc = fd;
         // special files (stdout/stderr/stdin) are never closed, so they are not detached either: the object keeps its
-        // descriptor and stays open; any other file (an end of File::getPipe() included) is left closed and without a
-        // descriptor, so it can never close the descriptor the caller now owns, and a second call returns -1
-        if (!special_file || owned_special) {
-            close_intern(true);
+        // descriptor and stays open
+        if (isStandardStream()) {
+            return fd;
         }
+        // a descriptor that is or shares the open file description of a standard stream is not handed over for code
+        // that the standard-stream rule restricts: the owner of a detached descriptor acts on it outside the checks of
+        // the File (qore#8347); the object is left unchanged
+        if (refersToStandardStream() && callerRestrictedForStandardStreams()) {
+            return -1;
+        }
+        int rc = fd;
+        // any other file (an end of File::getPipe() included) is left closed and without a descriptor, so it can never
+        // close the descriptor the caller now owns, and a second call returns -1
+        close_intern(true);
         return rc;
     }
 
@@ -1706,5 +2038,12 @@ struct qore_qf_private {
 
     DLLLOCAL QoreObject* startPollRead(ExceptionSink* xsink, QoreObject* self, const char* path, int64 to_read);
 };
+
+//! the private data visitor of the File and ReadOnlyFile classes (qore#7848)
+DLLLOCAL QoreListNode* qore_file_check_values(AbstractPrivateData* pd);
+
+//! the private data visitor of the AbstractPollableIoObjectBase class: the values of a File, refused for any other
+//! private data (qore#7848)
+DLLLOCAL QoreListNode* qore_pollable_base_check_values(AbstractPrivateData* pd);
 
 #endif

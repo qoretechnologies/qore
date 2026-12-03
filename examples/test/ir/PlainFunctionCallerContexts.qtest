@@ -101,11 +101,25 @@ for (int i = 0; i < 3; ++i) {
             + (map quote($1), args).join(" ");
     }
 
+    #! runs a command in its default environment with the given prefix and checks that it succeeds; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
     private string run(list<string> args, string prefix = "") {
-        int status;
-        string output = backquote(command(args, prefix) + " 2>&1", \status);
-        assertEq(0, status, output);
-        return output;
+        return runCommand(args, prefix).out;
+    }
+
+    #! runs a program like run() and checks that it writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(args, prefix), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
     }
 
     #! runs qore in an execution mode with native compilation traced and checked (ExecModeHarness)
@@ -125,7 +139,7 @@ for (int i = 0; i < 3; ++i) {
 
     private string getExpected(string source) {
         if (!expected{source}) {
-            expected{source} = run((qore, "--exec-mode=ast", source));
+            expected{source} = runProgram((qore, "--exec-mode=ast", source));
         }
         return expected{source};
     }
@@ -166,7 +180,7 @@ for (int i = 0; i < 3; ++i) {
             string exp = getExpected(source);
             string name = basename(source);
             foreach string mode in (("ir", "jit", "tiered")) {
-                assertEq(exp, run((qore, "--exec-mode=" + mode, source)), name + " " + mode);
+                assertEq(exp, runProgram((qore, "--exec-mode=" + mode, source)), name + " " + mode);
                 assertEq(exp, runMode((qore, "--exec-mode=" + mode, source)),
                     name + " " + mode + " (synchronous compilation)");
             }
@@ -185,7 +199,7 @@ for (int i = 0; i < 3; ++i) {
                 foreach string level in (("-O0", "-O3")) {
                     string executable = dir.path + "/fixture";
                     run((qcc, level, "-o", executable, source), prefix);
-                    assertEq(exp, run((executable,)), name + " " + prefix + level);
+                    assertEq(exp, runProgram((executable,)), name + " " + prefix + level);
                 }
             }
         }
@@ -197,13 +211,13 @@ for (int i = 0; i < 3; ++i) {
         write(dir.path + "/run-source.qr", "%requires ./CallerContextMod.qm\n" + Driver);
         write(dir.path + "/run-qmod.qr", "%requires ./CallerContextMod.qmod\n" + Driver);
         foreach string mode in (ExecModeHarness::ExecModes) {
-            assertEq(ModuleExpected, run((qore, "--exec-mode=" + mode, dir.path + "/run-source.qr")),
+            assertEq(ModuleExpected, runProgram((qore, "--exec-mode=" + mode, dir.path + "/run-source.qr")),
                 "source module " + mode);
         }
         foreach string level in (("-O0", "-O3")) {
             run((qcc, level, "-m", dir.path + "/CallerContextMod.qm", "-o", dir.path + "/CallerContextMod.qmod"));
             foreach string mode in (ExecModeHarness::ExecModes) {
-                assertEq(ModuleExpected, run((qore, "--exec-mode=" + mode, dir.path + "/run-qmod.qr")),
+                assertEq(ModuleExpected, runProgram((qore, "--exec-mode=" + mode, dir.path + "/run-qmod.qr")),
                     "compiled module " + level + " " + mode);
             }
             unlink(dir.path + "/CallerContextMod.qmod");

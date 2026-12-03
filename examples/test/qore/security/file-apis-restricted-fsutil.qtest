@@ -1,0 +1,452 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Diff
+%requires QoreHistory
+%requires DataProvider
+%requires FileDataProvider
+
+%exec-class FileApisRestrictedFsUtilTest
+
+#! Tests that the library functions that read, write, create or remove files at a path that their caller gives refuse
+#! a caller restricted from the file system (qore#6980, part 2: FsUtil, Diff, QoreHistory)
+/** Code restricted from the file system by a parse option (PO_NO_FILESYSTEM) is refused with PERMISSION-DENIED before
+    any file is used, also when unrestricted code loaded the module first (this test); code that a sandbox governs is
+    refused by the sandbox's file-system policy; an unrestricted caller is not refused.  The temporary directory and
+    file of an object that the host created are removed when restricted code releases the object.
+*/
+class FileApisRestrictedFsUtilTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Source = "%modern
+%requires DataProvider
+%requires FileDataProvider
+%requires FsUtil
+%requires Diff
+%requires QoreHistory
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub call(string name, softlist<auto> args) {
+    return run(sub () { call_function_args(name, args); });
+}
+# the result of same_file()
+string sub same(string path1, string path2) {
+    try {
+        return call_function(\"same_file\", path1, path2) ? \"same\" : \"different\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub history_load(History h, string path) {
+    return run(sub () { h.load(path); });
+}
+string sub history_save(History h, string path) {
+    return run(sub () { h.save(path); });
+}
+string sub history_new_load(string path) {
+    return run(sub () { History h(); h.load(path); });
+}
+# a request of a child of a provider that the host lent
+string sub lent_child(AbstractDataProvider dp, string child, hash<auto> req) {
+    return run(sub () { dp.getChildProviderEx(child).doRequest(req); });
+}
+string sub new_obj(string cls) {
+    return run(sub () { create_object(cls); });
+}
+# changes the path of an object that the host lent and releases it
+nothing sub release_changed(object o, string path) {
+    o.path = path;
+    delete o;
+}
+string sub copy_obj(object o) {
+    return run(sub () { object c = o.copy(); });
+}
+# releases the last reference of an object
+nothing sub release(object o) {
+    delete o;
+}
+";
+
+        #! the code that only a Program restricted by parse options can parse: a sandboxed class cannot use the
+        #! private members of a trusted class at all
+        const TamperSource = "
+# changes the root and the read-only flag of a provider that the host lent (a subclass can write the private members
+# of an object of its class hierarchy, qore#8007), and deletes a file through it
+class Tamper inherits FileDataProvider::FileDataProvider {
+    static string tamper(FileDataProvider::FileDataProvider dp, string path) {
+        try {
+            dp.root = \"/\";
+            dp.readonly = False;
+        } catch (hash<ExceptionInfo> ex) {
+            # the write is refused
+        }
+        return run(sub () { dp.getChildProviderEx(\"delete\").doRequest({\"path\": path}); });
+    }
+
+    # changes the root, the lock and the read-only flag, and makes a request of a child
+    static string tamperOp(FileDataProvider::FileDataProvider dp, string child, hash<auto> req) {
+        try {
+            dp.root = \"/\";
+            dp.lock = False;
+            dp.readonly = False;
+        } catch (hash<ExceptionInfo> ex) {
+            # the write is refused
+        }
+        return run(sub () { dp.getChildProviderEx(child).doRequest(req); });
+    }
+}
+# changes the root of a provider that the host lent, and returns the link target of an entry of its listing
+# (a subclass of the list provider's class changes the root of the list provider that the lent provider gives it)
+class TamperList inherits FileDataProvider::FileListDataProvider {
+    static string tamperList(FileDataProvider::FileDataProvider dp, string path, string name) {
+        FileDataProvider::FileListDataProvider child = dp.getChildProviderEx(\"list\");
+        try {
+            child.root = \"/\";
+        } catch (hash<ExceptionInfo> ex) {
+            # the write is refused
+        }
+        try {
+            auto rv = child.doRequest({\"path\": path});
+            foreach hash<auto> e in (rv) {
+                if (e.name == name) {
+                    return exists e.link ? e.link : \"no target\";
+                }
+            }
+            return \"not listed\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+string sub tamper_list(FileDataProvider::FileDataProvider dp, string path, string name) {
+    return TamperList::tamperList(dp, path, name);
+}
+string sub tamper_op(FileDataProvider::FileDataProvider dp, string child, hash<auto> req) {
+    return Tamper::tamperOp(dp, child, req);
+}
+string sub tamper(FileDataProvider::FileDataProvider dp, string path) {
+    return Tamper::tamper(dp, path);
+}
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-6980-fsutil-");
+    }
+
+    constructor() : QUnit::Test("FileApisRestrictedFsUtil", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("FsUtil, " + m, sub () { fsUtilTest(m); });
+            addTestCase("Diff and QoreHistory, " + m, sub () { otherTest(m); });
+            addTestCase("objects of the host released by restricted code, " + m, sub () { releaseTest(m); });
+            addTestCase("library code with the paths of the host, " + m, sub () { lentTest(m); });
+            addTestCase("references are refused when parsed, " + m, sub () { parseTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! writes a file with the given content
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+    }
+
+    #! the calls of the functions with paths of the given directory: [function, arguments, the path that stays]
+    private list<list<auto>> getCalls(string dir) {
+        string file = dir + "/file";
+        string other = dir + "/other";
+        string tree = dir + "/tree";
+        string dest = dir + "/dest";
+        return (
+            ("path_exists", (file,), file),
+            ("make_tmp_dir", (NOTHING, NOTHING, dir), NOTHING),
+            ("make_tmp_dir", (), NOTHING),
+            ("make_tmp_file", (NOTHING, NOTHING, dir), NOTHING),
+            ("make_tmp_file", (), NOTHING),
+            ("remove_file", (file,), file),
+            ("remove_tree", (tree,), tree),
+            ("remove_path", (file,), file),
+            ("same_file", (file, other), file),
+            ("copy_file", (file, dest), file),
+            ("copy_tree", (tree, dest), tree),
+            ("copy_path", (file, dest), file),
+            ("merge_tree", (tree, dest), tree),
+            ("move_path", (file, dest), file),
+            ("merge_path", (file, dest), file),
+            ("copy_dir_structure", (tree, dest), tree),
+            ("create_file_no_replace", (dest, sub (File f) { f.write("data"); }), NOTHING),
+        );
+    }
+
+    #! creates the files of a case in a new directory
+    private string setUp(string name) {
+        string dir = tmp.path + "/" + name;
+        mkdir(dir);
+        FileApisRestrictedFsUtilTest::writeFile(dir + "/file", "data");
+        FileApisRestrictedFsUtilTest::writeFile(dir + "/other", "other");
+        mkdir(dir + "/tree");
+        FileApisRestrictedFsUtilTest::writeFile(dir + "/tree/f", "f");
+        return dir;
+    }
+
+    private fsUtilTest(string mode) {
+        foreach string kind in (("nofs", "sandbox", "unrestricted")) {
+            Program p = getProgram(kind, mode);
+            int count = getCalls("").size();
+            for (int n = 0; n < count; ++n) {
+                string dir = setUp(sprintf("%s-%s-%d", kind, mode, n));
+                list<auto> call = getCalls(dir)[n];
+                # an unrestricted caller would create a temporary file or directory in the system's location
+                if (kind == "unrestricted" && call[0] =~ /^make_tmp_/ && !call[1]) {
+                    continue;
+                }
+                string desc = sprintf("%s %s %s", kind, call[0], mode);
+                string rv = p.callFunction("call", call[0], call[1]);
+                switch (kind) {
+                    case "nofs":
+                        # the functions are in the FILESYSTEM domain: refused at run time through call_function()
+                        assertEq("INVALID-FUNCTION-ACCESS", rv, desc);
+                        break;
+                    case "sandbox":
+                        if (call[0] == "same_file") {
+                            # same_file() ignores the errors of its stats by default: the stats that the sandbox's
+                            # policy refuses tell nothing, the files are not the same
+                            assertEq("different", p.callFunction("same", call[1][0], call[1][0]), desc);
+                            break;
+                        }
+                        # the sandbox's policy refuses the file, with the error of the operation
+                        assertNeq("ok", rv, desc);
+                        assertNeq("INVALID-FUNCTION-ACCESS", rv, desc);
+                        break;
+                    default:
+                        assertEq("ok", rv, desc);
+                        break;
+                }
+                if (kind != "unrestricted") {
+                    # nothing was changed
+                    if (call[2]) {
+                        assertTrue(path_exists(call[2]), desc + ": kept");
+                    }
+                    assertFalse(path_exists(dir + "/dest"), desc + ": nothing created");
+                    Dir d();
+                    d.chdir(dir);
+                    list<string> names = sort(d.listNames());
+                    assertEq(("file", "other", "tree"), names, desc + ": no new files");
+                }
+            }
+        }
+    }
+
+    private otherTest(string mode) {
+        string dir = setUp("other-" + mode);
+        string hist = dir + "/history";
+        FileApisRestrictedFsUtilTest::writeFile(hist, "one\ntwo\n");
+
+        Program nofs = getProgram("nofs", mode);
+        assertEq("INVALID-FUNCTION-ACCESS", nofs.callFunction("call", "diff_files", (dir + "/file", dir + "/other")),
+            "nofs diff_files " + mode);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("history_new_load", hist), "nofs history load " + mode);
+        # a history that the host loaded keeps its entries when it is refused
+        History h();
+        h.load(hist);
+        int entries = h.size();
+        assertEq(2, entries, "the host's history " + mode);
+        assertEq("PERMISSION-DENIED", nofs.callFunction("history_load", h, hist), "nofs lent history load " + mode);
+        assertEq(entries, h.size(), "nofs lent history: kept " + mode);
+        string saved = dir + "/saved";
+        assertEq("PERMISSION-DENIED", nofs.callFunction("history_save", h, saved), "nofs lent history save " + mode);
+        assertFalse(path_exists(saved), "nofs lent history: nothing written " + mode);
+
+        Program unr = getProgram("unrestricted", mode);
+        assertEq("ok", unr.callFunction("call", "diff_files", (dir + "/file", dir + "/other")),
+            "unrestricted diff_files " + mode);
+        assertEq("ok", unr.callFunction("history_save", h, saved), "unrestricted history save " + mode);
+        assertTrue(path_exists(saved), "unrestricted history: written " + mode);
+    }
+
+    private releaseTest(string mode) {
+        Program nofs = getProgram("nofs", mode);
+        # the object removes only what it created, whatever its path is changed to
+        {
+            string keep = tmp.path + "/keep-" + mode;
+            FileApisRestrictedFsUtilTest::writeFile(keep, "keep");
+            TmpFile f("qore-6980-release-", NOTHING, tmp.path);
+            string path = f.path;
+            nofs.callFunction("release_changed", remove f, keep);
+            assertTrue(path_exists(keep), "the changed path is kept " + mode);
+            assertFalse(path_exists(path), "the created file is removed " + mode);
+            TmpDir d("qore-6980-release-", NOTHING, tmp.path);
+            path = d.path;
+            nofs.callFunction("release_changed", remove d, tmp.path);
+            assertTrue(path_exists(tmp.path), "the changed directory is kept " + mode);
+            assertFalse(path_exists(path), "the created directory is removed " + mode);
+        }
+        # and cannot be copied
+        {
+            TmpFile f("qore-6980-copy-", NOTHING, tmp.path);
+            assertEq("TMPFILE-COPY-ERROR", nofs.callFunction("copy_obj", f), "TmpFile copy " + mode);
+            TmpDir d("qore-6980-copy-", NOTHING, tmp.path);
+            assertEq("TMPDIR-COPY-ERROR", nofs.callFunction("copy_obj", d), "TmpDir copy " + mode);
+        }
+        {
+            TmpDir d("qore-6980-release-", NOTHING, tmp.path);
+            string path = d.path;
+            nofs.callFunction("release", remove d);
+            assertFalse(path_exists(path), "the host's directory is removed " + mode);
+        }
+        {
+            TmpFile f("qore-6980-release-", NOTHING, tmp.path);
+            string path = f.path;
+            nofs.callFunction("release", remove f);
+            assertFalse(path_exists(path), "the host's file is removed " + mode);
+        }
+    }
+
+    #! A file provider confined by the host to a root uses FsUtil with the host's access for the code that it is lent
+    #! to; restricted code cannot create a temporary directory or file itself
+    private lentTest(string mode) {
+        string dir = setUp("lent-" + mode);
+        Program nofs = getProgram("nofs", mode);
+        AbstractDataProvider dp = new FileDataProvider({"root": dir});
+        assertEq("ok", nofs.callFunction("lent_child", dp, "copy", {"source": dir + "/file", "target": dir + "/copy"}),
+            "lent confined copy " + mode);
+        assertEq("data", ReadOnlyFile::readTextFile(dir + "/copy"), "lent confined copy: copied " + mode);
+        assertEq("ok", nofs.callFunction("lent_child", dp, "move", {"source": dir + "/copy", "target": dir + "/moved"}),
+            "lent confined move " + mode);
+        assertFalse(path_exists(dir + "/copy"), "lent confined move: moved " + mode);
+        assertEq("ok", nofs.callFunction("lent_child", dp, "delete", {"path": dir + "/moved"}),
+            "lent confined delete " + mode);
+        assertFalse(path_exists(dir + "/moved"), "lent confined delete: deleted " + mode);
+        # outside the root
+        FileApisRestrictedFsUtilTest::writeFile(tmp.path + "/outside-" + mode, "keep");
+        assertEq("SANDBOX-ERROR", nofs.callFunction("lent_child", dp, "delete",
+            {"path": tmp.path + "/outside-" + mode}), "lent confined delete outside the root " + mode);
+        assertTrue(path_exists(tmp.path + "/outside-" + mode), "lent confined delete outside the root: kept " + mode);
+        # the root and the read-only flag that restricted code sets on the provider do not count: the operation is
+        # confined to the root that the creator gave it
+        # the path is checked against the root that the provider had when it was confined, before anything about it
+        # is read
+        assertEq("SANDBOX-ERROR", nofs.callFunction("tamper", dp, tmp.path + "/outside-" + mode),
+            "tampered provider " + mode);
+        assertTrue(path_exists(tmp.path + "/outside-" + mode), "tampered provider: kept " + mode);
+        {
+            AbstractDataProvider ro = new FileDataProvider({"root": dir, "readonly": True});
+            FileApisRestrictedFsUtilTest::writeFile(dir + "/ro", "ro");
+            assertEq("READONLY-ERROR", nofs.callFunction("lent_child", ro, "delete", {"path": dir + "/ro"}),
+                "read-only confined delete " + mode);
+            assertNeq("ok", nofs.callFunction("tamper", ro, dir + "/ro"), "tampered read-only provider " + mode);
+            assertTrue(path_exists(dir + "/ro"), "tampered read-only provider: kept " + mode);
+        }
+        # every action of a confined provider uses the root and the flags that it had when it was confined, whatever
+        # restricted code changes them to (qore#8007): for code restricted from the file system and from external
+        # information
+        string outside = tmp.path + "/outside-" + mode;
+        foreach string kind in (("nofs", "noext")) {
+            Program bp = getProgram(kind, mode);
+            string k = kind + " " + mode;
+            AbstractDataProvider tdp = new FileDataProvider({"root": dir});
+            assertEq("SANDBOX-ERROR", bp.callFunction("tamper_op", tdp, "get", {"path": outside}), "tampered get " + k);
+            assertEq("SANDBOX-ERROR", bp.callFunction("tamper_op", tdp, "stat", {"path": outside}),
+                "tampered stat " + k);
+            assertEq("SANDBOX-ERROR", bp.callFunction("tamper_op", tdp, "list", {"path": tmp.path}),
+                "tampered list " + k);
+            assertEq("SANDBOX-ERROR", bp.callFunction("tamper_op", tdp, "create", {"path": outside + "-new",
+                "data": "x"}), "tampered create " + k);
+            assertFalse(path_exists(outside + "-new"), "tampered create: nothing created " + k);
+            assertEq("SANDBOX-ERROR", bp.callFunction("tamper_op", tdp, "mkdir", {"path": outside + "-dir"}),
+                "tampered mkdir " + k);
+            assertFalse(path_exists(outside + "-dir"), "tampered mkdir: nothing created " + k);
+            # a read-only provider stays read-only
+            AbstractDataProvider rdp = new FileDataProvider({"root": dir, "readonly": True});
+            assertEq("READONLY-ERROR", bp.callFunction("tamper_op", rdp, "create", {"path": dir + "/ro-new",
+                "data": "x"}), "tampered read-only create " + k);
+            assertFalse(path_exists(dir + "/ro-new"), "tampered read-only create: nothing created " + k);
+        }
+
+        # a symbolic link in the root whose relative target leads above the root directory and back into it names the
+        # root directory: it is listed without its target for code restricted from external information, whatever
+        # root that code sets on the provider (qore#7954, qore#8007)
+        {
+            string ldir = dir + "/links";
+            mkdir(ldir);
+            symlink("../../" + basename(dir) + "/file", ldir + "/climb");
+            AbstractDataProvider ldp = new FileDataProvider({"root": dir});
+            assertEq("no target", getProgram("noext", mode).callFunction("tamper_list", ldp, ldir, "climb"),
+                "tampered listing: a target that names the root directory is not given " + mode);
+        }
+
+        # a sandboxed caller restricted from the file system keeps its sandbox: the capability is not used
+        Program sbx_nofs = getProgram("sandbox-nofs", mode);
+        assertNeq("ok", sbx_nofs.callFunction("lent_child", dp, "copy", {"source": dir + "/file",
+            "target": dir + "/sbx-copy"}), "sandboxed restricted caller " + mode);
+        assertFalse(path_exists(dir + "/sbx-copy"), "sandboxed restricted caller: nothing copied " + mode);
+
+        # restricted code cannot create a temporary directory or file
+        # TmpDir is a Dir: the class is refused
+        assertEq("CREATE-OBJECT-ERROR", nofs.callFunction("new_obj", "TmpDir"), "nofs TmpDir " + mode);
+        assertEq("INVALID-FUNCTION-ACCESS", nofs.callFunction("new_obj", "TmpFile"), "nofs TmpFile " + mode);
+    }
+
+    #! Code restricted from the file system cannot reference the functions: refused when its code is parsed
+    private parseTest(string mode) {
+        foreach string f in (("copy_path(\"a\", \"b\")", "remove_file(\"a\")", "make_tmp_dir()",
+                "diff_files(\"a\", \"b\")", "code c = \\copy_file()")) {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+            p.setExecMode(Modes{mode});
+            assertThrows("PARSE-EXCEPTION", "functional domain: FILESYSTEM", \p.parse(),
+                ("%requires FsUtil\n%requires Diff\nsub f() { " + f + "; }", "nofs-parse"), f + " " + mode);
+        }
+    }
+
+    #! returns a Program of the given kind
+    private Program getProgram(string kind, string mode) {
+        Program p;
+        switch (kind) {
+            case "nofs":
+                p = new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+                break;
+            case "sandbox": {
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(False);
+                p = new Program(PO_NEW_STYLE);
+                p.setSandboxManager(sm);
+                break;
+            }
+            case "noext":
+                p = new Program(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+                break;
+            case "sandbox-nofs": {
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(False);
+                p = new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+                p.setSandboxManager(sm);
+                break;
+            }
+            default:
+                p = new Program(PO_NEW_STYLE);
+                break;
+        }
+        p.setExecMode(Modes{mode});
+        p.parse(Source + (kind == "nofs" || kind == "noext" ? TamperSource : ""), kind);
+        return p;
+    }
+}

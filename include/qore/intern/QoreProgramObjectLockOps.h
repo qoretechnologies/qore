@@ -479,6 +479,14 @@ public:
         return trywrlockImpl(b);
     }
 
+#ifdef DEBUG
+    //! returns true if the current thread holds the write lock; for tests (qore#7876)
+    DLLLOCAL static bool writeLockedByCurrentThreadImpl(const QoreVarRWLock* b);
+    DLLLOCAL bool writeLockedByCurrentThread() const {
+        return writeLockedByCurrentThreadImpl(b);
+    }
+#endif
+
     //! grabs the read lock
     DLLLOCAL static void rdlockImpl(QoreVarRWLock* b);
     DLLLOCAL void rdlock() {

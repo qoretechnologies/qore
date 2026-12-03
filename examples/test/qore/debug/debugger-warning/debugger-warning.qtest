@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class DebuggerWarningTest
+
+#! a debugger gets the warnings of the runtime about its Programs with DebugProgram::onWarning() (qore#7789)
+/** The warning that a debugger is attached while AOT code compiled without qcc -g is loaded is given once for the
+    Program: in addProgram(), in its thread, when the Program has such code; at the next debugger event of the
+    Program, in the thread of the event, for code that is registered while the debugger is attached; not when the
+    debugger is removed first, and then at the next attach.  The default implementation writes it to stderr, as before; an exception of the
+    debugger's onWarning() is raised by addProgram() and discarded at an event.  warning-child.qr records the code with
+    a debug hook in each execution mode, and a qcc executable registers its own code
+*/
+class DebuggerWarningTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+
+        #! the output of each scenario of warning-child.qr
+        const Expected = {
+            "attach": "added: 1 [AOT-CODE-WITHOUT-DEBUGGING bin-a own this]\n"
+                "added again: 1 [AOT-CODE-WITHOUT-DEBUGGING bin-a own this]\n"
+                "attached again: 1 [AOT-CODE-WITHOUT-DEBUGGING bin-a own this]\n",
+            "pending": "added: 0\nnoted: 0\nevent: 1 in the thread of the event\nnoted again: 1\n",
+            "detach": "removed: 0\nattached again: 1 [AOT-CODE-WITHOUT-DEBUGGING bin-d own this]\n",
+            # stderr after stdout: the warning is written to stderr
+            "default": "default: done\n"
+                "warning: a debugger is attached while code compiled without debugging (qcc -g) is loaded "
+                "(bin-s): calls in it may give no entry/exit events, and some of its functions cannot be stepped\n",
+            "exception-attach": "attach: WARNING-HANDLER-ERROR\n"
+                "warned: 1 [AOT-CODE-WITHOUT-DEBUGGING bin-x own this]\n",
+            "exception-event": "event: done\nwarned: 1\n",
+        };
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string prefix;
+        string child = normalize_dir(get_script_dir()) + "/warning-child.qr";
+    }
+
+    constructor() : QUnit::Test("DebuggerWarningTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        addTestCase("the warning in every execution mode", \modesTest());
+        addTestCase("the code of a qcc executable", \executableTest());
+        set_return_value(main());
+    }
+
+    #! each scenario in each execution mode gives the same output, with stderr after stdout
+    modesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_note_aot_code_without_debugging() is only in debug builds of the library");
+        }
+        foreach string mode in (Modes) {
+            foreach hash<auto> s in (Expected.pairIterator()) {
+                string out = run(sprintf("%s --exec-mode=%s %s %s", quote(qore_bin), mode, quote(child), s.key));
+                assertEq(s.value, out, sprintf("%s, %s", mode, s.key));
+            }
+        }
+    }
+
+    #! an executable compiled without -g has its code registered into its own Program, which gives the warning at the
+    #! attach; with -g, none
+    executableTest() {
+        if (!qcc_bin) {
+            testSkip("no qcc");
+        }
+        TmpDir tmp("qore-debugger-warning-");
+        foreach string opts in (("-O0", "-O3")) {
+            string without = compile(tmp.path, "without" + opts, opts);
+            assertEq("executable: 1 [AOT-CODE-WITHOUT-DEBUGGING labelled -g]\n",
+                run(quote(without) + " -b executable"), opts + " without -g");
+            string with = compile(tmp.path, "with" + opts, opts + " -g");
+            assertEq("executable: 0\n", run(quote(with) + " -b executable"), opts + " -g");
+        }
+    }
+
+    private string compile(string dir, string name, string opts) {
+        string exe = dir + DirSep + name;
+        run(quote(qcc_bin) + " " + opts + " -o " + quote(exe) + " " + quote(child));
+        assertTrue(is_file(exe), name + ": qcc produced the executable");
+        return exe;
+    }
+
+    #! runs a command and returns its output with stderr after stdout
+    private string run(string command) {
+        return ExecModeHarness::run_any(prefix + command);
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

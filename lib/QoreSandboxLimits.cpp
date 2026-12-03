@@ -34,6 +34,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreSandboxLimits.h"
+#include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreForkHandlers.h"
@@ -109,17 +110,14 @@ void QoreThreadCpuClock::release() {
 #endif
 }
 
-//! The process-wide thread that expires call budgets
-/** It waits on a condition for the earliest event of any budget: a wall-time deadline, or the earliest point at which
-    the CPU time of a call could be used up (the remaining CPU time divided by the number of its threads); a new
-    earliest event signals it, so there is no polling interval.  At a CPU check it measures the CPU time of the
-    call's threads and either expires the budget or schedules the next check.
-
-    The lock is a leaf: nothing else is acquired while it is held (expiry releases it before it takes the thread
-    list lock).  Started on the first timed call, stopped by qore_cleanup(), and started again on demand in a child
-    created with fork(), like the condition waker.
+//! Attaches and detaches the threads of timed call budgets with the process-wide watchdog (QoreWatchdog)
+/** The watchdog handles a budget's events: a wall-time deadline, or the earliest point at which the CPU time of a call
+    could be used up (the remaining CPU time divided by the number of its threads).  At a CPU check it measures the CPU
+    time of the call's threads and either expires the budget or schedules the next check (see
+    QoreSandboxCallBudget::onEvent()).  Everything here is done with the watchdog lock held, which is a leaf: expiry
+    sets the threads' bits in QoreSandboxCallBudget::fireEvent(), after the lock has been released.
 */
-class QoreSandboxWatchdog {
+class QoreSandboxBudgetTimer {
 public:
     //! the result of attaching a thread
     enum AttachResult {
@@ -131,18 +129,13 @@ public:
         NO_CPU_CLOCK = -2,
     };
 
-    ~QoreSandboxWatchdog() {
-        // qore_cleanup() stops the thread; this covers a host that reaches static destruction without it
-        stop();
-    }
-
     //! Attaches the current thread to a timed budget and schedules the budget's next event
     /** @param first true for the thread that starts the call, whose budget is not scheduled yet
     */
-    AttachResult attach(QoreSandboxCallBudget* budget, int tid, bool first) {
+    static AttachResult attach(QoreSandboxCallBudget* budget, int tid, bool first) {
         assert(budget->isTimed());
-        AutoLocker al(lck);
-        if (ensureStarted()) {
+        AutoLocker al(qore_watchdog.lck);
+        if (qore_watchdog.ensureStartedLocked()) {
             return NO_RESOURCES;
         }
         for (auto& a : budget->attachments) {
@@ -181,7 +174,7 @@ public:
             // the call's events do not change
             return ATTACHED;
         }
-        if (schedule(budget, next)) {
+        if (qore_watchdog.scheduleLocked(budget, next)) {
             budget->attachments.back().clock.release();
             budget->attachments.pop_back();
             return NO_RESOURCES;
@@ -190,8 +183,8 @@ public:
     }
 
     //! Detaches the current thread from a timed budget; its CPU time is added to the budget's total
-    void detach(QoreSandboxCallBudget* budget, int tid) {
-        AutoLocker al(lck);
+    static void detach(QoreSandboxCallBudget* budget, int tid) {
+        AutoLocker al(qore_watchdog.lck);
         for (auto i = budget->attachments.begin(), e = budget->attachments.end(); i != e; ++i) {
             if (i->tid != tid) {
                 continue;
@@ -214,94 +207,20 @@ public:
 
 #ifdef DEBUG
     //! Returns the CPU time in nanoseconds that the threads of a budget have used (debug builds, for tests)
-    int64 dbgMeasure(const QoreSandboxCallBudget* budget) {
-        AutoLocker al(lck);
+    static int64 dbgMeasure(const QoreSandboxCallBudget* budget) {
+        AutoLocker al(qore_watchdog.lck);
         return measure(budget);
     }
 #endif
 
     //! Removes a budget whose last reference is gone from the event map
-    void unschedule(QoreSandboxCallBudget* budget) {
-        AutoLocker al(lck);
-        unscheduleIntern(budget);
+    static void unschedule(QoreSandboxCallBudget* budget) {
+        AutoLocker al(qore_watchdog.lck);
+        qore_watchdog.unscheduleLocked(budget);
         assert(budget->attachments.empty());
     }
 
-    void stop() {
-        {
-            AutoLocker al(lck);
-            if (!started || started_pid != getpid()) {
-                return;
-            }
-            stopping = true;
-            cond.signal();
-        }
-        int rc = pthread_join(native_id, nullptr);
-        if (rc) {
-            fprintf(stderr, "qore: cannot join the sandbox watchdog thread: %s\n", strerror(rc));
-            abort();
-        }
-        AutoLocker al(lck);
-        started = stopping = false;
-    }
-
-    //! Starts the thread in a child created with fork() if budgets are scheduled
-    void afterFork() {
-        AutoLocker al(lck);
-        if (!events.empty() && ensureStarted()) {
-            // the budgets of the forking thread cannot expire; the next timed call fails closed if the thread still
-            // cannot be started
-            fprintf(stderr, "qore: cannot start the sandbox watchdog thread in the child process: %s\n",
-                strerror(errno));
-        }
-    }
-
-    //! Makes the watchdog usable in the child after fork(), where its thread does not exist
-    /** The lock was acquired before fork(); the thread is started again when it is next needed
-    */
-    void forkChild() {
-        started = stopping = false;
-        qore_condition_ops(cond).reinitAfterFork();
-        // released, so that ThreadSanitizer sees the release (issue #6817)
-        lck.unlock();
-    }
-
-    QoreThreadLock lck;
-
-private:
-    QoreCondition cond;
-    //! the scheduled budgets by the time of their next event; no references are held (see QoreSandboxCallBudget)
-    std::multimap<int64, QoreSandboxCallBudget*> events;
-    pthread_t native_id{};
-    pid_t started_pid = 0;
-    bool started = false;
-    bool stopping = false;
-
-    //! Starts the thread in this process if it is not running; lck must be held; returns -1 with errno set on error
-    int ensureStarted() {
-        pid_t pid = getpid();
-        if (started && started_pid == pid) {
-            return 0;
-        }
-        // the thread is not started again once qore_cleanup() has stopped it for good: nothing would stop it then, so
-        // a limit that would need it cannot be enforced (qore#6045)
-        if (qore_thread_start_closed.load(std::memory_order_acquire)) {
-            errno = EAGAIN;
-            return -1;
-        }
-        // after fork() the thread does not exist in this process
-        started = stopping = false;
-        int rc = pthread_create(&native_id, nullptr, entry, this);
-        if (rc) {
-            errno = rc;
-            return -1;
-        }
-        started = true;
-        started_pid = pid;
-        return 0;
-    }
-
-    //! Returns the CPU time in nanoseconds that the budget's threads have used; lck must be held
+    //! Returns the CPU time in nanoseconds that the budget's threads have used; the watchdog lock must be held
     static int64 measure(const QoreSandboxCallBudget* budget) {
         int64 used = budget->cpu_used_ns;
         for (const auto& a : budget->attachments) {
@@ -314,7 +233,7 @@ private:
         return used;
     }
 
-    //! Returns the time of the budget's next event, or 0 if it has none; lck must be held
+    //! Returns the time of the budget's next event, or 0 if it has none; the watchdog lock must be held
     /** @param now the current monotonic time
         @param used the CPU time used by the budget's threads in nanoseconds
     */
@@ -330,149 +249,41 @@ private:
         }
         return next;
     }
+};
 
-    //! (Re)schedules the budget's next event; lck must be held; returns -1 if it cannot (nothing is changed)
-    int schedule(QoreSandboxCallBudget* budget, int64 next) {
-        if (budget->scheduled && budget->next_us == next) {
-            return 0;
+int64 QoreSandboxCallBudget::onEvent(int64 now) {
+    unsigned kind = 0;
+    if (limit_ms > 0 && deadline_us <= now) {
+        kind = QSB_LIMIT_WALL_TIME;
+    } else if (cpu_limit_ms > 0) {
+        int64 used = QoreSandboxBudgetTimer::measure(this);
+        if (used < cpu_limit_ms * 1000000LL) {
+            // not used up: check again at the earliest point it could be
+            return QoreSandboxBudgetTimer::nextEvent(this, now, used);
         }
-        if (!next) {
-            unscheduleIntern(budget);
-            return 0;
-        }
-        std::multimap<int64, QoreSandboxCallBudget*>::iterator pos;
-        try {
-            pos = events.emplace(next, budget);
-        } catch (std::bad_alloc&) {
-            return -1;
-        }
-        unscheduleIntern(budget);
-        budget->pos = pos;
-        budget->next_us = next;
-        budget->scheduled = true;
-        if (pos == events.begin()) {
-            // a new earliest event
-            cond.signal();
-        }
+        kind = QSB_LIMIT_CPU_TIME;
+    }
+    if (!kind) {
         return 0;
     }
-
-    void unscheduleIntern(QoreSandboxCallBudget* budget) {
-        if (budget->scheduled) {
-            events.erase(budget->pos);
-            budget->scheduled = false;
-        }
+    // the TIDs are copied before the lock is released, since the threads detach under it; allocated before anything
+    // is changed: without memory the budget is handled again in the next iteration
+    assert(fire_tids.empty());
+    fire_tids.reserve(attachments.size());
+    for (const auto& a : attachments) {
+        fire_tids.push_back(a.tid);
     }
-
-    static void* entry(void* arg) {
-        static_cast<QoreSandboxWatchdog*>(arg)->run();
-        return nullptr;
-    }
-
-    void run();
-};
-
-static QoreSandboxWatchdog sandbox_watchdog;
-
-void QoreSandboxWatchdog::run() {
-#ifdef QORE_HAVE_THREAD_NAME
-    q_set_thread_name("qore-sb-watchdog");
-#endif
-    std::vector<QoreSandboxCallBudget*> due;
-    std::vector<int> tids;
-    SafeLocker sl(lck);
-    while (!stopping) {
-        if (events.empty()) {
-            cond.wait(lck);
-            continue;
-        }
-        int64 now = q_get_monotonic_us();
-        int64 next = events.begin()->first;
-        if (next > now) {
-            // round up, so that the wait never ends before the event
-            cond.wait2(lck, (next - now + 999) / 1000);
-            continue;
-        }
-        // handle every budget whose event has come; the TIDs of expired budgets are copied before the lock is
-        // released, since the threads detach under it
-        try {
-            while (!events.empty() && events.begin()->first <= now) {
-                QoreSandboxCallBudget* budget = events.begin()->second;
-                unsigned kind = 0;
-                if (budget->limit_ms > 0 && budget->deadline_us <= now) {
-                    kind = QSB_LIMIT_WALL_TIME;
-                } else if (budget->cpu_limit_ms > 0) {
-                    int64 used = measure(budget);
-                    if (used >= budget->cpu_limit_ms * 1000000LL) {
-                        kind = QSB_LIMIT_CPU_TIME;
-                    } else {
-                        // not used up: check again at the earliest point it could be
-                        if (schedule(budget, nextEvent(budget, now, used))) {
-                            // cannot reschedule (no memory): check again at the next iteration
-                            throw std::bad_alloc();
-                        }
-                        continue;
-                    }
-                }
-                if (kind) {
-                    // allocate before referencing: a reference cannot be dropped under the lock (the last
-                    // dereference takes it)
-                    due.reserve(due.size() + 1);
-                    size_t old_size = tids.size();
-                    tids.reserve(tids.size() + budget->attachments.size());
-                    for (const auto& a : budget->attachments) {
-                        tids.push_back(a.tid);
-                    }
-                    if (!budget->tryRef()) {
-                        // being destroyed; its destructor waits for the lock
-                        tids.resize(old_size);
-                    } else {
-                        due.push_back(budget);
-                        budget->expired_kind = kind;
-                        // a thread that attaches from now on sees the flag (see QoreSandboxBudgetStack::attach())
-                        budget->expired.store(true, std::memory_order_release);
-                    }
-                }
-                unscheduleIntern(budget);
-            }
-        } catch (std::bad_alloc&) {
-            // the budgets processed so far are delivered below; the rest stay scheduled and are processed in the
-            // next iteration
-        }
-        sl.unlock();
-        // the expired flags are set before the bits: a thread that clears its bit under the thread list lock checks
-        // its budgets under the same lock (see QoreThreadList::clearSandboxLimit())
-        thread_list.requestSandboxLimit(tids);
-        tids.clear();
-        for (QoreSandboxCallBudget* budget : due) {
-            budget->deref();
-        }
-        due.clear();
-        sl.lock();
-    }
+    expired_kind = kind;
+    // a thread that attaches from now on sees the flag (see QoreSandboxBudgetStack::attach())
+    expired.store(true, std::memory_order_release);
+    return 0;
 }
 
-namespace {
-//! the fork handler of the sandbox watchdog: its thread is started again in the child when it is needed
-class QoreSandboxWatchdogForkHandler : public QoreForkHandler {
-public:
-    QoreSandboxWatchdogForkHandler() : QoreForkHandler(QFLR_LEAF, "sandbox_watchdog") {
-    }
-
-    void prepare() noexcept override {
-        sandbox_watchdog.lck.lock();
-    }
-
-    void parent() noexcept override {
-        sandbox_watchdog.lck.unlock();
-    }
-
-    void child() noexcept override {
-        sandbox_watchdog.forkChild();
-    }
-};
-
-QoreSandboxWatchdogForkHandler sandbox_watchdog_fork_handler;
+void QoreSandboxCallBudget::fireEvent() {
+    // the expired flag is set before the bits: a thread that clears its bit under the thread list lock checks its
+    // budgets under the same lock (see QoreThreadList::clearSandboxLimit())
+    thread_list.requestSandboxLimit(fire_tids);
+    fire_tids.clear();
 }
 
 QoreSandboxCallBudget* qore_sandbox_lost_budget(unsigned kinds) {
@@ -496,7 +307,7 @@ QoreSandboxCallBudget* qore_sandbox_lost_budget(unsigned kinds) {
 static std::atomic<int> sandbox_dbg_fail_budgets{0};
 
 int64 qore_sandbox_dbg_measure_cpu(const QoreSandboxCallBudget* budget) {
-    return sandbox_watchdog.dbgMeasure(budget);
+    return QoreSandboxBudgetTimer::dbgMeasure(budget);
 }
 
 void qore_sandbox_dbg_fail_next_budgets(int count) {
@@ -516,11 +327,13 @@ static bool qore_sandbox_dbg_fail_budget() {
 #endif
 
 void qore_sandbox_watchdog_stop() {
-    sandbox_watchdog.stop();
+    qore_watchdog.stop();
 }
 
 void qore_sandbox_watchdog_after_fork() {
-    sandbox_watchdog.afterFork();
+    qore_watchdog.afterFork();
+    // a request for the forking thread that was won but not published before the fork
+    qore_cancel_after_fork();
 }
 
 QoreSandboxCallBudget::QoreSandboxCallBudget(QoreSandboxManager* manager, int64 limit_ms, int64 cpu_limit_ms,
@@ -561,7 +374,7 @@ bool QoreSandboxCallBudget::tryRef() {
 void QoreSandboxCallBudget::deref() {
     if (refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
         // the watchdog acts only on budgets it could reference, so after this nothing refers to the budget
-        sandbox_watchdog.unschedule(this);
+        QoreSandboxBudgetTimer::unschedule(this);
         delete this;
     }
 }
@@ -937,6 +750,7 @@ bool QoreSandboxBudgetStack::isBuildOwnSandbox(size_t floor_frames, const QoreSa
 }
 
 void QoreSandboxBudgetStack::enterBuildOwn(int tid, QoreSandboxManager* sm, const void* owner) {
+    assert(sm);
     if (refused_owner) {
         return;
     }
@@ -950,8 +764,12 @@ void QoreSandboxBudgetStack::enterBuildOwn(int tid, QoreSandboxManager* sm, cons
 
 void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const void* owner, bool build_own) {
     assert(!charge_floors.empty());
+    // the sandbox is never null (enter(), enterBuildOwn()): its members are read with the overload for a sandbox, as
+    // the one for a pointer gives none for a null pointer, which made the loops below read the sandbox itself through
+    // a null pointer on that path for GCC's checks once the getters are inlined (qore#7936)
+    assert(sm);
     const BuildFloor& floor = charge_floors.back();
-    const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(sm);
+    const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(*sm);
     QoreSandboxManager* const* first = members ? members->data() : &sm;
     const size_t count = members ? members->size() : 1;
     // code that the caller's code runs (any sandbox, also in a thread that the caller's code started in the build) is
@@ -1184,7 +1002,7 @@ void QoreSandboxBudgetStack::startBudget(int tid, QoreSandboxManager* sm, int64 
         lose(tid, owner, kinds, limit_ms, cpu_limit_ms, stack_bytes, memory_limit);
         return;
     }
-    if (budget->isTimed() && sandbox_watchdog.attach(budget, tid, true) != QoreSandboxWatchdog::ATTACHED) {
+    if (budget->isTimed() && QoreSandboxBudgetTimer::attach(budget, tid, true) != QoreSandboxBudgetTimer::ATTACHED) {
         popFrame()->deref();
         lose(tid, owner, kinds, limit_ms, cpu_limit_ms, stack_bytes, memory_limit);
     }
@@ -1251,7 +1069,7 @@ void QoreSandboxBudgetStack::attach(int tid, const QoreSandboxBudgetList& budget
             return;
         }
         budget->ref();
-        if (budget->isTimed() && sandbox_watchdog.attach(budget, tid, false) != QoreSandboxWatchdog::ATTACHED) {
+        if (budget->isTimed() && QoreSandboxBudgetTimer::attach(budget, tid, false) != QoreSandboxBudgetTimer::ATTACHED) {
             popFrame()->deref();
             lose(tid, owner, budget);
             return;
@@ -1313,7 +1131,7 @@ void QoreSandboxBudgetStack::leaveIntern(int tid, const void* owner) {
         const bool shared = frames.back().shared;
         QoreSandboxCallBudget* budget = popFrame();
         if (!shared && budget->isTimed()) {
-            sandbox_watchdog.detach(budget, tid);
+            QoreSandboxBudgetTimer::detach(budget, tid);
         }
         if (budget->isExpired()) {
             limited = true;

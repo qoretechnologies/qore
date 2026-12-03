@@ -484,7 +484,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param info optional output reference for request info
         @param hdr optional extra headers
 
-        @return response headers + deserialized body
+        @return response headers + deserialized body: a streamed response that the server marks as a list (see
+        @ref datastreamprotocolresponsetype) is a list of its items, with no body for none; another response is a list
+        only of more than one item
     */
     hash<auto> sendDataStream(code<auto()> scb, string method, string path,
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
@@ -517,7 +519,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param info optional output reference for request info
         @param hdr optional extra headers
 
-        @return response headers + deserialized body
+        @return response headers + deserialized body: a streamed response that the server marks as a list (see
+        @ref datastreamprotocolresponsetype) is a list of its items, with no body for none; another response is a list
+        only of more than one item
     */
     hash<auto> sendDataStream(DataStreamSendMessage dsm, string method, string path,
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
@@ -1114,54 +1118,44 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # Read response
         timeout effective_timeout = timeout_ms > 0 ? timeout_ms : 30s;
         hash<auto> rhdr;
-        auto rmd;
-        bool chunked;
+        # the messages received, in order; the response header decides the shape of the response (issue #7913)
+        list<auto> items = ();
 
         on_exit populateInfo(\info, method, effective_path, merged_hdr, rhdr);
 
+        code recv_data_callback = sub (auto d) {
+            if (exists d) {
+                # each item is an element, also an item that is a list
+                push items, d;
+            }
+        };
+        code eod_callback = sub (*string err) {
+            if (err) {
+                throw "DATASTREAM-SEND-ERROR", err;
+            }
+        };
         if (use_connect) {
             # Read Connect-framed response
-            code recv_data_callback = sub (auto d) {
-                if (exists d) {
-                    if (chunked) {
-                        rmd += d;
-                    } else if (exists rmd) {
-                        chunked = True;
-                        rmd = (rmd, d);
-                    } else {
-                        rmd = d;
-                    }
-                }
-            };
-            code eod_callback = sub (*string err) {
-                if (err) {
-                    throw "DATASTREAM-SEND-ERROR", err;
-                }
-            };
             readConnectStream(stream, recv_data_callback, eod_callback, effective_timeout);
         } else {
             # Read DS v1 response
-            code recv_data_callback = sub (auto d) {
-                if (exists d) {
-                    if (chunked) {
-                        rmd += d;
-                    } else if (exists rmd) {
-                        chunked = True;
-                        rmd = (rmd, d);
-                    } else {
-                        rmd = d;
-                    }
-                }
-            };
-            code eod_callback = sub (*string err) {
-                if (err) {
-                    throw "DATASTREAM-SEND-ERROR", err;
-                }
-            };
             readDSv1Stream(stream, recv_data_callback, eod_callback, effective_timeout);
         }
 
         rhdr = extractFinalHeaders(stream);
+
+        # a response that the server marks as a list is a list of its messages whatever their number, with no value
+        # for none; another response is a list only of more than one message (issue #7913)
+        auto rmd;
+        if (ds_is_list_response(rhdr)) {
+            if (items) {
+                rmd = items;
+            }
+        } else if (items.size() > 1) {
+            rmd = items;
+        } else {
+            rmd = items[0];
+        }
 
         # cache protocol on success in Auto mode
         if (use_connect && protocol_mode == DataStreamProtocol::Auto) {
@@ -1874,7 +1868,7 @@ public class DataStreamConnectionIo inherits ConnectionProvider::AbstractConnect
                     "default_value": "auto",
                 },
                 "max_message_size": <ConnectionOptionInfo>{
-                    "display_name": "Max Message Size",
+                    "display_name": "Max message size",
                     "short_desc": "Maximum Connect frame payload size",
                     "desc": "Maximum message size in bytes for Connect mode (0 = no limit)",
                     "type": "int",

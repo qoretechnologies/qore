@@ -1,0 +1,388 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the release of a handler-pool work item in a thread of a ThreadPool, which the submitting thread waits for
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#7792: the body of a handler-pool work item is released in the worker that runs it, before the worker drops
+    its active count (qore#7494, qore#6253): the submitting thread hands it over at the submission and keeps no
+    reference to it, so that the destructors that its release runs do not run in the submitting thread when the
+    worker ends first.  A body whose submission fails is released once, in the submitting thread, and never runs.
+
+    qore#7986: the submitters that run the work elsewhere when the handler pool does not take it hand it over too
+    (HttpAsyncSocketIoController::submitToHandlerPoolOrGiveBack(), which gives it back when the submission fails): the
+    end of an SSE stream and the end of a persistent request (runOnHandlerPool()), the end of a WebSocket connection
+    (HttpWebSocketPollOperation, also with a done callback set after its end) and the HttpServer submitter for the
+    end of a multiplexed WebSocket stream.  Each
+    releases the work in its worker, inside its active count, and still runs it, once, when the pool is stopped.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires AsyncSocketIo
+
+%exec-class HandlerPoolWorkItemReleaseTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! a target without behavior: only its dispatch hooks run around a body
+class TestTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{};
+    }
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+}
+
+#! A target whose notification of the end of a persistent request is the body of a work item
+class PersistentTarget inherits TestTarget {
+    private {
+        HoldingController ctl;
+    }
+
+    constructor(HoldingController ctl) {
+        self.ctl = ctl;
+    }
+
+    onPersistentRequestEnd(hash<HttpConnectionInfo> info) {
+        ctl.bodyRan();
+    }
+}
+
+#! A server whose handler-pool submitter (for the end of a multiplexed WebSocket stream) uses the given controller
+class SubmitterServer inherits HttpServer::HttpServer {
+    constructor(HttpAsyncSocketIoController ctl, HttpAsyncTarget target) {
+        asyncIo = ctl;
+        asyncTarget = target;
+    }
+
+    destructor() {
+        # the controller is the test's, which stops it
+        asyncIo = NOTHING;
+    }
+
+    code<nothing(code<nothing()>)> getSubmitter() {
+        return getHandlerPoolSubmitter();
+    }
+}
+
+#! An object of a work item's body, which records where its release runs
+class ReleaseProbe {
+    private {
+        HoldingController ctl;
+        Queue q;
+    }
+
+    constructor(HoldingController ctl, Queue q) {
+        self.ctl = ctl;
+        self.q = q;
+    }
+
+    destructor() {
+        q.push({"tid": gettid(), "active": ctl.active.getCount()});
+    }
+}
+
+#! A controller that holds a submission after its task was submitted, until the task has run and ended
+/** The submission returns only when the worker has run the body and its active count is back to zero, so the
+    worker ends first; the body's last reference is then released in the worker if the submission handed it over,
+    and in this thread, when the submission returns, if the submission kept one
+*/
+class HoldingController inherits HttpAsyncSocketIoController {
+    public {
+        #! the active count of the handler pool
+        *Counter active;
+        #! decremented by the body when it runs
+        Counter body_ran(1);
+        #! the TID of the worker that ran the body
+        int worker_tid;
+        #! the TID of each run of the body
+        Queue ran();
+    }
+
+    constructor(AsyncSocketIoController aio, hash<auto> opts) : HttpAsyncSocketIoController(aio, NOTHING, opts) {
+    }
+
+    #! submits the body with the runner of HTTP/1.1 dispatches, handing it over
+    submitDispatch(HttpAsyncTarget target, code<nothing()> body) {
+        submitDispatchToHandlerPool(target, remove body);
+    }
+
+    #! called by the body when it runs
+    bodyRan() {
+        worker_tid = gettid();
+        ran.push(gettid());
+        body_ran.dec();
+    }
+
+    #! ends an SSE stream as the removal of its connection does: its close callback runs on the handler pool
+    endSseStream(HttpAsyncTarget target, AbstractPollOperation op) {
+        dispatchSseStreamEnd(target, op, "test");
+    }
+
+    #! reports the return of a request whose connection stays open, as the dispatch of the request does
+    requestReturned(HttpAsyncTarget target, hash<HttpConnectionInfo> info, HttpPersistentRequestEnd pend) {
+        persistentRequestReturned(target, remove info, pend);
+    }
+
+    #! the test hook: holds the submission after its task was submitted until the task has ended
+    private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
+        # the pool's active count (Priv::HttpHandlerPool::active)
+        auto p = pool;
+        active = p.active;
+        HttpAsyncSocketIoController::submitHandlerTask(pool, remove task, cancel_data);
+        assertWait(body_ran, "the body has run");
+        assertWait(active, "the worker has ended its task");
+    }
+
+    private static assertWait(Counter c, string what) {
+        if (c.waitForZero(HangGuard)) {
+            throw "HANG-GUARD", sprintf("timed out waiting until %s", what);
+        }
+    }
+}
+
+#! A handler-pool body is released in its worker, inside the worker's active count (qore#7792)
+class HandlerPoolWorkItemReleaseTest inherits QUnit::Test {
+    public {
+        #! the paths of the submitters that run the work elsewhere when the pool does not take it (qore#7986)
+        const Paths = ("api", "websocket", "websocket-completed", "server", "sse", "persistent");
+    }
+
+    constructor() : Test("HandlerPoolWorkItemReleaseTest", "1.0") {
+        addTestCase("a body submitted with submitToHandlerPool() is released in its worker", \releaseTest(), False);
+        addTestCase("the body of an HTTP/1.1 dispatch is released in its worker", \releaseTest(), True);
+        addTestCase("a body that cannot be submitted is released once without running", \failedSubmitTest(),
+            False);
+        addTestCase("an HTTP/1.1 dispatch body that cannot be submitted is released once without running",
+            \failedSubmitTest(), True);
+        foreach string path in (Paths) {
+            addTestCase(sprintf("%s: the work is released in its worker", path), \releasePathTest(), path);
+            addTestCase(sprintf("%s: work that cannot be submitted still runs once", path), \failedPathTest(),
+                path);
+        }
+        set_return_value(main());
+    }
+
+    #! returns a body whose only reference to its probe is its own
+    static code<nothing()> getBody(HoldingController ctl, Queue q) {
+        ReleaseProbe probe(ctl, q);
+        return sub () {
+            # the probe is part of the work item until the body is released
+            ReleaseProbe p = probe;
+            ctl.bodyRan();
+        };
+    }
+
+    #! returns the information of a request whose only reference to its probe is its own
+    static hash<HttpConnectionInfo> getInfo(HoldingController ctl, Queue q) {
+        return <HttpConnectionInfo>{
+            "sock": new Socket(),
+            "hdr": {},
+            "header_info": {},
+            "cx": {"probe": new ReleaseProbe(ctl, q)},
+        };
+    }
+
+    #! submits a work item with a probe to the handler pool by the given path (qore#7986)
+    /** Nothing in this thread keeps a reference to the work item: each value is handed over or is a temporary of a
+        statement that ends before the submission
+
+        @param unsubmitted the work item that submitToHandlerPoolOrGiveBack() gives back, for the \c "api" path
+    */
+    static submitPath(string path, HoldingController ctl, Queue q, reference<*code<nothing()>> unsubmitted) {
+        TestTarget target();
+        switch (path) {
+            case "api": {
+                code<nothing()> body = HandlerPoolWorkItemReleaseTest::getBody(ctl, q);
+                ctl.submitToHandlerPoolOrGiveBack(target, remove body, \unsubmitted);
+                break;
+            }
+            case "websocket": {
+                # the end of an HTTP/1.1 WebSocket connection (HttpWebSocketPollOperation::scheduleDoneCallback())
+                HttpWebSocketPollOperation op(new Socket());
+                op.setCompletionContext(ctl, "test", "test", target);
+                op.setDoneCallback(HandlerPoolWorkItemReleaseTest::getBody(ctl, q));
+                op.forceClose();
+                break;
+            }
+            case "websocket-completed": {
+                # the done callback of an HTTP/1.1 WebSocket connection that has ended already, which
+                # HttpWebSocketPollOperation::setDoneCallback() schedules at once
+                HttpWebSocketPollOperation op(new Socket());
+                op.setCompletionContext(ctl, "test", "test", target);
+                op.forceClose();
+                code<nothing()> body = HandlerPoolWorkItemReleaseTest::getBody(ctl, q);
+                op.setDoneCallback(remove body);
+                break;
+            }
+            case "server": {
+                # the end of a multiplexed WebSocket stream (HttpServer::getHandlerPoolSubmitter())
+                SubmitterServer server(ctl, target);
+                code<nothing(code<nothing()>)> submitter = server.getSubmitter();
+                code<nothing()> body = HandlerPoolWorkItemReleaseTest::getBody(ctl, q);
+                submitter(remove body);
+                break;
+            }
+            case "sse": {
+                # the end of an SSE stream (runOnHandlerPool())
+                HttpSseStreamPollOperation op(new Socket());
+                op.setCloseCallback(HandlerPoolWorkItemReleaseTest::getBody(ctl, q));
+                ctl.endSseStream(target, op);
+                break;
+            }
+            case "persistent": {
+                # the end of a request whose connection stays open (HttpPersistentRequestEnd, runOnHandlerPool()):
+                # the probe is in the request's information, which the notification passes to the target
+                HttpPersistentRequestEnd pend();
+                ctl.requestReturned(new PersistentTarget(ctl), HandlerPoolWorkItemReleaseTest::getInfo(ctl, q),
+                    pend);
+                pend.setEnded();
+                break;
+            }
+            default:
+                throw "TEST-ERROR", sprintf("unknown path %y", path);
+        }
+    }
+
+    #! the work of a submitter that keeps a fallback is released in its worker, inside its active count (qore#7986)
+    releasePathTest(string path) {
+        AsyncSocketIoController aio();
+        HoldingController ctl(aio, {"max_handler_threads": 1});
+        ctl.start();
+        on_exit ctl.stop();
+        Queue q();
+
+        *code<nothing()> unsubmitted;
+        HandlerPoolWorkItemReleaseTest::submitPath(path, ctl, q, \unsubmitted);
+        # the submission returned: the work was released, in the worker or in this thread
+        hash<auto> r = q.get(HangGuard);
+        assertEq(0, q.size(), "the work was released once");
+        assertEq(1, ctl.ran.size(), "the work ran once");
+        assertEq(Type::NothingType, unsubmitted.type(), "the work was not given back");
+        assertNeq(gettid(), ctl.worker_tid, "the work ran in a worker");
+        assertEq(ctl.worker_tid, r.tid, "the work is released in its worker");
+        assertEq(1, r.active, "the work is released before the worker drops its active count");
+    }
+
+    #! the work of a submitter whose submission fails is given back to it and runs once, elsewhere (qore#7986)
+    failedPathTest(string path) {
+        AsyncSocketIoController aio();
+        HoldingController ctl(aio, {"max_handler_threads": 1});
+        ctl.start();
+        # the handler pool no longer accepts tasks
+        ctl.stop();
+        Queue q();
+
+        *code<nothing()> unsubmitted;
+        *string err;
+        try {
+            HandlerPoolWorkItemReleaseTest::submitPath(path, ctl, q, \unsubmitted);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        if (path == "api") {
+            # the caller gets the work back, which has not run, and runs it itself
+            assertEq(Type::String, err.type(), "the submission of a stopped controller fails");
+            assertTrue(unsubmitted.callp(), "the work is given back");
+            assertEq(0, ctl.ran.size(), "the work did not run");
+            assertEq(0, q.size(), "the work is not released while the caller has it");
+            unsubmitted();
+            remove unsubmitted;
+            assertEq(1, q.size(), "the work was released once");
+            assertEq(gettid(), q.get().tid, "the work is released by the caller that it was given back to");
+        } else {
+            # the submitter runs the work on a thread of its own
+            assertEq(Type::NothingType, err.type(), "the submitter does not raise an exception");
+            q.get(HangGuard);
+            assertEq(0, q.size(), "the work was released once");
+            assertNeq(gettid(), ctl.worker_tid, "the work ran on a thread of its own");
+        }
+        assertEq(1, ctl.ran.size(), "the work ran once");
+        assertEq(0, ctl.body_ran.getCount(), "the work ran");
+    }
+
+    releaseTest(bool dispatch) {
+        AsyncSocketIoController aio();
+        HoldingController ctl(aio, {"max_handler_threads": 1});
+        ctl.start();
+        on_exit ctl.stop();
+        TestTarget target();
+        Queue q();
+
+        code<nothing()> body = HandlerPoolWorkItemReleaseTest::getBody(ctl, q);
+        if (dispatch) {
+            ctl.submitDispatch(target, remove body);
+        } else {
+            ctl.submitToHandlerPool(target, remove body);
+        }
+        # the submission returned: the body was released, in the worker or in this thread
+        hash<auto> r = q.get(HangGuard);
+        assertEq(0, q.size(), "the body was released once");
+        assertNeq(gettid(), ctl.worker_tid, "the body ran in a worker");
+        assertEq(ctl.worker_tid, r.tid, "the body is released in its worker");
+        assertEq(1, r.active, "the body is released before the worker drops its active count");
+    }
+
+    #! the handed-over body of a submission that fails is released in the submitting thread, once, and never runs
+    failedSubmitTest(bool dispatch) {
+        AsyncSocketIoController aio();
+        HoldingController ctl(aio, {"max_handler_threads": 1});
+        ctl.start();
+        # the handler pool no longer accepts tasks
+        ctl.stop();
+        TestTarget target();
+        Queue q();
+
+        code<nothing()> body = HandlerPoolWorkItemReleaseTest::getBody(ctl, q);
+        *string err;
+        try {
+            if (dispatch) {
+                ctl.submitDispatch(target, remove body);
+            } else {
+                ctl.submitToHandlerPool(target, remove body);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq(Type::String, err.type(), "the submission of a stopped controller fails");
+        assertEq(1, q.size(), "the body was released once");
+        assertEq(gettid(), q.get().tid, "the body is released in the submitting thread");
+        assertEq(1, ctl.body_ran.getCount(), "the body did not run");
+    }
+}

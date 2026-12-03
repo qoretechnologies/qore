@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
-# test-platform: macos - JIT code generation and AOT code generation and linking of qcc executables
 # Copyright 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
@@ -11,6 +10,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %exec-class AOTEmptyRegexTest
 
 #! Empty regex patterns in every execution mode and in AOT executables
@@ -45,22 +45,33 @@ class AOTEmptyRegexTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
-    private string runStatus(list<string> args, reference<int> status, string prefix = "") {
-        return backquote(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
+    #! runs a command with the given prefix; returns its result: its output on stdout and stderr apart from the
+    #! warnings of the module loader and the native compilation trace, which are not output of the command
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix = "") {
+        return ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
             + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR=" + quote(libdir)
             + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 " + timeout_prefix
-            + (map AOTEmptyRegexTest::quote($1), args).join(" ") + " 2>&1", \status);
+            + (map AOTEmptyRegexTest::quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
     }
 
-    private string run(list<string> args, string prefix = "") {
-        int status;
-        string output = runStatus(args, \status, prefix);
-        assertEq(0, status, output);
-        return output;
+    #! runs a command like runCommand(); returns its output on stdout and stderr
+    private string runStatus(list<string> args, reference<int> status, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        status = r.rc;
+        return r.out;
+    }
+
+    #! runs a program like runCommand() and checks that it succeeds and writes nothing to stderr; returns its output
+    #! on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
     }
 
     private string getExpected() {
-        return expected ?? (expected = run((qore, "--exec-mode=ast", fixture)));
+        return expected ?? (expected = runProgram((qore, "--exec-mode=ast", fixture)));
     }
 
     private assertLine(string out, string line) {
@@ -92,7 +103,7 @@ class AOTEmptyRegexTest inherits QUnit::Test {
     modes() {
         string ast = getExpected();
         foreach string mode in (("ir", "jit", "tiered")) {
-            assertEq(ast, run((qore, "--exec-mode=" + mode, fixture)), mode);
+            assertEq(ast, runProgram((qore, "--exec-mode=" + mode, fixture)), mode);
         }
     }
 
@@ -108,7 +119,7 @@ class AOTEmptyRegexTest inherits QUnit::Test {
                 assertEq(0, status, label + ": " + out);
                 # negative: the compile does not refuse any function
                 assertNRegex("cannot serialize function|slot map walk did not assign", out, label);
-                assertEq(ast, run((executable,), prefix), label);
+                assertEq(ast, runProgram((executable,), prefix), label);
             }
         }
     }

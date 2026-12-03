@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -35,6 +35,26 @@
 #include <qore/QoreSandboxManager.h>
 
 #include <cstring>
+
+#ifdef HAVE_TERMIOS_H
+#include <sys/ioctl.h>
+#include <unistd.h>
+#endif
+
+// the line width of a usage text when none is given (qore#1664): the width of the terminal of the standard output,
+// for code that may use the terminal, else QGO_USAGE_DEFAULT_WIDTH
+static int getopt_default_usage_width() {
+#if defined(HAVE_TERMIOS_H) && defined(TIOCGWINSZ)
+    if (!qore_caller_restricts_terminal_io() && !(runtime_get_parse_options().getLo() & PO_NO_TERMINAL_IO)
+            && isatty(STDOUT_FILENO)) {
+        struct winsize ws;
+        if (!ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) && ws.ws_col >= QGO_USAGE_MIN_WIDTH) {
+            return ws.ws_col;
+        }
+    }
+#endif
+    return QGO_USAGE_DEFAULT_WIDTH;
+}
 
 static inline int process_type(const char* key, int& attributes, char* opt, qore_type_t& at, ExceptionSink* xsink) {
     assert(at == -1);
@@ -159,9 +179,11 @@ static AbstractQoreNode* GETOPT_parse3_intern(ReferenceHolder<QoreHashNode>& rv,
         return rv.release();
 
     // the message is written to the terminal: for code that is restricted from terminal I/O, also when library code
-    // parses for it, the error is raised as by parse2() instead (qore#7140)
+    // parses for it, the error is raised as by parse2() instead (qore#7140); and so it is for restricted code, which
+    // does not end the process (qore#7871, see exit())
     if (qore_caller_restricts_terminal_io()
-            || (runtime_get_parse_options().getLo() & PO_NO_TERMINAL_IO)) {
+            || (runtime_get_parse_options().getLo() & PO_NO_TERMINAL_IO)
+            || qore_caller_restricts_process_control()) {
         QoreStringNodeValueHelper err(l->retrieveEntry(0));
         return xsink->raiseException("GETOPT-ERROR", err.getReferencedValue());
     }
@@ -188,9 +210,48 @@ static GetOpt* GETOPT_constructor_intern(const QoreHashNode* options, ExceptionS
             break;
         }
 
-        const QoreValue v = hi.get();
-        if (v.getType() != NT_STRING) {
-            xsink->raiseException("GETOPT-PARAMETER-ERROR", "value of option key '%s' is not a string (%s)", k, v.getTypeName());
+        QoreValue v = hi.get();
+        // the description of an option given as a hash (qore#1664), in UTF-8
+        std::string desc;
+        bool has_desc = false;
+        if (v.getType() == NT_HASH) {
+            const QoreHashNode* oh = v.get<const QoreHashNode>();
+            ConstHashIterator ohi(oh);
+            while (ohi.next()) {
+                const char* ok = ohi.getKey();
+                if (strcmp(ok, "spec") && strcmp(ok, "description")) {
+                    xsink->raiseException("GETOPT-PARAMETER-ERROR", "the hash of option key '%s' has unknown key "
+                        "'%s'; only 'spec' and 'description' are supported", k, ok);
+                    break;
+                }
+            }
+            if (*xsink) {
+                break;
+            }
+            QoreValue d = oh->getKeyValue("description");
+            if (!d.isNothing()) {
+                if (d.getType() != NT_STRING) {
+                    xsink->raiseException("GETOPT-PARAMETER-ERROR", "the description of option key '%s' is not a "
+                        "string (%s)", k, d.getTypeName());
+                    break;
+                }
+                // read with a value helper: an inline short string is a string with no QoreStringNode (qore#7038)
+                QoreStringValueHelper dstr(d, QCS_UTF8, xsink);
+                if (*xsink) {
+                    break;
+                }
+                desc.assign(dstr->c_str(), dstr->size());
+                has_desc = true;
+            }
+            v = oh->getKeyValue("spec");
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("GETOPT-PARAMETER-ERROR", "the hash of option key '%s' has no 'spec' string "
+                    "(%s)", k, v.getTypeName());
+                break;
+            }
+        } else if (v.getType() != NT_STRING) {
+            xsink->raiseException("GETOPT-PARAMETER-ERROR", "value of option key '%s' is not a string or a hash (%s)",
+                k, v.getTypeName());
             break;
         }
 
@@ -244,7 +305,7 @@ static GetOpt* GETOPT_constructor_intern(const QoreHashNode* options, ExceptionS
             long_opt = val;
         else
             short_opt = val[0];
-        int rc = g->add(k, short_opt, long_opt, at, attributes);
+        int rc = g->add(k, short_opt, long_opt, at, attributes, has_desc ? desc.c_str() : nullptr);
         if (rc == QGO_ERR_DUP_SHORT_OPT) {
             xsink->raiseException("GETOPT-OPTION-ERROR", "short option '%c' was duplicated in key '%s'", short_opt, k);
             break;
@@ -262,8 +323,39 @@ static GetOpt* GETOPT_constructor_intern(const QoreHashNode* options, ExceptionS
     return *xsink ? nullptr : g.release();
 }
 
+//! The option of a @ref Qore::GetOpt "GetOpt" object with a description for its usage text
+/** An option can be given to @ref Qore::GetOpt::constructor() "GetOpt::constructor()" and the static parse methods as
+    its option specification string, or as a hash of this type, whose description is listed by
+    @ref Qore::GetOpt::getUsage() "GetOpt::getUsage()"
+
+    @since %Qore 3.0
+*/
+hashdecl GetOptOptionInfo {
+    //! the option specification string (see @ref Qore::GetOpt::constructor() "GetOpt::constructor()")
+    string spec;
+
+    //! the description of the option in its usage text; a newline starts a new line
+    *string description;
+}
+
 //! The %GetOpt class provides an easy way to process POSIX-style command-line options in %Qore scripts/programs
-/**
+/** An option can be given with a description, from which @ref Qore::GetOpt::getUsage() "GetOpt::getUsage()" makes the
+    usage text of the options, so that the options and their help are declared in one place:
+
+    @code{.py}
+const Opts = {
+    "url": <GetOptOptionInfo>{"spec": "u,url=s", "description": "the URL to connect to"},
+    "verbose": <GetOptOptionInfo>{"spec": "v,verbose:i+", "description": "more output; can be repeated"},
+    "help": <GetOptOptionInfo>{"spec": "h,help", "description": "show this help and exit"},
+};
+
+GetOpt g(Opts);
+hash<auto> o = g.parse3(\ARGV);
+if (o.help) {
+    printf("usage: %s [options] <file>\n%s", get_script_name(), g.getUsage());
+    exit(0);
+}
+    @endcode
  */
 qclass GetOpt [arg=GetOpt* g];
 
@@ -280,6 +372,10 @@ qclass GetOpt [arg=GetOpt* g];
       - <em>b</em>: boolean
     - <em>modifier</em>: \c "@" specifies a list, \c "+" an additive value (sum; must be integer or float type)
 
+    The value of a key can also be a hash with the option specification string as its \c "spec" key and the option's
+    description as its \c "description" key (see @ref Qore::GetOptOptionInfo "GetOptOptionInfo"), which
+    @ref getUsage() lists; the options keep the order of their keys
+
     @par Example:
     @code{.py}
 const ProgramPptions = (
@@ -293,7 +389,8 @@ const ProgramPptions = (
 GetOpt getopt(ProgramOptions);
     @endcode
 
-    @throw GETOPT-PARAMETER-ERROR option key value is not a string; \c "_ERRORS_" used as option key
+    @throw GETOPT-PARAMETER-ERROR option key value is not a string or a hash; the hash of an option key has no
+    \c "spec" string, a \c "description" that is not a string, or another key; \c "_ERRORS_" used as option key
     @throw GETOPT-OPTION-ERROR list option specified as optional; empty option key value string; multiple long options given for key; duplicate options given; invalid attributes for option; unknown modifier given for option
  */
 GetOpt::constructor(hash<auto> options) [flags=NAMED_ARGS] {
@@ -302,6 +399,53 @@ GetOpt::constructor(hash<auto> options) [flags=NAMED_ARGS] {
         return;
     }
     self->setPrivate(CID_GETOPT, g.release());
+}
+
+//! Returns the usage text of the options: a line for each option, in the order of the option hash
+/** Each option is listed with its short and long option names, the type of its value (\c STRING, \c INT,
+    \c FLOAT, \c DATE, \c BOOL or \c HASH) after \c "=" for a long option (\c "[=TYPE]" if the value is optional)
+    or after a space for a short option (\c "[TYPE]" if optional), and \c "..." if the option can be given more than
+    once (a list or an additive option).  The descriptions start in one column and are wrapped at the line width; an
+    option that is too long for that column has its description on the next line, and an option without a description
+    has a line of its own.  Each line ends with a newline.
+
+    @par Example:
+    @code{.py}
+GetOpt g({
+    "url": <GetOptOptionInfo>{"spec": "u,url=s", "description": "the URL to connect to"},
+    "verbose": <GetOptOptionInfo>{"spec": "v,verbose:i+", "description": "more output; can be repeated"},
+    "help": "h,help",
+});
+print(g.getUsage(80));
+# gives:
+#   -u, --url=STRING        the URL to connect to
+#   -v, --verbose[=INT]...  more output; can be repeated
+#   -h, --help
+    @endcode
+
+    @param width the line width in columns (at least 20); with no value, the width of the terminal of the standard
+    output for code that may use the terminal, otherwise 80
+
+    @return the usage text of the options, in UTF-8; an empty string if there are no options
+
+    @throw GETOPT-PARAMETER-ERROR the width is less than 20
+
+    @since %Qore 3.0
+ */
+string GetOpt::getUsage(*int width) {
+    int w;
+    if (get_param_value(args, 0).isNothing()) {
+        w = getopt_default_usage_width();
+    } else {
+        if (width < QGO_USAGE_MIN_WIDTH || width > 100000) {
+            xsink->raiseException("GETOPT-PARAMETER-ERROR", "the width of a usage text must be from %d to 100000; "
+                "got %lld", QGO_USAGE_MIN_WIDTH, width);
+            return QoreValue();
+        }
+        w = static_cast<int>(width);
+    }
+    std::string u = g->getUsage(w);
+    return new QoreStringNode(u.c_str(), u.size(), QCS_UTF8);
 }
 
 //! Throws an exception; objects of this class cannot be copied

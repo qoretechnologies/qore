@@ -334,6 +334,21 @@ string sub claim_host() {
     return attempt(sub () { AbstractHttpRequestHandler::claimHostDispatch(); });
 }
 
+#! a Program that the tenant creates, which no sandbox governs, and which trusted code calls later (qore#7939)
+Program sub child_program() {
+    Program p(PO_NEW_STYLE);
+    p.parse('%requires HttpServerUtil
+string sub claim_host() {
+    try {
+        AbstractHttpRequestHandler::claimHostDispatch();
+        return \"claimed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}', 'child');
+    return p;
+}
+
 string sub reflect_host() {
     return attempt(sub () {
         Reflection::Class cls = Reflection::Class::forName('ExposedHost');
@@ -369,6 +384,7 @@ class HttpServerDispatchCapabilityTest inherits QUnit::Test {
         addTestCase("a direct call of a handler by sandboxed code has no raw request", \testTenantDirect());
         addTestCase("only the initialization of the HttpServer module claims the capability", \testClaim());
         addTestCase("sandboxed code cannot reach the capability", \testReach());
+        addTestCase("a Program that sandboxed code created cannot claim a host's capability", \testChildProgram());
         addTestCase("a module named HttpServer that sandboxed code loads by its path", \testByPath());
         addTestCase("a trusted host dispatches a stream request with its capability", \testHost());
         addTestCase("the scopes of the raw requests of a host", \testScopes());
@@ -549,6 +565,13 @@ string sub claim() {
         assertNothing(stream_handler.raw, "the handler is not called");
     }
 
+    testChildProgram() {
+        # a Program that the tenant created: no sandbox governs its code, which trusted code calls; it acts for
+        # sandboxed code, as for a change of a process-wide registry (qore#7939)
+        Program child = tenant.callFunction("child_program");
+        assertEq("HTTP-SERVER-ERROR", child.callFunction("claim_host"));
+    }
+
     testScopes() {
         # the scope of a request cannot be copied; scopes that end out of order leave no request current
         assertEq({
@@ -636,25 +659,47 @@ public class Holder {
 
     testRestrictedFirstLoad() {
         # code that may not use uncontrolled APIs loads the HttpServerUtil module first, from its source, in a process
-        # of its own (see restricted-first-load.q): the module parses; the dispatch capability of the HTTP server
-        # cannot be checked with the system policy then, so it fails closed: the server's stream requests are refused
-        # (permanently) while its other requests are served, and it is logged once; with a trusted first loader the
-        # capability works
+        # of its own (see restricted-first-load.q): found in the module path, the module is library code, parsed with
+        # its own options (qore#6874), and the capability works, as it does with a trusted first loader; a copy of the
+        # module in a directory that the restricted loader's Program prepends to its module path is refused before it
+        # is parsed, as it would replace the module of that name in the module path for every later user (qore#7908),
+        # while a trusted loader loads the copy
         TmpDir tmp("qore-dispatch-capability-restricted-");
         string src = sourceModuleDir(tmp.path);
-        foreach hash<auto> i in ({
-                "restricted": "loaded: True\nplain: 200, stream: 500, plain again: 200, stream again: 500\n"
-                    "logged: 1 (no system-policy call)\n",
-                "trusted": "loaded: True\nplain: 200, stream: 200, plain again: 200, stream again: 200\n"
-                    "logged: 0\n",
-            }.pairIterator()) {
+        # a copy of the module outside the module path
+        string outside = tmp.path + DirSep + "outside";
+        mkdir(outside);
+        copy_file(normalize_dir(get_script_dir() + "/../../../../qlib/HttpServerUtil.qm"),
+            outside + DirSep + "HttpServerUtil.qm");
+        string works = "loaded: True\nplain: 200, stream: 200, plain again: 200, stream again: 200\nlogged: 0\n";
+        # each case: the arguments of the script, the output expected
+        list<list<string>> cases = (
+            ("trusted " + outside, works),
+            ("restricted", works),
+            ("trusted", works),
+        );
+        foreach list<string> c in (cases) {
             string cmd = sprintf("QORE_MODULE_DIR=%s:%s %s -b %s/HttpServerDispatchCapability/restricted-first-load.q "
-                "%s", src, ENV.QORE_MODULE_DIR ?? "", TestInterpreter::qore_interpreter(), get_script_dir(), i.key);
+                "%s", src, ENV.QORE_MODULE_DIR ?? "", TestInterpreter::qore_interpreter(), get_script_dir(), c[0]);
             int rc;
             string out = backquote(cmd, \rc);
-            assertEq(0, rc, i.key + ": " + out);
-            assertEq(i.value, out, i.key);
+            assertEq(0, rc, c[0] + ": " + out);
+            assertEq(c[1], out, c[0]);
         }
+
+        # the restricted loader's copy outside the module path is refused before the module is parsed or any server
+        # is created (qore#7908)
+        string cmd = sprintf("QORE_MODULE_DIR=%s:%s %s -b %s/HttpServerDispatchCapability/restricted-first-load.q "
+            "restricted %s", src, ENV.QORE_MODULE_DIR ?? "", TestInterpreter::qore_interpreter(), get_script_dir(),
+            outside);
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(1, rc, out);
+        assertRegex("^loaded: LOAD-MODULE-ERROR: ", out);
+        assertRegex("cannot load module 'HttpServerUtil' from path", out);
+        assertRegex("from a module directory that it added to its module path itself under the name of module "
+            "'[^']*HttpServerUtil\\.qm' in the module path", out);
+        assertNRegex("plain: |logged: ", out);
     }
 
     testRestrictedByName() {

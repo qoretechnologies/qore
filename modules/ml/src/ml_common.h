@@ -36,11 +36,84 @@
 #include <vector>
 #include <string>
 #include <cmath>
+#include <mutex>
 
 // Eigen type aliases
 using MatrixXd = Eigen::MatrixXd;
 using VectorXd = Eigen::VectorXd;
 using RowVectorXd = Eigen::RowVectorXd;
+
+#ifdef DEBUG
+//! debug builds: holds the calling thread at the named point if a test armed it (qore#7893)
+/** The test arms one point with \c ml_dbg_state_hold_arm(); the first thread that reaches it is held there, with the
+    locks that it holds, until a thread waits for the lock of a model or of a validator (mlDbgNoteLockWait()) or the
+    test releases it with \c ml_dbg_state_hold_release().  The points are:
+    - \c "fit-field-names": in a fit on records, after the new model state is committed and before the field names
+      are replaced (LinearRegression, RandomForest, KMeans)
+    - \c "cv-split-rng": in CrossValidator::split(), after the first number drawn from the validator's generator
+    - \c "record-mapped": in a prediction, transformation or update on records, after the records are mapped with
+      the field names of the fit and before the model is used (qore#7895)
+    - \c "fit-transform": in LabelEncoder's and TextFeatures' fitTransform(), between the fit and the transform
+    - \c "pipeline-step": in an MLPipeline fit, transformation, prediction or serialization, after a transformer
+      step is fit or applied, or a step is serialized (qore#7896)
+    - \c "pipeline-first-step-lock": in an MLPipeline call, after the first of its steps' locks is taken, in the
+      order of the models' addresses
+
+    The locks of the models' state and of CrossValidator's generator are MLStateLock locks, so any call that waits
+    for the held thread's lock releases it.
+*/
+DLLLOCAL void mlDbgHoldPoint(const char* point);
+
+//! debug builds: notes a thread that waits for the lock of the state of a model or of a validator
+/** releases a thread held at a hold point, which lets a test see that a reader waits for the lock of a fit
+*/
+DLLLOCAL void mlDbgNoteLockWait();
+
+//! debug builds: arms a hold point; an earlier hold must have been released
+DLLLOCAL void mlDbgHoldArm(const std::string& point);
+
+//! debug builds: waits until a thread is held at the armed point; false if the hold was released first
+DLLLOCAL bool mlDbgHoldWait();
+
+//! debug builds: releases a held thread and disarms the hold point
+/** @return a hash with \c held: a thread was held, and \c contended: a thread waited for the lock of a model or of a
+    validator while it was held
+*/
+DLLLOCAL QoreHashNode* mlDbgHoldRelease();
+
+#define ML_DBG_HOLD_POINT(p) mlDbgHoldPoint(p)
+#else
+#define ML_DBG_HOLD_POINT(p)
+#endif
+
+//! A scoped lock of the state of a model or of a validator (qore#7893)
+/** A fit commits the state of a model under the model's lock, and every reader of that state takes the same lock,
+    so that no reader sees a container while it is replaced or a state that is partly from one fit and partly from
+    another.  In debug builds a reader that must wait for the lock is noted (mlDbgNoteLockWait()), for the tests.
+*/
+class MLStateLock {
+public:
+    DLLLOCAL explicit MLStateLock(std::mutex& m) : m(m) {
+#ifdef DEBUG
+        if (!m.try_lock()) {
+            mlDbgNoteLockWait();
+            m.lock();
+        }
+#else
+        m.lock();
+#endif
+    }
+
+    DLLLOCAL ~MLStateLock() {
+        m.unlock();
+    }
+
+    MLStateLock(const MLStateLock&) = delete;
+    MLStateLock& operator=(const MLStateLock&) = delete;
+
+private:
+    std::mutex& m;
+};
 
 //! Returns the bytes of a Qore string as a std::string, including any NUL characters
 /** A Qore string has a length and can contain NUL characters, so copying it through \c c_str() alone would cut it

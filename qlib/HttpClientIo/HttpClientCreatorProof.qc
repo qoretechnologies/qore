@@ -58,7 +58,12 @@ class HttpClientCreatorProofRegistry {
     proxy if the client had none; HTTP/3, which cannot use a proxy, is refused if it had one), and with no other CA
     certificate locations, so restricted code that changes the target, the proxy or the CA locations of a lent client,
     of a lent connection or of its manager, or that obtains the proof, reaches nothing that the client could not; a
-    redirect of such a client to the same origin is followed, while one to another origin is refused.
+    redirect of such a client to the same origin is followed, while one to another origin is refused.  The same holds
+    for a manager that trusted code creates with the proof of its client, as a
+    @ref RestClientIo::RestClientIo "RestClientIo" client does when it is created: code that the client is lent to is
+    bound to the proof's origin, proxy and CA locations, also through a copy of the client with another URL, its
+    manager and the redirects of its requests, while a client that is given a shared connection manager takes no proof,
+    so that manager is not bound (qore#7295).
 
     An origin is whether the connection uses TLS, the host and the port: the same host and port with plain HTTP instead
     of TLS, or the other way round, is another origin.  The scheme decides TLS: \c https, \c wss and the secure schemes

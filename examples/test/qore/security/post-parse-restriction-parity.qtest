@@ -2,7 +2,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
-# test-platform: macos - JIT and AOT code generation and qcc executables
 
 %modern
 %no-child-restrictions
@@ -23,8 +22,9 @@
     method, the inherited overload of a method that the class overloads itself).  The class's own code calls a method
     of self on an object of the class or of the Program's copy of it in every mode.  A call on an object of a subclass
     and a call with named arguments of the overloaded method, which are resolved at run time, are refused in every
-    mode, as is the code parsed with the restriction, and a call on a deleted object of an imported class raises the
-    same error in every mode.
+    mode, as is the code parsed with the restriction, and a deleted object of an imported class given to a parameter
+    of the class raises the same error in every mode (a deleted object is no value for a class type: qore#7779), as
+    does the call of the method resolved at parse time on it.
     The checks are in post-parse-restriction-parity/post-parse-restriction-parity-worker.q, which is run in each
     execution mode and as a program compiled with qcc.
 */
@@ -42,8 +42,10 @@ class PostParseRestrictionParityTest inherits QUnit::Test {
             "imported-self_call=called",
             "imported-self_call_copy=called",
             "imported-subclass=INVALID-FUNCTION-ACCESS",
-            "imported-deleted=OBJECT-ALREADY-DELETED: cannot call ScriptFile::getFileName() on an object that has "
-                "already been deleted",
+            "imported-deleted=RUNTIME-OVERLOAD-ERROR: no variant matching 'file_name(NOTHING (deleted object of class "
+                "object<::ScriptFile>))' can be found; the following variants were tested:",
+            "imported-deleted-call=OBJECT-ALREADY-DELETED: cannot call ScriptFile::getFileName() on an object that "
+                "has already been deleted",
             "imported-parse=PARSE-EXCEPTION",
             "inherited-script_file=called",
             "inherited-own_overload=called",
@@ -55,8 +57,10 @@ class PostParseRestrictionParityTest inherits QUnit::Test {
             "inherited-self_call=called",
             "inherited-self_call_copy=called",
             "inherited-subclass=INVALID-FUNCTION-ACCESS",
-            "inherited-deleted=OBJECT-ALREADY-DELETED: cannot call ScriptFile::getFileName() on an object that has "
-                "already been deleted",
+            "inherited-deleted=RUNTIME-OVERLOAD-ERROR: no variant matching 'file_name(NOTHING (deleted object of class "
+                "object<::ScriptFile>))' can be found; the following variants were tested:",
+            "inherited-deleted-call=OBJECT-ALREADY-DELETED: cannot call ScriptFile::getFileName() on an object that "
+                "has already been deleted",
             "inherited-parse=PARSE-EXCEPTION",
         );
     }

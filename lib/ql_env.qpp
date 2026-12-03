@@ -80,6 +80,40 @@
 nothing getenv() [flags=NOOP;dom=EXTERNAL_INFO] {
 }
 
+//! Returns a copy of the environment of the process as it was when the %Qore library was initialized
+/** The library copies the environment once, when it is initialized (before any module is loaded and before any
+    %Qore code runs; in the \c qore program and in executables built by \c qcc, the environment that the process was
+    started with), and never changes
+    the copy: changes made to the environment later with @ref Qore::setenv() "setenv()",
+    @ref Qore::unsetenv() "unsetenv()" or by native code are not in it, and changing the hash returned changes neither
+    the copy nor the environment.  Use it for settings that code running later must not be able to change; use
+    @ref Qore::getenv() "getenv()" for the current environment.
+
+    @return a hash of the environment variables at library initialization (name: value); a name that the environment
+    held more than once has the value of its first entry, which the C library's \c getenv() returns
+
+    @par Example:
+    @code{.py}
+*string setting = get_startup_environment().APP_SETTING;
+    @endcode
+
+    @note
+    - unlike the \c ENV hash (see @ref special_variables), which each @ref Qore::Program "Program" gets a copy of
+      and which its code can change, the library's copy is the same for all code in the process and cannot be
+      changed
+    - binary modules read the same copy with the C++ functions \c qore_get_startup_environment() and
+      \c qore_get_startup_environment_value()
+
+    @see @ref Qore::getenv() "getenv()"
+
+    @since %Qore 3.0
+ */
+hash<string, string> get_startup_environment() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INFO] {
+   const QoreHashNode* env = qore_get_startup_environment();
+   // the caller gets a copy of its own, so the library's copy is never shared with code that could change it
+   return env ? env->copy() : new QoreHashNode(stringTypeInfo);
+}
+
 //! Sets an environment variable to a value
 /**
     @param name the name of the environment variable
@@ -99,8 +133,23 @@ if (setenv("PATH", "/bin:/usr/bin"))
     - %Qore 0.8.4 tagged with PO_NO_PROCESS
     - %Qore 3.0 a name or value with a NUL character returns -1 with error code \c EINVAL; previously they were cut
       at the NUL character
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
+    @throw SANDBOX-ACCESS-ERROR the code that calls this function is restricted from external information (since
+    %Qore 3.0; see @ref sandbox_program_process_information)
  */
 int setenv(string name, softstring value) [flags=NAMED_ARGS;dom=PROCESS] {
+   if (qore_check_process_control("setenv", xsink)) {
+      return QoreValue();
+   }
+   // the environment of the process is external information: code restricted from it cannot change what other code
+   // reads there (qore#8013)
+   if (qore_caller_restricts_domain(QDOM_EXTERNAL_INFO)) {
+      xsink->raiseException("SANDBOX-ACCESS-ERROR", "setenv() cannot be called by code restricted from external "
+         "information: the environment of the process is external information that other code reads");
+      return QoreValue();
+   }
    // the name and value are passed to the operating system as C strings, which would be cut at a NUL character
    if (q_check_no_nul(name->c_str(), name->size()) || q_check_no_nul(value->c_str(), value->size())) {
       return -1;
@@ -132,8 +181,23 @@ if (unsetenv("PATH"))
     - %Qore 0.8.4 tagged with PO_NO_PROCESS
     - %Qore 3.0 a name with a NUL character returns -1 with error code \c EINVAL; previously the name was cut at the
       NUL character
+
+    @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
+    acts for such code (see @ref sandbox_process_control)
+    @throw SANDBOX-ACCESS-ERROR the code that calls this function is restricted from external information (since
+    %Qore 3.0; see @ref sandbox_program_process_information)
  */
 int unsetenv(string name) [flags=NAMED_ARGS;dom=PROCESS] {
+   if (qore_check_process_control("unsetenv", xsink)) {
+      return QoreValue();
+   }
+   // the environment of the process is external information: code restricted from it cannot change what other code
+   // reads there (qore#8013)
+   if (qore_caller_restricts_domain(QDOM_EXTERNAL_INFO)) {
+      xsink->raiseException("SANDBOX-ACCESS-ERROR", "unsetenv() cannot be called by code restricted from external "
+         "information: the environment of the process is external information that other code reads");
+      return QoreValue();
+   }
    // the name is passed to the operating system as a C string, which would be cut at a NUL character
    if (q_check_no_nul(name->c_str(), name->size())) {
       return -1;

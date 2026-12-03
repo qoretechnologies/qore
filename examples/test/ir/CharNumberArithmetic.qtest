@@ -130,7 +130,8 @@ for (int i = 0; i < 3; ++i) {
                 + " | False True False True True False 0 0",
             "untyped 95:number 194:number 48.5:number False True 1",
             "typed 95 194 48.5 | 128510 257024 64256",
-            "minmax 1:number a:char 1:number a:char | a:char 98:number a:char 98:number",
+            # "%y" writes a char as a char literal (qore#301)
+            "minmax 1:number c'a':char 1:number c'a':char | c'a':char 98:number c'a':char 98:number",
             "conv 97:number 97:number",
             "lvalues 97:number 18818:number 2:number 194:number 18818:number 0.5:number -97:integer",
             "elements 194:number 48.5:number",

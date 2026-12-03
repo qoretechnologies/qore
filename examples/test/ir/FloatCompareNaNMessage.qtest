@@ -1,0 +1,143 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class FloatCompareNaNMessageTest
+
+#! the exception of a spaceship comparison of a NaN float names the side of the NaN in every execution mode
+/** The AST interpreter raises \c NAN-COMPARE-ERROR with "NaN in floating-point value on left hand side of logical
+    comparison operator", or "right hand side" (QoreLogicalComparisonOperatorNode::doComparison()); the comparison of
+    two floats in the IR interpreter and in native code (QoreIRInterpreter::evalComparison(), CmpFloat) raised it with
+    "NaN in floating-point comparison for logical comparison operator" for either side.
+*/
+class FloatCompareNaNMessageTest inherits QUnit::Test {
+    public {
+        const Fixture = "%modern
+
+string sub cmp(float l, float r) {
+    try {
+        return (l <=> r).toString();
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s at %s:%d\", ex.err, ex.desc, basename(ex.file), ex.line);
+    }
+}
+
+string sub cmp_any(auto l, auto r) {
+    try {
+        return (l <=> r).toString();
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s at %s:%d\", ex.err, ex.desc, basename(ex.file), ex.line);
+    }
+}
+
+for (int pass = 0; pass < 2; ++pass) {
+    printf(\"float left: %s\\n\", cmp(@nan@, 1.0));
+    printf(\"float right: %s\\n\", cmp(1.0, @nan@));
+    printf(\"float both: %s\\n\", cmp(@nan@, @nan@));
+    printf(\"float none: %s\\n\", cmp(2.0, 1.0));
+    printf(\"any left: %s\\n\", cmp_any(@nan@, 1));
+    printf(\"any right: %s\\n\", cmp_any(1, @nan@));
+}
+";
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = ENV.QCC ?? libdir + "/qcc";
+        TmpDir dir("qore-float-compare-nan-");
+        *string fixture;
+        *string expected;
+        # every child process is ended after this time, so a hang fails the test instead of outliving it
+        string timeout_prefix;
+    }
+
+    constructor() : Test("float compare NaN message", "1.0", \ARGV) {
+        string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        timeout_prefix = timeout_cmd.val() ? quote(timeout_cmd) + " -k 10s 240s " : "";
+        addTestCase("interpreter results", \interpreter());
+        addTestCase("execution modes match the interpreter", \modes());
+        addTestCase("AOT executables match the interpreter", \aot());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command; its output on stdout, and on stderr apart from the module loader's warnings (qore#7805)
+    private hash<ExecModeHarness::ModeRunResult> runResult(list<string> args) {
+        return ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR=" + quote(libdir)
+            + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 " + timeout_prefix
+            + (map FloatCompareNaNMessageTest::quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+    }
+
+    #! runs a fixture with qore or as an executable: it ends normally and writes nothing on stderr; returns its output
+    private string runFixture(list<string> args) {
+        hash<ExecModeHarness::ModeRunResult> r = runResult(args);
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr");
+        return r.stdout;
+    }
+
+    private string getFixture() {
+        if (!fixture) {
+            fixture = dir.path + "/nan.q";
+            File f();
+            f.open2(fixture, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(Fixture);
+            f.close();
+        }
+        return fixture;
+    }
+
+    private string getExpected() {
+        return expected ?? (expected = runFixture((qore, "--exec-mode=ast", getFixture())));
+    }
+
+    private assertLine(string out, string line) {
+        assertTrue(inlist(line, out.split("\n")), line);
+    }
+
+    interpreter() {
+        string out = getExpected();
+        assertLine(out, "float left: NAN-COMPARE-ERROR: NaN in floating-point value on left hand side of logical "
+            "comparison operator at nan.q:5");
+        assertLine(out, "float right: NAN-COMPARE-ERROR: NaN in floating-point value on right hand side of logical "
+            "comparison operator at nan.q:5");
+        assertLine(out, "float both: NAN-COMPARE-ERROR: NaN in floating-point value on left hand side of logical "
+            "comparison operator at nan.q:5");
+        assertLine(out, "float none: 1");
+    }
+
+    modes() {
+        string ast = getExpected();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, runFixture((qore, "--exec-mode=" + mode, getFixture())), mode);
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier("LD_LIBRARY_PATH=" + quote(libdir) + " " + quote(qore)
+            + " --exec-mode=tiered " + quote(getFixture())), "tiered-ir");
+    }
+
+    aot() {
+        string ast = getExpected();
+        string executable = dir.path + "/nan";
+        foreach string level in (("-O0", "-O3")) {
+            hash<ExecModeHarness::ModeRunResult> r = runResult((qcc, level, "-o", executable, getFixture()));
+            assertEq(0, r.rc, r.out);
+            assertEq(ast, runFixture((executable,)), level);
+        }
+    }
+}

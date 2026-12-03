@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - file-system policy of a sandbox and the file-system restrictions of the code that creates objects
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern

@@ -131,7 +131,7 @@ public class Http2Test inherits QUnit::Test {
         addTestCase("HTTP/2 server http_version option test", \testServerHttpVersionOption());
         addTestCase("Socket HTTP/2 poll test", \testSocketHttp2PollOperations());
         addTestCase("HTTP/2 SSE stream test", \testHttp2SseStream());
-        addTestCase("HTTP/2 WebSocket stream test", \testHttp2WebSocketStream());
+        addTestCase("HTTP/2 WebSocket frame encoding test", \testHttp2WebSocketFrameEncoding());
         addTestCase("HTTP/2 connection persistence test", \testHttp2ConnectionPersistence());
         addTestCase("HTTP/2 Server Push test", \testHttp2ServerPush());
         addTestCase("HTTP/2 h2c direct mode test", \testHttp2H2cDirectMode());
@@ -843,16 +843,17 @@ public class Http2Test inherits QUnit::Test {
         }
     }
 
-    testHttp2WebSocketStream() {
-        # Test Http2WebSocketStream WebSocket frame encoding and functionality
+    testHttp2WebSocketFrameEncoding() {
+        # Test the encoding of the server's WebSocket frames, which the HTTP/2 WebSocket path
+        # (WebSocketStreamFrameState) encodes with the encoder of ws_encode_frame()
         # This tests WebSocket protocol handling without requiring an actual HTTP/2 connection
 
-        # Test 1: WebSocket frame encoding (static method)
+        # Test 1: WebSocket frame encoding (unmasked server frames)
         {
             # Text frame (small payload)
             binary text_payload = binary("Hello");
-            binary frame1 = HttpServerAsyncIo::Http2WebSocketStream::encodeFrame(
-                HttpServerAsyncIo::WS_OP_TEXT, text_payload);
+            binary frame1 = ws_encode_frame(text_payload,
+                HttpServerAsyncIo::WS_OP_TEXT, False);
             # Frame should have FIN bit set (0x80) | opcode (0x01 for text)
             assertEq(0x81, frame1[0], "first byte should be 0x81 (FIN + TEXT opcode)");
             # Payload length (5 bytes, no mask for server frames)
@@ -862,39 +863,52 @@ public class Http2Test inherits QUnit::Test {
 
             # Binary frame
             binary bin_payload = <48656c6c6f>;  # "Hello" in hex
-            binary frame2 = HttpServerAsyncIo::Http2WebSocketStream::encodeFrame(
-                HttpServerAsyncIo::WS_OP_BINARY, bin_payload);
+            binary frame2 = ws_encode_frame(bin_payload,
+                HttpServerAsyncIo::WS_OP_BINARY, False);
             assertEq(0x82, frame2[0], "first byte should be 0x82 (FIN + BINARY opcode)");
             assertEq(5, frame2[1], "payload length should be 5");
 
             # Ping frame
             binary ping_payload = binary("ping");
-            binary frame3 = HttpServerAsyncIo::Http2WebSocketStream::encodeFrame(
-                HttpServerAsyncIo::WS_OP_PING, ping_payload);
+            binary frame3 = ws_encode_frame(ping_payload,
+                HttpServerAsyncIo::WS_OP_PING, False);
             assertEq(0x89, frame3[0], "first byte should be 0x89 (FIN + PING opcode)");
 
             # Pong frame
-            binary frame4 = HttpServerAsyncIo::Http2WebSocketStream::encodeFrame(
-                HttpServerAsyncIo::WS_OP_PONG, ping_payload);
+            binary frame4 = ws_encode_frame(ping_payload,
+                HttpServerAsyncIo::WS_OP_PONG, False);
             assertEq(0x8A, frame4[0], "first byte should be 0x8A (FIN + PONG opcode)");
 
             # Close frame
             binary close_payload = binary();
             close_payload += binary(chr((1000 >> 8) & 0xFF));  # Close code 1000 high byte
             close_payload += binary(chr(1000 & 0xFF));          # Close code 1000 low byte
-            binary frame5 = HttpServerAsyncIo::Http2WebSocketStream::encodeFrame(
-                HttpServerAsyncIo::WS_OP_CLOSE, close_payload);
+            binary frame5 = ws_encode_frame(close_payload,
+                HttpServerAsyncIo::WS_OP_CLOSE, False);
             assertEq(0x88, frame5[0], "first byte should be 0x88 (FIN + CLOSE opcode)");
 
             # Medium payload (126 bytes - uses 16-bit length)
             binary medium_payload = binary(strmul("X", 200));
-            binary frame6 = HttpServerAsyncIo::Http2WebSocketStream::encodeFrame(
-                HttpServerAsyncIo::WS_OP_TEXT, medium_payload);
+            binary frame6 = ws_encode_frame(medium_payload,
+                HttpServerAsyncIo::WS_OP_TEXT, False);
             assertEq(0x81, frame6[0], "first byte for medium frame");
             assertEq(126, frame6[1], "second byte should be 126 for extended length");
             # 16-bit length follows (big endian)
             int len16 = (frame6[2] << 8) | frame6[3];
             assertEq(200, len16, "16-bit length should be 200");
+
+            # Large payload (65536 bytes - uses 64-bit length)
+            binary large_payload = binary(strmul("Y", 65536));
+            binary frame7 = ws_encode_frame(large_payload,
+                HttpServerAsyncIo::WS_OP_BINARY, False);
+            assertEq(0x82, frame7[0], "first byte for large frame");
+            assertEq(127, frame7[1], "second byte should be 127 for 64-bit length");
+            int len64 = 0;
+            for (int i = 2; i < 10; ++i) {
+                len64 = (len64 << 8) | frame7[i];
+            }
+            assertEq(65536, len64, "64-bit length should be 65536");
+            assertEq(10 + 65536, frame7.size(), "large frame size");
         }
 
         # Test 2: WebSocket opcodes are correctly defined
@@ -909,18 +923,19 @@ public class Http2Test inherits QUnit::Test {
 
         # Test 3: WebSocketFrameInfo hashdecl structure
         {
-            hash<auto> frame_info = {
-                "type": "text",
-                "data": "test message",
+            hash<WebSocketFrameInfo> frame_info = <WebSocketFrameInfo>{
+                "type": "close",
+                "code": 1000,
+                "reason": "bye",
             };
-            assertEq("text", frame_info.type, "WebSocketFrameInfo type");
-            assertEq("test message", frame_info.data, "WebSocketFrameInfo data");
-        }
-
-        # Test 4: Verify AbstractWebSocketConnection interface exists
-        {
-            # Just verify the class hierarchy compiles
-            assertTrue(True, "AbstractWebSocketConnection interface exists");
+            assertEq("close", frame_info.type, "WebSocketFrameInfo type");
+            assertEq(1000, frame_info.code, "WebSocketFrameInfo code");
+            assertEq("bye", frame_info.reason, "WebSocketFrameInfo reason");
+            assertNothing(frame_info.data, "WebSocketFrameInfo data is unset");
+            hash<auto> unknown_key = {"type": "text", "x": 1};
+            assertThrows("HASHDECL-INIT-ERROR", sub () {
+                hash<WebSocketFrameInfo> h = cast<hash<WebSocketFrameInfo>>(unknown_key);
+            }, NOTHING, "WebSocketFrameInfo has no other keys");
         }
     }
 

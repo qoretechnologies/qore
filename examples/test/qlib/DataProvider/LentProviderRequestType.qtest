@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class LentProviderRequestTypeTest
+
+#! A data provider that trusted code lends to sandboxed code builds its request type in the borrowed call
+#! (qore#7949, qore#7879, qore#7737)
+/** The providers of LentProviderRequestTypeFixture.qm build their request types per call: with
+    HashDataType::addField(), from a QoreDataType with options, and in a child provider created in the call from a
+    hash of field descriptions.  Trusted code creates them and hands them to the code of a sandboxed Program, whose
+    sandbox is a trusted (governed) one or a restricting one; the borrower's requests succeed with both.
+
+    What the borrower cannot do stays refused: changing a type that trusted code created and that is shared by every
+    Program (for a restricting sandbox), registering a type in the process-wide type cache, and having a lent provider
+    register a type there in the borrowed call, which would be a registration for the borrower; the provider still
+    registers it when trusted code calls it.  A type that the borrower creates is its own, and it changes it.
+
+    A worker runs the cases in each execution mode with each sandbox and prints one line for each.
+*/
+class LentProviderRequestTypeTest inherits QUnit::Test {
+    public {
+        #! the worker: runs the cases with the sandbox given as its argument ("governed" or "restricted")
+        const Worker = "%modern
+%no-child-restrictions
+%requires DataProvider
+%requires LentProviderRequestTypeFixture
+
+const BorrowerSource = \"
+string sub request(AbstractDataProvider dp) {
+    return dp.doRequest({\\\"sql\\\": \\\"select 1\\\"}) == \\\"select 1\\\" ? \\\"ok\\\" : \\\"wrong result\\\";
+}
+
+string sub child_request(AbstractDataProvider dp) {
+    return request(dp.getChildProviderEx(\\\"query\\\"));
+}
+
+string sub own_type() {
+    HashDataType rt(AutoHashType, \\\"BorrowerOwnRequest\\\");
+    rt.addField(new QoreDataField(\\\"x\\\", \\\"x\\\", AbstractDataProviderType::get(\\\"*int\\\")));
+    QoreDataType qt(IntOrNothingType, {\\\"qore.no_null\\\": True});
+    return rt.getFields().size() == 1 ? \\\"ok\\\" : \\\"wrong fields\\\";
+}
+
+string sub change_type(HashDataType rt) {
+    rt.addField(new QoreDataField(\\\"x\\\", \\\"x\\\", AbstractDataProviderType::get(\\\"*int\\\")));
+    return \\\"ok\\\";
+}
+
+string sub change_type_map() {
+    AbstractDataProviderTypeMap.\\\"string\\\".setOptions({\\\"qore.no_null\\\": True});
+    return \\\"ok\\\";
+}
+
+string sub register_type(string path) {
+    HashDataType rt(AutoHashType, \\\"BorrowerRegisteredRequest\\\");
+    DataProvider::registerType(path, rt);
+    return \\\"ok\\\";
+}
+\";
+
+#! returns the result of a call of the borrower: \"ok\" or the error
+string sub call(Program p, string func, ...) {
+    try {
+        return p.callFunctionArgs(func, argv);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sandbox = ARGV[0];
+SandboxManager sm();
+# a trusted (governed) sandbox allows uncontrolled APIs; a restricting one does not
+sm.setUncontrolledApiPolicy(sandbox == \"governed\");
+sm.setFilesystemDefaultPolicy(False);
+sm.setNetworkDefaultPolicy(False);
+foreach string dir in ((ENV.QORE_MODULE_DIR ?? \"\").split(PathSep)) {
+    if (dir.val()) {
+        sm.addFilesystemAllowedPath(dir, QSEC_READ);
+    }
+}
+Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+p.setSandboxManager(sm);
+p.loadModule(\"DataProvider\");
+p.loadModule(\"LentProviderRequestTypeFixture\");
+p.parse(BorrowerSource, \"borrower\");
+
+# the lent providers build their request types in the borrowed call
+printf(\"add-field: %s\\n\", call(p, \"request\", new LentAddFieldProvider()));
+printf(\"options: %s\\n\", call(p, \"request\", new LentOptionsProvider()));
+printf(\"child: %s\\n\", call(p, \"child_request\", new LentParentProvider()));
+# the borrower changes the types that it creates
+printf(\"own-type: %s\\n\", call(p, \"own_type\"));
+
+# a type that trusted code created is shared: restricted code cannot change it
+if (sandbox == \"restricted\") {
+    HashDataType shared(AutoHashType, \"HostSharedRequest\");
+    printf(\"change-shared: %s\\n\", call(p, \"change_type\", shared));
+    printf(\"change-shared-fields: %d\\n\", shared.getFields().size());
+    printf(\"change-shared-map: %s\\n\", call(p, \"change_type_map\"));
+    *hash<auto> options = AbstractDataProviderTypeMap.\"string\".getOptions();
+    printf(\"change-shared-map-option: %y\\n\", exists options.\"qore.no_null\");
+}
+
+# process-wide registrations: refused to the borrower, also when a lent provider makes them in the borrowed call
+string prefix = sprintf(\"qore/test/lent-provider-request-type/%d\", getpid());
+printf(\"register: %s\\n\", call(p, \"register_type\", prefix + \"/borrower\"));
+printf(\"register-cache: %y\\n\", exists DataProvider::getType(prefix + \"/borrower\"));
+printf(\"lent-register: %s\\n\", call(p, \"request\", new LentRegisteringProvider(prefix + \"/lent\")));
+printf(\"lent-register-cache: %y\\n\", exists DataProvider::getType(prefix + \"/lent\"));
+# the provider registers its type when trusted code calls it
+LentRegisteringProvider host_provider(prefix + \"/host\");
+printf(\"host-register: %s\\n\", host_provider.doRequest({\"sql\": \"select 1\"}));
+printf(\"host-register-cache: %y\\n\", exists DataProvider::getType(prefix + \"/host\"));
+";
+
+        #! the lines that the worker prints with each sandbox
+        const Expected = {
+            "governed": (
+                "add-field: ok",
+                "options: ok",
+                "child: ok",
+                "own-type: ok",
+                "register: DATA-PROVIDER-REGISTRATION-DENIED",
+                "register-cache: False",
+                "lent-register: DATA-PROVIDER-REGISTRATION-DENIED",
+                "lent-register-cache: False",
+                "host-register: select 1",
+                "host-register-cache: True",
+            ),
+            "restricted": (
+                "add-field: ok",
+                "options: ok",
+                "child: ok",
+                "own-type: ok",
+                "change-shared: SANDBOX-REGISTRATION-ERROR",
+                "change-shared-fields: 0",
+                "change-shared-map: SANDBOX-REGISTRATION-ERROR",
+                "change-shared-map-option: False",
+                "register: DATA-PROVIDER-REGISTRATION-DENIED",
+                "register-cache: False",
+                "lent-register: DATA-PROVIDER-REGISTRATION-DENIED",
+                "lent-register-cache: False",
+                "host-register: select 1",
+                "host-register-cache: True",
+            ),
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        TmpDir tmp("lent-provider-request-type-");
+    }
+
+    constructor() : QUnit::Test("LentProviderRequestTypeTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("lent providers build their request types in borrowed calls", \testExecModes());
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        string worker = tmp.path + DirSep + "worker.q";
+        File f();
+        f.open2(worker, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Worker);
+        f.close();
+        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string module_path = normalize_dir(get_script_dir()) + PathSep + qlib
+            + (ENV.QORE_MODULE_DIR ? PathSep + ENV.QORE_MODULE_DIR : "");
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach hash<auto> i in (Expected.pairIterator()) {
+                # the checked code runs in the module's and the sandboxed Program's code, which the worker's top-level
+                # code calls once, so no native code is required
+                string out = ExecModeHarness::run_stdout(sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s "
+                    "DYLD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s %s", module_path, libqore_dir, libqore_dir,
+                    qore_bin, mode, worker, i.key), ExecModeHarness::NativeCheck::None);
+                assertEq(i.value, (select out.split("\n"), $1), sprintf("%s: %s", mode, i.key));
+            }
+        }
+    }
+}

@@ -264,7 +264,7 @@ public class DiscordGatewayDataProvider inherits DataProvider::AbstractDataProvi
             "connected": ws.isOpen(),
             "reconnecting": ws.isReconnecting(),
             "auto_reconnect": ws.getReconnect(),
-            "url": ws.getUrl(),
+            "url": ws.getSafeUrl(),
             "info": ws.getConnectionInfo(),
         };
     }
