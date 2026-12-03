@@ -238,7 +238,12 @@ const SEEK_END = SEEK_END;
     @ref no-terminal-io "terminal I/O" permission allows, but cannot change their state (the methods that open or close
     them, redirect them, or change their encoding, position, locks, terminal attributes, owner or event queue raise
     \c SHARED-OBJECT-ERROR for it); code that no sandbox governs can still change them (see
-    <a href="https://github.com/qoretechnologies/qore/issues/7670">issue #7670</a>)
+    <a href="https://github.com/qoretechnologies/qore/issues/7670">issue #7670</a>).  The rule follows the descriptor:
+    such code cannot redirect a %File onto a standard I/O object, or onto a %File whose descriptor shares the open file
+    description of one, and the methods that act on what the descriptor refers to (ReadOnlyFile::setPos(), lock(),
+    lockBlocking(), chown(), setTerminalAttributes()) raise \c SHARED-OBJECT-ERROR for it also with a %File whose
+    descriptor shares the open file description of a standard I/O object after File::redirect() (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8338">issue #8338</a>)
 
     The events raised by this object are listed in the following table:
 
@@ -911,7 +916,7 @@ int File::lock(softint[doc] lock_type = F_RDLCK, softint[doc] start = 0, softint
    if (check_terminal_io(self, "lock", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "lock", xsink))
+   if (check_standard_stream_change(self, *f, "lock", xsink))
       return QoreValue();
 
    struct flock fl;
@@ -959,7 +964,7 @@ nothing File::lockBlocking(softint[doc] lock_type = F_RDLCK, softint[doc] start 
    if (check_terminal_io(self, "File::lockBlocking", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::lockBlocking", xsink))
+   if (check_standard_stream_change(self, *f, "File::lockBlocking", xsink))
       return QoreValue();
 
    struct flock fl;
@@ -1040,7 +1045,7 @@ nothing File::chown(softint owner, softint group = -1) [flags=NAMED_ARGS] {
    if (check_terminal_io(self, "File::chown", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::chown", xsink))
+   if (check_standard_stream_change(self, *f, "File::chown", xsink))
       return QoreValue();
 
    f->chown((uid_t)owner, (gid_t)group, xsink);
@@ -1157,7 +1162,7 @@ nothing File::setTerminalAttributes(softint action = TCSANOW, TermIOS[QoreTermIO
    if (check_terminal_io(self, "File::setTerminalAttributes", xsink))
       return QoreValue();
 
-   if (check_system_object_change(self, "File::setTerminalAttributes", xsink))
+   if (check_standard_stream_change(self, *f, "File::setTerminalAttributes", xsink))
       return QoreValue();
 
    qore_file_ops(f).setTerminalAttributes(action, *termios, xsink);
@@ -1179,6 +1184,9 @@ stderr.redirect(my_file);
     @throw FILE-REDIRECT-ERROR the underlying call to \c dup2() failed
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called on or with a system constant object (@ref stdin,
     @ref stdout, @ref stderr) when @ref no-terminal-io is set
+    @throw SHARED-OBJECT-ERROR code that a restricting sandbox or a sandbox with an isolation domain governs called it
+    on or with a standard I/O object, or with a %File whose descriptor shares the open file description of one (see
+    @ref Qore::File "File")
 
     @note Once this method has been successfully executed, the file descriptor of the current object mirrors all
     operations of the argument's file descriptor and vice-versa, however the internal state and file path information
@@ -1196,7 +1204,9 @@ nothing File::redirect(Qore::File[File] target_file) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "File::redirect", xsink) || check_terminal_io(obj_target_file, "File::redirect", xsink))
         return QoreValue();
 
-    if (check_system_object_change(self, "File::redirect", xsink))
+    // the target too: a File redirected onto a standard stream would share its open file description (qore#8338)
+    if (check_system_object_change(self, "File::redirect", xsink)
+        || check_standard_stream_change(obj_target_file, **target_file, "File::redirect", xsink))
         return QoreValue();
 
     f->redirect(**target_file, xsink);

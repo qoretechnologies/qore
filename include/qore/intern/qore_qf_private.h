@@ -45,6 +45,8 @@
 #include <qore/QoreSandboxManager.h>
 
 #include <algorithm>
+#include <atomic>
+#include <new>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -148,6 +150,44 @@ private:
     DLLLOCAL QoreFilePrivateAccess() = delete;
 };
 
+//! The record of an open file description that File objects share after File::redirect() (qore#8338)
+/** File::redirect() is the only way that Qore code can make two File objects share an open file description; the
+    files then share this record, so that a mark of the record reaches every File of the description, also a File that
+    joined it before a standard stream did.  The mark tells that a standard stream (stdin, stdout, stderr) shares or
+    shared the description; it is never cleared (fails closed).  The pointer of a File to its record is read and
+    changed with the lock of the File held; the mark is atomic, as the Files of a description are locked independently
+*/
+class QoreFileDescriptionShare {
+public:
+    DLLLOCAL QoreFileDescriptionShare() = default;
+
+    //! marks the description as one that a standard stream shares
+    DLLLOCAL void setStandard() {
+        standard.store(true, std::memory_order_release);
+    }
+
+    //! returns true if a standard stream shares or shared the description
+    DLLLOCAL bool isStandard() const {
+        return standard.load(std::memory_order_acquire);
+    }
+
+    DLLLOCAL void ref() {
+        refs.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL void deref() {
+        if (refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete this;
+        }
+    }
+
+private:
+    std::atomic<bool> standard{false};
+    std::atomic<int> refs{1};
+
+    DLLLOCAL ~QoreFileDescriptionShare() = default;
+};
+
 struct qore_qf_private {
     int fd = -1;
     bool is_open = false;
@@ -156,6 +196,9 @@ struct qore_qf_private {
     //! a special file that owns its descriptor (the ends of File::getPipe()): it is closed by close() and with the
     //! object, while the descriptors of the standard streams are never closed
     bool owned_special = false;
+    //! the record of the open file description that the file shares with other File objects after
+    //! File::redirect(), or nullptr if it shares none (qore#8338); protected by the lock
+    QoreFileDescriptionShare* desc_share = nullptr;
     const QoreEncoding* charset;
     //! what text read that is not valid in the encoding gives (the encoding_errors option; qore#6604)
     qore_encoding_errors_t encoding_errors = qore_encoding_errors_t::RAISE;
@@ -260,6 +303,8 @@ struct qore_qf_private {
 
     DLLLOCAL ~qore_qf_private() {
         close_intern();
+        // a standard stream is never closed, so it may still hold its record
+        dropDescriptionShare();
 
         // must be dereferenced and removed before deleting
         assert(!event_queue);
@@ -294,12 +339,35 @@ struct qore_qf_private {
                 rc = detach ? 0 : ::close(fd);
                 is_open = false;
                 fd = -1;
+                dropDescriptionShare();
                 do_close_event_unlocked();
             }
         } else {
+            dropDescriptionShare();
             rc = 0;
         }
         return rc;
+    }
+
+    //! returns true if the file is one of the process-wide standard streams (stdin, stdout, stderr)
+    /** They are the special files that do not own their descriptors (the system constructor of File makes them)
+    */
+    DLLLOCAL bool isStandardStream() const {
+        return special_file && !owned_special;
+    }
+
+    //! returns true if the descriptor of the file shares the open file description of a standard stream (qore#8338);
+    //! call with the lock held
+    DLLLOCAL bool sharesStandardStream() const {
+        return desc_share && desc_share->isStandard();
+    }
+
+    //! gives up the record of the shared open file description, if any; call with the lock held
+    DLLLOCAL void dropDescriptionShare() {
+        if (desc_share) {
+            desc_share->deref();
+            desc_share = nullptr;
+        }
     }
 
     DLLLOCAL int redirect(qore_qf_private& file, ExceptionSink* xsink) {
@@ -332,6 +400,16 @@ struct qore_qf_private {
             fflush(stderr);
         }
 
+        // the record of the open file description that the file shares with the target after the redirect (qore#8338);
+        // made before the descriptor changes, so that a failed allocation changes nothing
+        if (!file.desc_share) {
+            file.desc_share = new (std::nothrow) QoreFileDescriptionShare;
+            if (!file.desc_share) {
+                xsink->outOfMemory();
+                return -1;
+            }
+        }
+
         // dup2() will close this file descriptor
         // the descriptor now refers to the other file
         clearFifoEndRead();
@@ -346,6 +424,17 @@ struct qore_qf_private {
         cwd_base = file.cwd_base;
         // text from the new target starts in the initial shift state
         decoder.reset();
+
+        // the file now shares the open file description of the target; when a standard stream is on either side, the
+        // description is a standard stream's for every File that shares it
+        if (isStandardStream() || file.isStandardStream()) {
+            file.desc_share->setStandard();
+        }
+        if (desc_share != file.desc_share) {
+            dropDescriptionShare();
+            desc_share = file.desc_share;
+            desc_share->ref();
+        }
 
         return 0;
     }
