@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - JIT code generation of method calls through fast entries and their runtime fallbacks
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%exec-class JitMethodFastEntryFallbackResultTest
+
+#! The result of the runtime path of a JIT method call through a fast entry is the result of the method that it runs
+/** A JIT call of a method of an object takes the fast entry of the method's variant when the object is of the class of
+    the call, and the runtime path otherwise, which dispatches to the method of the object's class: an override can
+    return a value of another type than the variant of the fast entry.  The result of the runtime path was converted to
+    the native return type of the fast entry (an int, float or bool), so that an override returning a string gave 0,
+    0.0 or False.  The results of both paths are now merged as they are.  The worker calls methods resolved when they
+    are parsed whose fast entries return a native int, float and bool on objects of their class and of a subclass whose
+    overrides return strings; every execution mode and AOT executables must give the output of the AST interpreter.
+*/
+class JitMethodFastEntryFallbackResultTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qcc_bin;
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("JitMethodFastEntryFallbackResultTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + DirSep + "qcc") ? libqore_dir + DirSep + "qcc"
+                : dirname(qore_bin) + DirSep + "qcc");
+        if (!is_file(qcc_bin)) {
+            qcc_bin = "qcc";
+        }
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled program", \testCompiledProgram());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        expected = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=ast %s", libqore_dir, qore_bin,
+            getWorker()), ExecModeHarness::NativeCheck::None);
+        # the overrides' results, of another type than those of the fast entries
+        assertRegex("m: \"e2\"\n", expected);
+        assertRegex("f: \"f2\\.0\"\n", expected);
+        assertRegex("b: \"b2\"\n", expected);
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s", libqore_dir,
+                qore_bin, mode, getWorker()), mode == "ast" ? ExecModeHarness::NativeCheck::None
+                    : ExecModeHarness::NativeCheck::Jit), mode);
+        }
+    }
+
+    testCompiledProgram() {
+        TmpDir tmp("qore-fast-entry-fallback-result-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "fast-entry-fallback-result" + opt;
+            string out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
+                getWorker()));
+            assertTrue(is_file(exe), sprintf("compiled program (%s): %s", opt, out));
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+                sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+            assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", "qcc " + opt, res.out));
+            assertEq(expected, res.stdout, "qcc " + opt);
+            # the native compilation trace and the module loader's warnings are not output of the program
+            assertEq("", res.stderr, "qcc " + opt + ": stderr");
+        }
+    }
+
+    private string getWorker() {
+        return get_script_dir() + DirSep + "fallback-result-worker.q";
+    }
+}

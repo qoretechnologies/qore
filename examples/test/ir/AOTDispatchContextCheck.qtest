@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture with qcc, and its run-time dispatch cache
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTDispatchContextCheckTest
+
+#! AOT dispatch-by-name cache hits run the per-call Program context check (qore#8162)
+/** A call by name that compiled code (qcc) makes through a call site that has resolved the call before gives the
+    results of the same call made without the site's cache and in the other execution modes, also when the
+    Program context of the call decides: the sandbox of the calling code, a Program deleted, or being deleted, while
+    objects of its classes are alive
+*/
+class AOTDispatchContextCheckTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        string source = get_script_dir() + "/AOTDispatchContextCheck.qr";
+    }
+
+    constructor() : Test("AOT dispatch context check", "1.0", \ARGV) {
+        addTestCase("results in every mode and with and without the cache", \results());
+        addTestCase("compiled call sites do not look the method up again", \counts());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command and checks that it succeeds; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace
+    private string runCommand(list<string> args, string prefix = "") {
+        return runIntern(args, prefix).out;
+    }
+
+    #! runs a program like runCommand() and checks that it writes nothing to stderr; returns its output on stdout
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runIntern(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runIntern(list<string> args, string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
+    }
+
+    #! compiles the fixture with qcc and returns the path of the executable
+    private string compile(TmpDir dir, string level) {
+        string executable = dir.path + "/fixture" + level;
+        string ir = runCommand((qcc, level, "--strip-source", "-o", executable, source), "QORE_DUMP_LLVM_IR=1 ");
+        # the calls by name of the fixture's call sites are compiled as calls of the call site's target
+        assertRegex("qore_rt_dot_eval_method_direct_aot|qore_rt_dot_eval_pseudo_method_direct_aot", ir);
+        return executable;
+    }
+
+    private results() {
+        string expected = run((qore, "--exec-mode=ast", source));
+        # the calls that the Program context of the call refuses
+        assertRegex("sandbox, user method, a: SANDBOX-ISOLATION-ERROR: accessing a Program", expected);
+        assertRegex("sandbox, builtin method, a: SANDBOX-ISOLATION-ERROR: calling a method", expected);
+        assertRegex("sandbox, inherited builtin method, a: SANDBOX-ISOLATION-ERROR: accessing a Program", expected);
+        # a pseudo-method of <object> is not refused: the lookup finds no method of the class to refuse (qore#8174)
+        assertRegex("sandbox, pseudo-method, a: \"Maker\"", expected);
+        assertRegex("sandbox, user method, host: 2", expected);
+        assertRegex("deleted, user method: PROGRAM-ERROR", expected);
+        assertRegex("deleted, inherited builtin method: PROGRAM-ERROR", expected);
+        assertRegex("deleted, pseudo-method: PROGRAM-ERROR", expected);
+        assertRegex("threads: \\[0, 0, 0, 0, 0, 0, 0, 0\\], count: 4000", expected);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertRegex("being deleted, user method: PROGRAM-ERROR", expected);
+            assertRegex("being deleted, inherited builtin method: PROGRAM-ERROR", expected);
+            assertRegex("being deleted, pseudo-method: PROGRAM-ERROR", expected);
+        }
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected, run((qore, "--exec-mode=" + mode, source)), mode);
+        }
+        TmpDir dir("qore-aot-dispatch-context-");
+        foreach string level in (("-O0", "-O3")) {
+            string executable = compile(dir, level);
+            foreach string runtime in (("", "QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 ")) {
+                assertEq(expected, run((executable,), runtime), level + " " + runtime);
+            }
+        }
+    }
+
+    private counts() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("only the debug library counts the method lookups");
+        }
+        TmpDir dir("qore-aot-dispatch-context-count-");
+        string executable = compile(dir, "-O0");
+        # the call site's cache resolves the calls: no lookup
+        assertRegex("\nlookups: 0\n", run((executable,), "CTX_COUNT=1 "));
+        # without it, every call looks the method up
+        assertRegex("\nlookups: 100\n", run((executable,),
+            "CTX_COUNT=1 QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 "));
+    }
+}

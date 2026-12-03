@@ -127,6 +127,11 @@ DLLLOCAL inline const ResolvedCallReferenceNode* qore_pseudo_callref_receiver(co
     return nullptr;
 }
 DLLLOCAL const QoreMethod* pseudo_classes_find_method(qore_type_t t, const char* mname, QoreClass*& qc);
+//! returns true if \a mname is the name of an <object> pseudo-method (qore#8160)
+/** Unlike pseudo_classes_find_method(), without the class context of the calling thread (the pseudo-methods are
+    public), so that the background JIT compilation thread, which has no Qore thread data, can call it
+*/
+DLLLOCAL bool pseudo_classes_object_has_method(const char* mname);
 DLLLOCAL const QoreMethod* pseudo_classes_find_method(const QoreTypeInfo* typeInfo, const char* mname, QoreClass*& qc, bool& possible_match);
 DLLLOCAL void qore_pseudo_check_return_type_info(const QoreFunction* func, const QoreTypeInfo* pseudoTypeInfo, const QoreTypeInfo*& returnTypeInfo);
 

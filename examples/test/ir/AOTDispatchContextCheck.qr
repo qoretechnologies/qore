@@ -1,0 +1,172 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+# calls by name of objects of classes of other Programs, made through call sites that have resolved the call before,
+# under conditions that the Program context of each call decides: the calling code's sandbox, a Program deleted or
+# being deleted; prints the results, which are the same in every execution mode and with and without the call-site
+# caches; with CTX_COUNT=1, also the number of method lookups of a loop of calls of a resolved call site (only the
+# debug library counts them)
+%modern
+
+const TenantSource = "%modern
+class Maker {
+    int make(int n) {
+        return n + 1;
+    }
+}
+class MyCounter inherits Counter {
+}
+object sub mk_object() {
+    return new Maker();
+}
+object sub mk_counter() {
+    return new Counter();
+}
+object sub mk_mycounter() {
+    return new MyCounter();
+}
+auto sub call(code c, *softlist<auto> args) {
+    return call_function_args(c, args);
+}
+";
+
+# the call sites: calls by name on an object of no declared class
+auto sub call_make(object o) {
+    return o.make(1);
+}
+auto sub call_inc(object o) {
+    return o.inc();
+}
+auto sub call_class_name(object o) {
+    return o.className();
+}
+
+Program sub tenant(string domain, string name) {
+    SandboxManager m();
+    m.setUncontrolledApiPolicy(True);
+    m.setIsolationDomain(domain);
+    Program p(PO_MODERN);
+    p.setSandboxManager(m);
+    p.parse(TenantSource, name);
+    return p;
+}
+
+Program sub plain(string name) {
+    Program p(PO_MODERN);
+    p.parse(TenantSource, name);
+    return p;
+}
+
+string sub result(code c) {
+    try {
+        return sprintf("%y", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+# 1: the calling code's sandbox: the sites of trusted build code, resolved by tenant B's code and the host's, then
+# called by tenant A's code
+{
+    hash<string, code> sites = {
+        "user method": SandboxManager::createTrustedBuildCall(\call_make()),
+        "builtin method": SandboxManager::createTrustedBuildCall(\call_inc()),
+        "pseudo-method": SandboxManager::createTrustedBuildCall(\call_class_name()),
+    };
+    Program a = tenant("a", "a");
+    Program b = tenant("b", "b");
+    list<auto> cases = (
+        ("user method", sites."user method", b.callFunction("mk_object")),
+        ("builtin method", sites."builtin method", b.callFunction("mk_counter")),
+        ("inherited builtin method", sites."builtin method", b.callFunction("mk_mycounter")),
+        ("pseudo-method", sites."pseudo-method", b.callFunction("mk_object")),
+    );
+    foreach list<auto> c in (cases) {
+        string label = c[0];
+        code site = c[1];
+        object o = c[2];
+        printf("sandbox, %s, b: %s\n", label, result(auto sub () { return b.callFunction("call", site, (o,)); }));
+        printf("sandbox, %s, host: %s\n", label, result(auto sub () { return site(o); }));
+        printf("sandbox, %s, a: %s\n", label, result(auto sub () { return a.callFunction("call", site, (o,)); }));
+    }
+}
+
+# 2: a Program deleted while objects of its classes are alive
+{
+    Program c = plain("c");
+    object maker = c.callFunction("mk_object");
+    object counter = c.callFunction("mk_mycounter");
+    printf("deleted, user method, before: %s\n", result(auto sub () { return call_make(maker); }));
+    printf("deleted, inherited builtin method, before: %s\n", result(auto sub () { return call_inc(counter); }));
+    printf("deleted, pseudo-method, before: %s\n", result(auto sub () { return call_class_name(maker); }));
+    delete c;
+    printf("deleted, user method: %s\n", result(auto sub () { return call_make(maker); }));
+    printf("deleted, inherited builtin method: %s\n", result(auto sub () { return call_inc(counter); }));
+    printf("deleted, pseudo-method: %s\n", result(auto sub () { return call_class_name(maker); }));
+}
+
+# 3: a Program being deleted in another thread, held before it has released its classes (the debug library only)
+if (Option::HAVE_LIBRARY_DEBUGGING) {
+    Program d = plain("d");
+    object maker = d.callFunction("mk_object");
+    object counter = d.callFunction("mk_mycounter");
+    call_make(maker);
+    call_inc(counter);
+    call_class_name(maker);
+    call_function("dbg_hold_class_release", d);
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        delete d;
+    }();
+    if (!call_function("dbg_wait_class_release_held", 60000)) {
+        throw "TEST-ERROR", "the deletion of the Program did not reach the hold";
+    }
+    printf("being deleted, user method: %s\n", result(auto sub () { return call_make(maker); }));
+    printf("being deleted, inherited builtin method: %s\n", result(auto sub () { return call_inc(counter); }));
+    printf("being deleted, pseudo-method: %s\n", result(auto sub () { return call_class_name(maker); }));
+    if (!call_function("dbg_continue_class_release", 60000)) {
+        throw "TEST-ERROR", "the deletion of the Program did not continue";
+    }
+    done.waitForZero();
+}
+
+# 4: threads call the resolved call sites at once
+{
+    Program t = plain("t");
+    object maker = t.callFunction("mk_object");
+    object counter = t.callFunction("mk_mycounter");
+    Counter done();
+    Mutex m();
+    hash<string, int> errors;
+    for (int i = 0; i < 8; ++i) {
+        int tid = i;
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            int bad = 0;
+            for (int k = 0; k < 500; ++k) {
+                if (call_make(maker) != 2 || call_class_name(maker) != "Maker") {
+                    ++bad;
+                }
+                call_inc(counter);
+            }
+            m.lock();
+            on_exit m.unlock();
+            errors{tid} = bad;
+        }();
+    }
+    done.waitForZero();
+    printf("threads: %y, count: %d\n", (map errors{$1}, sort(keys errors)), counter.getCount());
+}
+
+# the method lookups of a loop of calls of a resolved call site (the debug library only: the counter is a debug builtin)
+if (ENV.CTX_COUNT == "1" && Option::HAVE_LIBRARY_DEBUGGING) {
+    Program e = plain("e");
+    object maker = e.callFunction("mk_object");
+    call_make(maker);
+    int before = call_function("dbg_get_method_eval_lookup_count");
+    for (int i = 0; i < 100; ++i) {
+        call_make(maker);
+    }
+    printf("lookups: %d\n", call_function("dbg_get_method_eval_lookup_count") - before);
+}

@@ -1,0 +1,223 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+# calls by the name of a pseudo-method of objects whose classes define a method of the name (qore#8162): overrides,
+# a static method, private methods, an abstract method, a member holding code, a temporary argument, a deleted
+# object, classes added by a parse commit, a Program deleted and created again, threads; prints the results, which are
+# the same in every execution mode; with OMC_COUNT=1, also the number of method lookups of a loop of calls of a
+# resolved call site (only the debug library counts them)
+%modern
+# the Program of the parse commit case allows reparsing
+%no-child-restrictions
+
+class Base {
+    abstract string className();
+}
+
+class A inherits Base {
+    string className() {
+        return "a";
+    }
+}
+
+class B inherits Base {
+    string className() {
+        return "b";
+    }
+}
+
+class Static {
+    static string typeCode() {
+        return "static";
+    }
+}
+
+class Private {
+    private string keys() {
+        return "private";
+    }
+
+    # a call site in the class: the private method is called
+    string callKeys(object o) {
+        return o.keys();
+    }
+}
+
+class Member {
+    public {
+        auto size = string sub () { return "member"; };
+    }
+}
+
+class Arg {
+    bool hasCallableMethod(string m) {
+        return m == "x";
+    }
+}
+
+# the call sites: calls by name on an object of no declared class
+string sub class_name(object o) {
+    return o.className();
+}
+
+auto sub type_code(object o) {
+    return o.typeCode();
+}
+
+auto sub keys_of(object o) {
+    return o.keys();
+}
+
+auto sub size_of(object o) {
+    return o.size();
+}
+
+auto sub has_method(object o, string m) {
+    # a temporary argument
+    return o.hasCallableMethod(m + "");
+}
+
+auto sub any_class_name(auto o) {
+    return o.className();
+}
+
+string sub result(code c) {
+    try {
+        return sprintf("%y", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+list<string> results;
+sub check(string label, auto value) {
+    results += sprintf("%s: %s", label, value);
+}
+
+A a();
+B b();
+Static st();
+Private pr();
+Member mb();
+Arg arg();
+
+for (int round = 0; round < 2; ++round) {
+    check("override a " + round, result(auto sub () { return class_name(a); }));
+    check("override b " + round, result(auto sub () { return class_name(b); }));
+    check("pseudo " + round, result(auto sub () { return class_name(st); }));
+    check("static " + round, result(auto sub () { return type_code(st); }));
+    check("static pseudo " + round, result(auto sub () { return type_code(a); }));
+    check("private outside " + round, result(auto sub () { return keys_of(pr); }));
+    check("private inside " + round, result(auto sub () { return pr.callKeys(pr); }));
+    check("member " + round, result(auto sub () { return size_of(mb); }));
+    check("member pseudo " + round, result(auto sub () { return size_of(a); }));
+    check("temporary argument " + round, result(auto sub () { return has_method(arg, "x"); }));
+    check("temporary argument pseudo " + round, result(auto sub () { return has_method(a, "className"); }));
+}
+
+# a member's value
+mb.size = 1;
+check("member value", result(auto sub () { return size_of(mb); }));
+
+# a deleted object, after the site has resolved its class
+{
+    A gone();
+    auto ref = gone;
+    check("before delete", result(auto sub () { return any_class_name(ref); }));
+    delete gone;
+    check("deleted", result(auto sub () { return any_class_name(ref); }));
+}
+
+# a class that a parse commit adds after the site has resolved the classes before it
+{
+    Program p(PO_MODERN | PO_ALLOW_REPARSE);
+    p.parsePending("class X { string className() { return \"x\"; } } object sub mk_x() { return new X(); }", "x");
+    p.parseCommit();
+    object x = p.callFunction("mk_x");
+    check("parsed x", result(auto sub () { return class_name(x); }));
+    p.parsePending("class Y inherits X { string className() { return \"y\"; } } object sub mk_y() { return new Y(); }",
+        "y");
+    p.parseCommit();
+    object y = p.callFunction("mk_y");
+    check("committed y", result(auto sub () { return class_name(y); }));
+    check("parsed x again", result(auto sub () { return class_name(x); }));
+}
+
+# a Program deleted and created again, with a class of the same name and another method
+for (int i = 0; i < 3; ++i) {
+    Program p(PO_MODERN);
+    p.parse(sprintf("class Z { string className() { return \"z%d\"; } } object sub mk() { return new Z(); }", i),
+        "z");
+    object z = p.callFunction("mk");
+    check("recreated " + i, result(auto sub () { return class_name(z); }));
+    delete z;
+    delete p;
+}
+
+# threads call the same site at once with objects of several classes
+{
+    list<object> objs = (new A(), new B(), new Static(), new Private());
+    list<string> expected = ("a", "b", "Static", "Private");
+    Counter done();
+    Mutex m();
+    hash<string, int> errors;
+    for (int i = 0; i < 8; ++i) {
+        int t = i;
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            int bad = 0;
+            for (int k = 0; k < 2000; ++k) {
+                int j = (k + t) % objs.size();
+                if (class_name(objs[j]) != expected[j]) {
+                    ++bad;
+                }
+            }
+            m.lock();
+            on_exit m.unlock();
+            errors{t} = bad;
+        }();
+    }
+    done.waitForZero();
+    check("threads", sprintf("%y", (map errors{$1}, sort(keys errors))));
+}
+
+# a site whose function tiers up from the IR tier to native code during the loop (QORE_JIT_THRESHOLD)
+string sub tier_class_name(object o) {
+    return o.className();
+}
+{
+    list<object> objs = (new A(), new B(), new Static());
+    list<string> expected = ("a", "b", "Static");
+    int bad = 0;
+    for (int i = 0; i < 400; ++i) {
+        int j = i % objs.size();
+        if (tier_class_name(objs[j]) != expected[j]) {
+            ++bad;
+        }
+    }
+    check("tier mismatches", bad);
+}
+
+foreach string line in (results) {
+    printf("%s\n", line);
+}
+
+# the counter is a debug builtin: the debug library only
+if (ENV.OMC_COUNT == "1" && Option::HAVE_LIBRARY_DEBUGGING) {
+    # the method lookups of a loop of calls of a site that has resolved the class
+    A c();
+    class_name(c);
+    int before = call_function("dbg_get_method_eval_lookup_count");
+    for (int i = 0; i < 100; ++i) {
+        class_name(c);
+    }
+    printf("lookups: %d\n", call_function("dbg_get_method_eval_lookup_count") - before);
+    # a static method called on an object, which the IR interpreter does not inline
+    Static s();
+    type_code(s);
+    before = call_function("dbg_get_method_eval_lookup_count");
+    for (int i = 0; i < 100; ++i) {
+        type_code(s);
+    }
+    printf("static lookups: %d\n", call_function("dbg_get_method_eval_lookup_count") - before);
+}
