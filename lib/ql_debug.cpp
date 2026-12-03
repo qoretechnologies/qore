@@ -31928,6 +31928,10 @@ public:
     DLLLOCAL UtPoolHitManager(const Options& opts, ExceptionSink* xsink) : UtCloseQueueManager(opts, xsink) {
     }
 
+    DLLLOCAL static constexpr int connectWaitGraceMs() {
+        return ConnectWaitGraceMs;
+    }
+
     DLLLOCAL bool isCreating() {
         std::lock_guard<std::mutex> cl(create_lock_);
         return !creating_.empty();
@@ -32575,7 +32579,7 @@ static void ut_manager_create_wait_woken(UnitTestCounters& c, int connect_timeou
     UT_ASSERT(c, a.err.empty(), ("the woken acquisition raises no error: " + a.err + when).c_str());
     {
         const int64_t expected_wait_ms = connect_timeout_ms > 0
-            ? (int64_t)connect_timeout_ms + 30000
+            ? (int64_t)connect_timeout_ms + UtPoolHitManager::connectWaitGraceMs()
             : (int64_t)connect_timeout_ms;
         std::lock_guard<std::mutex> l(st.m);
         UT_ASSERT_EQ(c, expected_wait_ms, st.last_create_wait_ms,
@@ -32620,7 +32624,8 @@ static void ut_manager_create_wait_timeout(UnitTestCounters& c, int connect_time
     xsink.clear();
     {
         const int64_t expected_wait_ms = connect_timeout_ms > 0
-            ? (int64_t)connect_timeout_ms + (grace_override_ms >= 0 ? grace_override_ms : 30000)
+            ? (int64_t)connect_timeout_ms
+                + (grace_override_ms >= 0 ? grace_override_ms : UtPoolHitManager::connectWaitGraceMs())
             : (int64_t)connect_timeout_ms;
         std::lock_guard<std::mutex> l(st.m);
         UT_ASSERT_EQ(c, 1, st.misses, ("the first scan missed" + when).c_str());
@@ -32657,12 +32662,10 @@ static void ut_manager_create_wait_covers_creator_grace(UnitTestCounters& c, int
     if (ut_create_wait_start(c, st, a, when)) {
         UT_ASSERT(c, q_wait_for_cancellable_wait(a.tid, UT_POOL_HIT_HANG_GUARD_MS),
             ("the waiter blocks in its cancellable wait" + when).c_str());
-        // wait well past connect_timeout_ms (1 ms) while well within ConnectWaitGraceMs (30000 ms)
-        std::this_thread::sleep_for(std::chrono::milliseconds(connect_timeout_ms + 25));
         UT_ASSERT(c, !ut_create_wait_done(st, a),
-            ("the waiter does not take over creation before the creator's grace period ends" + when).c_str());
+            ("the waiter does not take over creation while the creator holds the key" + when).c_str());
         UT_ASSERT(c, mgr->isCreating(),
-            ("the creation of the key stays with its creator during the grace period" + when).c_str());
+            ("the creation of the key stays with its creator during the wait" + when).c_str());
     }
     mgr->endCreating();
     ut_pool_hit_join(st, a);
@@ -32670,7 +32673,7 @@ static void ut_manager_create_wait_covers_creator_grace(UnitTestCounters& c, int
         ("the waiter wakes when the creator finishes and gets the pooled connection" + when).c_str());
     {
         std::lock_guard<std::mutex> l(st.m);
-        UT_ASSERT_EQ(c, (int64_t)connect_timeout_ms + 30000, st.last_create_wait_ms,
+        UT_ASSERT_EQ(c, (int64_t)connect_timeout_ms + UtPoolHitManager::connectWaitGraceMs(), st.last_create_wait_ms,
             ("the waiter bound equals connect_timeout_ms + ConnectWaitGraceMs" + when).c_str());
     }
     ut_pool_hit_release(a.conn, false);

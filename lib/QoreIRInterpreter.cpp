@@ -28556,6 +28556,9 @@ void qore_ir_dbg_inline_site_states(int64& eligible, int64& suspended) {
 #endif
 
 QoreIRFunction::~QoreIRFunction() {
+#ifdef DEBUG
+    qore_aot_dbg_assert_not_outlined(this);
+#endif
     // no eviction may run on the guard profiles once they are being freed (issue #6421)
     if (guard_profile_types) {
         qore_generic_cache_unregister(guard_profile_types.get());

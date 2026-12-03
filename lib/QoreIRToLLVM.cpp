@@ -2519,19 +2519,24 @@ llvm::Value* QoreIRToLLVM::emitCallTargetFastTest(const QoreIRExprInstruction* c
         return builder->CreateCall(fast, {target, null_class, null_class, builder->getTrue()});
     }
     if (aot_mode && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_NON_VIRTUAL_SELF_CALL_CHECK")) {
-        // an unqualified self call of a variant that is never called virtually (a private:internal one that is not
-        // abstract, or a final one: qore_ir_is_non_overridable_method_target()) calls that variant on an object of
-        // any class, as SelfFunctionCallNode::evalImpl() does: self, which the function's class or a subclass of it
-        // is the class of, needs no other check than that it has not been deleted, which a check after the arguments
-        // makes as well (qore#8233)
+        // an unqualified self call of a private:internal variant that is not abstract, which the code of its own
+        // class makes, finds that variant by name from that class context on an object of any subclass, also one
+        // that inherits the class privately or declares a method of the same name (SelfFunctionCallNode::evalImpl(),
+        // qore#7798), and the compiled call is made with the variant (qore_ir_is_non_overridable_method_target()):
+        // self, which the function's class or a subclass of it is the class of, needs no other check than that it
+        // has not been deleted, which a check after the arguments makes as well (qore#8233).  A final variant that
+        // is not private:internal is not found by name on an object of a class that inherits its class
+        // private:internal, from whose code the method is not visible: its call keeps the check
         QoreValue call_val;
         std::memcpy(&call_val, &call_bits, sizeof(call_val));
         const AbstractQoreNode* node = call_val.hasNode() ? call_val.getInternalNode() : nullptr;
         if (node && node->getType() == NT_SELF_CALL) {
             const SelfFunctionCallNode* self_call = static_cast<const SelfFunctionCallNode*>(node);
+            const MethodVariantBase* method_variant = self_call->getVariant()
+                ? dynamic_cast<const MethodVariantBase*>(self_call->getVariant()) : nullptr;
             if (self_call->hasSingleName() && !self_call->isAbstractCall() && !self_call->isCopyCall()
-                    && self_call->getMethod() && self_call->getVariant()
-                    && qore_ir_is_non_overridable_method_target(nullptr, self_call->getVariant())) {
+                    && self_call->getMethod() && method_variant && method_variant->getAccess() == Internal
+                    && qore_ir_is_non_overridable_method_target(nullptr, method_variant)) {
                 auto fast = module.getOrInsertFunction("qore_rt_call_target_is_valid_object",
                     llvm::FunctionType::get(i1_type, {i64_type, ptr_type, ptr_type, i1_type}, false));
                 llvm::Value* null_class = llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
@@ -16469,9 +16474,16 @@ void QoreIRToLLVM::emitNativeMethodBinding(llvm::Module& module, llvm::Function*
     }
     const AbstractQoreFunctionVariant* variant = current_ir_func->source_variant;
     const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
-    const BatchCalleeInfo* info = variant ? getBatchCallee(variant) : nullptr;
-    if (!info || !method_variant || method_variant->method()->isStatic()
-            || !method_variant->isStaticallyFastMethodCallEligible() || !info->approach_b_eligible
+    if (!method_variant || method_variant->method()->isStatic()
+            || !method_variant->isStaticallyFastMethodCallEligible()) {
+        return;
+    }
+    // the entry of the code's own function, read without getBatchCallee(), which records the body contract of a
+    // callee as a dependency of the code: a function's own body is none, and a compile that exports no contract for
+    // it (a partial compile of one file) would require one that no object provides
+    auto found = batch_callees->find(variant);
+    const BatchCalleeInfo* info = found != batch_callees->end() ? &found->second : nullptr;
+    if (!info || !info->approach_b_eligible
             || !info->implicit_self_method || !info->context_independent_fast_entry || info->preloaded_fast_entry
             || info->generic_specialized_fast_entry || info->cross_module || info->num_params != 1) {
         return;
@@ -19929,7 +19941,72 @@ static const char* aotTestFailLowering() {
     return name && *name ? name : nullptr;
 }
 
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::recordCodegenSlotError(const QoreIRFunction& func,
+        const std::vector<AOTSlotMap::CodegenAllocation>& allocations) {
+    AOTSlotMap& slots = *const_cast<AOTSlotMap*>(aot_slots);
+    if (!slots.codegen_error.empty()) {
+        return true;
+    }
+    // the call targets of the overrides that the code imports (#5578 step 5a-1) have no expression: the batch analysis
+    // of the code generation selects them, and the image's slot tables are written from this map, unless the code is
+    // that of a per-file object, whose tables a metadata-only compile writes and which imports none
+    const bool per_file_object = qore_aot_compiling_per_file_object();
+    std::vector<AOTSlotMap::CodegenAllocation> missing;
+    for (const AOTSlotMap::CodegenAllocation& alloc : allocations) {
+        if (per_file_object || alloc.kind != AOTSlotMap::SlotKind::AdditionalMethod) {
+            missing.push_back(alloc);
+        }
+    }
+    if (missing.empty()) {
+        return false;
+    }
+    slots.codegen_error = "internal AOT error: native code generation for '" + func.name + "' needs "
+        + std::to_string(missing.size()) + " slot" + (missing.size() == 1 ? "" : "s")
+        + " that the AOT slot map walk did not assign, so a module linked from separately compiled objects "
+        "would not have them: " + AOTSlotMap::describeCodegenAllocations(missing);
+    return true;
+}
+
 bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& module, std::string& error) {
+    if (!aot_mode || !aot_slots) {
+        return lowerFunctionIntern(func, module, error);
+    }
+    // every slot that the code uses must have been assigned by the slot map walk: a metadata-only compile of the
+    // module (qcc -m --from-objects) builds its slot tables from the walk alone (see AOTSlotMap::beginCodegen())
+    AOTSlotMap& slots = *const_cast<AOTSlotMap*>(aot_slots);
+    slots.beginCodegen();
+    bool ok;
+    try {
+#ifdef DEBUG
+        if (aot_test_assign_slot) {
+            // a key with the bits of the function's address, which no expression has
+            slots.getExprSlot(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&func)) | (1ull << 63),
+                "QORE_AOT_TEST_CODEGEN_ASSIGN_SLOT");
+        }
+#endif
+        ok = lowerFunctionIntern(func, module, error);
+    } catch (...) {
+        slots.endCodegen();
+        throw;
+    }
+    // the check of a lowering that failed before it reached its own check (lowerFunctionIntern()): the slots that it
+    // assigned are in the map, so code generated again from it would not assign them
+    recordCodegenSlotError(func, slots.endCodegen());
+    // the error stays: code generated again from the map (ex: without outlining) finds the slots assigned then
+    if (!slots.codegen_error.empty()) {
+        // the error of a failed lowering can already hold it (ex: a nested lowering's)
+        if (ok || error.empty()) {
+            error = slots.codegen_error;
+        } else if (error.find(slots.codegen_error) == std::string::npos) {
+            error += "; " + slots.codegen_error;
+        }
+        return false;
+    }
+    return ok;
+}
+
+bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module& module, std::string& error) {
     if (const char* fail_name = aotTestFailLowering()) {
         if (strstr(func.name.c_str(), fail_name)) {
             error = "lowering of IR function '" + func.name + "' failed by request of QORE_AOT_TEST_FAIL_LOWERING";
@@ -23898,6 +23975,14 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
                     func.blocks.size());
             }
         }
+    }
+
+    // the slots that the code generation assigned are checked before the function is committed: a function that
+    // fails the check is removed as on any other failure, and its caller can lower it again (ex: un-outlined)
+    if (aot_mode && aot_slots && aot_slots->inOutermostCodegen()
+            && recordCodegenSlotError(func, aot_slots->getCodegenAllocations())) {
+        error = aot_slots->codegen_error;
+        return false;
     }
 
     // Commit the function - don't clean it up on return

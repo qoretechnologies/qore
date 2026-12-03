@@ -9726,7 +9726,14 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_hashdecl_member_peek_slot_impl
     if (!result.isPointer()) {
         return toBits(result);
     }
-    // the member's type admits no list or hash, so the value is no weak reference to one (see the lowering)
+    // no release build test is needed for a weak reference to a hash or a list: the lowering calls this function
+    // only for a member whose declared type admits no hash and no list (and is not auto), of a hash in a local
+    // whose declared type is a hashdecl and to which no weak reference was assigned (QoreIRToLLVM::
+    // findComparedMemberReads()).  The local holds no value but NOTHING and a hash of that hashdecl or of one that
+    // inherits it, which cannot redeclare the member, and every write of a member of a hashdecl's hash (an
+    // assignment, also :=, through any alias, +=, cast<>, an implicit construction) is checked against the member's
+    // type, which rejects such a reference (only := of a hash or a list creates one) as it rejects a hash or a list;
+    // the key read of a changed layout reads the same member
     const AbstractQoreNode* node = result.getPtr();
     qore_type_t type = node ? node->getType() : NT_NOTHING;
     assert(type != NT_WEAKREF_HASH && type != NT_WEAKREF_LIST);

@@ -5255,6 +5255,14 @@ private:
     }
 };
 
+#ifdef DEBUG
+//! Debug builds: asserts that no AOT function outliner holds the IR function \a func that is being freed
+/** An outliner's undo reads the function (AOTFunctionOutliner in QoreAOT.cpp), so its function must outlive the
+    outliner's hold on it (qore#8318, qore#8332); called by ~QoreIRFunction()
+*/
+DLLLOCAL void qore_aot_dbg_assert_not_outlined(const QoreIRFunction* func);
+#endif
+
 class QoreIRFunction {
 public:
     explicit QoreIRFunction(std::string n_name, std::string n_display_name = {})
