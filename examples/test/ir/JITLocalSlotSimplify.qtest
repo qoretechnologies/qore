@@ -1,0 +1,295 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the JIT's lowering of the slots of locals and temporaries, their release in native code, and the LLVM budget of the lowered code
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class JITLocalSlotSimplifyTest
+
+#! the simplification of the slots of locals and temporaries in the JIT's lowering (qore#8317)
+/** The lowering cleared every slot in the entry block, released the cleanup slots of a local again at each exit of
+    its scope after the statements that put values in them had released them, read a fresh slot's old value before
+    its first store, and reset native locals at the exit of the function.  Each of these stores is a definition of the
+    slot that LLVM's promotion of the slots to SSA values (SROA, mem2reg) walks the rest of the function for, so that
+    the optimization of a large function grew with locals x blocks.  QoreIRToLLVM::simplifyLocalSlots() removes the
+    loads that can read only zero, with the releases of their values, and the stores that no load reads.
+*/
+class JITLocalSlotSimplifyTest inherits QUnit::Test {
+    public {
+        #! the line of QORE_IR_OPT_STATS for the slots of a function
+        const StatsPattern = "^IR-OPT-LLVM: slot-simplify function=([^ ]+) slots=([0-9]+) stored-slots=([0-9]+) "
+            "stores=([0-9]+) entry-stores=([0-9]+) removed-loads=([0-9]+) removed-stores=([0-9]+) "
+            "removed-calls=([0-9]+) over-budget=([0-9]+) blocks=([0-9]+) walked=([0-9]+)( disabled)?$";
+
+        #! the line of QORE_JIT_CHECK_SIZE_REFERENCE with QORE_JIT_TIMING
+        const CheckPattern = "^\\[JIT\\] size reference check of '([^']+)': ([0-9]+) functions, ([0-9]+) mismatches$";
+
+        #! the number of locals of the function of getChainCode()
+        const ChainLocals = 40;
+    }
+
+    private {
+        string qore_bin;
+
+        #! the directory of the child scripts
+        string dir;
+    }
+
+    constructor() : QUnit::Test("JIT local slot simplification", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        dir = get_script_dir() + DirSep + "JITLocalSlotSimplify" + DirSep;
+        addTestCase("the slots of a function of straight-line code have fewer definitions", \testStats());
+        addTestCase("locals and temporaries are released as in the AST on every path", \testPatterns());
+        addTestCase("a debugger reads the locals of native code as in the AST", \testDebugger());
+        addTestCase("the budget of a compile is measured on the code before the simplification", \testSizeReference());
+        addTestCase("negative: no simplification when disabled", \testDisabled());
+        set_return_value(main());
+    }
+
+    #! the stores of the slots of big(), the definitions that the promotion of the slots walks the function for
+    testStats() {
+        string code = getChainCode(ChainLocals);
+        hash<auto> off = getStats(code, "QORE_JIT_DISABLE_SLOT_SIMPLIFY=1");
+        hash<auto> on = getStats(code, "");
+        assertTrue(off.disabled, "disabled: " + off.line);
+        assertFalse(on.disabled, "enabled: " + on.line);
+        # the same slots
+        assertEq(off.slots, on.slots, "slots");
+        assertTrue(on.slots >= ChainLocals, "a slot for each local at least: " + on.line);
+        # the slots are cleared in the entry block without the simplification
+        assertTrue(off.entry_stores >= ChainLocals, "each local cleared in the entry block: " + off.line);
+        # with it, a store of zero in the entry block that no load reads is removed
+        assertTrue(on.entry_stores * 4 < off.entry_stores, "fewer stores in the entry block: " + on.line + " / "
+            + off.line);
+        # more than a third of the stores are removed
+        assertTrue(on.removed_stores * 3 > off.stores, "fewer stores: " + on.line + " / " + off.line);
+        assertEq(off.stores - on.stores, on.removed_stores, "the stores removed: " + on.line + " / " + off.line);
+        # the release of the old value of a fresh slot and the second release of the slots of a local at the exit of
+        # its scope release nothing and are removed
+        assertTrue(on.removed_loads > 0, "loads removed: " + on.line);
+        assertTrue(on.removed_calls > 0, "releases removed: " + on.line);
+        assertEq(0, on.over_budget, "no slot over the walk budget: " + on.line);
+        # the walks are bounded by the size of the function
+        assertTrue(on.walked > 0 && on.walked <= 32 * on.blocks + 4096, "the blocks walked: " + on.line);
+        assertEq(0, off.walked, "no walk when disabled: " + off.line);
+        assertEq(0, off.removed_loads + off.removed_stores + off.removed_calls, "nothing removed when disabled");
+
+        # the output of the function is that of the AST in each mode
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(code);
+        tmp.file.close();
+        string ast = getAstOutput(tmp.path);
+        assertRegex("^rv0:", ast, "the AST ran the function");
+        foreach string mode in ("jit", "tiered") {
+            assertEq(ast, ExecModeHarness::run(sprintf("%s --enable-debug --exec-mode=%s %s", qore_bin, mode,
+                tmp.path)), mode);
+        }
+    }
+
+    #! the patterns of the release of locals and temporaries give the output of the AST
+    testPatterns() {
+        string script = dir + "slot-patterns.qr";
+        string ast = getAstOutput(script);
+        assertRegex("~a0;", ast, "the AST ran the script");
+        foreach string mode in ("ir", "jit", "tiered") {
+            assertEq(ast, ExecModeHarness::run(sprintf("%s --enable-debug --exec-mode=%s %s", qore_bin, mode, script),
+                mode == "ir" ? ExecModeHarness::NativeCheck::None : NOTHING), mode);
+        }
+        # with the simplification disabled too
+        assertEq(ast, ExecModeHarness::run(sprintf("QORE_JIT_DISABLE_SLOT_SIMPLIFY=1 %s --enable-debug --exec-mode=jit "
+            "%s", qore_bin, script)), "jit, disabled");
+    }
+
+    #! a debugger that attaches to native code reads its locals as in the AST
+    testDebugger() {
+        string script = dir + "slot-debugger.qr";
+        string ast = getAstOutput(script);
+        assertRegex("^RESULT:one-xfourfive:\"three\"", ast, "the AST ran the script");
+        assertRegex("STEP:v1=one,v2=\"one-x\"", ast, "the debugger read the locals in the AST");
+        foreach string mode in ("jit", "tiered") {
+            assertEq(ast, ExecModeHarness::run(sprintf("%s --enable-debug --exec-mode=%s %s", qore_bin, mode, script),
+                ExecModeHarness::NativeCheck::Jit), mode);
+        }
+    }
+
+    #! the size that the LLVM budget is checked on is that of the size reference mode, which makes no simplification:
+    #! the instructions removed are added to each function exactly
+    testSizeReference() {
+        list<string> scripts = (dir + "slot-patterns.qr",);
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(getChainCode(ChainLocals));
+        tmp.file.close();
+        scripts += tmp.path;
+        foreach string script in (scripts) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --enable-debug "
+                "--exec-mode=jit %s", qore_bin, script), NOTHING, ExecModeHarness::TraceEnv
+                + " QORE_JIT_CHECK_SIZE_REFERENCE=1");
+            ExecModeHarness::check_loader_warnings(r);
+            assertEq(0, r.rc, "exit status: " + r.stderr);
+            int checks = 0;
+            int functions = 0;
+            foreach string line in (r.trace) {
+                *list<*string> m = regex_extract(line, CheckPattern);
+                if (m) {
+                    ++checks;
+                    functions += m[1].toInt();
+                    assertEq("0", m[2], "no mismatch: " + line);
+                }
+            }
+            assertEq((), (select r.trace, $1 =~ /size reference mismatch/), "no mismatch");
+            assertTrue(checks > 0, "the sizes were checked: " + script);
+            assertTrue(functions >= checks, "each check had functions: " + script);
+        }
+        # the budget of big() is that of its code before the simplification: a budget of its size in the size
+        # reference mode compiles it, and one under it does not; in a program that cannot be debugged, which has no
+        # step events, the size is the lowered size with the instructions removed, without a second lowering
+        foreach *string directive in (NOTHING, "%no-debugging") {
+            string name = directive ?? "debuggable";
+            string code = getChainCode(ChainLocals, directive);
+            int size = getReferenceSize(code);
+            assertTrue(size > 0, name + ": the size reference size is reported");
+            hash<auto> r = runJit(code, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + (size - 1));
+            assertTrue(overBudget(r), name + ": skipped under its size: " + r.trace.join("\n"));
+            assertEq(size, skippedSize(r), name + ": skipped at the reference size");
+            r = runJit(code, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + size);
+            assertFalse(overBudget(r), name + ": compiled at its size: " + r.trace.join("\n"));
+            assertTrue(compiledNatively(r), name + ": compiled: " + r.trace.join("\n"));
+            if (directive) {
+                # the size was taken from the lowered code, which made only exact reductions
+                r = runJit(code, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + (size - 1));
+                assertEq((), (select r.trace, $1 =~ /^\[JIT\] size reference lowering of 'big@/),
+                    name + ": not lowered again: " + r.trace.join("\n"));
+                hash<auto> stats = getStats(code, "");
+                assertTrue(stats.removed_stores > 0, name + ": the slots were simplified: " + stats.line);
+            }
+        }
+    }
+
+    #! negative: QORE_JIT_DISABLE_SLOT_SIMPLIFY leaves the slots as lowered
+    testDisabled() {
+        string code = getChainCode(ChainLocals);
+        hash<auto> off = getStats(code, "QORE_JIT_DISABLE_SLOT_SIMPLIFY=1");
+        assertEq(0, off.removed_loads, "no loads removed");
+        assertEq(0, off.removed_stores, "no stores removed");
+        assertEq(0, off.removed_calls, "no releases removed");
+        # the code of a program that can be debugged has step events, which reduce its size: the sizes of the size
+        # reference mode are within their bounds
+        hash<auto> r = runJit(code, "QORE_JIT_DISABLE_SLOT_SIMPLIFY=1 QORE_JIT_CHECK_SIZE_REFERENCE=1");
+        list<string> checks = select r.trace, $1 =~ /^\[JIT\] size reference check of 'big@/;
+        assertEq(1, checks.size(), "a size reference check: " + r.trace.join("\n"));
+        assertRegex(" 0 mismatches$", checks[0] ?? "", "no mismatch");
+    }
+
+    #! returns the statistics of the slots of big() in \a code, compiled with the environment \a env
+    private hash<auto> getStats(string code, string env) {
+        hash<auto> r = runJit(code, env + " QORE_IR_OPT_STATS=1");
+        list<hash<auto>> stats = ();
+        foreach string line in (r.stderr.split("\n")) {
+            *list<*string> m = regex_extract(line, StatsPattern);
+            if (m && m[0] =~ /^big@/) {
+                stats += {
+                    "line": line,
+                    "slots": m[1].toInt(),
+                    "stored_slots": m[2].toInt(),
+                    "stores": m[3].toInt(),
+                    "entry_stores": m[4].toInt(),
+                    "removed_loads": m[5].toInt(),
+                    "removed_stores": m[6].toInt(),
+                    "removed_calls": m[7].toInt(),
+                    "over_budget": m[8].toInt(),
+                    "blocks": m[9].toInt(),
+                    "walked": m[10].toInt(),
+                    "disabled": exists m[11],
+                };
+            }
+        }
+        assertEq(1, stats.size(), "one line for big(): " + r.stderr);
+        return stats[0] ?? {};
+    }
+
+    #! returns the size that the budget of big() in \a code is checked on: that of its size reference lowering
+    private int getReferenceSize(string code) {
+        # a budget of 1 makes the lowering in the size reference mode, which reports its size
+        hash<auto> r = runJit(code, "QORE_JIT_MAX_LLVM_INSTRUCTIONS=1 QORE_JIT_CHECK_SIZE_REFERENCE=1");
+        foreach string line in (r.trace) {
+            *list<*string> m = regex_extract(line, "^\\[JIT\\] size reference lowering of 'big@[^']*': ([0-9]+) LLVM "
+                "instructions");
+            if (m) {
+                return m[0].toInt();
+            }
+        }
+        return 0;
+    }
+
+    #! runs \a code in the jit mode with the native compilation trace and the environment \a env, unsplit
+    private hash<auto> runJit(string code, string env) {
+        TmpFile tmp(NOTHING, ".qr");
+        tmp.file.write(code);
+        tmp.file.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 %s "
+            "%s --enable-debug --exec-mode=jit %s", env, qore_bin, tmp.path));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, "exit status: " + r.stderr);
+        return r;
+    }
+
+    #! returns the size that a compilation of big() skipped for its size reports, or 0
+    private static int skippedSize(hash<auto> r) {
+        foreach string line in (r.trace) {
+            *list<*string> m = regex_extract(line, "^\\[JIT\\] skipped native compilation of 'big@[^']*' \\(LLVM "
+                "budget exceeded; ([0-9]+) LLVM instructions");
+            if (m) {
+                return m[0].toInt();
+            }
+        }
+        return 0;
+    }
+
+    #! returns True if big() was compiled to native code
+    private static bool compiledNatively(hash<auto> r) {
+        return (select r.trace, $1 =~ /^\[BG-JIT\] compiled 'big@[^']*' and promoted to JIT tier/).size() == 1;
+    }
+
+    #! returns True if the native compilation of big() was skipped for its lowered size
+    private static bool overBudget(hash<auto> r) {
+        return (select r.trace, $1 =~ /^\[JIT\] skipped native compilation of 'big@.*\(LLVM budget exceeded;/)
+            .size() == 1;
+    }
+
+    #! returns the output of \a script in the AST interpreter
+    private string getAstOutput(string script) {
+        return ExecModeHarness::run(sprintf("%s --enable-debug --exec-mode=ast %s", qore_bin, script));
+    }
+
+    #! Returns a script with a function of straight-line code with \a locals untyped locals, after \a directive
+    /** Each statement makes a local of its own from an expression with temporaries, and adds it to two untyped locals
+        that live through the function: each local and temporary has a slot of its own, which is released at the exit
+        of the function
+    */
+    private static string getChainCode(int locals, *string directive) {
+        string code = "%modern
+" + (directive ? directive + "\n" : "") + "string sub big(int n) {
+    auto r = 0;
+    auto s = \"\";
+";
+        for (int i = 0; i < locals; ++i) {
+            code += sprintf("    auto v%d = n + %d; r += v%d; s += \"x\" + v%d;\n", i, i, i, i);
+        }
+        code += "    return sprintf(\"%d:%s\", r, s);
+}
+for (int c = 0; c < 3; ++c) {
+    printf(\"rv%d:%s\\n\", c, big(c));
+}
+";
+        return code;
+    }
+}

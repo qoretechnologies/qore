@@ -545,6 +545,7 @@ static bool isFastMethodCallEligible(
 #include <llvm/IR/DIBuilder.h>
 #include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/IntrinsicInst.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/InstrTypes.h>
@@ -9091,6 +9092,339 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
 #endif
         }
     }
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::simplifyLocalSlots(llvm::Function* llvm_func) {
+    if (!llvm_func || llvm_func->empty() || aot_mode || size_reference_mode) {
+        return 0;
+    }
+    const bool stats = QORE_ENV_IS_SET("QORE_IR_OPT_STATS");
+    const bool enabled = !QORE_ENV_IS_SET("QORE_JIT_DISABLE_SLOT_SIMPLIFY");
+
+    // the candidate slots: the scalar allocas of the entry block whose only users are simple loads and stores of their
+    // type through them and lifetime markers
+    llvm::BasicBlock& entry = llvm_func->getEntryBlock();
+    std::unordered_map<const llvm::AllocaInst*, size_t> slot_index;
+    std::vector<llvm::AllocaInst*> slots;
+    for (llvm::Instruction& inst : entry) {
+        auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(&inst);
+        if (!alloca || alloca->isArrayAllocation() || alloca->isUsedByMetadata()) {
+            continue;
+        }
+        llvm::Type* type = alloca->getAllocatedType();
+        if (!type->isIntegerTy() && !type->isPointerTy() && !type->isFloatingPointTy()) {
+            continue;
+        }
+        bool ok = true;
+        for (const llvm::User* user : alloca->users()) {
+            if (auto* load = llvm::dyn_cast<llvm::LoadInst>(user)) {
+                if (!load->isSimple() || load->getType() != type) {
+                    ok = false;
+                    break;
+                }
+                continue;
+            }
+            if (auto* store = llvm::dyn_cast<llvm::StoreInst>(user)) {
+                if (!store->isSimple() || store->getPointerOperand() != alloca
+                        || store->getValueOperand() == alloca || store->getValueOperand()->getType() != type) {
+                    ok = false;
+                    break;
+                }
+                continue;
+            }
+            if (auto* intrinsic = llvm::dyn_cast<llvm::IntrinsicInst>(user)) {
+                if (intrinsic->isLifetimeStartOrEnd()) {
+                    continue;
+                }
+            }
+            ok = false;
+            break;
+        }
+        if (ok) {
+            slot_index.emplace(alloca, slots.size());
+            slots.push_back(alloca);
+        }
+    }
+    if (slots.empty()) {
+        return 0;
+    }
+
+    // the blocks by number, and the loads and stores of each slot in each block, in their order
+    std::unordered_map<const llvm::BasicBlock*, unsigned> block_index;
+    std::vector<llvm::BasicBlock*> blocks;
+    blocks.reserve(llvm_func->size());
+    for (llvm::BasicBlock& bb : *llvm_func) {
+        block_index.emplace(&bb, static_cast<unsigned>(blocks.size()));
+        blocks.push_back(&bb);
+    }
+    // per slot: block number -> its accesses in that block, in order
+    std::vector<std::unordered_map<unsigned, std::vector<llvm::Instruction*>>> accesses(slots.size());
+    size_t checked = 0;
+    for (llvm::BasicBlock& bb : *llvm_func) {
+        const unsigned b = block_index[&bb];
+        for (llvm::Instruction& inst : bb) {
+            if (!(++checked % 1000) && qore_check_cancel(nullptr, "LLVM local slot simplification")) {
+                return 0;
+            }
+            const llvm::Value* ptr = nullptr;
+            if (auto* load = llvm::dyn_cast<llvm::LoadInst>(&inst)) {
+                ptr = load->getPointerOperand();
+            } else if (auto* store = llvm::dyn_cast<llvm::StoreInst>(&inst)) {
+                ptr = store->getPointerOperand();
+            } else {
+                continue;
+            }
+            auto* alloca = llvm::dyn_cast<llvm::AllocaInst>(ptr);
+            if (!alloca) {
+                continue;
+            }
+            auto it = slot_index.find(alloca);
+            if (it != slot_index.end()) {
+                accesses[it->second][b].push_back(&inst);
+            }
+        }
+    }
+
+    // a store of the zero of the slot's type
+    auto is_clear = [](const llvm::StoreInst* store) -> bool {
+        auto* value = llvm::dyn_cast<llvm::Constant>(store->getValueOperand());
+        return value && value->isNullValue();
+    };
+
+    // the epoch of the last visit of each block, in each direction, so that the marks are not cleared for each slot
+    std::vector<uint64_t> visited(blocks.size(), 0);
+    uint64_t epoch = 0;
+
+    size_t removed_loads = 0;
+    size_t removed_stores = 0;
+    size_t removed_calls = 0;
+    size_t over_budget = 0;
+    // the blocks that the walks of all slots may visit, so that the work is linear in the size of the function
+    size_t walk_budget = SlotWalkPerBlock * blocks.size() + SlotWalkBudget;
+
+    for (size_t s = 0; enabled && s < slots.size(); ++s) {
+        if (!(s % 100) && qore_check_cancel(nullptr, "LLVM local slot simplification")) {
+            break;
+        }
+        auto& by_block = accesses[s];
+        if (by_block.empty()) {
+            continue;
+        }
+        // the accesses of the slot in a block, or null
+        auto block_accesses = [&](unsigned b) -> std::vector<llvm::Instruction*>* {
+            auto it = by_block.find(b);
+            return it == by_block.end() ? nullptr : &it->second;
+        };
+
+        // 1: the loads that only stores of zero reach read zero, when a store of zero dominates every other access of
+        // the slot (its first store on every path: no load reads its initial contents)
+        llvm::StoreInst* init = nullptr;
+        {
+            // the first access in the entry block, which dominates every block
+            auto* entry_list = block_accesses(0);
+            auto* store = entry_list && !entry_list->empty()
+                ? llvm::dyn_cast<llvm::StoreInst>(entry_list->front()) : nullptr;
+            if (store && is_clear(store)) {
+                init = store;
+            }
+        }
+        std::unordered_set<const llvm::Instruction*> reached;
+        bool loads_ok = init != nullptr;
+        if (loads_ok) {
+            ++epoch;
+            std::vector<unsigned> work;
+            // scans the accesses of block b from position pos; returns true if the end of the block is reached with
+            // no store
+            auto scan = [&](std::vector<llvm::Instruction*>* list, size_t pos) -> bool {
+                if (!list) {
+                    return true;
+                }
+                for (size_t i = pos; i < list->size(); ++i) {
+                    llvm::Instruction* inst = (*list)[i];
+                    if (llvm::isa<llvm::StoreInst>(inst)) {
+                        return false;
+                    }
+                    reached.insert(inst);
+                }
+                return true;
+            };
+            auto push_successors = [&](unsigned b) {
+                for (llvm::BasicBlock* succ : llvm::successors(blocks[b])) {
+                    unsigned sb = block_index[succ];
+                    if (visited[sb] != epoch) {
+                        visited[sb] = epoch;
+                        work.push_back(sb);
+                    }
+                }
+            };
+            for (auto& [b, list] : by_block) {
+                for (size_t i = 0; i < list.size(); ++i) {
+                    auto* store = llvm::dyn_cast<llvm::StoreInst>(list[i]);
+                    if (!store || is_clear(store)) {
+                        continue;
+                    }
+                    if (scan(&list, i + 1)) {
+                        push_successors(b);
+                    }
+                }
+            }
+            while (!work.empty()) {
+                if (!walk_budget) {
+                    loads_ok = false;
+                    break;
+                }
+                --walk_budget;
+                unsigned b = work.back();
+                work.pop_back();
+                if (scan(block_accesses(b), 0)) {
+                    push_successors(b);
+                }
+            }
+            if (!loads_ok) {
+                ++over_budget;
+            }
+        }
+        if (loads_ok) {
+            llvm::Constant* zero = llvm::Constant::getNullValue(slots[s]->getAllocatedType());
+            for (auto& [b, list] : by_block) {
+                for (llvm::Instruction*& inst : list) {
+                    auto* load = llvm::dyn_cast<llvm::LoadInst>(inst);
+                    if (!load || reached.count(load)) {
+                        continue;
+                    }
+                    // the releases of its value release nothing
+                    std::vector<llvm::CallInst*> calls;
+                    for (llvm::User* user : load->users()) {
+                        auto* call = llvm::dyn_cast<llvm::CallInst>(user);
+                        if (!call || !call->getCalledFunction() || call->arg_empty()
+                                || call->getArgOperand(0) != load) {
+                            continue;
+                        }
+                        llvm::StringRef name = call->getCalledFunction()->getName();
+                        if (name == "qore_rt_decref" || name == "qore_rt_decref_nothrow") {
+                            calls.push_back(call);
+                        }
+                    }
+                    for (llvm::CallInst* call : calls) {
+                        call->eraseFromParent();
+                        ++removed_calls;
+                    }
+                    load->replaceAllUsesWith(zero);
+                    load->eraseFromParent();
+                    inst = nullptr;
+                    ++removed_loads;
+                }
+            }
+        }
+
+        // 2: the stores from which no load can be reached before another store: a backward walk from each load to
+        // the stores that can give it its value
+        std::unordered_set<const llvm::Instruction*> live;
+        bool stores_ok = true;
+        {
+            ++epoch;
+            std::vector<unsigned> work;
+            // scans the accesses of a block backwards from position pos (exclusive); returns true if the start of the
+            // block is reached with no store
+            auto scan_back = [&](std::vector<llvm::Instruction*>* list, size_t pos) -> bool {
+                if (!list) {
+                    return true;
+                }
+                for (size_t i = pos; i > 0; --i) {
+                    llvm::Instruction* inst = (*list)[i - 1];
+                    if (inst && llvm::isa<llvm::StoreInst>(inst)) {
+                        live.insert(inst);
+                        return false;
+                    }
+                }
+                return true;
+            };
+            auto push_predecessors = [&](unsigned b) {
+                for (llvm::BasicBlock* pred : llvm::predecessors(blocks[b])) {
+                    unsigned pb = block_index[pred];
+                    if (visited[pb] != epoch) {
+                        visited[pb] = epoch;
+                        work.push_back(pb);
+                    }
+                }
+            };
+            for (auto& [b, list] : by_block) {
+                for (size_t i = 0; i < list.size(); ++i) {
+                    if (!list[i] || !llvm::isa<llvm::LoadInst>(list[i])) {
+                        continue;
+                    }
+                    // a load right after another one reads the stores that that one reads
+                    if (i && list[i - 1] && llvm::isa<llvm::LoadInst>(list[i - 1])) {
+                        continue;
+                    }
+                    if (scan_back(&list, i)) {
+                        push_predecessors(b);
+                    }
+                }
+            }
+            while (!work.empty()) {
+                if (!walk_budget) {
+                    stores_ok = false;
+                    break;
+                }
+                --walk_budget;
+                unsigned b = work.back();
+                work.pop_back();
+                auto* list = block_accesses(b);
+                if (scan_back(list, list ? list->size() : 0)) {
+                    push_predecessors(b);
+                }
+            }
+            if (!stores_ok) {
+                ++over_budget;
+            }
+        }
+        if (stores_ok) {
+            for (auto& [b, list] : by_block) {
+                for (llvm::Instruction*& inst : list) {
+                    if (inst && llvm::isa<llvm::StoreInst>(inst) && !live.count(inst)) {
+                        inst->eraseFromParent();
+                        inst = nullptr;
+                        ++removed_stores;
+                    }
+                }
+            }
+        }
+    }
+
+    const size_t removed = removed_loads + removed_stores + removed_calls;
+    if (removed) {
+        size_reductions.slot_saved[llvm_func->getName().str()] += removed;
+    }
+    if (stats) {
+        // the stores that are left in the slots, and those in the entry block (the definitions that the promotion of
+        // the slots walks the whole function for)
+        size_t stores = 0;
+        size_t entry_stores = 0;
+        size_t promotable = 0;
+        for (llvm::AllocaInst* alloca : slots) {
+            bool any = false;
+            for (const llvm::User* user : alloca->users()) {
+                if (auto* store = llvm::dyn_cast<llvm::StoreInst>(user)) {
+                    ++stores;
+                    any = true;
+                    if (store->getParent() == &entry) {
+                        ++entry_stores;
+                    }
+                }
+            }
+            if (any) {
+                ++promotable;
+            }
+        }
+        fprintf(stderr, "IR-OPT-LLVM: slot-simplify function=%s slots=%zu stored-slots=%zu stores=%zu entry-stores=%zu "
+            "removed-loads=%zu removed-stores=%zu removed-calls=%zu over-budget=%zu blocks=%zu walked=%zu%s\n",
+            llvm_func->getName().str().c_str(), slots.size(), promotable, stores, entry_stores, removed_loads,
+            removed_stores, removed_calls, over_budget, blocks.size(),
+            SlotWalkPerBlock * blocks.size() + SlotWalkBudget - walk_budget, enabled ? "" : " disabled");
+    }
+    return removed;
 }
 
 bool QoreIRToLLVM::isOnStraightLineChain(llvm::BasicBlock* bb) {
@@ -22405,6 +22739,10 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     // Emit llvm.lifetime.start/end annotations for entry-block allocas.
     // Must run after all terminators are in place (we walk ret/resume sites).
     emitLifetimeAnnotations(llvm_func);
+
+    // drop the loads that read only the zero of a cleared slot with the releases of their values, and the stores
+    // that no load reads, before LLVM promotes the slots (qore#8317)
+    simplifyLocalSlots(llvm_func);
 
     if (!checkNoAotExecutableExprFallback(llvm_func, error)) {
         return false;

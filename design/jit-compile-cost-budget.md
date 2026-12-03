@@ -79,6 +79,42 @@ budget without a second lowering if either of these holds:
 - its cost with the most instructions that the step events save, all added to its largest function, is within the
   limit. The cost is convex in a function's size, so that is the worst case.
 
+The slot simplification below records the instructions that it removes exactly, for each function
+(`SizeReductions::slot_saved`). They are added to the size of each function before its cost is taken, so they do
+not force a second lowering by themselves: with only those reductions, the lowered module with them is the reference;
+with step events too, the rules above apply to the module with them. The release of locals with the cleanup table, a
+split function with step events, bodies copied or removed after the lowering (`body_changes`), and a recorded function
+that is not defined in the module still lower the code again. `QORE_JIT_CHECK_SIZE_REFERENCE` makes the second
+lowering for every compile with reductions and, with `QORE_JIT_TIMING`, reports whether each function's reference size
+is its lowered size plus its recorded reductions; debug builds assert it whenever the second lowering is made for a
+module whose reductions are only those of the slots and step events.
+
+## Slot simplification
+
+`QoreIRToLLVM::simplifyLocalSlots()` runs at the end of the lowering of each JIT function (not in AOT code, not in the
+size reference mode), on the scalar allocas of the entry block whose only users are simple loads and stores of their
+type and lifetime markers (qore#8317). The lowering stored in them at places the values do not need:
+- every slot is cleared in the entry block;
+- the cleanup slots of a local are released again at each exit of its scope, after the statements that put values in
+  them released them;
+- a fresh slot's old value is read and released before its first store;
+- a native local is reset at the exit of the function.
+
+Each such store is a definition of the slot. LLVM's promotion of the slots (SROA, mem2reg) walks the dominator subtree
+of each defining block to place phis: in long straight-line code, that is the rest of the function, so the optimization
+grew with locals x blocks (SROA was about 80% of the level-3 compile of the generated chain, locals and budget
+functions).
+
+For each slot, walks over the blocks; the walks of all slots of a function, in both directions, visit at most
+`SlotWalkPerBlock` blocks for each block of the function and `SlotWalkBudget` more:
+- when the first access of the slot is a store of zero in the entry block, a load that no store of another value
+  reaches reads zero: it is replaced with zero, and the `qore_rt_decref()`/`qore_rt_decref_nothrow()` calls given its
+  value are removed;
+- a store from which no load is reachable before another store of the slot is removed.
+
+A slot whose walk exceeds the budget keeps the loads, stores and releases that the walk was for. `QORE_JIT_DISABLE_SLOT_SIMPLIFY` turns it
+off; `QORE_IR_OPT_STATS` prints a `slot-simplify` line for each function (`ir/JITLocalSlotSimplify.qtest`).
+
 ## What the defaults keep on the IR tier
 
 On the perf tests and the JIT tests at level 3, the largest ordinary function lowers to about 41000 instructions, under
