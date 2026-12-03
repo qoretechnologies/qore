@@ -536,6 +536,7 @@ string sub file_call(string key, string m) {
             case 'event-queue': f.setEventQueue(new Queue()); break;
             case 'open': f.open('/dev/null'); break;
             case 'open2': f.open2('/dev/null'); break;
+            case 'open-unnamed': f.openUnnamed('/tmp'); break;
             case 'set-pos': f.setPos(0); break;
             case 'charset': f.setCharset('UTF-8'); break;
             default: throw 'UNKNOWN', m;
@@ -1770,7 +1771,7 @@ string sub weak_swap(string key) {
         registerIn(p, k, "host_file_logger");
         assertTrue(SandboxManager::isRegisteredObject(cast<Logger>(get_app_registry(k)).getAppenders()[0].getFile()));
         # attach-class changes: refused
-        foreach string m in (("redirect", "event-queue", "open", "open2")) {
+        foreach string m in (("redirect", "event-queue", "open", "open2", "open-unnamed")) {
             assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("file_call", k, m), m);
         }
         # data-class changes: allowed to trusted (governed) and to restricted code
