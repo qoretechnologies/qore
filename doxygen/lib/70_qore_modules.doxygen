@@ -680,9 +680,10 @@ QORE_MODULE_ISOLATED_DEPENDENCIES;
       library's \c stdin, \c stdout and \c stderr, which are never replaced): the linker gives an executable that is
       not built with \c -fPIC (a position-dependent one, or one built with \c -fPIE) a copy of the data of a library
       that it reads, such as the %Qore library's \c QCS_DEFAULT, and the library then uses that copy; a module that is
-      isolated binds to the library's own object instead, which nothing writes.  The \c qore executable is built with
-      \c -fPIC and has no such relocation; a program that embeds the %Qore library and loads modules that declare the
-      isolation should be built with \c -fPIC as well.  %Qore reads the relocations of the executable once per
+      isolated binds to the library's own object instead, which nothing writes.  Where %Qore is built with GCC or Clang on a
+      system other than macOS, the objects of the \c qore and \c qcc executables are compiled with \c -fPIC, and
+      neither has a copy of the %Qore library's data; a program that embeds the %Qore library and loads modules that
+      declare the isolation should be built with \c -fPIC as well.  %Qore reads the relocations of the executable once per
       process, and the debug log (level 1) names the reason why a module is not isolated.
     - in a process whose executable takes the address of a function of the %Qore library through a PLT entry: an
       executable that is not position-independent (not built with \c -fPIC or \c -fPIE) makes such an entry the

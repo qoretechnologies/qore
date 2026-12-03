@@ -47,6 +47,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <type_traits>
 #include <vector>
 #endif
@@ -81,6 +82,27 @@ bool qore_is_canonical_plt_entry(void* addr, const char* name) {
 
 void* qore_canonical_plt_target(const char* name);
 
+//! A handle of dlopen() that is closed when it goes out of scope, also when an exception unwinds
+class qore_dl_handle {
+public:
+    explicit qore_dl_handle(void* h) : h(h) {
+    }
+    ~qore_dl_handle() {
+        if (h) {
+            dlclose(h);
+        }
+    }
+    qore_dl_handle(const qore_dl_handle&) = delete;
+    qore_dl_handle& operator=(const qore_dl_handle&) = delete;
+
+    void* get() const {
+        return h;
+    }
+
+private:
+    void* h;
+};
+
 //! Returns true if the global scope resolves each of the named functions to the definition in the library
 /** @param lib_handle the handle of the library (opened with RTLD_NOLOAD)
     @param names the names of the functions, ended with nullptr
@@ -111,13 +133,8 @@ bool qore_allocation_functions_not_interposed() {
     static const bool rv = []() -> bool {
         static const char* const c_names[] = {"malloc", "free", "calloc", "realloc", "posix_memalign",
             "aligned_alloc", "memalign", "valloc", "malloc_usable_size", nullptr};
-        void* libc = dlopen(LIBC_SO, RTLD_LAZY | RTLD_NOLOAD);
-        if (!libc) {
-            return false;
-        }
-        bool ok = qore_global_definitions_in(libc, c_names);
-        dlclose(libc);
-        if (!ok) {
+        qore_dl_handle libc(dlopen(LIBC_SO, RTLD_LAZY | RTLD_NOLOAD));
+        if (!libc.get() || !qore_global_definitions_in(libc.get(), c_names)) {
             return false;
         }
         // the operators new and delete with the mangling of the size_t of the platform
@@ -135,22 +152,22 @@ bool qore_allocation_functions_not_interposed() {
             nullptr};
 #undef QORE_SZ_MANGLE
         // the C++ library that the process has loaded
-        void* cxx = dlopen("libstdc++.so.6", RTLD_LAZY | RTLD_NOLOAD);
-        if (!cxx) {
-            cxx = dlopen("libc++.so.1", RTLD_LAZY | RTLD_NOLOAD);
+        void* cxx_h = dlopen("libstdc++.so.6", RTLD_LAZY | RTLD_NOLOAD);
+        if (!cxx_h) {
+            cxx_h = dlopen("libc++.so.1", RTLD_LAZY | RTLD_NOLOAD);
         }
-        if (!cxx) {
-            return false;
-        }
-        ok = qore_global_definitions_in(cxx, cxx_names);
-        dlclose(cxx);
-        return ok;
+        qore_dl_handle cxx(cxx_h);
+        return cxx.get() && qore_global_definitions_in(cxx.get(), cxx_names);
     }();
     return rv;
 }
 
 //! the relocation type that copies data defined in a shared object into the executable (R_*_COPY)
-#if defined(__x86_64__)
+/** not defined on an architecture that is not listed, where isolation is declined (see qore_find_executable());
+    QORE_ISO_UNLISTED_ARCH_CHECK compiles that case on a listed architecture, to check that it builds
+*/
+#if defined(QORE_ISO_UNLISTED_ARCH_CHECK)
+#elif defined(__x86_64__)
 #define QORE_ISO_R_COPY R_X86_64_COPY
 #elif defined(__i386__)
 #define QORE_ISO_R_COPY R_386_COPY
@@ -225,6 +242,7 @@ struct qore_exe_image {
     }
 };
 
+#ifdef QORE_ISO_R_COPY
 //! Scans the relocations of a table of the executable for copy relocations
 /** @return false if a copy relocation that is not known to be safe was found (\a res is set), true if not
 */
@@ -267,7 +285,14 @@ bool qore_scan_copy_relocs(const qore_exe_image& img, uintptr_t table, uintptr_t
                     res.reason = "the executable has a PLT entry of a symbol that cannot be read";
                     return false;
                 }
-                res.plt.push_back({name, slot});
+                // the scan runs in a callback of dl_iterate_phdr(), which no exception may leave: an allocation that
+                // fails leaves the result unsafe and stops the scan
+                try {
+                    res.plt.push_back({name, slot});
+                } catch (std::bad_alloc&) {
+                    res.reason = "the PLT entries of the executable could not be recorded (out of memory)";
+                    return false;
+                }
             }
             continue;
         }
@@ -286,8 +311,9 @@ bool qore_scan_copy_relocs(const qore_exe_image& img, uintptr_t table, uintptr_t
     }
     return true;
 }
+#endif
 
-int qore_find_executable(struct dl_phdr_info* info, size_t, void* data) {
+int qore_find_executable(struct dl_phdr_info* info, size_t, void* data) noexcept {
     qore_copy_reloc_scan& res = *static_cast<qore_copy_reloc_scan*>(data);
     // the executable is the first object
     res.done = true;
@@ -368,14 +394,14 @@ void qore_check_library_plt_entries(qore_copy_reloc_scan& res) {
         res.reason = "libqore cannot be found";
         return;
     }
-    void* lib = dlopen(self.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
-    if (!lib) {
+    qore_dl_handle lib(dlopen(self.dli_fname, RTLD_LAZY | RTLD_NOLOAD));
+    if (!lib.get()) {
         res.safe = false;
         res.reason = "libqore cannot be found";
         return;
     }
     for (const qore_copy_reloc_scan::plt_entry& e : res.plt) {
-        void* def = dlsym(lib, e.name);
+        void* def = dlsym(lib.get(), e.name);
         Dl_info info;
         // dlsym() searches the dependencies of libqore too
         if (def && dladdr(def, &info) && info.dli_fbase == self.dli_fbase) {
@@ -385,7 +411,6 @@ void qore_check_library_plt_entries(qore_copy_reloc_scan& res) {
             break;
         }
     }
-    dlclose(lib);
 }
 
 //! Returns the result of the scan of the executable for copy relocations, made once per process
@@ -434,7 +459,7 @@ struct qore_object_search {
     bool found = false;
 };
 
-int qore_find_object(struct dl_phdr_info* info, size_t, void* data) {
+int qore_find_object(struct dl_phdr_info* info, size_t, void* data) noexcept {
     qore_object_search* s = static_cast<qore_object_search*>(data);
     for (unsigned i = 0; i < info->dlpi_phnum; ++i) {
         const ElfW(Phdr)& ph = info->dlpi_phdr[i];

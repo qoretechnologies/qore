@@ -2863,6 +2863,20 @@ endif (WIN32 OR MINGW OR MSYS)
 # Include CMAKE_BINARY_DIR first so QPP-generated files take precedence over autotools-generated ones
 target_include_directories(libqore PUBLIC ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}/include ${BZIP2_INCLUDE_DIR} ${ICONV_INCLUDE_DIR} ${MPFR_INCLUDE_DIRS} ${GMP_INCLUDE_DIRS} ${LIBQORE_OPTIONAL_INCLUDE_DIRS} ${OPENSSL_INCLUDE_DIR} ${PCRE2_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
 
+# the scan of the executable for copy relocations (lib/QoreModuleIsolation.cpp) declines isolation on an architecture
+# whose copy relocation type it does not know; that case is compiled here as well on Linux, so that it keeps building
+# where it cannot be built natively (qore#8402)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(qore-module-isolation-unlisted-arch-check OBJECT lib/QoreModuleIsolation.cpp)
+    target_compile_definitions(qore-module-isolation-unlisted-arch-check PRIVATE QORE_ISO_UNLISTED_ARCH_CHECK
+        $<TARGET_PROPERTY:libqore,COMPILE_DEFINITIONS>)
+    target_include_directories(qore-module-isolation-unlisted-arch-check PRIVATE
+        $<TARGET_PROPERTY:libqore,INCLUDE_DIRECTORIES>)
+    target_compile_options(qore-module-isolation-unlisted-arch-check PRIVATE
+        $<TARGET_PROPERTY:libqore,COMPILE_OPTIONS>)
+    add_dependencies(qore-module-isolation-unlisted-arch-check libqore)
+endif ()
+
 set(QORE_LIBS ${BZIP2_LIBRARIES} ${CMAKE_DL_LIBS} ${CMAKE_THREAD_LIBS_INIT} ${ICONV_LIBRARY} ${LIBQORE_LIBS} ${LIBQORE_OPTIONAL_LIBS} ${MPFR_LIBRARIES} ${GMP_LIBRARIES} ${OPENSSL_LIBRARIES} ${PCRE2_LDFLAGS} ${ZLIB_LIBRARIES})
 
 # every shared library linked into libqore that uses OpenSSL must use the OpenSSL that Qore found
