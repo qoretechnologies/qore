@@ -387,6 +387,18 @@
           "source": "Name reported to Unstructured for the document and returned in `metadata.filename`.  Defaults to the base name of `file_path`, or to `document` when `file_data` is used.",
           "message": "Ім'я, яке повідомляється Unstructured для документа та повертається у `metadata.filename`.  Типово — базове ім'я з `file_path` або `document`, якщо використовується `file_data`."
         },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "Розкладати лігатури в тексті"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Розкладати літерні лігатури в тексті елементів"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "У полі `text` кожного елемента розкладає типографські лігатури, наприклад `ﬁ`, на окремі літери (`fi`). Увімкніть цей параметр, щоб полегшити пошук у тексті. За замовчуванням зберігається початковий текст. Ідентифікатори елементів, метадані й вихідні документи зберігаються завжди."
+        },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",
           "message": "Стратегія"
@@ -790,6 +802,18 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dGV4dA.desc": {
           "source": "Raw text content of the document to partition.\n\nSet `content_type` when the text carries structure — Markdown, HTML or CSV — otherwise it is submitted as plain text and its markup is not parsed.",
           "message": "Необроблений текстовий вміст документа для розбору.\n\nЗадайте `content_type`, коли текст має структуру — Markdown, HTML або CSV — інакше він надсилається як звичайний текст, і його розмітка не аналізується."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "Розкладати лігатури в тексті"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Розкладати літерні лігатури в тексті елементів"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "У полі `text` кожного елемента розкладає типографські лігатури, наприклад `ﬁ`, на окремі літери (`fi`). Увімкніть цей параметр, щоб полегшити пошук у тексті. За замовчуванням зберігається початковий текст. Ідентифікатори елементів, метадані й вихідні документи зберігаються завжди."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",

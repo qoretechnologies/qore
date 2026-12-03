@@ -387,6 +387,18 @@
           "source": "Name reported to Unstructured for the document and returned in `metadata.filename`.  Defaults to the base name of `file_path`, or to `document` when `file_data` is used.",
           "message": "Nome comunicato a Unstructured per il documento e restituito in `metadata.filename`.  Per impostazione predefinita il nome base di `file_path`, oppure `document` quando si usa `file_data`."
         },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "Scomponi le legature nel testo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Scomponi le legature alfabetiche nel testo degli elementi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "Scompone le legature tipografiche come `ﬁ` nelle singole lettere (`fi`) nel campo `text` di ogni elemento. Attiva questa opzione per facilitare la ricerca nel testo. Per impostazione predefinita viene conservato il testo originale. Gli identificativi degli elementi, i metadati e i documenti di origine vengono sempre conservati."
+        },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",
           "message": "Strategia"
@@ -790,6 +802,18 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dGV4dA.desc": {
           "source": "Raw text content of the document to partition.\n\nSet `content_type` when the text carries structure — Markdown, HTML or CSV — otherwise it is submitted as plain text and its markup is not parsed.",
           "message": "Contenuto testuale grezzo del documento da partizionare.\n\nImpostare `content_type` quando il testo è dotato di struttura — Markdown, HTML o CSV — altrimenti viene inviato come testo semplice e il suo markup non viene analizzato."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "Scomponi le legature nel testo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "Scomponi le legature alfabetiche nel testo degli elementi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "Scompone le legature tipografiche come `ﬁ` nelle singole lettere (`fi`) nel campo `text` di ogni elemento. Attiva questa opzione per facilitare la ricerca nel testo. Per impostazione predefinita viene conservato il testo originale. Gli identificativi degli elementi, i metadati e i documenti di origine vengono sempre conservati."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",

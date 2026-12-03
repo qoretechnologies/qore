@@ -387,6 +387,18 @@
           "source": "Name reported to Unstructured for the document and returned in `metadata.filename`.  Defaults to the base name of `file_path`, or to `document` when `file_data` is used.",
           "message": "이 문서에 대해 Unstructured에 보고되고 `metadata.filename`으로 반환되는 이름입니다. 기본값은 `file_path`의 기본 이름이며, `file_data`를 사용하는 경우 `document`입니다."
         },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "텍스트의 합자 분해"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "요소 텍스트에 포함된 알파벳 합자를 개별 문자로 분해합니다"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "각 요소의 `text` 필드에서 `ﬁ` 같은 인쇄용 합자를 개별 문자(`fi`)로 분해합니다. 본문을 쉽게 검색할 수 있도록 하려면 이 옵션을 사용하세요. 기본 설정에서는 원본 텍스트를 유지합니다. 요소 ID, 메타데이터 및 원본 문서는 항상 유지합니다."
+        },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",
           "message": "전략"
@@ -790,6 +802,18 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dGV4dA.desc": {
           "source": "Raw text content of the document to partition.\n\nSet `content_type` when the text carries structure — Markdown, HTML or CSV — otherwise it is submitted as plain text and its markup is not parsed.",
           "message": "분할할 문서의 원본 텍스트 내용입니다.\n\n텍스트가 구조(Markdown, HTML, CSV)를 가진 경우 `content_type`을 설정하십시오. 설정하지 않으면 일반 텍스트로 전송되며 마크업이 구문 분석되지 않습니다."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.display_name": {
+          "source": "Expand Text Ligatures",
+          "message": "텍스트의 합자 분해"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.short_desc": {
+          "source": "Expand alphabetic presentation ligatures in element text",
+          "message": "요소 텍스트에 포함된 알파벳 합자를 개별 문자로 분해합니다"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.ZXhwYW5kX3RleHRfbGlnYXR1cmVz.desc": {
+          "source": "Expand typographic ligatures such as `ﬁ` to their letters (`fi`) in each element's `text`. Use this for searchable prose. The default preserves the original text. Element IDs, metadata and source documents are always preserved.",
+          "message": "각 요소의 `text` 필드에서 `ﬁ` 같은 인쇄용 합자를 개별 문자(`fi`)로 분해합니다. 본문을 쉽게 검색할 수 있도록 하려면 이 옵션을 사용하세요. 기본 설정에서는 원본 텍스트를 유지합니다. 요소 ID, 메타데이터 및 원본 문서는 항상 유지합니다."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.display_name": {
           "source": "Strategy",
