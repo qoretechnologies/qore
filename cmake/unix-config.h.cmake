@@ -219,6 +219,7 @@
 #cmakedefine HAVE_GCC_VISIBILITY
 #cmakedefine HAVE_LIBATOMIC
 #cmakedefine HAVE_LLVM_BUG_22050
+#cmakedefine QORE_LLVM_HAVE_UNCONDBRINST
 #cmakedefine HAVE_LSTAT_EMPTY_STRING_BUG
 #cmakedefine HAVE_NAMESPACES
 #cmakedefine HAVE_PTHREAD
