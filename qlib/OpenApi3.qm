@@ -878,8 +878,20 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
     #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
     private:internal static addExtRefs(auto v, reference<hash<string, bool>> refs) {
         switch (v.typeCode()) {
-            case NT_HASH:
-                foreach hash<auto> i in (v.pairIterator()) {
+            case NT_HASH: {
+                auto node = v;
+                # An ordinary hash with no reference or discriminator only has children to visit. Walk them in
+                # document order without allocating a pair for every field. Strings cannot contain references.
+                if (node instanceof hash && !exists node."$ref" && !exists node.discriminator
+                        && !exists node.pairIterator) {
+                    foreach string key in (keys node) {
+                        if (!(node{key} instanceof string)) {
+                            OpenApi3Schema::addExtRefs(node{key}, \refs);
+                        }
+                    }
+                    break;
+                }
+                foreach hash<auto> i in (node.pairIterator()) {
                     if (i.key == "$ref") {
                         if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
                             refs{i.value} = True;
@@ -896,6 +908,7 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
                     }
                 }
                 break;
+            }
             case NT_LIST:
                 map OpenApi3Schema::addExtRefs($1, \refs), v;
                 break;
