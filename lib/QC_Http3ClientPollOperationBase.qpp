@@ -2653,7 +2653,7 @@ int Http3ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     ChannelAction's per-action mutex serialises the install with execute(),
     complete() and executeError(), and the install itself drains any items
     already buffered in the channel into the decoder before publishing the
-    frame state.  No caller-side pre-swap residual is needed.
+    frame state, so the caller does not hand that data over itself.
 
     The end of the stream is pushed to @a message_queue once, after the messages received before it: \c NOTHING
     alone for a stream that the server ended with its \c FIN; for a stream that failed, an untyped hash with the keys
