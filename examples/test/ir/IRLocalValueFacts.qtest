@@ -123,6 +123,29 @@ class IRLocalValueFactsTest inherits QUnit::Test {
             "int sub f(int i) { int a = i; int b = i; g(\\b); return a; }");
         assertEq(("i", "i", "a?"), loads(rv));
 
+        # a call that takes a reference through a method, a static method or a closure
+        rv = analyze("class C { m(reference<int> r) { r = 1; } }\n"
+            "int sub f(int i) { C c(); int a = i; int b = i; c.m(\\b); return a; }");
+        assertEq("a?", loads(rv).last(), "a method call with a reference: " + loads(rv).join(", "));
+        rv = analyze("class C { static m(reference<int> r) { r = 1; } }\n"
+            "int sub f(int i) { int a = i; int b = i; C::m(\\b); return a; }");
+        assertEq(("i", "i", "a?"), loads(rv), "a static method call with a reference");
+        rv = analyze("int sub f(int i) { code c = sub (reference<int> r) { r = 1; }; int a = i; int b = i; c(\\b); "
+            "return a; }");
+        assertEq(("i", "i", "a?"), loads(rv), "a closure call with a reference");
+
+        # a call through a call reference (not a direct call) with a reference argument: the reference can be
+        # written through by code that the analysis does not see
+        rv = analyze("sub g(reference<int> r) { r = 1; }\n"
+            "int sub f(int i) { code c = \\g(); int a = i; int b = i; call_function(c, \\b); return a; }");
+        assertEq(("i", "i", "a?"), loads(rv), "a call through a call reference with a reference argument");
+
+        # a direct call of a function that takes a reference parameter, made without an argument: the analysis decides
+        # by the signature of the callee, and no instruction of the call creates a reference
+        rv = analyze("sub g(*reference<int> r) { if (r.typeCode() == NT_INT) { r = 1; } }\n"
+            "int sub f(int i) { int a = i; g(); return a; }");
+        assertEq(("i", "a?"), loads(rv), "a direct call of a function with a reference parameter");
+
         # a direct call without references keeps what is known; the value that it returns is not proven, nor is the
         # local assigned from it
         rv = analyze("int sub g(int x) { return x + 1; }\n"
