@@ -4603,6 +4603,10 @@ public:
     bool data_partial = false;
     //! true once finalizeBuiltin() has run; written by the thread that builds the class
     bool builtin_finalized = false;
+    //! the parent classes whose abstract methods the class has not merged yet, as their data were not final
+    //! (mergeAbstract()); merged once they are (qore#7702); written by the thread that builds the class before it is
+    //! registered, then under the lock of the registry
+    std::vector<qore_class_private*> abstract_deferred;
 
     // the state of the resolution of the abstract methods of a builtin class by
     // QoreClass::runtimeResolveAbstractMethods() (qore#7993), which module-jni calls for a class before it publishes
@@ -4625,6 +4629,17 @@ public:
     std::atomic<uint64_t> abstract_resolved_gen{NotResolvedGeneration};
     //! the value of abstract_resolved_gen of a class that was never resolved
     static constexpr uint64_t NotResolvedGeneration = ~static_cast<uint64_t>(0);
+    //! the value of abstract_resolved_gen of an import copy of a class that QoreClass::runtimeResolveAbstractMethods()
+    //! resolved (relinkCopiedData()): the copy is completed as the class is (qore#7702), and its own next call resolves
+    //! it, as no sum of generations reaches this value
+    static constexpr uint64_t CopiedResolvedGeneration = ~static_cast<uint64_t>(0) - 1;
+
+    //! returns true if QoreClass::runtimeResolveAbstractMethods() has resolved the class (qore#7993): the abstract
+    //! methods that the class merges later from parent classes whose data were not final are resolved as it resolves
+    //! them (AbstractMethodMap::runtimeInit(), qore#7702)
+    DLLLOCAL bool runtimeAbstractResolved() const {
+        return abstract_resolved_gen.load(std::memory_order_acquire) != NotResolvedGeneration;
+    }
 
     //! increments the generation of the abstract resolution input of the class (qore#7993)
     DLLLOCAL void bumpAbstractGeneration() {
@@ -4928,14 +4943,25 @@ public:
         class whose data were not final.  They are published so that other threads can read them meanwhile
         (QoreMemberMap::publishGeneration(), member_init_cur).
 
-        The abstract methods of the parent classes are not merged again (qore#7702): the merge and the resolution
-        would add methods to the class and rebuild the inheritance lists of its methods, which other threads can read.
+        The abstract methods of the parent classes that the class did not merge (abstract_deferred) are merged for the
+        first time and resolved again as the class resolved them (AbstractMethodMap::runtimeInit() if
+        QoreClass::runtimeResolveAbstractMethods() was called, otherwise as parseResolveAbstract() does; qore#7702).
+        The method maps are not published for concurrent readers: the merge and the resolution can add methods to the
+        class and rebuild the inheritance lists of its methods; the module that creates the classes must not let
+        other threads use a subclass before its parent classes are complete (qore#7703).
     */
     DLLLOCAL void completeBuiltinData();
 
     //! Builds the members of the class again from its own members and those of its parent classes, and publishes
     //! them with a new member initialization list (qore#7701)
     DLLLOCAL void rebuildBuiltinMembers();
+
+    //! Merges the abstract methods of the parent class \a p into the class (see mergeAbstract())
+    DLLLOCAL void mergeAbstractFrom(qore_class_private& p);
+
+    //! Resolves the abstract methods of the class as parseResolveAbstract() does, without the recursion into the
+    //! parent classes
+    DLLLOCAL void resolveAbstractIntern();
 
     //! Removes the class from the registry of the data; called when the class is destroyed (qore#7701)
     DLLLOCAL void dropDataLinks();

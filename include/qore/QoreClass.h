@@ -1191,13 +1191,17 @@ public:
         rescanParents()); but a QoreClass that inherits a QoreBuiltinClass whose ancestry is not complete is
         completed like any other subclass.
 
-        Limits: the abstract methods of the subclass are not completed: the initialization of the subclass
-        initializes this class early (its builtin parent classes are initialized with it), which merges the abstract
-        methods of the parent classes that this class has then into this class and the subclass, so the abstract
-        methods of the ancestors that this class gets afterwards are not reflected in them (qore#7702).  A class that
-        is closed with this call but never finalized (registered, or finalized with
-        finalizeBuiltinWithoutRegistration()) never completes the members of its subclasses (they keep what they
-        have); a subclass parsed from %Qore code (or imported from compiled code) while this class is not complete
+        The abstract methods of this class are merged into the subclass for the first time when it is completed, and
+        resolved again as the subclass resolved its own (with runtimeResolveAbstractMethods() if it was called for
+        the subclass), so that the subclass is abstract if this class is, and not abstract if this class implements
+        the abstract methods of its parent classes; the initialization of the subclass does not initialize this class
+        while its base classes are still being added (it is initialized by this call).  The completion of the
+        abstract methods adds methods to the subclass and rebuilds the inheritance lists of its methods, which other
+        threads must not read meanwhile.
+
+        Limits: a class that is closed with this call but never finalized (registered, or finalized with
+        finalizeBuiltinWithoutRegistration()) never completes the members and abstract methods of its subclasses
+        (they keep what they have); a subclass parsed from %Qore code (or imported from compiled code) while this class is not complete
         gets only the completion of its list of ancestors; a member gate or member write gate that this class gets
         after a subclass inherited it is not inherited by the subclass; a QoreClass (not a QoreBuiltinClass) that
         inherits this class is completed like a builtin subclass, but its own subclasses registered before it are

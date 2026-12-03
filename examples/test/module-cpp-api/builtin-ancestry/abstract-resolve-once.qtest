@@ -165,8 +165,9 @@ class AbstractResolveOnceTest inherits QUnit::Test {
     parentLaterTest() {
         Program p(PO_NEW_STYLE);
         hash<auto> h = AncestryProbe::abstractResolveParentLater(p);
-        # X was resolved while P had no m()
-        assertTrue(h.x_abstract_before);
+        # X was resolved while P had no m(); P was not complete then, so X has not merged its abstract methods yet: it
+        # merges them when P is registered (qore#7702)
+        assertFalse(h.x_abstract_before);
         assertFalse(h.p_abstract);
         # the resolution of a copy of X resolved X again with P::m(): before the fix (qore#7993) it found X resolved,
         # and X stayed abstract
@@ -200,7 +201,8 @@ class AbstractResolveOnceTest inherits QUnit::Test {
     baseLaterTest() {
         Program p(PO_NEW_STYLE);
         hash<auto> h = AncestryProbe::abstractResolveBaseLater(p);
-        assertTrue(h.x_abstract_before);
+        # P was not complete when X was created (A was not): X merges its abstract methods once it is (qore#7702)
+        assertFalse(h.x_abstract_before);
         assertFalse(h.x_abstract);
         assertEq(42, h.x_m);
         if (exists h.copy_resolutions) {

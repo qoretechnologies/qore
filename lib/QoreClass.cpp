@@ -3881,6 +3881,15 @@ void qore_class_private::mergeAbstract() {
     for (auto& i : *scl) {
         if ((*i).sclass) {
             qore_class_private* cls = (*i).sclass->priv;
+            // a builtin class merges the abstract methods of a builtin parent class whose data are not final (it is
+            // still getting base classes or methods) once they are (completeBuiltinData()): the parent class is not
+            // initialized early, and what it has now is neither complete nor resolved (qore#7702)
+            if (sys && cls->sys && !cls->dataFinal()) {
+                if (std::find(abstract_deferred.begin(), abstract_deferred.end(), cls) == abstract_deferred.end()) {
+                    abstract_deferred.push_back(cls);
+                }
+                continue;
+            }
             if (!cls->initialized) {
                 if (cls->sys) {
                     cls->initializeBuiltin();
@@ -3889,36 +3898,38 @@ void qore_class_private::mergeAbstract() {
                 }
             }
             assert(cls->initialized);
+            mergeAbstractFrom(*cls);
+        }
+    }
+}
 
-            // called during class initialization to copy committed abstract variants to our variant lists
-            AbstractMethodMap& mm = cls->ahm;
-            //printd(5, "qore_class_private::initializeIntern() this: %p '%s' parent: %p '%s' mm empty: %d\n", this, name.c_str(), (*i).sclass, (*i).sclass->getName(), (int)mm.empty());
-            for (auto& j : mm) {
-                // skip if vlists are empty
-                if (j.second->vlist.empty()) {
-                    //printd(5, "qore_class_private::initializeIntern() this: %p '%s' skipping %s::%s(): vlist empty\n", this, name.c_str(), (*i).sclass->getName(), j.first.c_str());
-                    continue;
-                }
-                // see if there are pending normal variants...
-                hm_method_t::iterator mi = hm.find(j.first);
-                MethodFunctionBase* f = mi == hm.end() ? nullptr : qore_method_private::get(*mi->second)->getFunction();
-                amap_t::iterator vi = ahm.find(j.first);
-                if (vi != ahm.end()) {
-                    // the class's own variants implement the variants of every parent class (qore#7330)
-                    vi->second->parseMergeBase(*(j.second), f, true);
-                    continue;
-                }
-                // now we import the abstract method to our class
-                std::unique_ptr<AbstractMethod> m(new AbstractMethod(ahm.relaxed_match));
+void qore_class_private::mergeAbstractFrom(qore_class_private& cls) {
+    // called during class initialization to copy committed abstract variants to our variant lists
+    AbstractMethodMap& mm = cls.ahm;
+    //printd(5, "qore_class_private::mergeAbstractFrom() this: %p '%s' parent: %p '%s' mm empty: %d\n", this,
+    //    name.c_str(), &cls, cls.name.c_str(), (int)mm.empty());
+    for (auto& j : mm) {
+        // skip if vlists are empty
+        if (j.second->vlist.empty()) {
+            continue;
+        }
+        // see if there are pending normal variants...
+        hm_method_t::iterator mi = hm.find(j.first);
+        MethodFunctionBase* f = mi == hm.end() ? nullptr : qore_method_private::get(*mi->second)->getFunction();
+        amap_t::iterator vi = ahm.find(j.first);
+        if (vi != ahm.end()) {
+            // the class's own variants implement the variants of every parent class (qore#7330)
+            vi->second->parseMergeBase(*(j.second), f, true);
+            continue;
+        }
+        // now we import the abstract method to our class
+        std::unique_ptr<AbstractMethod> m(new AbstractMethod(ahm.relaxed_match));
 
-                // merge committed parent abstract variants with any pending local variants
-                m->parseMergeBase((*j.second), f, true);
-                if (!m->empty()) {
-                    ahm.insert(amap_t::value_type(j.first, m.release()));
-                    //printd(5, "qore_class_private::initializeIntern() this: %p '%s' insert abstract method variant "
-                    //    "%s::%s()\n", this, name.c_str(), (*i).sclass->getName(), j.first.c_str());
-                }
-            }
+        // merge committed parent abstract variants with any pending local variants
+        m->parseMergeBase((*j.second), f, true);
+        if (!m->empty()) {
+            ahm.insert(amap_t::value_type(j.first, m.get()));
+            m.release();
         }
     }
 }
@@ -3930,9 +3941,11 @@ void qore_class_private::finalizeBuiltin(const char* nspath) {
         return;
     }
     builtin_finalized = true;
+    // initialized before it is closed: a builtin parent class is initialized by a subclass only once it is closed
+    // (BCNode::initializeBuiltin(), qore#7702)
+    initializeBuiltin();
     // all of the class's base classes have been added: the class is published by the caller (qore#7614)
     closeBuiltinAncestry();
-    initializeBuiltin();
     initializeMembers();
     // issue #5554: make the member initialization list, as parseCommit() does for a parsed class and the copy
     // constructor for a copied builtin class; a class created at runtime by a module and registered here is not
@@ -3963,8 +3976,9 @@ void qore_class_private::finalizeBuiltin(const char* nspath) {
     // the class is published by the caller: its members are read without a lock from now on (#6272); members that can
     // be built again with those of later ancestors have internal entries from the start (qore#7701)
     members.freeze(data_partial);
-    // the members that the class did not get from parent classes that are not complete yet are added when they are;
-    // the members of its registered subclasses are completed if this class completes them (qore#7701)
+    // the members and abstract methods that the class did not get from parent classes that are not complete yet are
+    // added when they are; the data of its registered subclasses are completed if this class completes them
+    // (qore#7701, qore#7702)
     finalizeBuiltinData();
 }
 
@@ -3990,7 +4004,9 @@ void qore_class_private::generateBuiltinSignature(const char* nspath) {
     if (scl) {
         for (auto& i : *scl) {
             assert((*i).sclass);
-            assert((*i).sclass->priv->initialized);
+            // a builtin parent class that is still getting base classes is initialized when it is closed (qore#7702)
+            assert((*i).sclass->priv->initialized
+                || !(*i).sclass->priv->ancestry_closed.load(std::memory_order_relaxed));
             do_sig(csig, *i);
         }
     }
@@ -5762,7 +5778,10 @@ void BCNode::execConstructors(LexicalSemanticPolicy policy, QoreObject* o, BCEAL
 
 void BCNode::initializeBuiltin() {
     assert(sclass);
-    if (sclass->priv->sys) {
+    // a builtin parent class that is still getting base classes is initialized when it is closed: initializing it now
+    // would merge the abstract methods of the parent classes that it has now only, and its later initialization would
+    // do nothing (qore#7702)
+    if (sclass->priv->sys && sclass->priv->ancestry_closed.load(std::memory_order_acquire)) {
         sclass->priv->initializeBuiltin();
     }
 }
@@ -5770,7 +5789,10 @@ void BCNode::initializeBuiltin() {
 bool BCList::parseResolveAbstract() {
     bool changed = false;
     for (auto& i : *this) {
-        if (i->sclass && i->sclass->priv->parseResolveAbstract()) {
+        // a builtin parent class whose data are not final resolves its abstract methods when it is registered: they
+        // are not complete yet (qore#7702)
+        if (i->sclass && !(i->sclass->priv->sys && !i->sclass->priv->dataFinal())
+                && i->sclass->priv->parseResolveAbstract()) {
             changed = true;
         }
     }
@@ -9568,7 +9590,8 @@ void qore_class_private::assertNoDataLinks() {
 void qore_class_private::finalizeBuiltinData() {
     // the class does not depend on a class whose data are not final (a class that is not a QoreBuiltinClass and whose
     // parent classes are complete): nothing is registered, and no subclass is registered with it (it is final)
-    if (data_final.load(std::memory_order_acquire) && !data_parent.load(std::memory_order_acquire) && !data_partial) {
+    if (data_final.load(std::memory_order_acquire) && !data_parent.load(std::memory_order_acquire) && !data_partial
+            && abstract_deferred.empty()) {
         bool parents_final = true;
         if (scl) {
             for (BCNode* n : *scl) {
@@ -9606,9 +9629,8 @@ void qore_class_private::finalizeBuiltinData() {
     if (linked) {
         return;
     }
-    // the parent classes are complete: if one of them was not when the class took its members, the class is completed
-    // now
-    if (data_partial) {
+    // the parent classes are complete: if one of them was not when the class took its data, the class is completed now
+    if (data_partial || !abstract_deferred.empty()) {
         completeBuiltinData();
     }
     r.complete(this);
@@ -9632,6 +9654,37 @@ void qore_class_private::completeBuiltinData() {
     if (data_partial) {
         rebuildBuiltinMembers();
         data_partial = false;
+    }
+    if (!abstract_deferred.empty()) {
+        // the class has merged nothing from these parent classes yet: their complete abstract methods, with those
+        // that they have resolved, are merged now; merging those of a parent class again could make abstract again a
+        // variant that the class has resolved (qore#7702)
+        std::vector<qore_class_private*> deferred;
+        deferred.swap(abstract_deferred);
+        try {
+            for (qore_class_private* p : deferred) {
+                assert(p->dataFinal());
+                assert(p->initialized);
+                mergeAbstractFrom(*p);
+            }
+        } catch (...) {
+            // the merges are made again by a later completion
+            abstract_deferred.swap(deferred);
+            throw;
+        }
+        // the abstract variants merged are an input of the resolution of the class (qore#7993): its generation is
+        // incremented, so that the sum that a resolution by QoreClass::runtimeResolveAbstractMethods() recorded
+        // before no longer matches, for the class and its subclasses
+        bumpAbstractGeneration();
+        // resolved again as the class resolved them: with QoreClass::runtimeResolveAbstractMethods() (the jni module:
+        // a recorded resolution generation), or as finalizeBuiltin() does
+        if (scl) {
+            if (runtimeAbstractResolved()) {
+                ahm.runtimeInit(*this, scl);
+            } else {
+                resolveAbstractIntern();
+            }
+        }
     }
 #ifdef DEBUG
     if (void (*hook)(const QoreClass*) = member_publish_hook.load(std::memory_order_acquire)) {
@@ -9714,6 +9767,14 @@ void qore_class_private::relinkCopiedData(const qore_class_private& old) {
         return;
     }
     data_partial = true;
+    // the abstract methods were copied with the class's (in the constructor's initializer list), which must not be
+    // completed meanwhile: the module that creates the classes does not let other threads use a class before it is
+    // complete (qore#7702, qore#7703)
+    std::vector<qore_class_private*> deferred = old.abstract_deferred;
+    abstract_deferred.swap(deferred);
+    if (old.runtimeAbstractResolved()) {
+        abstract_resolved_gen.store(CopiedResolvedGeneration, std::memory_order_release);
+    }
     bool linked = false;
     try {
         for (BCNode* n : *scl) {
@@ -14627,6 +14688,26 @@ const QoreTypeInfo* qore_class_private::parseAbstractMethodPendingReturnType(con
     return rv;
 }
 
+void qore_class_private::resolveAbstractIntern() {
+    assert(scl);
+    // the methods that the parent classes have created by resolving abstract methods are in the inheritance lists
+    // of the class's methods (qore#7307)
+    parseUpdateAbstractAncestors(false);
+
+    // the variants that the class was given by a parent class that made their keys from their resolved types
+    // only after the class was initialized (a subclass initialized while its parent class is initialized: by a
+    // default argument of a method of the parent class) are keyed again; the parent classes are initialized now
+    // (qore#7331)
+    ahm.parseResolveSignatures(*this);
+
+    // the abstract variants that the parent classes have implemented since they were merged are not pending here
+    // (qore#7206)
+    ahm.parseDropResolvedInParents(*this, *scl);
+
+    // search for new concrete variants of abstract variants last
+    abstract_dispatch_changed = ahm.parseInit(*this, scl);
+}
+
 bool qore_class_private::parseResolveAbstract() {
     // nothing is resolved again for a committed user class (see parseInitPartial())
     if (!parse_resolve_abstract && !(committed && !sys)) {
@@ -14642,22 +14723,8 @@ bool qore_class_private::parseResolveAbstract() {
         }
         bool parents_changed = scl->parseResolveAbstract();
 
-        // the methods that the parent classes have created by resolving abstract methods are in the inheritance lists
-        // of the class's methods (qore#7307)
-        parseUpdateAbstractAncestors(false);
-
-        // the variants that the class was given by a parent class that made their keys from their resolved types
-        // only after the class was initialized (a subclass initialized while its parent class is initialized: by a
-        // default argument of a method of the parent class) are keyed again; the parent classes are initialized now
-        // (qore#7331)
-        ahm.parseResolveSignatures(*this);
-
-        // the abstract variants that the parent classes have implemented since they were merged are not pending here
-        // (qore#7206)
-        ahm.parseDropResolvedInParents(*this, *scl);
-
-        // search for new concrete variants of abstract variants last
-        abstract_dispatch_changed = ahm.parseInit(*this, scl) || parents_changed;
+        resolveAbstractIntern();
+        abstract_dispatch_changed = abstract_dispatch_changed || parents_changed;
         // A concrete variant installed on a method precedes the inherited variants checked during parseInit().
         // Recheck the effective order here and in descendants that can inherit the changed method (qore#7425).
         if (abstract_dispatch_changed && !sys && !qore_program_ops(getProgram()).parseExceptionRaised()) {
@@ -14784,11 +14851,12 @@ int qore_class_private::checkResolveCopy(ExceptionSink* xsink) const {
                 qc->name.c_str());
             return -1;
         }
-        // the members of the later ancestors likewise (qore#7701)
+        // the members and abstract methods of the later ancestors likewise (qore#7701, qore#7702)
         if (!qc->dataFinal()) {
             xsink->raiseException("CLASS-COPY-ERROR", "cannot resolve the copy of class '%s': it was copied while a "
-                "parent class in its hierarchy was not complete, so the copy would not get the members that the class "
-                "gets afterwards; copy it again once the parent class is complete", qc->name.c_str());
+                "parent class in its hierarchy was not complete, so the copy would not get the members and abstract "
+                "methods that the class gets afterwards; copy it again once the parent class is complete",
+                qc->name.c_str());
             return -1;
         }
         if (!qc->scl) {

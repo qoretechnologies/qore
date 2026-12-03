@@ -66,6 +66,11 @@
     - <tt>AncestryProbe::lateMembers(bool virt)</tt>: \c A gets a later ancestor with a member with an initial value,
       and a member of its own after it is closed and before it is registered (as the jni module adds the fields of a
       Java class); the members of \c A, \c B and \c C (created in the gap) and their objects (qore#7701)
+    - <tt>AncestryProbe::lateAbstract(string mode)</tt>: the abstract methods of \c A, \c B and \c C when \c A gets a
+      later interface with an abstract method (\c "interface"), a later class that implements the abstract method of
+      an earlier interface (\c "implementer"), or the method that implements it after it is closed, followed by
+      QoreClass::runtimeResolveAbstractMethods(), as the jni module does (\c "jni", and \c "jni-resolve" where \c B
+      resolves its abstract methods with it in the gap as well) (qore#7702)
     - <tt>AncestryProbe::memberReaders(int n)</tt>: \c A gets \a n later ancestors, each with a member, while another
       thread reads the members of \c B; in a debug build, the reader holds an iterator of the members of \c B made
       before \c A is complete and reads it, the new members and an object of \c B while the completion holds the new
@@ -1851,6 +1856,100 @@ QoreValue f_late_members(const QoreListNode* args, RuntimeConfig&, ExceptionSink
     if (final_query_t is_final = reinterpret_cast<final_query_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_data_final"))) {
         rv->setKeyValue("b_data_final", is_final(b), xsink);
         rv->setKeyValue("c_data_final", is_final(c), xsink);
+    }
+    return rv.release();
+}
+
+QoreValue abstract_impl(QoreObject*, AbstractPrivateData*, const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    return QoreValue(LateValue);
+}
+
+//! AncestryProbe::lateAbstract(string mode): the abstract methods of the later ancestors of a class that a subclass
+//! inherited while the class got base classes (qore#7702)
+/** \a mode:
+    - \c "interface": A gets a later interface with an abstract method: A, B and C are abstract
+    - \c "implementer": A inherits an interface with an abstract method and gets a later class that implements it:
+      A, B and C can be instantiated
+    - \c "jni": A inherits an interface with an abstract method; it is closed, gets a method that implements it and
+      resolves its abstract methods (QoreClass::runtimeResolveAbstractMethods()), and is registered, as the jni module
+      creates classes: A, B and C can be instantiated
+    - \c "jni-resolve": as \c "jni", with B and C resolving their abstract methods in the gap as well
+*/
+QoreValue f_late_abstract(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    HARD_QORE_VALUE_PARAM(mode_str, const QoreStringNode, args, 0);
+    std::string mode = mode_str->c_str();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    bool jni = mode == "jni" || mode == "jni-resolve";
+    bool resolve = mode == "jni-resolve";
+    Scenario s;
+    // an interface with an abstract method
+    QoreClass* iface = s.create("I");
+    iface->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo);
+    s.add(iface);
+    QoreClass* early = s.create("Early");
+    s.add(early);
+    QoreClass* impl = nullptr;
+    if (mode == "implementer") {
+        impl = s.create("Impl");
+        impl->addMethod("m", abstract_impl, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+        s.add(impl);
+    }
+    QoreClass* a = s.create("A");
+    a->addBaseClass(early, true);
+    if (mode != "interface") {
+        // the interface is an early ancestor
+        a->addBaseClass(iface, true);
+    }
+    QoreClass* b = s.create("B");
+    b->addBaseClass(a, true);
+    b->initializeBuiltin();
+    if (resolve) {
+        b->runtimeResolveAbstractMethods();
+    }
+    s.add(b);
+    QoreClass* c = s.create("C");
+    c->addBaseClass(b, true);
+    c->initializeBuiltin();
+    if (resolve) {
+        c->runtimeResolveAbstractMethods();
+    }
+    s.add(c);
+    rv->setKeyValue("b_error_before", instantiate_error(*b), xsink);
+    if (mode == "interface") {
+        a->addBaseClass(iface, true);
+    } else if (impl) {
+        a->addBaseClass(impl, true);
+    }
+    a->initializeBuiltin();
+    if (jni) {
+        // A is closed: it gets the method that implements the abstract method and resolves its abstract methods
+        // before it is registered (the jni module's populateQoreClass() and runtimeResolveAbstractMethods())
+        a->addMethod("m", abstract_impl, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+        a->runtimeResolveAbstractMethods();
+    }
+    s.add(a);
+    rv->setKeyValue("a_error", instantiate_error(*a), xsink);
+    rv->setKeyValue("b_error", instantiate_error(*b), xsink);
+    rv->setKeyValue("c_error", instantiate_error(*c), xsink);
+    // an object can be created where the class can be instantiated (a debug build asserts that it can when an object
+    // is created)
+    for (std::pair<const char*, QoreClass*> i : {std::make_pair("a", a), std::make_pair("b", b),
+            std::make_pair("c", c)}) {
+        {
+            ReferenceHolder<QoreStringNode> err(instantiate_error(*i.second), xsink);
+            if (!err->empty()) {
+                rv->setKeyValue(std::string(i.first) + "_created", false, xsink);
+                continue;
+            }
+        }
+        ExceptionSink xs;
+        ReferenceHolder<QoreObject> obj(i.second->execConstructor(nullptr, &xs), &xs);
+        rv->setKeyValue(std::string(i.first) + "_created", !xs, xsink);
+        if (xs) {
+            xs.clear();
+            continue;
+        }
+        obj->doDelete(xsink);
     }
     return rv.release();
 }
@@ -4531,6 +4630,8 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("copyResolve", f_copy_resolve, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo);
     module_ns->addBuiltinVariant("lateMembers", f_late_members, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "virt");
+    module_ns->addBuiltinVariant("lateAbstract", f_late_abstract, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "mode");
     module_ns->addBuiltinVariant("memberReaders", f_member_readers, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     module_ns->addBuiltinVariant("openIntermediate", f_open_intermediate, QCF_NO_FLAGS, QDOM_DEFAULT,
