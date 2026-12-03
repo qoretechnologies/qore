@@ -27,7 +27,16 @@
 #include "protobuf-module.h"
 #include "QC_ProtobufSchema.h"
 
+#include <qore/ModuleManager.h>
+
 #include <google/protobuf/stubs/common.h>
+
+// two versions of libprotobuf, which has no symbol versions, can be loaded in one process (ex: another by Apache Arrow
+// in the grpc module): the module's own protobuf library is isolated from the process where Qore can (Linux with
+// glibc), and ProtobufLibraryGuard.cpp refuses to create a schema where it cannot be (qore#8402)
+#ifdef _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES
+QORE_MODULE_ISOLATED_DEPENDENCIES;
+#endif
 
 static void protobuf_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
 static void protobuf_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink);

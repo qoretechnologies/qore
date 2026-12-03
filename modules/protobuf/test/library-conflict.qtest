@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - module and dylib loading: two protobuf library versions in one process
+# test-exec-mode: children - its checks run in child processes of its own binary that load the protobuf module
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# libprotobuf does not version its symbols: with two versions in one process, the code of one runs on the objects of
+# the other (qore#8402; the grpc module loads another version with Apache Arrow on Fedora).  The protobuf module is
+# loaded with its own libraries isolated where Qore can (Linux with glibc, without interposed memory allocation
+# functions), and refuses to create a schema with PROTOBUF-LIBRARY-CONFLICT where it cannot.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ../../../examples/test/TestInterpreter.qm
+
+%exec-class ProtobufLibraryConflictTest
+
+#! The guard of the protobuf module against another version of its library in the process (qore#8402)
+/** The worker (library-conflict/library-conflict-worker.q) creates a schema in a child process into which a library
+    named as a protobuf library of another version (libprotobuf.so.0.0.0, see fake-libprotobuf.c) is preloaded.  On
+    Linux, a preloaded allocator (libqoreisomalloc.so of the module isolation test,
+    examples/test/module-cpp-api/module-isolation) stops the module from being isolated.
+*/
+class ProtobufLibraryConflictTest inherits QUnit::Test {
+    private {
+        #! the interpreter of the worker
+        string qore_bin = TestInterpreter::qore_interpreter();
+        #! the worker
+        string worker = get_script_dir() + DirSep + "library-conflict" + DirSep + "library-conflict-worker.q";
+        #! the library of another protobuf version, if built
+        *string other_lib;
+        #! the allocator to preload to stop isolation, if built (Linux)
+        *string allocator;
+        #! true on Linux
+        bool linux = PlatformOS == "Linux";
+        #! true on macOS
+        bool darwin = PlatformOS == "Darwin";
+        #! true if the C library is glibc, with which Qore isolates the module
+        bool glibc;
+        #! the environment variable that preloads a library
+        string preload_var;
+    }
+
+    constructor() : QUnit::Test("ProtobufLibraryConflictTest", "1.0", \ARGV) {
+        addTestCase("one protobuf library", \testOneLibrary());
+        addTestCase("another protobuf version with the module isolated", \testIsolated());
+        addTestCase("another protobuf version without isolation", \testNotIsolated());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        glibc = linux && !glob("/lib/ld-musl-*.so.1") && !glob("/usr/lib/ld-musl-*.so.1");
+        preload_var = darwin ? "DYLD_INSERT_LIBRARIES" : "LD_PRELOAD";
+        # the libraries are built in the build tree beside the module's directory
+        load_module("protobuf");
+        string modules_dir = dirname(dirname(get_module_hash().protobuf.filename));
+        string lib = modules_dir + DirSep + "protobuf-conflict-test" + DirSep
+            + (darwin ? "libprotobuf.0.0.0.dylib" : "libprotobuf.so.0.0.0");
+        if (is_file(lib)) {
+            other_lib = lib;
+        }
+        lib = modules_dir + DirSep + "isomalloc" + DirSep + "libqoreisomalloc.so";
+        if (linux && is_file(lib)) {
+            allocator = lib;
+        }
+    }
+
+    #! Returns the argument quoted for the shell
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! Runs the worker with the given libraries preloaded and returns its output
+    private string run(*list<string> preload) {
+        string cmd = (preload ? sprintf("%s=%s ", preload_var, quote(preload.join(":"))) : "")
+            + sprintf("%s -b %s 2>&1", quote(qore_bin), quote(worker));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, out);
+        return trim(out);
+    }
+
+    #! Skips the case if the library of another version was not built
+    private checkOtherLib() {
+        if (!other_lib) {
+            testSkip("the test library of another protobuf version was not built with the module");
+        }
+        if (!linux && !darwin) {
+            testSkip(sprintf("libraries are not preloaded on %s", PlatformOS));
+        }
+    }
+
+    #! Asserts that the worker was refused for the given library
+    private assertConflict(string out) {
+        assertRegex("^PROTOBUF-LIBRARY-CONFLICT ", out);
+        # the description names both libraries
+        assertTrue(out.find("libprotobuf.so.0.0.0") >= 0 || out.find("libprotobuf.0.0.0.dylib") >= 0, out);
+        assertRegex("libprotobuf(-lite)?\\.(so\\.)?[0-9]", out.substr(out.find("', ")), out);
+    }
+
+    testOneLibrary() {
+        assertEq("OK 42", run());
+    }
+
+    testIsolated() {
+        checkOtherLib();
+        string out = run((other_lib,));
+        if (glibc) {
+            # the module and its library are bound to each other only
+            assertEq("OK 42", out);
+        } else {
+            # no isolation: on macOS the weak definitions of C++ are coalesced across the images of the process
+            assertConflict(out);
+        }
+    }
+
+    testNotIsolated() {
+        checkOtherLib();
+        list<string> preload = (other_lib,);
+        if (linux) {
+            if (!allocator) {
+                testSkip("the preloaded allocator of the module isolation test was not built");
+            }
+            preload += allocator;
+        }
+        assertConflict(run(preload));
+    }
+}

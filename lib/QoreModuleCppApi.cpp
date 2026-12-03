@@ -78,8 +78,9 @@ const void* q_get_module_cpp_api(const char* feature, unsigned major, unsigned m
     QoreString sym;
     get_cpp_api_symbol(sym, feature);
 
-    // a statically-registered AOT module has no dlopen() handle; binary modules are opened
-    // RTLD_GLOBAL, so the process-global scope resolves those
+    // a binary module's entry point is looked up through its own dlopen() handle, which also finds it in a module
+    // opened RTLD_LOCAL with its dependencies isolated (qore#8402); a statically-registered AOT module has no handle,
+    // and the process-global scope resolves its entry point
     void* dlptr = const_cast<void*>(static_cast<QoreBuiltinModule*>(mi)->getPtr());
     qore_module_cpp_api_t entry = reinterpret_cast<qore_module_cpp_api_t>(dlsym(dlptr ? dlptr : RTLD_DEFAULT,
         sym.c_str()));

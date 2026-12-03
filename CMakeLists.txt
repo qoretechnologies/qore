@@ -1938,6 +1938,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreParseListNode.cpp
     lib/QoreListNode.cpp
     lib/qore-main.cpp
+    lib/QoreModuleIsolation.cpp
     lib/QoreGetOpt.cpp
     lib/QoreFtpClient.cpp
     lib/DBI.cpp
@@ -2754,6 +2755,7 @@ if (SINGLE_COMPILATION_UNIT)
     # Files that must be compiled separately from the SCU:
     # - qore-main.cpp: includes platform dynamic-loader headers such as
     #   <link.h> that define ELF macros conflicting with LLVM headers in the SCU
+    # - QoreModuleIsolation.cpp: includes <link.h>, for the same reason (qore#8402)
     # - qore_git_revision.cpp: so git hash changes only recompile this tiny file
     # - qore_aot_runtime_identity.cpp: so AOT runtime identity changes only recompile this tiny file
     # - AllocTracking.cpp: defines global malloc/free symbols
@@ -2771,7 +2773,7 @@ if (SINGLE_COMPILATION_UNIT)
     #   shares with the other calls, and so their code
     # - QoreIRInterpreter.cpp: compiled with -fsemantic-interposition, while the rest of libqore is compiled with
     #   -fno-semantic-interposition (qore#7936, see the symbol binding below and design/libqore-symbol-binding.md)
-    set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
+    set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/QoreModuleIsolation.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
         lib/JITRuntimeGivenArgs.cpp lib/QoreIRInterpreterGivenArgs.cpp lib/QoreIRTakeOver.cpp
         lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp lib/QoreIRToLLVMOwnedEntries.cpp
         lib/QoreAOTStringRuntime.cpp lib/QoreIRInterpreter.cpp)
@@ -2860,6 +2862,20 @@ endif (WIN32 OR MINGW OR MSYS)
 
 # Include CMAKE_BINARY_DIR first so QPP-generated files take precedence over autotools-generated ones
 target_include_directories(libqore PUBLIC ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}/include ${BZIP2_INCLUDE_DIR} ${ICONV_INCLUDE_DIR} ${MPFR_INCLUDE_DIRS} ${GMP_INCLUDE_DIRS} ${LIBQORE_OPTIONAL_INCLUDE_DIRS} ${OPENSSL_INCLUDE_DIR} ${PCRE2_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
+
+# the scan of the executable for copy relocations (lib/QoreModuleIsolation.cpp) declines isolation on an architecture
+# whose copy relocation type it does not know; that case is compiled here as well on Linux, so that it keeps building
+# where it cannot be built natively (qore#8402)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(qore-module-isolation-unlisted-arch-check OBJECT lib/QoreModuleIsolation.cpp)
+    target_compile_definitions(qore-module-isolation-unlisted-arch-check PRIVATE QORE_ISO_UNLISTED_ARCH_CHECK
+        $<TARGET_PROPERTY:libqore,COMPILE_DEFINITIONS>)
+    target_include_directories(qore-module-isolation-unlisted-arch-check PRIVATE
+        $<TARGET_PROPERTY:libqore,INCLUDE_DIRECTORIES>)
+    target_compile_options(qore-module-isolation-unlisted-arch-check PRIVATE
+        $<TARGET_PROPERTY:libqore,COMPILE_OPTIONS>)
+    add_dependencies(qore-module-isolation-unlisted-arch-check libqore)
+endif ()
 
 set(QORE_LIBS ${BZIP2_LIBRARIES} ${CMAKE_DL_LIBS} ${CMAKE_THREAD_LIBS_INIT} ${ICONV_LIBRARY} ${LIBQORE_LIBS} ${LIBQORE_OPTIONAL_LIBS} ${MPFR_LIBRARIES} ${GMP_LIBRARIES} ${OPENSSL_LIBRARIES} ${PCRE2_LDFLAGS} ${ZLIB_LIBRARIES})
 
@@ -3152,6 +3168,13 @@ endif()
 add_executable(qore ${QORE_CPP_SRC})
 add_dependencies(qore qore-aot-link-config)
 target_link_libraries(qore libqore)
+# the objects of the executable are compiled position-independent as for a shared library (-fPIC, not -fPIE), so
+# that they reach libqore's data (ex: QCS_DEFAULT) through the GOT instead of copy relocations, which put copies of
+# the data in the executable: a binary module loaded with its dependencies isolated binds to libqore's own data,
+# which a copy would leave unwritten, and Qore does not isolate modules in an executable with such copies (qore#8402)
+if (UNIX AND NOT APPLE AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+    target_compile_options(qore PRIVATE -fPIC)
+endif()
 add_executable(qore-substring-view-test EXCLUDE_FROM_ALL
     examples/test/qore/strings/substring_view_index.cpp)
 target_include_directories(qore-substring-view-test PRIVATE
@@ -3529,6 +3552,11 @@ if (QORE_QCC_TEST_HOOKS)
     target_compile_definitions(qcc PRIVATE QORE_QCC_TEST_HOOKS=1)
 endif()
 add_dependencies(qcc qore-aot-link-config)
+# position-independent as the objects of the qore executable (see above), so that qcc, which loads binary modules
+# too, has no copy relocations of the data of the libraries, and modules are isolated in it (qore#8402)
+if (UNIX AND NOT APPLE AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+    target_compile_options(qcc PRIVATE -fPIC)
+endif()
 target_include_directories(qcc PRIVATE ${ZSTD_INCLUDE_DIRS} ${ZSTD_INCLUDE_DIR})
 target_link_libraries(qcc libqore ${ZLIB_LIBRARIES} ${QORE_ZSTD_LIBS} ${CMAKE_DL_LIBS})
 target_compile_definitions(qcc PRIVATE
