@@ -151,5 +151,7 @@ refused with an exception and changes nothing.
 the comparisons with the class's types, signatures, compound types made before and after the binding, validation
 errors, a method call parsed while the class is not bound, a global pending class that is never bound (also at
 teardown), Program-scoped pending classes (binding, refusals across Programs and with global classes, a Program
-deleted before the binding, 1000 reloads with the same path and bounded placeholders), concurrent readers and union
-creation during the binding (ThreadSanitizer) and executables compiled by `qcc` against the unbound signatures.
+deleted before the binding, 1000 reloads with the same path and bounded placeholders, an import copy of a class that
+uses the types and outlives the class bound, whose retirement orphans the types to its tombstone), concurrent readers
+and union creation during the binding (ThreadSanitizer) and executables compiled by `qcc` against the unbound
+signatures.
