@@ -1958,6 +1958,7 @@ class WebSocketStreamProcessor {
         the end of the process does not then wait for them
     */
     destructor() {
+        cancelHeartbeatTimer();
         foreach int handle in (pending_cleanup_work) {
             AsyncIoController::releaseModuleCleanupWork(handle);
         }
@@ -2577,7 +2578,16 @@ class WebSocketStreamProcessor {
         try {
             # the static API: no controller wrapper per frame (issue #6836)
             heartbeat_timer_id = Qore::AsyncIoController::addTimerDelay(milliseconds(delay_ms),
-                sub () { self.handleHeartbeatTimer(generation); });
+                sub () {
+                    try {
+                        self.handleHeartbeatTimer(generation);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # Cancellation cannot recall a callback already dispatched. The closure's self is weak.
+                        if (ex.err != "OBJECT-ALREADY-DELETED" || self instanceof WebSocketStreamProcessor) {
+                            rethrow;
+                        }
+                    }
+                });
         } catch (hash<ExceptionInfo> ex) {
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline (see
             # @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"): the stream goes on without its
