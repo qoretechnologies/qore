@@ -601,6 +601,133 @@ int sub run(code c, int n) { int t = 0; for (int i = 0; i < n; ++i) { t += c(i);
     }
 });
 
+# references that another Program made to its own functions (qore#8342): the call enters that Program, with the
+# reference's Program held for the call; the Program has this Program's parse options, so that the creator context
+# of a reference that its code made is the current one
+const OtherCode = "%modern
+const PgmName = \"other\";
+string sub id_name(*int id, int caller, int own) { return id == own ? \"own\" : (id == caller ? \"caller\" : sprintf(\"%y\", id)); }
+int sub g(int x) { return x + 3; }
+int sub thrower(int x) { throw \"OTHER-ERROR\", \"from the other Program\", x; }
+string sub ctx(int caller, int own) {
+    return sprintf(\"%s %s %s %s\", PgmName, id_name(get_caller_program_id(0), caller, own),
+        id_name(get_caller_program_id(1), caller, own), id_name(get_caller_program_id(2), caller, own));
+}
+int sub rec(code back, int n) { return n ? back(n - 1) + 1 : 0; }
+code sub mk_ref() { return \\g(); }
+code sub mk_thrower() { return \\thrower(); }
+code sub mk_ctx() { return \\ctx(); }
+code sub mk_rec() { return \\rec(); }
+string sub whoami() { return \"other\"; }
+string sub lookup(int x) { return sprintf(\"%s %s %d\", PgmName, call_function(\"whoami\"), x); }
+code sub mk_lookup() { return \\lookup(); }
+";
+
+Program other(get_parse_options());
+other.parse(OtherCode, "other");
+const PgmName = "main";
+
+run_case("another Program's reference", string sub () {
+    return sprintf("%d", loop_ref(other.callFunction("mk_ref"), N));
+});
+run_case("Program::getCallReference()", string sub () {
+    return sprintf("%d", loop_ref(other.getCallReference("g"), N));
+});
+run_case("another Program's reference, other parse options", string sub () {
+    Program p(PO_NEW_STYLE);
+    p.parse(OtherCode, "other options");
+    return sprintf("%d", loop_ref(p.callFunction("mk_ref"), N));
+});
+run_case("another Program's reference exception", string sub () {
+    code r = other.callFunction("mk_thrower");
+    int caught = 0;
+    string last;
+    for (int i = 0; i < N; ++i) {
+        try {
+            call_ref(r, i);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OTHER-ERROR" && ex.arg == i) {
+                ++caught;
+            }
+            last = sprintf("%s %s:%d stack: %s", err(ex), ex.file, ex.line, stack_of(ex));
+        }
+    }
+    return sprintf("caught %d, last %s", caught, last);
+});
+# the Programs of the callee's frames: the frame of the call records the reference's Program, which is the call's
+# explicit Program, as the generic call path records it
+run_case("another Program's context", string sub () {
+    code r = other.callFunction("mk_ctx");
+    string s;
+    int me = get_caller_program_id(0);
+    int own = other.getProgramId();
+    for (int i = 0; i < N; ++i) {
+        s = call_ref2(r, me, own);
+    }
+    return s + " " + PgmName;
+});
+# a function that the callee looks up by name at run time is one of its own Program's
+string sub whoami() { return "main"; }
+run_case("another Program's name lookup", string sub () {
+    code r = other.callFunction("mk_lookup");
+    string s;
+    for (int i = 0; i < N; ++i) {
+        s = call_ref(r, i);
+    }
+    return s + " " + call_function("whoami");
+});
+int sub main_rec(int n) {
+    return other_rec(\main_rec(), n);
+}
+our code other_rec = other.callFunction("mk_rec");
+run_case("recursion across Programs", string sub () {
+    int t = 0;
+    for (int i = 0; i < N; ++i) {
+        t += main_rec(i % 20);
+    }
+    return sprintf("%d", t);
+});
+# the reference's Program is deleted: the call is refused as the generic call path refuses it
+run_case("another Program's reference after its deletion", string sub () {
+    Program p(get_parse_options());
+    p.parse(OtherCode, "deleted other");
+    code r = p.callFunction("mk_ref");
+    int before = loop_ref(r, N);
+    delete p;
+    try {
+        return sprintf("%d %y", before, r(1));
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%d %s", before, ex.err);
+    }
+});
+
+# code is parsed in the reference's Program: the call is refused as the generic call path refuses it, and the calls
+# after the commit are made as before; the calls are made by a third Program with the parse options of the
+# reference's Program (which allows code to be parsed in it again), so that the reference's creator context is the
+# caller's
+const ReparseCallerCode = "%modern
+int sub loop_ref(code f, int n) { int sum = 0; for (int i = 0; i < n; ++i) { sum += f(i); } return sum; }
+string sub during(code f) {
+    try {
+        return sprintf(\"%y\", f(1));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+run_case("another Program's reference while code is parsed in it", string sub () {
+    Program p(get_parse_options() | PO_ALLOW_REPARSE);
+    p.parse(OtherCode, "parsed other");
+    Program c(get_parse_options() | PO_ALLOW_REPARSE);
+    c.parse(ReparseCallerCode, "reparse caller");
+    code r = p.callFunction("mk_ref");
+    int before = c.callFunction("loop_ref", r, N);
+    p.parsePending("int sub later(int x) { return x; }", "pending");
+    string during = c.callFunction("during", r);
+    p.parseCommit();
+    return sprintf("%d %s %d %d", before, during, c.callFunction("loop_ref", r, N), p.callFunction("later", 5));
+});
+
 # a function of a Program with thread entry handlers, imported into another Program: each call enters its Program
 # once, with the handlers (generic call path: the Program can be deleted)
 run_case("thread entry handler", string sub () {
@@ -733,4 +860,29 @@ run_case("sandbox-bound reference", string sub () {
 });
 run_case("trusted sandbox-bound reference", string sub () {
     return probe_n(SandboxManager::bindCall(\tprobe()), denied, N);
+});
+# references that trusted code took to the functions of a sandboxed Program (qore#8342): the policy and the budgets of
+# the sandboxed Program apply to its code; such a reference records the origin of its restricted code, so its calls
+# take the generic call path
+run_case("sandboxed Program's function through Program::getCallReference()", string sub () {
+    return probe_n(sandboxed.getCallReference("probe"), denied, N);
+});
+run_case("sandboxed Program's function with a wall-time budget", string sub () {
+    SandboxManager limited();
+    limited.setWallTimeLimit(200);
+    Program p(get_parse_options());
+    p.setSandboxManager(limited);
+    p.parse("%modern
+int sub inc(int x) { return x + 1; }
+int sub spin(int x) { while (True) { ++x; } }
+", "budget");
+    code inc_ref = p.getCallReference("inc");
+    code spin_ref = p.getCallReference("spin");
+    int t = loop_ref(inc_ref, N);
+    try {
+        call_ref(spin_ref, 1);
+        return sprintf("%d no timeout", t);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%d %s %y", t, ex.err, ex.arg);
+    }
 });

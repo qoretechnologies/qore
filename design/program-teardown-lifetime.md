@@ -397,7 +397,8 @@ Two kinds of entries take the fast entry:
 
 - the entries without the Program's context (`enterWithoutContext()`): the use of a lvalue through a reference held by
   a global variable or a member, the release of a thread's thread_local values, the declaring Program of a member
-  initializer, and the hold of a native call of a closure (`QoreNativeCallProgramPin`);
+  initializer, and the hold of a native call of a closure or of a function through a reference, of a module's Program
+  or of the reference's own Program (`QoreNativeCallProgramPin`, qore#8239, qore#8241, qore#8342);
 - the counted entries with the context (`incThreadCount()`, `enterForNativeCode()`): every call into another Program
   (a function, a call reference, a closure, a method or a static method, the dynamic method lookup that hands its entry
   over to the call, `ProgramThreadCountContextHelper::setOtherProgram()`) and the resolution of a reference held by a
