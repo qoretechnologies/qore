@@ -477,7 +477,7 @@ public class ShippoDataProviderTest inherits QUnit::Test {
         checkJson();
         # Verify connection scheme is registered
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("shippo");
-        assertEq("Shippo REST Connection", scheme.display_name);
+        assertEq("Shippo REST connection", scheme.display_name);
         assertTrue(scheme.options.hasKey("apikey"));
         assertTrue(scheme.options."apikey".sensitive);
 

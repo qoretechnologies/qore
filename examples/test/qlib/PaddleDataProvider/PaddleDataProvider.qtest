@@ -638,6 +638,8 @@ public class PaddleDataProviderTest inherits QUnit::Test {
             "the factory resolves by name through DataProvider.qc's FactoryMap");
         assertTrue(exists ConnectionSchemeCache::getScheme("paddle"),
             "the scheme resolves by name through ConnectionSchemeCache.qc's SchemeMap");
+        assertEq("Paddle REST connection",
+            ConnectionProvider::ConnectionSchemeCache::getScheme("paddle").display_name);
 
         # the app itself, and the factory that backs it, must agree on the scheme
         hash<DataProviderAppInfo> app = DataProviderActionCatalog::getAppEx(PaddleDataProvider::AppName);

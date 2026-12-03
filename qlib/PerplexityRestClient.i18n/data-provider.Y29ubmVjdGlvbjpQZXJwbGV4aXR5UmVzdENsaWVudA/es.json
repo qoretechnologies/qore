@@ -8,7 +8,7 @@
           "message": "Una conexión con la API REST de Perplexity AI"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Perplexity AI REST Connection",
+          "source": "Perplexity AI REST connection",
           "message": "Conexión REST de Perplexity AI"
         },
         "connection.UGVycGxleGl0eVJlc3RDbGllbnQ.scheme.UGVycGxleGl0eVJlc3RDb25uZWN0aW9u.message.c2V0dXAtMQ.content": {

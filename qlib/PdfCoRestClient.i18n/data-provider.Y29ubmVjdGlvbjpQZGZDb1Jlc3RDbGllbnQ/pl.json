@@ -8,7 +8,7 @@
           "message": "Połączenie z interfejsem REST PDF.co do przetwarzania dokumentów.\n\nPDF.co oferuje interfejsy API do konwersji PDF, modyfikacji dokumentów, wyodrębniania danych, generowania i odczytu kodów kreskowych, klasyfikacji dokumentów i wielu innych funkcji."
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "PDF.co REST Connection",
+          "source": "PDF.co REST connection",
           "message": "Połączenie REST PDF.co"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.message.c2V0dXAtMQ.content": {

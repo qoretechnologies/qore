@@ -8,7 +8,7 @@
           "message": "Una conexión a un servidor de modelos [SGLang](https://github.com/sgl-project/sglang).\n\nSGLang expone una API compatible con OpenAI en `/v1/*` más puntos finales nativos de SGLang (`/generate` para decodificación restringida, `/get_server_info`, `/flush_cache`).\n\nLa instancia objetivo sirve exactamente un modelo; se requiere la opción `model`. Si el despliegue requiere autenticación, establezca `apikey`.\n\nLa conexión utiliza el esquema de URL `sglang://` para HTTP plano y `sglangs://` para servidores detrás de TLS."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.display_name": {
-          "source": "SGLang REST Connection",
+          "source": "SGLang REST connection",
           "message": "Conexión REST de SGLang"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.desc": {
