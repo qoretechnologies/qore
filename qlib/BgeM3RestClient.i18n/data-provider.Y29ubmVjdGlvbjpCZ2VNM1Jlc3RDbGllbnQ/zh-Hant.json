@@ -8,7 +8,7 @@
           "message": "連接到 [BGE-M3](https://huggingface.co/BAAI/bge-m3) FastAPI 嵌入式側車。\n\nBGE-M3 是支援密集、稀疏與多向量表示的多語言文字嵌入模型。該側車公開：\n- `POST /embed` — 產生密集與/或稀疏嵌入\n- `GET /health` — 主機記憶體壓力資訊的存活狀態\n- `GET /metrics` — Prometheus 文本格式指標\n\n該側車僅服務單一模型；`model` 選項預設為 `bge-m3`，並透過 `getModel()` 回傳以供收集元資料記帳。\n\n若部署需要驗證，請設定 `apikey`；它會以 `Authorization: Bearer` 標頭傳送。\n\n此連接使用 `bge-m3://` URL 方案；`bge-m3-fastapi://` 可作為別名接受。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "BGE-M3 FastAPI 連接"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

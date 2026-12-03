@@ -544,6 +544,8 @@ public class Main inherits QUnit::Test {
     }
 
     connectionTests() {
+        assertEq("Discord WebSocket connection",
+            ConnectionProvider::ConnectionSchemeCache::getSchemeEx("discordwss").display_name);
         checkModule();
         string url = "discordwss://x";
         DiscordWebSocketConnection drc("test", "test", url, {}, {

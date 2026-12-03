@@ -8,7 +8,7 @@
           "message": "Verbindung zu einem Datenbankserver über eine Datenquellenverbindungszeichenfolge"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.display_name": {
-          "source": "Database Connection",
+          "source": "Database connection",
           "message": "Datenbankverbindung"
         },
         "connection.RGJEYXRhUHJvdmlkZXI.scheme.RGF0YXNvdXJjZUNvbm5lY3Rpb24.option.bWF4.desc": {

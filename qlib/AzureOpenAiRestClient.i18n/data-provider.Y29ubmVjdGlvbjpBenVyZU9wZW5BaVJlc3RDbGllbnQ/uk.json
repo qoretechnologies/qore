@@ -8,7 +8,7 @@
           "message": "Підключіться до ресурсу Azure OpenAI для інференції моделей, файлів, пакетів та витягування. Авторизуйтеся за допомогою ключа API ресурсу або Microsoft Entra ID. Перевірка підключення підтверджує автентифікацію без генерації вмісту."
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "Azure OpenAI Connection",
+          "source": "Azure OpenAI connection",
           "message": "Підключення до Azure OpenAI"
         },
         "connection.QXp1cmVPcGVuQWlSZXN0Q2xpZW50.scheme.QXp1cmVPcGVuQWlSZXN0Q29ubmVjdGlvbg.option.YXBpX2tleQ.desc": {

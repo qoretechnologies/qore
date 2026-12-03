@@ -377,7 +377,7 @@ public class GoogleCloudStorageDataProviderTest inherits QUnit::Test {
 
     connectionSchemeTest() {
         hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getSchemeEx("gcs");
-        assertEq("Google Cloud Storage Connection", scheme.display_name);
+        assertEq("Google Cloud Storage connection", scheme.display_name);
         assertEq(True, scheme.schemes.gcs);
 
         GoogleCloudStorageRestClient::GoogleCloudStorageRestConnection conn("gcs-test", "test",

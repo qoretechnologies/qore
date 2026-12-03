@@ -8,7 +8,7 @@
           "message": "Une connexion à [Google Document AI](https://cloud.google.com/document-ai) — un service géré d'extraction de documents. L'authentification se fait via GcpAuth avec les Crédits par Défaut de l'Application ou un fichier de service-account explicite ou un fichier de crédit utilisateur autorisé."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.display_name": {
-          "source": "Google Document AI Connection",
+          "source": "Google Document AI connection",
           "message": "Connexion à Google Document AI"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.desc": {

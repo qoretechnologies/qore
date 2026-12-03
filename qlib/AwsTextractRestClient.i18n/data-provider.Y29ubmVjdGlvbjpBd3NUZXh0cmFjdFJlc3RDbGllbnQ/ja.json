@@ -8,7 +8,7 @@
           "message": "[AWS Textract](https://aws.amazon.com/textract/) への接続。SigV4署名付きREST呼び出しでドキュメントのテキストおよび構造を抽出する。AwsRestConnectionが持つすべてのAWS認証モード（静的キー、環境変数、ECSタスクロール、IMDSv2、STS AssumeRole）を継承する。pingは `ListAdapters` で認証し、`textract:ListAdapters` を必要とする。認可拒否は失敗として報告される"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "AWS Textract Connection",
+          "source": "AWS Textract connection",
           "message": "AWS Textract 接続"
         },
         "connection.QXdzVGV4dHJhY3RSZXN0Q2xpZW50.scheme.QXdzVGV4dHJhY3RSZXN0Q29ubmVjdGlvbg.option.YXdzX2V4dGVybmFsX2lk.desc": {

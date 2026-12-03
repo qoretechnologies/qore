@@ -8,7 +8,7 @@
           "message": "[BGE-M3](https://huggingface.co/BAAI/bge-m3) FastAPI埋め込みサイドカーへの接続。\n\nBGE-M3は、密度型、スパース型、マルチベクトル表現をサポートする多言語テキスト埋め込みモデルです。サイドカーは以下のエンドポイントを公開します：\n- `POST /embed` — 密度型および/またはスパース型埋め込みの生成\n- `GET /health` — ホストメモリ圧力情報付きのライブネス確認\n- `GET /metrics` — Prometheusテキスト形式メトリクス\n\nサイドカーは1つのモデルのみを提供します；`model` オプションは`bge-m3`にデフォルト設定され、`getModel()`を介してコレクションメタデータの記録のために報告されます。\n\nデプロイメントに認証が必要な場合、`apikey`を設定してください。これは`Authorization: Bearer`ヘッダーとして送信されます。\n\n接続には`bge-m3://` URLスキームが使用されます；`bge-m3-fastapi://`はエイリアスとして受け入れられます。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.display_name": {
-          "source": "BGE-M3 FastAPI Connection",
+          "source": "BGE-M3 FastAPI connection",
           "message": "BGE-M3 FastAPI接続"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.desc": {

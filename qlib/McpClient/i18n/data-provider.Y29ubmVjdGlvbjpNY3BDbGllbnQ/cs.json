@@ -8,7 +8,7 @@
           "message": "Připojení k serveru MCP pro přístup k nástrojům, prostředkům a příkazům AI"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.display_name": {
-          "source": "MCP Connection",
+          "source": "MCP connection",
           "message": "Připojení MCP"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.desc": {

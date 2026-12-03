@@ -8,7 +8,7 @@
           "message": "Spojenie s serverom IMAP4rev1 na čítanie a správu e-mailov.\n\nIMAP uchováva správy na serveri, takže je možné vyhľadávať, načítavať, označovať a presúvať správy bez ich sťahovania a mazania. Toto je štandardný spôsob integrácie s e-mailovými poskytovateľmi, ktorí nepublikujú vlastné rozhranie"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "Pripojenie IMAP"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

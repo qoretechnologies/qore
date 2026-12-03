@@ -437,7 +437,7 @@ public class AwsS3DataProviderTest inherits QUnit::Test {
     compatibleConnectionTest() {
         *hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("s3compatible");
         assertTrue(exists scheme, "the s3compatible scheme is registered");
-        assertEq("S3-Compatible Storage", scheme.display_name);
+        assertEq("S3-compatible storage", scheme.display_name);
         # a service that is not Amazon is reached at a URL of its own, so one must be given
         assertEq(False, scheme.auto_url, "an S3-compatible connection needs a URL");
         assertEq("aws_keyid,aws_secret", scheme.required_options);

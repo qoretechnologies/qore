@@ -118,7 +118,7 @@ public class AzureDocumentIntelligenceRestClientTest inherits QUnit::Test {
     private connectionSchemeTest() {
         hash<ConnectionSchemeInfo> info =
             ConnectionProvider::ConnectionSchemeCache::getScheme("azure-documentintelligence");
-        assertEq("Azure Document Intelligence Connection", info.display_name);
+        assertEq("Azure Document Intelligence connection", info.display_name);
         assertTrue(info.schemes."azure-documentintelligence");
         assertEq("apikey|entra_token|headers", info.required_options);
     }

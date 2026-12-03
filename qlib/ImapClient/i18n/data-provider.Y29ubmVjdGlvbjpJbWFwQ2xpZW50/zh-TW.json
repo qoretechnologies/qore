@@ -8,7 +8,7 @@
           "message": "與 IMAP4rev1 伺服器的連接，用於讀取和管理電子郵件。\n\nIMAP 將訊息保留在伺服器上，因此可以在不下載和刪除的情況下搜尋、取得、標記和移動郵件。這是與未公開自有 API 的電子郵件服務提供商整合的標準方式"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.display_name": {
-          "source": "IMAP Connection",
+          "source": "IMAP connection",
           "message": "IMAP 連接"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.desc": {

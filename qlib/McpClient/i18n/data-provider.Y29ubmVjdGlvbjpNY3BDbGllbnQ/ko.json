@@ -8,7 +8,7 @@
           "message": "AI 도구, 자원 및 프롬프트에 접근하기 위한 MCP 서버에 대한 연결"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.display_name": {
-          "source": "MCP Connection",
+          "source": "MCP connection",
           "message": "MCP 연결"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.desc": {

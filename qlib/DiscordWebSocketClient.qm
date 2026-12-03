@@ -1715,7 +1715,7 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DiscordWebSocketClient",
             "DiscordWebSocketConnection", "en", <ConnectionSchemeInfo>{
-            "display_name": "Discord WebSocket Connection",
+            "display_name": "Discord WebSocket connection",
             "short_desc": "A connection to Discord WebSocket server services",
             "desc": "A connection to Discord WebSocket server services",
             "cls": Class::forName("DiscordWebSocketConnection"),
