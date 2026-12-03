@@ -37,28 +37,19 @@ module DebugToolRunner {
 
 #! A child process of a test that ends when the test's process ends, however it ends
 /** The process module starts a child in a process group of its own, which a signal to the test's process group, as
-    from run_tests.sh when a test exceeds its time limit, does not reach, and only Linux has its
-    \c kill_on_parent_exit option.  So the child is started by \c /bin/sh, which starts a watchdog in the child's
-    process group and then replaces itself with the command (\c exec), which keeps the shell's process ID, the ID of
-    the group.  The watchdog reads a FIFO that only this object has open for writing: when the object closes it, in
-    end(), or when the test's process ends, also when it is killed, the system closes the FIFO, the watchdog reads its
-    end and kills the child's process group: the command, the processes that it started and the watchdog.  The
-    watchdog holds a second FIFO open for writing as long as it runs, so end() returns only when the watchdog has
-    ended, and no process of the child outlives it.
+    from run_tests.sh when a test exceeds its time limit, does not reach; so the child is started with the
+    \c kill_on_parent_exit option of the process module, which kills it when the test's process ends, also when it is
+    killed: on Linux with the parent-death signal of the kernel, when the thread that started the child ends, and on
+    macOS with a watcher in the child's process group, which kills the group when the test's process ends.  A platform
+    without the option fails the test (see DebugToolRunner::checkKillOnParentExit()).
 */
 public class DebugToolChild {
     public {
-        #! the command; it is the shell that started the watchdog, which replaced itself with the command
+        #! the command
         Process p;
     }
 
     private {
-        #! the folder of the FIFOs of the watchdog
-        TmpDir tmp("qore-debug-tool-");
-        #! the FIFO whose end ends the child; only this object has it open for writing
-        File control();
-        #! the FIFO that the watchdog holds open for writing as long as it runs
-        File watchdog();
         #! True when end() has completed
         bool ended;
     }
@@ -68,62 +59,27 @@ public class DebugToolChild {
         @param args the arguments of the command
         @param dir the folder that the child runs in
         @param env the environment variables that are set for the child, in addition to those of the process
-        @param redirections shell redirections of the command, such as <tt>< 'file' > 'out' 2>&1</tt>, if any
+        @param opts other options of the process, such as its standard input and output; \c cwd, \c env and
+        \c kill_on_parent_exit are set here
+
+        @throw DEBUG-TOOL-RUNNER-ERROR the process module has no \c kill_on_parent_exit option on this platform
     */
-    constructor(string command, list<string> args, string dir, hash<string, string> env, *string redirections) {
-        string control_path = tmp.path + "/control";
-        string watchdog_path = tmp.path + "/watchdog";
-        if (mkfifo(control_path)) {
-            throw "TEST-ERROR", sprintf("cannot create FIFO %y: %s", control_path, strerror());
-        }
-        if (mkfifo(watchdog_path)) {
-            throw "TEST-ERROR", sprintf("cannot create FIFO %y: %s", watchdog_path, strerror());
-        }
-        # the watchdog: it opens the second FIFO (which waits for this object to open it for reading), then reads the
-        # first one until its end, and kills the process group of the shell ($$), which the process module made the
-        # leader of a group of its own; its standard input and output are not those of the command
-        string sh_cmd = sprintf("( exec 9>%s; read x < %s; kill -s KILL -- -$$ ) < /dev/null > /dev/null 2>&1 & "
-            "exec %s%s", DebugToolRunner::quote(watchdog_path), DebugToolRunner::quote(control_path),
-            (map DebugToolRunner::quote($1), (command,) + args).join(" "), redirections ? " " + redirections : "");
-        hash<auto> opts = {"cwd": dir, "env": Process::getEnvironment() + env};
-        if (HAVE_PROCESS_KILL_ON_PARENT_EXIT) {
-            opts.kill_on_parent_exit = True;
-        }
-        p = new Process("/bin/sh", ("-c", sh_cmd), opts);
-        # an error before the watchdog runs leaves no process: the child's process group is killed, also a watchdog
-        # that waits for a FIFO to be opened
-        on_error {
-            Process kill("kill", ("-s", "KILL", "--", "-" + p.id()));
-            kill.wait();
-            p.wait();
-        }
-        # the watchdog opens the second FIFO first, then the first one: each open waits for the other side
-        watchdog.open2(watchdog_path, O_RDONLY);
-        control.open2(control_path, O_WRONLY);
+    constructor(string command, list<string> args, string dir, hash<string, string> env, *hash<auto> opts) {
+        DebugToolRunner::checkKillOnParentExit();
+        p = new Process(command, args, (opts ?? {}) + {
+            "cwd": dir,
+            "env": Process::getEnvironment() + env,
+            "kill_on_parent_exit": True,
+        });
     }
 
-    #! Returns the path of the FIFO that the watchdog holds open for writing as long as it runs
-    /** A test of the watchdog reads it until its end, which tells that the watchdog has ended
-    */
-    string getWatchdogPath() {
-        return tmp.path + "/watchdog";
-    }
-
-    #! Ends the child if it runs, and waits for the end of the command and of the watchdog
+    #! Ends the child if it runs, and waits for its end
     /** Can be called more than once; an error leaves the child to be ended by a later call
     */
     end() {
         if (ended) {
             return;
         }
-        # the watchdog reads the end of the FIFO and kills the process group of the child
-        if (control.isOpen()) {
-            control.close();
-        }
-        # the end of the second FIFO: the watchdog has ended
-        while (exists watchdog.read(1)) {
-        }
-        # a command that the watchdog could not kill, as one that left its process group
         if (p.running()) {
             p.terminate();
         }
@@ -134,15 +90,28 @@ public class DebugToolChild {
 
 #! Runs commands, such as a debugger tool, in child processes for a test, and ends the ones that still run
 /** Each child is a DebugToolChild, which ends when the test's process ends, however it ends.  run() waits for the end
-    of its child without a time limit and ends it, with its watchdog, when it returns or raises an error; start()
-    returns a child that the caller talks to, which the caller ends with DebugToolChild::end(), as in an @ref on_exit
-    statement, and stopAll() ends the children that remain, as the test's QUnit::Test::tearDown() and
-    QUnit::Test::globalTearDown() do.
+    of its child without a time limit and ends it when it returns or raises an error; start() returns a child that the
+    caller talks to, which the caller ends with DebugToolChild::end(), as in an @ref on_exit statement, and stopAll()
+    ends the children that remain, as the test's QUnit::Test::tearDown() and QUnit::Test::globalTearDown() do.
 */
 public class DebugToolRunner {
     private {
         #! the children of start() that have not been ended by stopAll()
         list<DebugToolChild> children = ();
+    }
+
+    #! Raises an error if the process module has no \c kill_on_parent_exit option on this platform
+    /** A child that could outlive a test that is killed is not started: the test fails, as its children would be left
+        running
+
+        @throw DEBUG-TOOL-RUNNER-ERROR the process module has no \c kill_on_parent_exit option on this platform
+    */
+    static checkKillOnParentExit() {
+        if (!HAVE_PROCESS_KILL_ON_PARENT_EXIT) {
+            throw "DEBUG-TOOL-RUNNER-ERROR", sprintf("the process module (%s) has no kill_on_parent_exit option on "
+                "%s; a process module with it (on macOS since the process module of qoretechnologies/module-process"
+                "#75) is required", get_module_hash().process.version, PlatformOS);
+        }
     }
 
     #! Runs a command in a folder and returns its output (standard output and standard error) and exit code
@@ -156,10 +125,18 @@ public class DebugToolRunner {
     public hash<auto> run(string dir, hash<string, string> env, list<string> argv, *string stdin_path) {
         TmpDir tmp("qore-debug-tool-");
         string out_path = tmp.path + "/output";
+        File input();
+        input.open2(stdin_path ?? "/dev/null", O_RDONLY);
+        File output();
+        output.open2(out_path, O_CREAT | O_WRONLY | O_TRUNC);
         list<string> args = argv;
         string command = shift args;
-        DebugToolChild child = newChild(command, args, dir, env, sprintf("< %s > %s 2>&1",
-            DebugToolRunner::quote(stdin_path ?? "/dev/null"), DebugToolRunner::quote(out_path)));
+        # the standard output and standard error of the command are one file, as with 2>&1
+        DebugToolChild child = newChild(command, args, dir, env, {
+            "stdin": input,
+            "stdout": output,
+            "stderr": output,
+        });
         on_exit child.end();
         child.p.wait();
         return {"out": ReadOnlyFile::readTextFile(out_path), "rc": child.p.exitCode()};
@@ -170,11 +147,13 @@ public class DebugToolRunner {
         @param args the arguments of the command
         @param dir the folder that the child runs in
         @param env the environment variables that are set for the child, in addition to those of the process
+        @param opts other options of the process; see DebugToolChild::constructor()
 
         @return the child; the caller ends it with DebugToolChild::end(), as in an @ref on_exit statement
     */
-    public DebugToolChild start(string command, list<string> args, string dir, hash<string, string> env) {
-        DebugToolChild child = newChild(command, args, dir, env);
+    public DebugToolChild start(string command, list<string> args, string dir, hash<string, string> env,
+            *hash<auto> opts) {
+        DebugToolChild child = newChild(command, args, dir, env, opts);
         push children, child;
         return child;
     }
@@ -204,12 +183,7 @@ public class DebugToolRunner {
 
     #! Creates a child; a subclass can return a subclass of DebugToolChild, as a test of the runner does
     private DebugToolChild newChild(string command, list<string> args, string dir, hash<string, string> env,
-            *string redirections) {
-        return new DebugToolChild(command, args, dir, env, redirections);
-    }
-
-    #! Returns a string quoted for the shell
-    static string quote(string str) {
-        return "'" + replace(str, "'", "'\\''") + "'";
+            *hash<auto> opts) {
+        return new DebugToolChild(command, args, dir, env, opts);
     }
 }

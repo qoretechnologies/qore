@@ -3,9 +3,12 @@
 #
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# The helper of DebugToolRunnerKill.qtest: starts a child with DebugToolRunner whose command starts a process that
-# holds the FIFO given open for writing, writes the process group of the child and the FIFO of its watchdog, and waits
-# until it is killed
+# The helper of DebugToolRunnerKill.qtest: starts a child with DebugToolRunner whose standard output is the helper's,
+# a pipe whose read end only the test holds, and is killed (SIGKILL) at the point given:
+# - "exec": by the child, before it runs its command (after it was bound to the helper)
+# - "success": by itself, once the child runs its command, before DebugToolRunner::start() returns
+# - "after": by the test, once DebugToolRunner::start() has returned and the helper wrote "started"
+# The pipe ends when the helper and its child have ended, which the test waits for
 
 %modern
 
@@ -16,14 +19,32 @@
 
 class DebugToolRunnerKillHelper {
     constructor() {
-        string probe = ARGV[0];
+        string point = ARGV[0];
+        int helper_pid = getpid();
+        hash<auto> opts = {};
+        opts.stdout = stdout;
+        switch (point) {
+            case "exec":
+                # runs in the child between fork() and exec()
+                opts.on_exec_setup = sub (hash<auto> e) {
+                    Process::terminate(helper_pid);
+                };
+                break;
+            case "success":
+                # runs in the helper once the child runs its command
+                opts.on_success = sub (hash<auto> e) {
+                    Process::terminate(helper_pid);
+                };
+                break;
+            case "after":
+                break;
+            default:
+                throw "HELPER-ERROR", sprintf("unknown point %y", point);
+        }
         DebugToolRunner runner();
-        # the command starts a process in the background that holds the FIFO open for writing; the command's process
-        # waits for it, so only the watchdog, which kills the whole process group, ends that process
-        DebugToolChild child = runner.start("/bin/sh", ("-c", sprintf("sleep 1000000 8> %s & wait",
-            DebugToolRunner::quote(probe))), getcwd(), {});
-        printf("%d %s\n", child.p.id(), child.getWatchdogPath());
-        flush();
+        runner.start("sleep", ("1000000",), getcwd(), {}, opts);
+        stdout.print("started\n");
+        stdout.sync();
         # until the test kills this process: the test does not write to its standard input
         stdin.readLine();
     }

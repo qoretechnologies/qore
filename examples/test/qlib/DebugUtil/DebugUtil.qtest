@@ -9,21 +9,42 @@
 
 %exec-class DebugUtilTest
 
-#! A ResponseSync that tells when a wait blocks: blocked reaches zero when the wait blocks, so that a thread that waits
-#! for it and then calls close() or deliver() runs while the wait is blocked
-/** waiting() is called with the lock of the object held, which the wait releases only when it blocks; close() and
-    deliver() need the lock, so they run only when the wait is blocked
-*/
+#! A Condition that tells when a thread starts to wait on it: its counter is decremented while the thread still holds
+#! the lock that the wait releases
+class SignalingCondition inherits Condition {
+    private {
+        Counter blocked;
+    }
+
+    constructor(Counter blocked) {
+        self.blocked = blocked;
+    }
+
+    int wait(AbstractSmartLock lock, timeout timeout_ms = 0) {
+        if (blocked.getCount()) {
+            blocked.dec();
+        }
+        return Condition::wait(lock, timeout_ms);
+    }
+}
+
+#! A ResponseSync that tells when a wait blocks: blocked reaches zero when a wait calls the wait of its Condition, with
+#! the lock of the object held, which the wait releases only when it blocks; so a thread that waits for the counter and
+#! then takes the lock, as waitCount(), close() and deliver() do, runs while the wait is blocked
 class BlockedResponseSync inherits ResponseSync {
     public {
         #! reaches zero when a wait blocks
         Counter blocked(1);
     }
 
-    private waiting() {
-        if (blocked.getCount()) {
-            blocked.dec();
-        }
+    constructor() {
+        cond = new SignalingCondition(blocked);
+    }
+
+    #! Returns the number of threads that are blocked in a wait
+    int waitCount() {
+        AutoLock al(m);
+        return cond.wait_count(m);
     }
 }
 
@@ -466,8 +487,11 @@ public class DebugUtilTest inherits QUnit::Test {
             on_exit if (sync.blocked.getCount()) {
                 sync.blocked.dec();
             }
+            # the number of threads that were blocked in a wait when the closing thread took the lock
+            Queue waiters();
             background sub () {
                 sync.blocked.waitForZero();
+                waiters.push(sync.waitCount());
                 sync.close();
             }();
             # the time of the wait, by the monotonic clock
@@ -478,6 +502,7 @@ public class DebugUtilTest inherits QUnit::Test {
             assertTrue(sync.isClosed());
             assertFalse(sync.isPending());
             assertEq(0, sync.blocked.getCount(), "the wait blocked before the close");
+            assertEq(1, waiters.get(), "the wait was blocked when the closing thread took the lock");
             # a wait with a timeout that ended because the time passed took about the time
             assertLt(ResponseWaitBound.durationMicroseconds(), elapsed, "the close, not the time, ended the wait");
         }
